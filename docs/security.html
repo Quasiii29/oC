@@ -5,52 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>OC-SECURITY(7) — Active Defense Memory Safety &amp; 17-CWE Rejection Matrix</title>
   <link rel="stylesheet" href="style.css">
-  <style>
-    /* Security Matrix & Exploit Catalog Specific Enhancements */
-    .defense-card {
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 1.5rem;
-      margin-bottom: 1.75rem;
-    }
-    .defense-badge {
-      display: inline-block;
-      font-family: ui-monospace, SFMono-Regular, monospace;
-      font-size: 0.74rem;
-      font-weight: 700;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      padding: 0.2rem 0.6rem;
-      border-radius: 4px;
-      margin-bottom: 0.75rem;
-    }
-    .badge-layer1 { background: rgba(88, 166, 255, 0.15); color: var(--cyan); border: 1px solid rgba(88, 166, 255, 0.3); }
-    .badge-layer2 { background: rgba(63, 185, 80, 0.15); color: var(--accent); border: 1px solid rgba(63, 185, 80, 0.3); }
-    .badge-layer3 { background: rgba(210, 153, 34, 0.15); color: var(--warn); border: 1px solid rgba(210, 153, 34, 0.3); }
-    .badge-layer4 { background: rgba(248, 81, 73, 0.15); color: var(--danger); border: 1px solid rgba(248, 81, 73, 0.3); }
-  </style>
 </head>
 <body>
 
   <!-- Top Navigation Bar (Shared Site Contract) -->
-  <header class="topbar">
+    <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <a href="index.html" style="display:flex; align-items:baseline; gap:0.6rem; text-decoration:none;">
+        <a href="index.html">
           <span class="brand-title">oC</span>
-          <span class="brand-sub">v1.0 // MAN &amp; TUTORIAL PORTAL</span>
+          <span class="brand-sub">v1.0 manual &amp; reference</span>
         </a>
-        <span class="badge">Active Defense</span>
       </div>
       <nav>
-        <a href="index.html">OC(7) Overview</a>
-        <a href="tutorial.html">W3 Tutorial</a>
-        <a href="syntax.html">OC-LANG(7) Syntax</a>
-        <a href="stdlib.html">OC-STD(3) &amp; SYSCALLS(2)</a>
-        <a href="man-occ.html">OCC(1) Compiler</a>
-        <a href="security.html" class="active">OC-SECURITY(7) CWEs</a>
-        <a href="https://github.com/Quasiii29/oC" target="_blank" rel="noopener" class="repo-link">GitHub ↗</a>
+        <a href="index.html">OC(7)</a>
+        <a href="tutorial.html">TUTORIAL(7)</a>
+        <a href="syntax.html">OC-LANG(7)</a>
+        <a href="stdlib.html">OC-STD(3)</a>
+        <a href="man-occ.html">OCC(1)</a>
+        <a href="security.html" class="active">OC-SECURITY(7)</a>
+        <a href="https://github.com/Quasiii29/oC" target="_blank" rel="noopener" class="repo-link">git</a>
       </nav>
     </div>
   </header>
@@ -59,23 +33,18 @@
   <div class="layout">
     
     <!-- Left Persistent Navigation Sidebar -->
-    <aside class="sidebar">
+        <aside class="sidebar">
       <div class="sidebar-group">
         <div class="sidebar-title">OC-SECURITY(7) Sections</div>
         <a href="#name" class="sidebar-link active">NAME</a>
         <a href="#synopsis" class="sidebar-link">SYNOPSIS</a>
         <a href="#layers" class="sidebar-link">4 Defense Layers</a>
-        <a href="#layer1" class="sidebar-link">&bull; 1. Lexical &amp; AST Hygiene</a>
-        <a href="#layer2" class="sidebar-link">&bull; 2. Escape &amp; Linear Analysis</a>
-        <a href="#layer3" class="sidebar-link">&bull; 3. Static Taint Tracking</a>
-        <a href="#layer4" class="sidebar-link">&bull; 4. Hardware Traps</a>
         <a href="#cwe-matrix" class="sidebar-link">17-CWE Defense Matrix</a>
         <a href="#exploit-catalog" class="sidebar-link">13 Exploit Rejections</a>
         <a href="#see-also" class="sidebar-link">SEE ALSO</a>
       </div>
-
       <div class="sidebar-group">
-        <div class="sidebar-title">13 Exploit Regression PoCs</div>
+        <div class="sidebar-title">13 Exploit PoCs</div>
         <a href="#poc-1" class="sidebar-link">#1 bad_stack_escape</a>
         <a href="#poc-2" class="sidebar-link">#2 case1 (Leaf Escape)</a>
         <a href="#poc-3" class="sidebar-link">#3 case2 (Block Escape)</a>
@@ -90,15 +59,14 @@
         <a href="#poc-12" class="sidebar-link">#12 test3 (Dbl Pointer)</a>
         <a href="#poc-13" class="sidebar-link">#13 vec_invalidation</a>
       </div>
-
       <div class="sidebar-group">
         <div class="sidebar-title">Manual Pages</div>
         <a href="index.html" class="sidebar-link">OC(7) Overview</a>
-        <a href="tutorial.html" class="sidebar-link">W3 Tutorial</a>
+        <a href="tutorial.html" class="sidebar-link">TUTORIAL(7) W3 Guide</a>
         <a href="syntax.html" class="sidebar-link">OC-LANG(7) Syntax</a>
-        <a href="stdlib.html" class="sidebar-link">OC-STD(3) Lib &amp; Syscalls</a>
+        <a href="stdlib.html" class="sidebar-link">OC-STD(3) & SYSCALLS(2)</a>
         <a href="man-occ.html" class="sidebar-link">OCC(1) Compiler CLI</a>
-        <a href="security.html" class="sidebar-link active">OC-SECURITY(7) CWE Matrix</a>
+        <a href="security.html" class="sidebar-link active">OC-SECURITY(7) CWEs</a>
       </div>
     </aside>
 
@@ -106,14 +74,9 @@
     <main class="content">
 
       <div class="man-header">
-        <div class="man-title">OC-SECURITY(7) &mdash; Active Defense Memory Safety</div>
-        <div class="man-subtitle">Linux Section 7 Manual Page: Elimination of 17 Vulnerability Classes by Construction &amp; Automated Exploit Rejections</div>
-        <div class="man-meta">
-          <span><strong>Security Standard:</strong> Active Defense Tier 1</span>
-          <span><strong>Compile-Time Rejections:</strong> 13 / 13 PoCs (100%)</span>
-          <span><strong>Runtime Overhead:</strong> 0.00 ns (Static Verification)</span>
-          <span><strong>Allocator Surface:</strong> Zero Bytes</span>
-        </div>
+        <span>OC-SECURITY(7)</span>
+        <span>oC Programmer's Manual</span>
+        <span>OC-SECURITY(7)</span>
       </div>
 
       <!-- SECTION: NAME -->
@@ -148,7 +111,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
 
         <!-- Layer 1 -->
         <div class="defense-card" id="layer1">
-          <span class="defense-badge badge-layer1">Layer 1 &bull; Lexical &amp; AST Hygiene</span>
+          
           <h3>1. Lexical &amp; AST Hygiene</h3>
           <p>
             Vulnerabilities are prevented before type-checking or dataflow analysis begins:
@@ -163,7 +126,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
 
         <!-- Layer 2 -->
         <div class="defense-card" id="layer2">
-          <span class="defense-badge badge-layer2">Layer 2 &bull; Regional Escape &amp; Linear Resource Analyzer</span>
+          
           <h3>2. Regional Escape &amp; Linear Resource Analyzer</h3>
           <p>
             Implemented in <code>compiler/parser.oc</code> through the <code>EscapeValidator</code> pass:
@@ -180,7 +143,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
 
         <!-- Layer 3 -->
         <div class="defense-card" id="layer3">
-          <span class="defense-badge badge-layer3">Layer 3 &bull; Static Taint Tracking</span>
+          
           <h3>3. Static Taint Tracking</h3>
           <p>
             Ensures that untrusted external inputs cannot reach privileged operating system execution sinks:
@@ -195,7 +158,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
 
         <!-- Layer 4 -->
         <div class="defense-card" id="layer4">
-          <span class="defense-badge badge-layer4">Layer 4 &bull; Hardware-Trapped Arithmetic &amp; Spatial Bounds</span>
+          
           <h3>4. Hardware-Trapped Arithmetic &amp; Spatial Bounds (`ud2` / `int3`)</h3>
           <p>
             When dynamic checks are strictly necessary, <code>occ</code> avoids slow runtime helper libraries, emitting single-instruction x86_64 CPU hardware traps directly in <code>compiler/elf.oc</code> and <code>compiler/codegen.oc</code>:
@@ -360,16 +323,16 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
         <!-- PoC 1 -->
         <div class="example-card" id="poc-1">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #1 bad_stack_escape.oc &bull; Stack Variable Address Return</span>
-            <span class="badge badge-danger">CWE-562</span>
+            <span class="example-title">#1 bad_stack_escape.oc &bull; Stack Variable Address Return</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/bad_stack_escape.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
-              <pre><code>fn escape_pointer() -&gt; *u8 {
+              <pre><code>fn escape_pointer() *u8 {
     let local: u8 = 42;
     return &amp;local;
 }
@@ -382,7 +345,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/bad_stack_escape.oc</span>
 <span class="term-trap">error: cannot return reference to local stack variable 'local'</span></code></pre>
@@ -396,14 +359,14 @@ fn main() {
         <!-- PoC 2 -->
         <div class="example-card" id="poc-2">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #2 case1.oc &bull; Nested Block Leaf Borrow Escaping to Outer Root</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#2 case1.oc &bull; Nested Block Leaf Borrow Escaping to Outer Root</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/case1.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>struct Node {
     next: &amp;Node,
@@ -425,7 +388,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/case1.oc</span>
 <span class="term-trap">error: borrowed argument 'local_leaf' does not live long enough (escapes into 'root')</span></code></pre>
@@ -439,14 +402,14 @@ fn main() {
         <!-- PoC 3 -->
         <div class="example-card" id="poc-3">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #3 case2.oc &bull; Inner Scope Variable Address Escaping to Outer Pointer</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#3 case2.oc &bull; Inner Scope Variable Address Escaping to Outer Pointer</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/case2.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>fn main() {
     let outer: i32 = 10;
@@ -463,7 +426,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/case2.oc</span>
 <span class="term-trap">error: borrowed pointer escapes enclosing scope</span></code></pre>
@@ -477,21 +440,21 @@ fn main() {
         <!-- PoC 4 -->
         <div class="example-card" id="poc-4">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #4 case3.oc &bull; Struct-Wrapped Stack Pointer Escaping Function Return</span>
-            <span class="badge badge-danger">CWE-562</span>
+            <span class="example-title">#4 case3.oc &bull; Struct-Wrapped Stack Pointer Escaping Function Return</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/case3.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>struct Slice {
     ptr: &amp;i32,
     len: usize,
 }
 
-fn bad_slice() -&gt; Slice {
+fn bad_slice() Slice {
     let local: i32 = 42;
     return Slice { ptr: &amp;local, len: 1 };
 }
@@ -504,7 +467,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/case3.oc</span>
 <span class="term-trap">error: cannot return reference to local stack variable 'local'</span></code></pre>
@@ -518,14 +481,14 @@ fn main() {
         <!-- PoC 5 -->
         <div class="example-card" id="poc-5">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #5 Cross-Arena_Escape.oc &bull; Short-Lived Arena Pointer Escaping to Container</span>
-            <span class="badge badge-danger">Cross-Regional UAF</span>
+            <span class="example-title">#5 Cross-Arena_Escape.oc &bull; Short-Lived Arena Pointer Escaping to Container</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/Cross-Arena_Escape.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>import "std/mem.oc"
 
@@ -553,7 +516,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/Cross-Arena_Escape.oc</span>
 <span class="term-trap">error: cross-arena escape: pointer borrowed from arena 'temp_arena' escapes into longer-lived target 'container'</span></code></pre>
@@ -567,14 +530,14 @@ fn main() {
         <!-- PoC 6 -->
         <div class="example-card" id="poc-6">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #6 CWE-416.oc &bull; Use-After-Free Following arena_deinit</span>
-            <span class="badge badge-danger">CWE-416</span>
+            <span class="example-title">#6 CWE-416.oc &bull; Use-After-Free Following arena_deinit</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/CWE-416.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>import "std/mem.oc"
 
@@ -598,7 +561,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/CWE-416.oc</span>
 <span class="term-trap">error: use-after-free: variable 'chunk' used after arena 'arena' was deinitialized</span></code></pre>
@@ -612,16 +575,16 @@ fn main() {
         <!-- PoC 7 -->
         <div class="example-card" id="poc-7">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #7 launder_escape.oc &bull; Pointer Laundering via usize Integer Casts</span>
-            <span class="badge badge-danger">CWE-562 / CWE-843</span>
+            <span class="example-title">#7 launder_escape.oc &bull; Pointer Laundering via usize Integer Casts</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/launder_escape.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
-              <pre><code>fn launder_escape() -&gt; &amp;i32 {
+              <pre><code>fn launder_escape() &amp;i32 {
     let local: i32 = 1337;
     let raw_addr: usize = (&amp;local) as usize; // Cast pointer to integer
     let stolen_ptr: &amp;i32 = raw_addr as &amp;i32; // Cast integer back to pointer
@@ -636,7 +599,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/launder_escape.oc</span>
 <span class="term-trap">error: cannot return reference to local stack variable 'stolen_ptr'</span></code></pre>
@@ -650,14 +613,14 @@ fn main() {
         <!-- PoC 8 -->
         <div class="example-card" id="poc-8">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #8 leak_test.oc &bull; Enclosed Scope Variable Assigned to Outer Struct Field</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#8 leak_test.oc &bull; Enclosed Scope Variable Assigned to Outer Struct Field</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/leak_test.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>struct Holder {
     ptr: &amp;i32,
@@ -675,7 +638,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/leak_test.oc</span>
 <span class="term-trap">error: borrowed pointer escapes enclosing scope</span></code></pre>
@@ -689,14 +652,14 @@ fn main() {
         <!-- PoC 9 -->
         <div class="example-card" id="poc-9">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #9 reset_exploit.oc &bull; Use-After-Reset on Active Bump Arena</span>
-            <span class="badge badge-danger">CWE-416</span>
+            <span class="example-title">#9 reset_exploit.oc &bull; Use-After-Reset on Active Bump Arena</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/reset_exploit.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>import "std/mem.oc"
 
@@ -720,7 +683,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/reset_exploit.oc</span>
 <span class="term-trap">error: use-after-free: variable 'p' used after arena 'arena' was reset</span></code></pre>
@@ -734,14 +697,14 @@ fn main() {
         <!-- PoC 10 -->
         <div class="example-card" id="poc-10">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #10 test1.oc &bull; Stack Pointer Written into Mutable Struct Parameter</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#10 test1.oc &bull; Stack Pointer Written into Mutable Struct Parameter</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/test1.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>struct Holder {
     ptr: &amp;i32,
@@ -761,7 +724,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/test1.oc</span>
 <span class="term-trap">error: borrowed pointer escapes enclosing scope</span></code></pre>
@@ -775,14 +738,14 @@ fn main() {
         <!-- PoC 11 -->
         <div class="example-card" id="poc-11">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #11 test2.oc &bull; Array Element Assigned Enclosed Scope Pointer</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#11 test2.oc &bull; Array Element Assigned Enclosed Scope Pointer</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/test2.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>fn main() {
     let mut arr: [2]&amp;i32 = [ (0).as(&amp;i32), (0).as(&amp;i32) ];
@@ -796,7 +759,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/test2.oc</span>
 <span class="term-trap">error: borrowed pointer escapes enclosing scope</span></code></pre>
@@ -810,14 +773,14 @@ fn main() {
         <!-- PoC 12 -->
         <div class="example-card" id="poc-12">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #12 test3.oc &bull; Double Pointer Dereference Escaping Enclosed Scope</span>
-            <span class="badge badge-danger">CWE-466</span>
+            <span class="example-title">#12 test3.oc &bull; Double Pointer Dereference Escaping Enclosed Scope</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/test3.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>fn main() {
     let mut dummy: i32 = 0;
@@ -833,7 +796,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/test3.oc</span>
 <span class="term-trap">error: borrowed pointer escapes enclosing scope</span></code></pre>
@@ -847,14 +810,14 @@ fn main() {
         <!-- PoC 13 -->
         <div class="example-card" id="poc-13">
           <div class="example-header">
-            <span class="example-title"><span class="dot"></span> #13 vec_invalidation.oc &bull; Stale Reference Read After Vector Mutation</span>
-            <span class="badge badge-danger">CWE-416</span>
+            <span class="example-title">#13 vec_invalidation.oc &bull; Stale Reference Read After Vector Mutation</span>
+            
           </div>
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label">
                 <span>EXPLOIT POC: examples/exploits/vec_invalidation.oc</span>
-                <span class="badge">PoC Code</span>
+                
               </div>
               <pre><code>struct Vector {
     data: [4]i32,
@@ -882,7 +845,7 @@ fn main() {
             <div class="output-pane">
               <div class="pane-label">
                 <span>occ COMPILER REJECTION</span>
-                <span class="badge badge-danger">BLOCKED</span>
+                
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/vec_invalidation.oc</span>
 <span class="term-trap">error: reference 'elem_ref' invalidated by mutable operation on 'vec'</span></code></pre>
@@ -916,5 +879,17 @@ fn main() {
       </footer>
     </main>
   </div>
+<script>
+function copyCode(btn) {
+  const card = btn.closest('.example-card');
+  const code = card.querySelector('.code-pane pre code, pre code');
+  if (!code) return;
+  navigator.clipboard.writeText(code.innerText).then(() => {
+    const orig = btn.innerText;
+    btn.innerText = 'Copied';
+    setTimeout(() => { btn.innerText = orig; }, 1200);
+  });
+}
+</script>
 </body>
 </html>
