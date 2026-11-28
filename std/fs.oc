@@ -1,4 +1,5 @@
 import "os.oc";
+import "mem.oc";
 
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
@@ -38,6 +39,137 @@ enum FsError {
     OpenFailed,  // missing, not allowed, or a symlink (paths are opened without following them)
     ReadFailed,
     WriteFailed, // includes writing fewer bytes than asked
+    TooLarge,    // file exceeds caller buffer or cap
+}
+
+// Validates `path` (non-empty, < 4096 bytes, no NULs, no leading '-', no '..' components)
+// and returns a NUL-terminated copy in `arena`. Cleans path taint.
+fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
+    if path.len == 0 { return Err(FsError.OpenFailed); }
+    if path.len > 4095 { return Err(FsError.OpenFailed); }
+    if path[0] == 45 {
+        return Err(FsError.OpenFailed);
+    }
+    let mut i: usize = 0;
+    while i < path.len {
+        let c: u8 = path[i];
+        if c == 0 {
+            return Err(FsError.OpenFailed);
+        }
+        if c == 46 {
+            if i + 1 < path.len {
+                if path[i + 1] == 46 {
+                    let mut at_start: bool = i == 0;
+                    if !at_start {
+                        let prev: u8 = path[i - 1];
+                        if prev == 47 { at_start = true; }
+                        if prev == 92 { at_start = true; }
+                    }
+                    let mut at_end: bool = (i + 2) == path.len;
+                    if !at_end {
+                        let nxt: u8 = path[i + 2];
+                        if nxt == 47 { at_end = true; }
+                        if nxt == 92 { at_end = true; }
+                    }
+                    if at_start {
+                        if at_end {
+                            return Err(FsError.OpenFailed);
+                        }
+                    }
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let raw: *mut u8 = arena_alloc(arena, path.len + 1);
+    if raw.as(usize) == 0 {
+        return Err(FsError.TooLarge);
+    }
+    i = 0;
+    while i < path.len {
+        raw[i] = path[i];
+        i = i + 1;
+    }
+    raw[path.len] = 0;
+    return Ok(raw.as(*u8));
+}
+
+// Reads the entire file into `dst`; returns TooLarge if more than `dst.len` bytes exist.
+fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
+    let mut pbuf: [4096]u8 = [0];
+    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+        return Err(FsError.OpenFailed);
+    }
+    let fd: i32 = sys_open((&pbuf).as(*u8), OC_O_SAFE_READ, 0);
+    if fd < 0 {
+        return Err(FsError.OpenFailed);
+    }
+    defer { let _ = sys_close(fd); }
+    let mut total: usize = 0;
+    while total < dst.len {
+        let n: i64 = sys_read(fd, (dst.ptr + total).as(*mut u8), dst.len - total);
+        if n == -4 { continue; }
+        if n < 0 { return Err(FsError.ReadFailed); }
+        if n == 0 { return Ok(total); }
+        total = total + n.as(usize);
+    }
+    let mut probe: [1]u8 = [0];
+    while true {
+        let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
+        if m == -4 { continue; }
+        if m < 0 { return Err(FsError.ReadFailed); }
+        if m > 0 { return Err(FsError.TooLarge); }
+        break;
+    }
+    return Ok(total);
+}
+
+// Reads the entire file into `arena` up to `max_bytes`; fails with TooLarge cleanly on cap or OOM.
+fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!FsError {
+    let mut pbuf: [4096]u8 = [0];
+    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+        return Err(FsError.OpenFailed);
+    }
+    let fd: i32 = sys_open((&pbuf).as(*u8), OC_O_SAFE_READ, 0);
+    if fd < 0 {
+        return Err(FsError.OpenFailed);
+    }
+    defer { let _ = sys_close(fd); }
+    if max_bytes == 0 {
+        let mut probe: [1]u8 = [0];
+        while true {
+            let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
+            if m == -4 { continue; }
+            if m < 0 { return Err(FsError.ReadFailed); }
+            if m > 0 { return Err(FsError.TooLarge); }
+            break;
+        }
+        return Ok("");
+    }
+    if max_bytes > arena_remaining(arena) {
+        return Err(FsError.TooLarge);
+    }
+    let buf: *mut u8 = arena_alloc(arena, max_bytes);
+    if buf.as(usize) == 0 {
+        return Err(FsError.TooLarge);
+    }
+    let mut total: usize = 0;
+    while total < max_bytes {
+        let n: i64 = sys_read(fd, (buf + total).as(*mut u8), max_bytes - total);
+        if n == -4 { continue; }
+        if n < 0 { return Err(FsError.ReadFailed); }
+        if n == 0 { return Ok(string { ptr: buf.as(*u8), len: total }); }
+        total = total + n.as(usize);
+    }
+    let mut probe2: [1]u8 = [0];
+    while true {
+        let m2: i64 = sys_read(fd, (&mut probe2).as(*mut u8), 1);
+        if m2 == -4 { continue; }
+        if m2 < 0 { return Err(FsError.ReadFailed); }
+        if m2 > 0 { return Err(FsError.TooLarge); }
+        break;
+    }
+    return Ok(string { ptr: buf.as(*u8), len: total });
 }
 
 // Reads up to max_len bytes of the file into out_buf; Ok(number of bytes read).

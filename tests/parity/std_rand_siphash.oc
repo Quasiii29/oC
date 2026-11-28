@@ -1,0 +1,60 @@
+import "std/mem.oc";
+import "std/rand.oc";
+
+fn main() -> i32 {
+    let k0: u64 = 506097522914230528;   // 0001020304050607 LE
+    let k1: u64 = 1084818905618843912;  // 08090a0b0c0d0e0f LE
+
+    let d0: u64 = siphash24(k0, k1, "");
+    print(d0);
+
+    let mut msg15: [15]u8 = [0];
+    let mut i: usize = 0;
+    while i < 15 {
+        msg15[i] = i.as(u8);
+        i = i + 1;
+    }
+    let mb15: MutBytes = bytes_from_array(&mut msg15);
+    let d15: u64 = siphash24(k0, k1, bytes_view(mb15));
+    print(d15);
+
+    // Determinism check for 63 bytes
+    let mut msg63: [63]u8 = [0];
+    i = 0;
+    while i < 63 {
+        msg63[i] = i.as(u8);
+        i = i + 1;
+    }
+    let mb63: MutBytes = bytes_from_array(&mut msg63);
+    let d63a: u64 = siphash24(k0, k1, bytes_view(mb63));
+    let d63b: u64 = siphash24(k0, k1, bytes_view(mb63));
+    if d63a == d63b { print("sip63_det"); }
+
+    // CSPRNG fill_random + random_range bounds
+    let mut rng_buf: [32]u8 = [0];
+    let rb: MutBytes = bytes_from_array(&mut rng_buf);
+    match fill_random(rb) {
+        Ok(_) => {}
+        Err(_) => { print("entropy_err"); return 1; }
+    }
+    let mut nonzero: bool = false;
+    i = 0;
+    while i < 32 {
+        if rng_buf[i] != 0 { nonzero = true; }
+        i = i + 1;
+    }
+    if nonzero { print("rng_nonzero"); }
+
+    let mut k: i32 = 0;
+    while k < 16 {
+        match random_range(17) {
+            Ok(v) => {
+                if v >= 17 { print("range_oob"); return 1; }
+            }
+            Err(_) => { print("range_err"); return 1; }
+        }
+        k = k + 1;
+    }
+    print("range_ok");
+    return 0;
+}

@@ -10,13 +10,15 @@ import sys
 
 SCN_CNT_CODE = 0x00000020
 SCN_CNT_INITIALIZED_DATA = 0x00000040
+SCN_CNT_UNINITIALIZED_DATA = 0x00000080
 SCN_MEM_EXECUTE = 0x20000000
 SCN_MEM_READ = 0x40000000
 SCN_MEM_WRITE = 0x80000000
 
 EXPECTED_SECTIONS = {
-    b".text": SCN_CNT_CODE | SCN_MEM_EXECUTE | SCN_MEM_READ,         # 0x60000020
-    b".rdata": SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ,              # 0x40000040
+    b".text": SCN_CNT_CODE | SCN_MEM_EXECUTE | SCN_MEM_READ,                    # 0x60000020
+    b".rdata": SCN_CNT_INITIALIZED_DATA | SCN_MEM_READ,                         # 0x40000040
+    b".bss": SCN_CNT_UNINITIALIZED_DATA | SCN_MEM_READ | SCN_MEM_WRITE,         # 0xC0000080
 }
 
 
@@ -34,7 +36,7 @@ def check(path):
     coff = e_lfanew + 4
     machine, nsect, _ts, _symtab, _nsyms, opt_size, chars = struct.unpack_from("<HHIIIHH", data, coff)
     assert machine == 0x8664, "Machine is not AMD64: %#x" % machine
-    assert nsect == 2, "expected 2 sections, got %d" % nsect
+    assert nsect in (2, 3), "expected 2 or 3 sections, got %d" % nsect
     assert opt_size == 240, "SizeOfOptionalHeader != 240"
     assert chars == 0x0022, "Characteristics != EXECUTABLE_IMAGE | LARGE_ADDRESS_AWARE: %#x" % chars
 
@@ -63,8 +65,11 @@ def check(path):
         name = data[off:off + 8].rstrip(b"\0")
         vsize, rva, raw_size, raw_ptr = struct.unpack_from("<IIII", data, off + 8)
         flags = struct.unpack_from("<I", data, off + 36)[0]
-        assert not (flags & SCN_MEM_WRITE), "%s is writable (W^X violated)" % name
         assert not ((flags & SCN_MEM_WRITE) and (flags & SCN_MEM_EXECUTE)), "%s is W+X" % name
+        if name != b".bss":
+            assert not (flags & SCN_MEM_WRITE), "%s is writable (W^X violated)" % name
+        else:
+            assert raw_size == 0, ".bss must have SizeOfRawData == 0"
         assert EXPECTED_SECTIONS.get(name) == flags, "%s flags %#x" % (name, flags)
         assert rva % sect_align == 0 and raw_ptr % file_align == 0 and raw_ptr + raw_size <= len(data)
         sections.append((name, vsize, rva, raw_ptr))

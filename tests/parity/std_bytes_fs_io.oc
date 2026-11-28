@@ -1,0 +1,70 @@
+import "std/mem.oc";
+import "std/fs.oc";
+import "std/io.oc";
+import "std/str.oc";
+
+fn check_mem_fs_io() -> i32!FsError {
+    let mut a: Arena = arena_init(65536);
+    defer { arena_deinit(&mut a); }
+
+    let mb: MutBytes = arena_bytes(&mut a, 12);
+    let _cp: usize!MemError = bytes_copy(mb, "hello world!");
+    let sub: MutBytes = bytes_sub(mb, 6, 11);
+    bytes_set(sub, 0, 87); // 'W'
+    print(bytes_view(mb));
+    print(bytes_get(mb, 6));
+
+    // Array-backed MutBytes via const-generic helper
+    let mut raw_arr: [4]u8 = [65, 66, 67, 68];
+    let ab: MutBytes = bytes_from_array(&mut raw_arr);
+    bytes_set(ab, 2, 90);
+    print(bytes_view(ab));
+
+    // Path sanitization blocks traversal and flag injection
+    match sanitize_path(&mut a, "../etc/passwd") {
+        Ok(_) => { print("bad_trav"); }
+        Err(_) => { print("blocked_trav"); }
+    }
+    match sanitize_path(&mut a, "-rf") {
+        Ok(_) => { print("bad_dash"); }
+        Err(_) => { print("blocked_dash"); }
+    }
+    let clean_p: *u8 = try sanitize_path(&mut a, "ok/sub/file.txt");
+    if clean_p[0] == 111 { print("sanitized_ok"); }
+
+    let tmp_path: string = "_oc_test_bytes_fs.tmp";
+    let _ul0: bool = unlink_file(tmp_path);
+    defer { let _ul1: bool = unlink_file(tmp_path); }
+
+    let _fw: usize = try file_write(tmp_path, "AlphaBetaGamma");
+
+    let small: MutBytes = arena_bytes(&mut a, 5);
+    match file_read_bytes(tmp_path, small) {
+        Ok(_) => { print("bad_toolarge"); }
+        Err(e) => {
+            match e {
+                FsError.TooLarge => { print("too_large_ok"); }
+                _ => { print("wrong_err"); }
+            }
+        }
+    }
+
+    let exact: MutBytes = arena_bytes(&mut a, 14);
+    let n: usize = try file_read_bytes(tmp_path, exact);
+    print(n);
+    print(bytes_view(exact));
+
+    let whole: string = try file_read_arena(&mut a, tmp_path, 64);
+    print(whole);
+
+    let _sw: usize!StreamError = stdout_write("io_slice_ok\n");
+    return Ok(0);
+}
+
+fn main() -> i32 {
+    match check_mem_fs_io() {
+        Ok(rc) => { return rc; }
+        Err(_) => { print("err"); return 1; }
+    }
+    return 1;
+}

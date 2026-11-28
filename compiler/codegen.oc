@@ -1496,6 +1496,17 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "sys_unlink") { return true; }
     if str_eq(fn_name, "sys_socket") { return true; }
     if str_eq(fn_name, "sys_connect") { return true; }
+    if str_eq(fn_name, "sys_bind") { return true; }
+    if str_eq(fn_name, "sys_listen") { return true; }
+    if str_eq(fn_name, "sys_accept") { return true; }
+    if str_eq(fn_name, "sys_setsockopt_timeo") { return true; }
+    if str_eq(fn_name, "sys_setsockopt_reuseaddr") { return true; }
+    if str_eq(fn_name, "sys_net_read") { return true; }
+    if str_eq(fn_name, "sys_net_write") { return true; }
+    if str_eq(fn_name, "sys_net_close") { return true; }
+    if str_eq(fn_name, "sys_argc") { return true; }
+    if str_eq(fn_name, "sys_argv") { return true; }
+    if str_eq(fn_name, "sys_getrandom") { return true; }
     if str_eq(fn_name, "sys_exit") { return true; }
     if str_eq(fn_name, "sys_host_target") { return true; }
     if str_eq(fn_name, "sys_mprotect") { return true; }
@@ -1524,12 +1535,17 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "__declspec(dllimport) void* __stdcall VirtualAlloc(void*, size_t, unsigned long, unsigned long);\n");
     buf_append(out, "__declspec(dllimport) int __stdcall VirtualFree(void*, size_t, unsigned long);\n");
     buf_append(out, "__declspec(dllimport) int __stdcall VirtualProtect(void*, size_t, unsigned long, unsigned long*);\n");
+    buf_append(out, "__declspec(dllimport) void* __stdcall LoadLibraryA(const char*);\n");
+    buf_append(out, "__declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);\n");
     buf_append(out, "#define O_CLOEXEC_HOST _O_NOINHERIT\n");
     buf_append(out, "#else\n");
     buf_append(out, "#include <unistd.h>\n");
     buf_append(out, "#include <sys/mman.h>\n");
     buf_append(out, "#include <sys/socket.h>\n");
+    buf_append(out, "#include <sys/time.h>\n");
+    buf_append(out, "#ifdef __linux__\n#include <sys/syscall.h>\n#endif\n");
     buf_append(out, "#ifndef MAP_ANONYMOUS\n#define MAP_ANONYMOUS MAP_ANON\n#endif\n");
+    buf_append(out, "#ifndef MSG_NOSIGNAL\n#define MSG_NOSIGNAL 0\n#endif\n");
     buf_append(out, "#define O_CLOEXEC_HOST O_CLOEXEC\n");
     buf_append(out, "#endif\n");
     buf_append(out, "#ifndef O_NOFOLLOW\n#define O_NOFOLLOW 0\n#endif\n");
@@ -1538,6 +1554,10 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#ifdef ntohs\n#undef ntohs\n#endif\n");
     buf_append(out, "#ifdef htonl\n#undef htonl\n#endif\n");
     buf_append(out, "#ifdef ntohl\n#undef ntohl\n#endif\n\n");
+    buf_append(out, "static int __oc_argc = 0;\n");
+    buf_append(out, "static char** __oc_argv = 0;\n");
+    buf_append(out, "static inline int32_t sys_argc(void) { return (int32_t)__oc_argc; }\n");
+    buf_append(out, "static inline uint8_t* sys_argv(int32_t idx) { return (idx >= 0 && idx < __oc_argc && __oc_argv) ? (uint8_t*)__oc_argv[idx] : (uint8_t*)0; }\n");
     buf_append(out, "static inline int __oc_open_flags(int32_t f) { int r = O_BINARY; int acc = f & 3; if (acc == 1) r |= O_WRONLY; else if (acc == 2) r |= O_RDWR; else r |= O_RDONLY; if (f & 64) r |= O_CREAT; if (f & 512) r |= O_TRUNC; if (f & 1024) r |= O_APPEND; if (f & 131072) r |= O_NOFOLLOW; if (f & 524288) r |= O_CLOEXEC_HOST; return r; }\n");
     buf_append(out, "#ifdef _WIN32\n");
     buf_append(out, "static inline int64_t sys_read(int32_t fd, char* buf, size_t count) { return (int64_t)_read(fd, buf, count > 2147483647 ? 2147483647u : (unsigned)count); }\n");
@@ -1549,8 +1569,61 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static inline int32_t sys_mprotect(void* addr, size_t len, int32_t prot) { unsigned long old; return VirtualProtect(addr, len, prot == 0 ? 0x01 : 0x04, &old) ? 0 : -1; }\n");
     buf_append(out, "static inline int32_t sys_chmod(const char* path, uint32_t mode) { return (int32_t)_chmod(path, _S_IREAD | ((mode & 128) ? _S_IWRITE : 0)); }\n");
     buf_append(out, "static inline int32_t sys_unlink(const char* path) { return (int32_t)_unlink(path); }\n");
-    buf_append(out, "static inline int32_t sys_socket(int32_t domain, int32_t type, int32_t protocol) { (void)domain; (void)type; (void)protocol; return -1; }\n");
-    buf_append(out, "static inline int32_t sys_connect(int32_t fd, const void* addr, uint32_t len) { (void)fd; (void)addr; (void)len; return -1; }\n");
+    buf_append(out, "static inline int64_t sys_getrandom(uint8_t* buf, size_t len, uint32_t flags) {\n");
+    buf_append(out, "    (void)flags;\n");
+    buf_append(out, "    typedef unsigned char (__stdcall *__oc_rtlgen_t)(void*, unsigned long);\n");
+    buf_append(out, "    static __oc_rtlgen_t fn = 0;\n");
+    buf_append(out, "    if (!fn) { void* m = LoadLibraryA(\"advapi32.dll\"); if (m) fn = (__oc_rtlgen_t)GetProcAddress(m, \"SystemFunction036\"); }\n");
+    buf_append(out, "    if (!fn) return -1;\n");
+    buf_append(out, "    size_t done = 0;\n");
+    buf_append(out, "    while (done < len) {\n");
+    buf_append(out, "        size_t chunk = len - done; if (chunk > 0x7fffffffu) chunk = 0x7fffffffu;\n");
+    buf_append(out, "        if (!fn(buf + done, (unsigned long)chunk)) return -1;\n");
+    buf_append(out, "        done += chunk;\n");
+    buf_append(out, "    }\n");
+    buf_append(out, "    return (int64_t)len;\n");
+    buf_append(out, "}\n");
+    buf_append(out, "typedef int (__stdcall *__oc_wsa_startup_t)(uint16_t, void*);\n");
+    buf_append(out, "typedef uintptr_t (__stdcall *__oc_ws_socket_t)(int, int, int);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_sockaddr_t)(uintptr_t, const void*, int);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_listen_t)(uintptr_t, int);\n");
+    buf_append(out, "typedef uintptr_t (__stdcall *__oc_ws_accept_t)(uintptr_t, void*, int*);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_setsockopt_t)(uintptr_t, int, int, const void*, int);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_recv_t)(uintptr_t, char*, int, int);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_send_t)(uintptr_t, const char*, int, int);\n");
+    buf_append(out, "typedef int (__stdcall *__oc_ws_close_t)(uintptr_t);\n");
+    buf_append(out, "static struct { int init; __oc_ws_socket_t socket; __oc_ws_sockaddr_t connect; __oc_ws_sockaddr_t bind; __oc_ws_listen_t listen; __oc_ws_accept_t accept; __oc_ws_setsockopt_t setsockopt; __oc_ws_recv_t recv; __oc_ws_send_t send; __oc_ws_close_t closesocket; } __oc_ws = {0};\n");
+    buf_append(out, "static inline int __oc_ws_ensure(void) {\n");
+    buf_append(out, "    if (__oc_ws.init == 1) return 1;\n");
+    buf_append(out, "    if (__oc_ws.init == -1) return 0;\n");
+    buf_append(out, "    void* m = LoadLibraryA(\"ws2_32.dll\");\n");
+    buf_append(out, "    if (!m) { __oc_ws.init = -1; return 0; }\n");
+    buf_append(out, "    __oc_wsa_startup_t ws = (__oc_wsa_startup_t)GetProcAddress(m, \"WSAStartup\");\n");
+    buf_append(out, "    if (!ws) { __oc_ws.init = -1; return 0; }\n");
+    buf_append(out, "    uint8_t wd[512];\n");
+    buf_append(out, "    if (ws(0x0202, wd) != 0) { __oc_ws.init = -1; return 0; }\n");
+    buf_append(out, "    __oc_ws.socket = (__oc_ws_socket_t)GetProcAddress(m, \"socket\");\n");
+    buf_append(out, "    __oc_ws.connect = (__oc_ws_sockaddr_t)GetProcAddress(m, \"connect\");\n");
+    buf_append(out, "    __oc_ws.bind = (__oc_ws_sockaddr_t)GetProcAddress(m, \"bind\");\n");
+    buf_append(out, "    __oc_ws.listen = (__oc_ws_listen_t)GetProcAddress(m, \"listen\");\n");
+    buf_append(out, "    __oc_ws.accept = (__oc_ws_accept_t)GetProcAddress(m, \"accept\");\n");
+    buf_append(out, "    __oc_ws.setsockopt = (__oc_ws_setsockopt_t)GetProcAddress(m, \"setsockopt\");\n");
+    buf_append(out, "    __oc_ws.recv = (__oc_ws_recv_t)GetProcAddress(m, \"recv\");\n");
+    buf_append(out, "    __oc_ws.send = (__oc_ws_send_t)GetProcAddress(m, \"send\");\n");
+    buf_append(out, "    __oc_ws.closesocket = (__oc_ws_close_t)GetProcAddress(m, \"closesocket\");\n");
+    buf_append(out, "    __oc_ws.init = (__oc_ws.socket && __oc_ws.connect && __oc_ws.bind && __oc_ws.listen && __oc_ws.accept && __oc_ws.setsockopt && __oc_ws.recv && __oc_ws.send && __oc_ws.closesocket) ? 1 : -1;\n");
+    buf_append(out, "    return __oc_ws.init == 1;\n");
+    buf_append(out, "}\n");
+    buf_append(out, "static inline int32_t sys_socket(int32_t domain, int32_t type, int32_t protocol) { if (!__oc_ws_ensure()) return -1; uintptr_t s = __oc_ws.socket(domain, type, protocol); return (s == ~(uintptr_t)0) ? -1 : (int32_t)s; }\n");
+    buf_append(out, "static inline int32_t sys_connect(int32_t fd, const void* addr, uint32_t len) { if (fd < 0 || !__oc_ws_ensure()) return -1; return __oc_ws.connect((uintptr_t)(uint32_t)fd, addr, (int)len) == 0 ? 0 : -1; }\n");
+    buf_append(out, "static inline int32_t sys_bind(int32_t fd, const void* addr, uint32_t len) { if (fd < 0 || !__oc_ws_ensure()) return -1; return __oc_ws.bind((uintptr_t)(uint32_t)fd, addr, (int)len) == 0 ? 0 : -1; }\n");
+    buf_append(out, "static inline int32_t sys_listen(int32_t fd, int32_t backlog) { if (fd < 0 || !__oc_ws_ensure()) return -1; return __oc_ws.listen((uintptr_t)(uint32_t)fd, backlog) == 0 ? 0 : -1; }\n");
+    buf_append(out, "static inline int32_t sys_accept(int32_t fd) { if (fd < 0 || !__oc_ws_ensure()) return -1; uintptr_t c = __oc_ws.accept((uintptr_t)(uint32_t)fd, 0, 0); return (c == ~(uintptr_t)0) ? -1 : (int32_t)c; }\n");
+    buf_append(out, "static inline int32_t sys_setsockopt_reuseaddr(int32_t fd, int32_t val) { if (fd < 0 || !__oc_ws_ensure()) return -1; int v = val; return __oc_ws.setsockopt((uintptr_t)(uint32_t)fd, 0xffff, 4, &v, 4) == 0 ? 0 : -1; }\n");
+    buf_append(out, "static inline int32_t sys_setsockopt_timeo(int32_t fd, int32_t is_send, uint32_t ms) { if (fd < 0 || !__oc_ws_ensure()) return -1; uint32_t v = ms; return __oc_ws.setsockopt((uintptr_t)(uint32_t)fd, 0xffff, is_send ? 0x1005 : 0x1006, &v, 4) == 0 ? 0 : -1; }\n");
+    buf_append(out, "static inline int64_t sys_net_read(int32_t fd, char* buf, size_t count) { if (fd < 0 || !__oc_ws_ensure()) return -1; int c = count > 2147483647u ? 2147483647 : (int)count; int r = __oc_ws.recv((uintptr_t)(uint32_t)fd, buf, c, 0); return r < 0 ? -1 : (int64_t)r; }\n");
+    buf_append(out, "static inline int64_t sys_net_write(int32_t fd, const char* buf, size_t count) { if (fd < 0 || !__oc_ws_ensure()) return -1; int c = count > 2147483647u ? 2147483647 : (int)count; int r = __oc_ws.send((uintptr_t)(uint32_t)fd, buf, c, 0); return r < 0 ? -1 : (int64_t)r; }\n");
+    buf_append(out, "static inline int32_t sys_net_close(int32_t fd) { if (fd < 0 || !__oc_ws_ensure()) return -1; return __oc_ws.closesocket((uintptr_t)(uint32_t)fd) == 0 ? 0 : -1; }\n");
     buf_append(out, "#else\n");
     buf_append(out, "static inline int64_t sys_read(int32_t fd, char* buf, size_t count) { ssize_t r; do { r = read(fd, buf, count); } while (r < 0 && errno == EINTR); return (int64_t)r; }\n");
     buf_append(out, "static inline int64_t sys_write(int32_t fd, const char* buf, size_t count) { ssize_t r; do { r = write(fd, buf, count); } while (r < 0 && errno == EINTR); return (int64_t)r; }\n");
@@ -1561,12 +1634,42 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static inline int32_t sys_mprotect(void* addr, size_t len, int32_t prot) { int p = 0; if (prot & 1) p |= PROT_READ; if (prot & 2) p |= PROT_WRITE; return (int32_t)mprotect(addr, len, p); }\n");
     buf_append(out, "static inline int32_t sys_chmod(const char* path, uint32_t mode) { return (int32_t)chmod(path, (mode_t)mode); }\n");
     buf_append(out, "static inline int32_t sys_unlink(const char* path) { return (int32_t)unlink(path); }\n");
+    buf_append(out, "static inline int64_t sys_getrandom(uint8_t* buf, size_t len, uint32_t flags) {\n");
+    buf_append(out, "    size_t done = 0;\n");
+    buf_append(out, "#if defined(__linux__) && defined(SYS_getrandom)\n");
+    buf_append(out, "    while (done < len) {\n");
+    buf_append(out, "        long r = syscall(SYS_getrandom, buf + done, len - done, flags);\n");
+    buf_append(out, "        if (r < 0) { if (errno == EINTR) continue; if (errno == ENOSYS) break; return -1; }\n");
+    buf_append(out, "        done += (size_t)r;\n");
+    buf_append(out, "    }\n");
+    buf_append(out, "    if (done == len) return (int64_t)len;\n");
+    buf_append(out, "#else\n    (void)flags;\n#endif\n");
+    buf_append(out, "    int fd = open(\"/dev/urandom\", O_RDONLY | O_CLOEXEC_HOST);\n");
+    buf_append(out, "    if (fd < 0) return -1;\n");
+    buf_append(out, "    while (done < len) {\n");
+    buf_append(out, "        ssize_t r = read(fd, buf + done, len - done);\n");
+    buf_append(out, "        if (r < 0) { if (errno == EINTR) continue; close(fd); return -1; }\n");
+    buf_append(out, "        if (r == 0) { close(fd); return -1; }\n");
+    buf_append(out, "        done += (size_t)r;\n");
+    buf_append(out, "    }\n");
+    buf_append(out, "    close(fd);\n");
+    buf_append(out, "    return (int64_t)len;\n");
+    buf_append(out, "}\n");
     buf_append(out, "static inline int32_t sys_socket(int32_t domain, int32_t type, int32_t protocol) { return (int32_t)socket(domain, type, protocol); }\n");
     buf_append(out, "#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__OpenBSD__) || defined(__NetBSD__) || defined(__DragonFly__)\n");
     buf_append(out, "static inline int32_t sys_connect(int32_t fd, const void* addr, uint32_t len) { uint8_t sa[128]; if (len > sizeof sa) return -1; memcpy(sa, addr, len); sa[1] = sa[0]; sa[0] = (uint8_t)len; return (int32_t)connect(fd, (const struct sockaddr*)sa, (socklen_t)len); }\n");
+    buf_append(out, "static inline int32_t sys_bind(int32_t fd, const void* addr, uint32_t len) { uint8_t sa[128]; if (len > sizeof sa) return -1; memcpy(sa, addr, len); sa[1] = sa[0]; sa[0] = (uint8_t)len; return (int32_t)bind(fd, (const struct sockaddr*)sa, (socklen_t)len); }\n");
     buf_append(out, "#else\n");
     buf_append(out, "static inline int32_t sys_connect(int32_t fd, const void* addr, uint32_t len) { return (int32_t)connect(fd, (const struct sockaddr*)addr, (socklen_t)len); }\n");
+    buf_append(out, "static inline int32_t sys_bind(int32_t fd, const void* addr, uint32_t len) { return (int32_t)bind(fd, (const struct sockaddr*)addr, (socklen_t)len); }\n");
     buf_append(out, "#endif\n");
+    buf_append(out, "static inline int32_t sys_listen(int32_t fd, int32_t backlog) { return (int32_t)listen(fd, backlog); }\n");
+    buf_append(out, "static inline int32_t sys_accept(int32_t fd) { int r; do { r = accept(fd, 0, 0); } while (r < 0 && errno == EINTR); return (int32_t)r; }\n");
+    buf_append(out, "static inline int32_t sys_setsockopt_reuseaddr(int32_t fd, int32_t val) { int v = val; return (int32_t)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &v, (socklen_t)sizeof v); }\n");
+    buf_append(out, "static inline int32_t sys_setsockopt_timeo(int32_t fd, int32_t is_send, uint32_t ms) { struct timeval tv; tv.tv_sec = (time_t)(ms / 1000u); tv.tv_usec = (suseconds_t)((ms % 1000u) * 1000u); return (int32_t)setsockopt(fd, SOL_SOCKET, is_send ? SO_SNDTIMEO : SO_RCVTIMEO, &tv, (socklen_t)sizeof tv); }\n");
+    buf_append(out, "static inline int64_t sys_net_read(int32_t fd, char* buf, size_t count) { ssize_t r; do { r = recv(fd, buf, count, 0); } while (r < 0 && errno == EINTR); return (int64_t)r; }\n");
+    buf_append(out, "static inline int64_t sys_net_write(int32_t fd, const char* buf, size_t count) { ssize_t r; do { r = send(fd, buf, count, MSG_NOSIGNAL); } while (r < 0 && errno == EINTR); return (int64_t)r; }\n");
+    buf_append(out, "static inline int32_t sys_net_close(int32_t fd) { return (int32_t)close(fd); }\n");
     buf_append(out, "#endif\n");
     // Private temporary directory (compiler driver): created atomically, never an existing path.
     buf_append(out, "#ifdef _WIN32\n");
@@ -1817,11 +1920,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
             if is_builtin_c_fn(fn_name) { decl = decl.next; continue; }
             let is_main: bool = str_eq(fn_name, "main");
             if is_main {
-                if decl.left == (0).as(*mut AstNode) {
-                    buf_append(out, "int main(void);\n");
-                } else {
-                    buf_append(out, "int main(int argc, char** argv);\n");
-                }
+                buf_append(out, "int main(int argc, char** argv);\n");
             } else {
                 emit_c_type(decl.type_name, out);
                 buf_append(out, " ");
@@ -1880,11 +1979,10 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 }
             let is_main: bool = str_eq(fn_name, "main");
             if is_main {
-                if decl.left == (0).as(*mut AstNode) {
-                    buf_append(out, "int main(void) {\n");
-                } else {
-                    buf_append(out, "int main(int argc, char** argv) {\n");
-                }
+                buf_append(out, "int main(int argc, char** argv) {\n");
+                buf_append(out, "    __oc_argc = argc;\n");
+                buf_append(out, "    __oc_argv = argv;\n");
+                buf_append(out, "    (void)argc; (void)argv;\n");
                 // print() goes through stdio while sys_write(), child processes and _exit() do
                 // not: flush stdout per line so output keeps program order and is never lost.
                 buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");

@@ -1360,6 +1360,7 @@ fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
 }
 
 fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
+    if fx == (0).as(*mut FnEffects) { return -1; }
     let mut i: usize = 0;
     while i < fx.count {
         if str_eq(fx.names[i], fn_name) { return i.as(i32); }
@@ -2885,17 +2886,30 @@ fn contains_stack_ref(v: *mut Validator, expr: *mut AstNode) -> string {
         if str_eq(expr.tok.slice, "sys_net_write") { return ""; }
         if str_eq(expr.tok.slice, "sys_net_close") { return ""; }
         if str_eq(expr.tok.slice, "sys_getrandom") { return ""; }
+        if str_eq(expr.tok.slice, "sys_bss") { return ""; }
+        if str_eq(expr.tok.slice, "__lin_accept") { return ""; }
+        if str_eq(expr.tok.slice, "__lin_setsockopt") { return ""; }
+        if str_eq(expr.tok.slice, "__lin_sendto") { return ""; }
+        if str_eq(expr.tok.slice, "__lin_recvfrom") { return ""; }
+        if str_eq(expr.tok.slice, "win_call5") { return ""; }
+        if str_eq(expr.tok.slice, "win_call5_i32") { return ""; }
         if str_eq(expr.tok.slice, "sys_rmdir") { return ""; }
         if str_eq(expr.tok.slice, "system") { return ""; }
+        let has_def: bool = fx_lookup(v.fx, expr.tok.slice) >= 0;
         let mut a: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while a != (0).as(*mut AstNode) {
             // `&mut arena` passed to a function whose result points into that arena is not
             // a stack reference: the result is tracked as an arena borrow instead, valid
-            // wherever the arena is (get_arena_source).
+            // wherever the arena is (get_arena_source). For defined functions, only arguments
+            // that flow into the return value (fx_param_views) can escape via the call result.
             if !fx_param_borrows(v.fx, expr.tok.slice, ai) {
-                let s: string = contains_stack_ref(v, a);
-                if s.len > 0 { return s; }
+                let mut can_ret_arg: bool = true;
+                if has_def { can_ret_arg = fx_param_views(v.fx, expr.tok.slice, ai); }
+                if can_ret_arg {
+                    let s: string = contains_stack_ref(v, a);
+                    if s.len > 0 { return s; }
+                }
             }
             a = a.next;
             ai = ai + 1;
@@ -3004,6 +3018,15 @@ fn expr_is_tainted(v: *mut Validator, expr: *mut AstNode, for_cmd_sink: bool) ->
         }
         return false;
     }
+    return false;
+}
+
+fn is_bytes_view_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag != NODE_CALL { return false; }
+    if starts_with(e.tok.slice, "bytes_from_array") { return true; }
+    if str_eq(e.tok.slice, "bytes_sub") { return true; }
+    if str_eq(e.tok.slice, "bytes_view") { return true; }
     return false;
 }
 
@@ -3849,6 +3872,13 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     }
                 }
             }
+            if var_source.len == 0 {
+                if points_to_local {
+                    if is_bytes_view_call(stmt.left) {
+                        var_source = contains_stack_ref(v, stmt.left);
+                    }
+                }
+            }
         }
 
         if v.vars_count >= 512 {
@@ -4119,6 +4149,33 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     }
                 }
             }
+        } else if is_bytes_view_call(stmt.right) {
+            let call_src: string = contains_stack_ref(v, stmt.right);
+            if call_src.len > 0 {
+                let s_idx2: i32 = validator_find_var(v, call_src);
+                if s_idx2 >= 0 {
+                    if tgt_opt.len > 0 {
+                        let t_idx2: i32 = validator_find_var(v, tgt_opt);
+                        if t_idx2 >= 0 {
+                            let mut cesc: bool = false;
+                            if v.vars[t_idx2.as(usize)].scope_depth < v.vars[s_idx2.as(usize)].scope_depth {
+                                cesc = true;
+                            } else if !v.vars[t_idx2.as(usize)].is_stack_local {
+                                if v.vars[s_idx2.as(usize)].is_stack_local { cesc = true; }
+                            }
+                            if cesc {
+                                print_src_loc(v.srcmap, stmt.tok);
+                                print("error: borrowed pointer escapes enclosing scope");
+                                v.has_error = true;
+                                return false;
+                            }
+                        }
+                        if v.vars[s_idx2.as(usize)].is_stack_local {
+                            validator_set_points_to_stack_local(v, tgt_opt);
+                        }
+                    }
+                }
+            }
         }
         return true;
     }
@@ -4247,6 +4304,10 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             if !check_expr_use(v, stmt.left) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
             if !validate_stmt(v, stmt.right) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
             v.vars_count = pre_vars_len;
+            if block_always_returns(stmt.right) {
+                vsnap_restore(v, &head);
+                break;
+            }
             vsnap_join(v, &head);
             running = vsnap_changed(v, &head, pre_vars_len);
         }
@@ -4985,6 +5046,14 @@ fn gx_bind(b: *mut GBind, name: string, val: string) -> bool {
 fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b: *mut GBind) -> bool {
     if gx_param_index(params, pat) >= 0 { return gx_bind(b, pat, con); }
     let mut prefixes: [4]string = ["*mut ", "&mut ", "*", "&"];
+    if starts_with(pat, "*mut[") {
+        if !starts_with(con, "*mut[") { return false; }
+        return gx_unify(g, params, pat[4..pat.len], con[4..con.len], b);
+    }
+    if starts_with(pat, "&mut[") {
+        if !starts_with(con, "&mut[") { return false; }
+        return gx_unify(g, params, pat[4..pat.len], con[4..con.len], b);
+    }
     let mut k: usize = 0;
     while k < 4 {
         if starts_with(pat, prefixes[k]) {

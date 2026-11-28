@@ -17,6 +17,13 @@ extern fn win32_DeleteFileA(path: *u8) -> i32;
 extern fn win32_VirtualAlloc(addr: usize, size: usize, kind: u32, protect: u32) -> *mut void;
 extern fn win32_VirtualFree(addr: *mut void, size: usize, kind: u32) -> i32;
 extern fn win32_VirtualProtect(addr: *mut void, size: usize, protect: u32, old: *mut u32) -> i32;
+extern fn win32_GetCommandLineA() -> *u8;
+extern fn win32_GetEnvironmentVariableA(name: *u8, buf: *mut u8, size: u32) -> u32;
+extern fn win32_LoadLibraryA(name: *u8) -> usize;
+extern fn win32_GetProcAddress(mod_handle: usize, proc_name: *u8) -> usize;
+extern fn sys_bss() -> *mut u8;
+extern fn win_call5(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i64;
+extern fn win_call5_i32(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i32;
 
 // File descriptors 0, 1 and 2 are the standard streams (STD_INPUT/OUTPUT/ERROR_HANDLE are
 // -10, -11, -12). Any other descriptor is the Win32 HANDLE itself: handles are multiples of 4,
@@ -117,12 +124,278 @@ fn sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32 {
     return 0;
 }
 
-// Sockets need Winsock (ws2_32.dll), which this runtime does not import: fail closed, exactly
-// like the C backend does on Windows.
+// Parsed CLI arguments and Winsock / RtlGenRandom state live in the 4 KiB zeroed .bss page:
+//   [0..8]      argc (usize)
+//   [8..16]     argv_ptr (usize -> [16..528])
+//   [16..528]   argv[64] (*u8 pointers)
+//   [528..2576] parsed argument strings (NUL-terminated)
+//   [2576..3600] getenv scratch buffer
+//   [3600..3688] cached advapi32 / ws2_32 pointers & wsa status
+
+fn __win_bss_get(off: usize) -> usize {
+    return *((sys_bss().as(usize) + off).as(*usize));
+}
+
+fn __win_bss_set(off: usize, val: usize) {
+    let p: *mut usize = (sys_bss().as(usize) + off).as(*mut usize);
+    *p = val;
+}
+
+fn __win_init_args() {
+    let base: usize = sys_bss().as(usize);
+    let argv_table: usize = base + 16;
+    let out_buf: *mut u8 = (base + 528).as(*mut u8);
+    let cmd: *u8 = win32_GetCommandLineA();
+    let mut ci: usize = 0;
+    let mut argc: usize = 0;
+    let mut out_pos: usize = 0;
+    while cmd[ci] != 0 {
+        while cmd[ci] != 0 {
+            let ws: u8 = cmd[ci];
+            if ws != 32 {
+                if ws != 9 { break; }
+            }
+            ci = ci + 1;
+        }
+        if cmd[ci] == 0 { break; }
+        if argc >= 63 { break; }
+        if out_pos >= 2040 { break; }
+        __win_bss_set(16 + argc * 8, base + 528 + out_pos);
+        argc = argc + 1;
+        let mut in_quote: bool = false;
+        while cmd[ci] != 0 {
+            let c: u8 = cmd[ci];
+            if !in_quote {
+                if c == 32 { break; }
+                if c == 9 { break; }
+            }
+            if c == 92 {
+                let mut bs: usize = 0;
+                while cmd[ci] == 92 {
+                    bs = bs + 1;
+                    ci = ci + 1;
+                }
+                if cmd[ci] == 34 {
+                    let mut k: usize = 0;
+                    while k < bs / 2 {
+                        if out_pos < 2046 { out_buf[out_pos] = 92; out_pos = out_pos + 1; }
+                        k = k + 1;
+                    }
+                    if (bs % 2) == 1 {
+                        if out_pos < 2046 { out_buf[out_pos] = 34; out_pos = out_pos + 1; }
+                    } else {
+                        in_quote = !in_quote;
+                    }
+                    ci = ci + 1;
+                } else {
+                    let mut k: usize = 0;
+                    while k < bs {
+                        if out_pos < 2046 { out_buf[out_pos] = 92; out_pos = out_pos + 1; }
+                        k = k + 1;
+                    }
+                }
+            } else if c == 34 {
+                in_quote = !in_quote;
+                ci = ci + 1;
+            } else {
+                if out_pos < 2046 { out_buf[out_pos] = c; out_pos = out_pos + 1; }
+                ci = ci + 1;
+            }
+        }
+        out_buf[out_pos] = 0;
+        out_pos = out_pos + 1;
+    }
+    __win_bss_set(16 + argc * 8, 0);
+    __win_bss_set(0, argc);
+    __win_bss_set(8, argv_table);
+}
+
+fn sys_argc() -> i32 {
+    return __win_bss_get(0).as(i32);
+}
+
+fn sys_argv(idx: i32) -> *u8 {
+    if idx < 0 { return (0).as(*u8); }
+    let argc: usize = __win_bss_get(0);
+    if idx.as(usize) >= argc { return (0).as(*u8); }
+    return __win_bss_get(16 + idx.as(usize) * 8).as(*u8);
+}
+
+fn getenv(name: *u8) -> *u8 {
+    if name.as(usize) == 0 { return (0).as(*u8); }
+    let buf: *mut u8 = (sys_bss().as(usize) + 2576).as(*mut u8);
+    let n: u32 = win32_GetEnvironmentVariableA(name, buf, 1024);
+    if n == 0 { return (0).as(*u8); }
+    if n < 1024 {
+        buf[n.as(usize)] = 0;
+        return buf.as(*u8);
+    }
+    let need: usize = n.as(usize) + 1;
+    let cur_cap: usize = __win_bss_get(3696);
+    let mut big_ptr: usize = __win_bss_get(3688);
+    if need > cur_cap {
+        let mut alloc_sz: usize = 32768;
+        if need > alloc_sz { alloc_sz = need; }
+        let raw: *mut void = win32_VirtualAlloc(0, alloc_sz, 0x3000, 4);
+        if raw.as(usize) == 0 { return (0).as(*u8); }
+        if big_ptr != 0 {
+            win32_VirtualFree(big_ptr.as(*mut void), 0, 0x8000);
+        }
+        big_ptr = raw.as(usize);
+        __win_bss_set(3688, big_ptr);
+        __win_bss_set(3696, alloc_sz);
+    }
+    let big_buf: *mut u8 = big_ptr.as(*mut u8);
+    let n2: u32 = win32_GetEnvironmentVariableA(name, big_buf, __win_bss_get(3696).as(u32));
+    if n2 == 0 { return (0).as(*u8); }
+    if n2.as(usize) >= __win_bss_get(3696) { return (0).as(*u8); }
+    big_buf[n2.as(usize)] = 0;
+    return big_buf.as(*u8);
+}
+
+fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64 {
+    let mut fn_ptr: usize = __win_bss_get(3600);
+    if fn_ptr == 0 {
+        let m: usize = win32_LoadLibraryA("advapi32.dll".ptr);
+        if m == 0 { return -1; }
+        fn_ptr = win32_GetProcAddress(m, "SystemFunction036".ptr);
+        if fn_ptr == 0 { return -1; }
+        __win_bss_set(3600, fn_ptr);
+    }
+    let mut done: usize = 0;
+    while done < len {
+        let mut chunk: usize = len - done;
+        if chunk > 2147483647 { chunk = 2147483647; }
+        let ok: i64 = win_call5(fn_ptr, buf.as(usize) + done, chunk, 0, 0, 0);
+        if (ok & 255) == 0 { return -1; }
+        done = done + chunk;
+    }
+    return len.as(i64);
+}
+
+fn __win_ensure_wsa() -> bool {
+    let st: usize = __win_bss_get(3608);
+    if st == 1 { return true; }
+    if st == 2 { return false; }
+    let m: usize = win32_LoadLibraryA("ws2_32.dll".ptr);
+    if m == 0 { __win_bss_set(3608, 2); return false; }
+    let fn_wsa: usize = win32_GetProcAddress(m, "WSAStartup".ptr);
+    let f_socket: usize = win32_GetProcAddress(m, "socket".ptr);
+    let f_connect: usize = win32_GetProcAddress(m, "connect".ptr);
+    let f_bind: usize = win32_GetProcAddress(m, "bind".ptr);
+    let f_listen: usize = win32_GetProcAddress(m, "listen".ptr);
+    let f_accept: usize = win32_GetProcAddress(m, "accept".ptr);
+    let f_setsockopt: usize = win32_GetProcAddress(m, "setsockopt".ptr);
+    let f_recv: usize = win32_GetProcAddress(m, "recv".ptr);
+    let f_send: usize = win32_GetProcAddress(m, "send".ptr);
+    let f_close: usize = win32_GetProcAddress(m, "closesocket".ptr);
+    let mut missing: bool = fn_wsa == 0;
+    if f_socket == 0 { missing = true; }
+    if f_connect == 0 { missing = true; }
+    if f_bind == 0 { missing = true; }
+    if f_listen == 0 { missing = true; }
+    if f_accept == 0 { missing = true; }
+    if f_setsockopt == 0 { missing = true; }
+    if f_recv == 0 { missing = true; }
+    if f_send == 0 { missing = true; }
+    if f_close == 0 { missing = true; }
+    if missing {
+        __win_bss_set(3608, 2);
+        return false;
+    }
+    let mut wsa: [512]u8 = [0];
+    if win_call5_i32(fn_wsa, 514, (&mut wsa).as(usize), 0, 0, 0) != 0 {
+        __win_bss_set(3608, 2);
+        return false;
+    }
+    __win_bss_set(3616, f_socket);
+    __win_bss_set(3624, f_connect);
+    __win_bss_set(3632, f_bind);
+    __win_bss_set(3640, f_listen);
+    __win_bss_set(3648, f_accept);
+    __win_bss_set(3656, f_setsockopt);
+    __win_bss_set(3664, f_recv);
+    __win_bss_set(3672, f_send);
+    __win_bss_set(3680, f_close);
+    __win_bss_set(3608, 1);
+    return true;
+}
+
 fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32 {
-    return -1;
+    if !__win_ensure_wsa() { return -1; }
+    let s: i64 = win_call5(__win_bss_get(3616), domain.as(usize), sock_type.as(usize), protocol.as(usize), 0, 0);
+    if s < 0 { return -1; }
+    if s > 2147483647 { return -1; }
+    return s.as(i32);
 }
 
 fn sys_connect(fd: i32, addr: *u8, len: u32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    if win_call5_i32(__win_bss_get(3624), fd.as(usize), addr.as(usize), len.as(usize), 0, 0) == 0 { return 0; }
+    return -1;
+}
+
+fn sys_bind(fd: i32, addr: *u8, len: u32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    if win_call5_i32(__win_bss_get(3632), fd.as(usize), addr.as(usize), len.as(usize), 0, 0) == 0 { return 0; }
+    return -1;
+}
+
+fn sys_listen(fd: i32, backlog: i32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    if win_call5_i32(__win_bss_get(3640), fd.as(usize), backlog.as(usize), 0, 0, 0) == 0 { return 0; }
+    return -1;
+}
+
+fn sys_accept(fd: i32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    let c: i64 = win_call5(__win_bss_get(3648), fd.as(usize), 0, 0, 0, 0);
+    if c < 0 { return -1; }
+    if c > 2147483647 { return -1; }
+    return c.as(i32);
+}
+
+fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    let mut v: i32 = val;
+    if win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, 4, (&v).as(usize), 4) == 0 { return 0; }
+    return -1;
+}
+
+fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    let mut v: u32 = ms;
+    let mut opt: usize = 4102; // SO_RCVTIMEO (0x1006)
+    if is_send != 0 { opt = 4101; } // SO_SNDTIMEO (0x1005)
+    if win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, opt, (&v).as(usize), 4) == 0 { return 0; }
+    return -1;
+}
+
+fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    let r: i32 = win_call5_i32(__win_bss_get(3664), fd.as(usize), buf.as(usize), win_io_len(count), 0, 0);
+    if r < 0 { return -1; }
+    return r.as(i64);
+}
+
+fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    let r: i32 = win_call5_i32(__win_bss_get(3672), fd.as(usize), buf.as(usize), win_io_len(count), 0, 0);
+    if r < 0 { return -1; }
+    return r.as(i64);
+}
+
+fn sys_net_close(fd: i32) -> i32 {
+    if fd < 0 { return -1; }
+    if !__win_ensure_wsa() { return -1; }
+    if win_call5_i32(__win_bss_get(3680), fd.as(usize), 0, 0, 0, 0) == 0 { return 0; }
     return -1;
 }

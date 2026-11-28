@@ -1,0 +1,12 @@
+import "std/mem.oc";
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(4096);
+    let mut outer: MutBytes = arena_bytes(&mut a, 8);
+    {
+        let mut local_arr: [8]u8 = [0];
+        outer = bytes_from_array(&mut local_arr);
+    }
+    bytes_set(outer, 0, 42);
+    return 0;
+}

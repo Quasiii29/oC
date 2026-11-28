@@ -1,0 +1,9 @@
+import "std/mem.oc";
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(4096);
+    defer { arena_deinit(&mut a); }
+    let b: MutBytes = arena_bytes(&mut a, 4);
+    bytes_set(b, 10, 1);
+    return 0;
+}

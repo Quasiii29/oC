@@ -1,0 +1,27 @@
+import "std/os.oc";
+import "std/mem.oc";
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(65536);
+    defer { arena_deinit(&mut a); }
+
+    let n: usize = arg_count();
+    if n >= 1 { print("argc_ok"); }
+    let a0: string = arg_at(0);
+    if a0.len > 0 { print("arg0_ok"); }
+
+    match args_slice(&mut a) {
+        Ok(sl) => {
+            if sl.len == n {
+                if sl[0].len == a0.len { print("args_slice_ok"); }
+            }
+        }
+        Err(_) => { print("slice_err"); return 1; }
+    }
+
+    let p: string = env_get(&mut a, "PATH");
+    if p.len > 0 { print("env_path_ok"); }
+    let missing: string = env_get(&mut a, "OC_NONEXISTENT_VAR_9911");
+    if missing.len == 0 { print("env_missing_ok"); }
+    return 0;
+}
