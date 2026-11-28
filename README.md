@@ -4,7 +4,7 @@ oC is a small, self-hosted systems programming language with explicit regional m
 
 Instead of relying on a general-purpose heap allocator (`malloc`/`free`) or a runtime garbage collector, oC uses regional arenas (`sys_mmap` / `VirtualAlloc`) and compile-time escape analysis to prevent common temporal memory bugs (use-after-free, double-free, and dangling stack pointers).
 
-Online documentation and language specification: [https://Quasiii29.github.io/oC/](https://Quasiii29.github.io/oC/)
+Online documentation and language specification: [https://quasiii29.github.io/oC/](https://quasiii29.github.io/oC/)
 
 ---
 
