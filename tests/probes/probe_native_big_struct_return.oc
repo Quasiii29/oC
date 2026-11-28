@@ -1,5 +1,4 @@
-// The native backend returns structs in four registers (32 bytes). A larger one used to lose
-// its tail silently; now it is a compile error there. The C backend has no such limit.
+// Returning a struct larger than 32 bytes by value works cleanly on both backends.
 struct Big { a: i64, b: i64, c: i64, d: i64, e: i64, }
 
 fn make(n: i64) -> Big {

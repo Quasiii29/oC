@@ -3,14 +3,24 @@
 // Core Linux syscalls (sys_read, sys_write, sys_open, sys_close, sys_mmap, sys_socket,
 // sys_connect, sys_bind, sys_listen, sys_net_close, sys_getrandom, ...) are lowered
 // directly to `syscall` instructions by compiler/elf.oc. This file fills in CLI/env
-// inspection from `.bss` (saved by `_start`) and the socket wrappers that need OS structs
-// or flags (accept, setsockopt, sendto/recvfrom with MSG_NOSIGNAL).
+// inspection from `.bss` (saved by `_start`), process/fs driver intrinsics, float literal
+// parsing, and socket wrappers that need OS structs or flags.
+
+import "float_bits.oc";
 
 extern fn sys_bss() -> *mut u8;
+extern fn sys_exit(code: i32);
+extern fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64;
 extern fn __lin_accept(fd: i32, addr: usize, addrlen: usize) -> i32;
 extern fn __lin_setsockopt(fd: i32, level: i32, optname: i32, optval: *u8, optlen: u32) -> i32;
 extern fn __lin_sendto(fd: i32, buf: *u8, count: usize, flags: i32, dest: usize, dlen: u32) -> i64;
 extern fn __lin_recvfrom(fd: i32, buf: *mut u8, count: usize, flags: i32, src: usize, slen: usize) -> i64;
+extern fn __lin_fork() -> i32;
+extern fn __lin_execve(path: *u8, argv: usize, envp: usize) -> i32;
+extern fn __lin_wait4(pid: i32, status: *mut i32, opts: i32, rusage: usize) -> i32;
+extern fn __lin_mkdir(path: *u8, mode: u32) -> i32;
+extern fn __lin_rmdir(path: *u8) -> i32;
+extern fn __lin_readlink(path: *u8, buf: *mut u8, cap: usize) -> i64;
 
 struct __lin_timeval {
     tv_sec: i64,
@@ -100,4 +110,65 @@ fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
     let r: i64 = __lin_sendto(fd, buf, count, 16384, 0, 0); // MSG_NOSIGNAL = 0x4000
     if r < 0 { return -1; }
     return r;
+}
+
+fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
+    if cap == 0 { return -1; }
+    let n: i64 = __lin_readlink("/proc/self/exe".ptr, buf, cap - 1);
+    if n <= 0 { return -1; }
+    buf[n.as(usize)] = 0;
+    return n;
+}
+
+fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
+    if tmpl.as(usize) == 0 { return -1; }
+    let mut len: usize = 0;
+    while tmpl[len] != 0 { len = len + 1; }
+    if len < 6 { return -1; }
+    let hex: string = "0123456789abcdef";
+    let mut attempt: i32 = 0;
+    while attempt < 32 {
+        let mut rnd: [6]u8 = [0];
+        if sys_getrandom((&mut rnd).as(*mut u8), 6, 0) != 6 { return -1; }
+        let mut k: usize = 0;
+        while k < 6 {
+            tmpl[len - 6 + k] = hex[(rnd[k] & 15).as(usize)];
+            k = k + 1;
+        }
+        if __lin_mkdir(tmpl.as(*u8), 448) == 0 { return 0; }
+        attempt = attempt + 1;
+    }
+    return -1;
+}
+
+fn sys_rmdir(path: *u8) -> i32 {
+    if __lin_rmdir(path) < 0 { return -1; }
+    return 0;
+}
+
+fn system(cmd: *u8) -> i32 {
+    if cmd.as(usize) == 0 { return 1; }
+    let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
+    let mut argv: [4]*u8 = [(0).as(*u8)];
+    argv[0] = "/bin/sh".ptr;
+    argv[1] = "-c".ptr;
+    argv[2] = cmd;
+    argv[3] = (0).as(*u8);
+    let pid: i32 = __lin_fork();
+    if pid < 0 { return -1; }
+    if pid == 0 {
+        let _ = __lin_execve("/bin/sh".ptr, (&argv).as(usize), envp);
+        sys_exit(127);
+    }
+    let mut status: i32 = 0;
+    while true {
+        let w: i32 = __lin_wait4(pid, &mut status, 0, 0);
+        if w == -4 { continue; }
+        if w < 0 { return -1; }
+        break;
+    }
+    if (status & 127) == 0 {
+        return (status >> 8) & 255;
+    }
+    return 128 + (status & 127);
 }
