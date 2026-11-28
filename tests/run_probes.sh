@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OCC="$ROOT/bin/occ"
+OCC="${OCC:-$ROOT/bin/occ}"
 
 # A compiler that cannot even start must not be mistaken for a compiler that rejects programs.
 if ! "$OCC" --version >/dev/null 2>&1; then
@@ -272,16 +272,14 @@ for backend in c native; do
   fi
 done
 
-echo "=== Native backend limits: exceeding one is an error, not a wrong result ==="
+echo "=== Native backend limits & >32B struct parity ==="
 WORK="$(mktemp -d)"
 cp "$ROOT/tests/probes/probe_native_big_struct_return.oc" "$ROOT/tests/probes/probe_native_big_struct_copy.oc" "$WORK/"
-{ echo 'fn main() {'; for i in $(seq 0 299); do echo "    let v$i: i64 = $i;"; done; echo '    print(v256);'; echo '}'; } > "$WORK/vars.oc"
-{ for i in $(seq 0 139); do echo "let C$i: i64 = $i;"; done; echo 'fn main() { print(C139); }'; } > "$WORK/consts.oc"
-{ for i in $(seq 0 256); do echo "struct S$i { x: i64 }"; done; echo 'fn main() { let s: S256 = S256 { x: 256 }; print(s.x); }'; } > "$WORK/structs.oc"
-for entry in "vars.oc|256|too many variables in one function (256)" "consts.oc|139|too many top-level constants (128)" \
-             "structs.oc|256|too many structs in the program (256)" \
-             "probe_native_big_struct_return.oc|5|cannot return a struct larger than 32 bytes" \
-             "probe_native_big_struct_copy.oc|5|struct larger than 32 bytes cannot be copied by value"; do
+{ echo 'fn main() {'; for b in 0 1 2 3 4; do echo '    {'; s=$((b*420)); e=$((s+419)); for i in $(seq $s $e); do echo "        let v$i: i64 = $i;"; done; if [ "$b" = "4" ]; then echo '        print(v2048);'; fi; echo '    }'; done; echo '}'; } > "$WORK/vars.oc"
+{ for i in $(seq 0 2055); do echo "let C$i: i64 = $i;"; done; echo 'fn main() { print(C2048); }'; } > "$WORK/consts.oc"
+{ for i in $(seq 0 512); do echo "struct S$i { x: i64 }"; done; echo 'fn main() { let s: S512 = S512 { x: 512 }; print(s.x); }'; } > "$WORK/structs.oc"
+for entry in "vars.oc|2048|too many variables in one function (2048)" "consts.oc|2048|too many top-level constants (2048)" \
+             "structs.oc|512|too many structs in the program (512)"; do
   IFS='|' read -r f want_c want_err <<<"$entry"
   TOTAL=$((TOTAL + 1))
   got_c="$("$OCC" run "$WORK/$f" --backend c 2>&1)"
@@ -293,6 +291,18 @@ for entry in "vars.oc|256|too many variables in one function (256)" "consts.oc|1
     PASS=$((PASS + 1))
   else
     echo "  [FAIL] $f: C printed '$got_c', native said: $out"
+    exit 1
+  fi
+done
+for pf in probe_native_big_struct_return.oc probe_native_big_struct_copy.oc; do
+  TOTAL=$((TOTAL + 1))
+  got_c="$("$OCC" run "$WORK/$pf" --backend c 2>&1)"
+  got_n="$("$OCC" run "$WORK/$pf" --backend native 2>&1)"
+  if [ "$got_c" = "5" ] && [ "$got_n" = "5" ]; then
+    echo "  [PASS] $pf: C and native backends both print 5"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $pf: C='$got_c' native='$got_n'"
     exit 1
   fi
 done

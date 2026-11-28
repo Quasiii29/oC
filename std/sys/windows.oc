@@ -8,6 +8,8 @@
 // A call to win32_<Name>(...) is lowered to an import of <Name> from KERNEL32.dll using the Win64
 // calling convention. Up to six arguments are passed; a seventh is always 0 (hTemplateFile).
 
+import "float_bits.oc";
+
 extern fn win32_GetStdHandle(id: i64) -> i64;
 extern fn win32_ReadFile(handle: i64, buf: *mut u8, count: usize, got: *mut u32, overlapped: usize) -> i32;
 extern fn win32_WriteFile(handle: i64, buf: *u8, count: usize, written: *mut u32, overlapped: usize) -> i32;
@@ -24,6 +26,7 @@ extern fn win32_GetProcAddress(mod_handle: usize, proc_name: *u8) -> usize;
 extern fn sys_bss() -> *mut u8;
 extern fn win_call5(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i64;
 extern fn win_call5_i32(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i32;
+extern fn win_call10_i32(fn_ptr: usize, args: *usize) -> i32;
 
 // File descriptors 0, 1 and 2 are the standard streams (STD_INPUT/OUTPUT/ERROR_HANDLE are
 // -10, -11, -12). Any other descriptor is the Win32 HANDLE itself: handles are multiples of 4,
@@ -398,4 +401,116 @@ fn sys_net_close(fd: i32) -> i32 {
     if !__win_ensure_wsa() { return -1; }
     if win_call5_i32(__win_bss_get(3680), fd.as(usize), 0, 0, 0, 0) == 0 { return 0; }
     return -1;
+}
+
+fn __win_k32_proc(slot_off: usize, name: *u8) -> usize {
+    let mut fn_ptr: usize = __win_bss_get(slot_off);
+    if fn_ptr != 0 { return fn_ptr; }
+    let mut k32: usize = __win_bss_get(3704);
+    if k32 == 0 {
+        k32 = win32_LoadLibraryA("kernel32.dll".ptr);
+        if k32 == 0 { return 0; }
+        __win_bss_set(3704, k32);
+    }
+    fn_ptr = win32_GetProcAddress(k32, name);
+    if fn_ptr != 0 { __win_bss_set(slot_off, fn_ptr); }
+    return fn_ptr;
+}
+
+fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
+    if cap == 0 { return -1; }
+    let fn_ptr: usize = __win_k32_proc(3712, "GetModuleFileNameA".ptr);
+    if fn_ptr == 0 { return -1; }
+    let n: i32 = win_call5_i32(fn_ptr, 0, buf.as(usize), cap, 0, 0);
+    if n <= 0 { return -1; }
+    if n.as(usize) >= cap { return -1; }
+    return n.as(i64);
+}
+
+fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
+    if tmpl.as(usize) == 0 { return -1; }
+    let fn_ptr: usize = __win_k32_proc(3720, "CreateDirectoryA".ptr);
+    if fn_ptr == 0 { return -1; }
+    let mut len: usize = 0;
+    while tmpl[len] != 0 { len = len + 1; }
+    if len < 6 { return -1; }
+    let hex: string = "0123456789abcdef";
+    let mut attempt: i32 = 0;
+    while attempt < 32 {
+        let mut rnd: [6]u8 = [0];
+        if sys_getrandom((&mut rnd).as(*mut u8), 6, 0) != 6 { return -1; }
+        let mut k: usize = 0;
+        while k < 6 {
+            tmpl[len - 6 + k] = hex[(rnd[k] & 15).as(usize)];
+            k = k + 1;
+        }
+        if win_call5_i32(fn_ptr, tmpl.as(usize), 0, 0, 0, 0) != 0 { return 0; }
+        attempt = attempt + 1;
+    }
+    return -1;
+}
+
+fn sys_rmdir(path: *u8) -> i32 {
+    if path.as(usize) == 0 { return -1; }
+    let fn_ptr: usize = __win_k32_proc(3728, "RemoveDirectoryA".ptr);
+    if fn_ptr == 0 { return -1; }
+    if win_call5_i32(fn_ptr, path.as(usize), 0, 0, 0, 0) != 0 { return 0; }
+    return -1;
+}
+
+fn system(cmd: *u8) -> i32 {
+    if cmd.as(usize) == 0 { return 1; }
+    let fn_cp: usize = __win_k32_proc(3736, "CreateProcessA".ptr);
+    let fn_wait: usize = __win_k32_proc(3744, "WaitForSingleObject".ptr);
+    let fn_exitc: usize = __win_k32_proc(3752, "GetExitCodeProcess".ptr);
+    if fn_cp == 0 { return -1; }
+    if fn_wait == 0 { return -1; }
+    if fn_exitc == 0 { return -1; }
+
+    let mut clen: usize = 0;
+    while cmd[clen] != 0 { clen = clen + 1; }
+    let mut buf: *mut u8 = (0).as(*mut u8);
+    let need: usize = clen + 16;
+    buf = win32_VirtualAlloc(0, need, 0x3000, 4).as(*mut u8);
+    if buf.as(usize) == 0 { return -1; }
+    let prefix: string = "cmd.exe /c ";
+    let mut i: usize = 0;
+    while i < prefix.len {
+        buf[i] = prefix[i];
+        i = i + 1;
+    }
+    let mut j: usize = 0;
+    while j < clen {
+        buf[prefix.len + j] = cmd[j];
+        j = j + 1;
+    }
+    buf[prefix.len + clen] = 0;
+
+    let mut si: [104]u8 = [0];
+    si[0] = 104;
+    let mut pi: [4]usize = [0];
+    let mut args: [10]usize = [0];
+    args[0] = 0;
+    args[1] = buf.as(usize);
+    args[2] = 0;
+    args[3] = 0;
+    args[4] = 1; // bInheritHandles = TRUE
+    args[5] = 0;
+    args[6] = 0;
+    args[7] = 0;
+    args[8] = (&si).as(usize);
+    args[9] = (&pi).as(usize);
+
+    let ok: i32 = win_call10_i32(fn_cp, (&args).as(*usize));
+    win32_VirtualFree(buf.as(*mut void), 0, 0x8000);
+    if ok == 0 { return -1; }
+
+    let h_proc: i64 = pi[0].as(i64);
+    let h_thread: i64 = pi[1].as(i64);
+    let _w: i32 = win_call5_i32(fn_wait, h_proc.as(usize), 4294967295, 0, 0, 0);
+    let mut exit_code: u32 = 0;
+    let _e: i32 = win_call5_i32(fn_exitc, h_proc.as(usize), (&exit_code).as(usize), 0, 0, 0);
+    win32_CloseHandle(h_thread);
+    win32_CloseHandle(h_proc);
+    return exit_code.as(i32);
 }

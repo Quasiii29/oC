@@ -1,0 +1,99 @@
+// >32B structs: literals, nested fields, value copies, >6-word calls, __sret returns, error unions, and arrays.
+
+enum FailKind { Empty, TooSmall }
+
+struct Big6 {
+    a: i64,
+    b: i64,
+    c: i64,
+    d: i64,
+    e: i64,
+    f: i64,
+}
+
+struct Outer {
+    tag: i64,
+    inner: Big6,
+    tail: [3]i64,
+}
+
+fn make_big(base: i64) -> Big6 {
+    return Big6 { a: base, b: base + 1, c: base + 2, d: base + 3, e: base + 4, f: base + 5 };
+}
+
+fn try_big(base: i64) -> Big6!FailKind {
+    if base < 0 { return Err(FailKind.Empty); }
+    if base == 0 { return Err(FailKind.TooSmall); }
+    return Ok(Big6 { a: base, b: base * 2, c: base * 3, d: base * 4, e: base * 5, f: base * 6 });
+}
+
+fn sum_big_mut(x: Big6, extra: i64, k0: i64, k1: i64, k2: i64, k3: i64, k4: i64, k5: i64) -> i64 {
+    let mut c: Big6 = x;
+    c.a = c.a + 1000;
+    c.f = c.f + 2000;
+    return c.a + c.b + c.c + c.d + c.e + c.f + extra + k0 + k1 + k2 + k3 + k4 + k5;
+}
+
+fn build_outer(seed: i64) -> Outer {
+    return Outer {
+        tag: seed + 100,
+        inner: make_big(seed),
+        tail: [seed + 7, seed + 8, seed + 9],
+    };
+}
+
+fn wrap_big(base: i64) -> Big6!FailKind {
+    let b: Big6 = try try_big(base);
+    return Ok(Big6 { a: b.a, b: b.b, c: b.c, d: b.d, e: b.e, f: b.f + 1 });
+}
+
+fn unwrap_big(base: i64) -> i64 {
+    match wrap_big(base) {
+        Ok(b) => { return b.a + b.f; }
+        Err(e) => {
+            match e {
+                FailKind.Empty => { return -1; }
+                FailKind.TooSmall => { return -2; }
+            }
+        }
+    }
+    return -99;
+}
+
+fn main() {
+    let x: Big6 = make_big(10);
+    let y: Big6 = x;
+    print(y.a);
+    print(y.f);
+
+    let mut z: Big6 = make_big(1);
+    z = y;
+    print(z.d);
+
+    let s: i64 = sum_big_mut(x, 7, 1, 2, 3, 4, 5, 6);
+    print(s);
+    // Caller's x must remain unchanged after by-value mutation in callee.
+    print(x.a);
+    print(x.f);
+
+    // Direct rvalue field access on >32B call result in a function with locals.
+    print(make_big(20).f);
+
+    let mut out: Outer = build_outer(30);
+    print(out.tag);
+    print(out.inner.c);
+    print(out.tail[2]);
+
+    let p: *mut Outer = &mut out;
+    *p = build_outer(50);
+    print(out.inner.e);
+
+    let arr: [3]Big6 = [make_big(1), make_big(20), make_big(300)];
+    print(arr[0].b);
+    print(arr[1].d);
+    print(arr[2].f);
+
+    print(unwrap_big(-5));
+    print(unwrap_big(0));
+    print(unwrap_big(4));
+}
