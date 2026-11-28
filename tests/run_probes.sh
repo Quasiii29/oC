@@ -96,6 +96,14 @@ COMPILE_REJECT=(
   "probe_defer_uaf_return.oc|use-after-free: variable"
   "probe_defer_block_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
   "probe_for_slice_uaf.oc|use-after-free: variable 'parts' used after arena 'a' was reset"
+  "probe_fd_leak_return.oc|file descriptor 'fd' leaked before return"
+  "probe_fd_leak_scope.oc|file descriptor 'fd' leaked at end of scope"
+  "probe_fd_double_close.oc|double close of file descriptor 'fd'"
+  "probe_fd_use_after_close.oc|file descriptor 'fd' used after sys_close"
+  "probe_fd_branch_leak.oc|file descriptor 'fd' leaked before return"
+  "probe_taint_cmd_inject.oc|tainted external input passed to command sink 'system'"
+  "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"
+  "probe_taint_read_unlink.oc|tainted path passed to syscall 'sys_unlink'"
 )
 
 RUNTIME_TRAP=(

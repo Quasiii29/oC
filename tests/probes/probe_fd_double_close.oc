@@ -1,0 +1,10 @@
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+fn main() -> i32 {
+    let fd: i32 = sys_open("/etc/hosts".ptr, 0, 0);
+    if fd < 0 { return 1; }
+    sys_close(fd);
+    sys_close(fd);
+    return 0;
+}

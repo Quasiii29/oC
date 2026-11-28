@@ -1,14 +1,14 @@
-extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
-extern fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64;
-extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
-extern fn sys_close(fd: i32) -> i32;
+import "std/str.oc";
+import "std/fs.oc";
 
-fn stream_file(path: *u8) {
-    let fd: i32 = sys_open(path, 0, 0);
+fn stream_file(path: string) {
+    let mut pbuf: [4096]u8 = [0];
+    let fd: i32 = sys_open(cstr_path(path, (&mut pbuf).as(*mut u8)), 0, 0);
     if fd < 0 {
         print("Error: unable to open file");
         return;
     }
+    defer { let _ = sys_close(fd); }
 
     let mut chunk: [512]u8 = [0];
     let mut n: i64 = sys_read(fd, (&mut chunk).as(*mut u8), 512);
@@ -16,8 +16,6 @@ fn stream_file(path: *u8) {
         sys_write(1, (&chunk).as(*u8), n.as(usize));
         n = sys_read(fd, (&mut chunk).as(*mut u8), 512);
     }
-
-    sys_close(fd);
 }
 
 fn main(argc: i32, argv: **u8) -> i32 {
@@ -26,6 +24,6 @@ fn main(argc: i32, argv: **u8) -> i32 {
         return 1;
     }
 
-    stream_file(argv[1]);
+    stream_file(cstr_to_string(argv[1]));
     return 0;
 }
