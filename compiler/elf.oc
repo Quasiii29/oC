@@ -104,9 +104,9 @@ struct NativeGen {
     arena_poison: bool, // --arena-poison: sys_arena_poison() returns true
     srcmap: *SourceMap, // source locations for --fp-trap panics
     cur_ret: string, // return type of the function being emitted
-    const_types: [128]string,
-    const_names: [128]string,
-    const_vals: [128]u64,
+    const_types: [512]string,
+    const_names: [512]string,
+    const_vals: [512]u64,
     const_count: usize,
 
     loop_start: usize,
@@ -3660,7 +3660,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             }
         } else if scan.tag == NODE_LET {
             if scan.left != (0).as(*mut AstNode) {
-                if ng.const_count < 128 {
+                if ng.const_count < 512 {
                     let mut lit: *mut AstNode = scan.left;
                     let mut negative: bool = false;
                     if lit.tag == NODE_UNARY {
@@ -3691,7 +3691,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     ng.const_vals[ng.const_count] = c_val;
                     ng.const_count = ng.const_count + 1;
                 } else {
-                    ng_fail(ng, "native codegen error: too many top-level constants (128)");
+                    ng_fail(ng, "native codegen error: too many top-level constants (512)");
                 }
             }
         } else if scan.tag == NODE_FN {

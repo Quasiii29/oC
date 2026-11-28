@@ -1,0 +1,16 @@
+import "std/str.oc";
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(4096);
+    let parts: []string = try_split(&mut a);
+    for s in parts {
+        arena_reset(&mut a);
+        print(s);
+    }
+    arena_deinit(&mut a);
+    return 0;
+}
+
+fn try_split(a: *mut Arena) -> []string {
+    return str_split(a, "a,b", ",");
+}

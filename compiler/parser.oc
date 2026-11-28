@@ -755,6 +755,65 @@ fn parse_while_stmt(p: *mut Parser) -> *mut AstNode {
     return node;
 }
 
+fn parse_defer_stmt(p: *mut Parser) -> *mut AstNode {
+    let tok: Token = parser_expect(p, TOK_DEFER);
+    let node: *mut AstNode = ast_alloc_node(p.arena, NODE_DEFER, tok);
+    if p.current.tag == TOK_LBRACE {
+        node.left = parse_block(p);
+    } else {
+        let stmt: *mut AstNode = parse_stmt(p);
+        if stmt != (0).as(*mut AstNode) { stmt.next = (0).as(*mut AstNode); }
+        let blk: *mut AstNode = ast_alloc_node(p.arena, NODE_BLOCK, tok);
+        blk.left = stmt;
+        node.left = blk;
+    }
+    return node;
+}
+
+fn parse_for_stmt(p: *mut Parser) -> *mut AstNode {
+    let tok: Token = parser_expect(p, TOK_FOR);
+    let v1: Token = parser_expect(p, TOK_IDENT);
+    let mut has_v2: bool = false;
+    let mut v2: Token = v1;
+    if p.current.tag == TOK_COMMA {
+        parser_advance(p);
+        v2 = parser_expect(p, TOK_IDENT);
+        has_v2 = true;
+    }
+    parser_expect(p, TOK_IN);
+    let prev_allow: bool = p.allow_struct_init;
+    p.allow_struct_init = false;
+    let e1: *mut AstNode = parse_expr(p, 0);
+    let node: *mut AstNode = ast_alloc_node(p.arena, NODE_FOR, tok);
+    if p.current.tag == TOK_DOTDOT {
+        parser_advance(p);
+        let e2: *mut AstNode = parse_expr(p, 0);
+        if has_v2 {
+            parser_error(p, v2, "parse error: range 'for' takes one variable, not two");
+        }
+        let range: *mut AstNode = ast_alloc_node(p.arena, NODE_PARAM, tok);
+        range.type_name = "..";
+        range.left = e1;
+        range.right = e2;
+        node.left = range;
+        node.tok = v1;
+    } else {
+        node.left = e1;
+        if has_v2 {
+            node.tok = v2;
+            node.type_name = v1.slice;
+        } else {
+            node.tok = v1;
+            node.type_name = "";
+        }
+    }
+    p.allow_struct_init = prev_allow;
+    p.loop_depth = p.loop_depth + 1;
+    node.right = parse_block(p);
+    p.loop_depth = p.loop_depth - 1;
+    return node;
+}
+
 fn parse_stmt(p: *mut Parser) -> *mut AstNode {
     if p.current.tag == TOK_PRINT {
         return parse_print_stmt(p);
@@ -770,6 +829,12 @@ fn parse_stmt(p: *mut Parser) -> *mut AstNode {
     }
     if p.current.tag == TOK_WHILE {
         return parse_while_stmt(p);
+    }
+    if p.current.tag == TOK_FOR {
+        return parse_for_stmt(p);
+    }
+    if p.current.tag == TOK_DEFER {
+        return parse_defer_stmt(p);
     }
     if p.current.tag == TOK_BREAK {
         let tok: Token = p.current;
@@ -4668,6 +4733,10 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
             let mut st: string = dz_type_of(e, x.left);
             if starts_with(st, "*mut ") { st = st[5..st.len]; }
             if starts_with(st, "*") { st = st[1..st.len]; }
+            if str_eq(st, "string") {
+                if str_eq(x.tok.slice, "len") { return "usize"; }
+                if str_eq(x.tok.slice, "ptr") { return "*u8"; }
+            }
             if dz_is_slice_type(st) {
                 if str_eq(x.tok.slice, "len") { return "usize"; }
                 if str_eq(x.tok.slice, "ptr") { return str_concat(e.arena, "*mut ", trim(st[2..st.len])); }
@@ -4805,6 +4874,8 @@ extern fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode;
 extern fn dz_stmt(e: *mut Errs, s: *mut AstNode) -> *mut AstNode;
 extern fn dz_try(e: *mut Errs, t: *mut AstNode);
 extern fn dz_catch(e: *mut Errs, c: *mut AstNode);
+extern fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode;
+extern fn df_check(e: *mut Errs, n: *mut AstNode, loop_depth: i32);
 
 // The type of x for a mismatch message: literals by kind, everything else as dz_type_of.
 fn dz_value_type(e: *mut Errs, x: *mut AstNode) -> string {
@@ -5251,6 +5322,375 @@ fn dz_catch(e: *mut Errs, c: *mut AstNode) {
     c.right = (0).as(*mut AstNode);
 }
 
+fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    let at: Token = s.tok;
+    let scope: usize = e.sym_count;
+    let mut is_range: bool = false;
+    if s.left != (0).as(*mut AstNode) {
+        if s.left.tag == NODE_PARAM {
+            if str_eq(s.left.type_name, "..") { is_range = true; }
+        }
+    }
+    if is_range {
+        let start: *mut AstNode = s.left.left;
+        let end: *mut AstNode = s.left.right;
+        dz_expr(e, start);
+        dz_expr(e, end);
+        let mut rt: string = dz_type_of(e, start);
+        if rt.len == 0 { rt = dz_type_of(e, end); }
+        if rt.len == 0 { rt = "i32"; }
+        dz_expect(e, start, rt);
+        dz_expect(e, end, rt);
+        let idx_v: string = dz_tmp(e);
+        let end_v: string = dz_tmp(e);
+        let init_i: *mut AstNode = dz_let(e, idx_v, rt, start, true, at);
+        let init_e: *mut AstNode = dz_let(e, end_v, rt, end, false, at);
+        let cond: *mut AstNode = dz_bin(e, TOK_LT, "<", dz_ident(e, idx_v, at), dz_ident(e, end_v, at), at);
+        let bind_v: *mut AstNode = dz_let(e, s.tok.slice, rt, dz_ident(e, idx_v, at), false, s.tok);
+        let step: *mut AstNode = dz_assign(e, dz_ident(e, idx_v, at), dz_bin(e, TOK_PLUS, "+", dz_ident(e, idx_v, at), dz_int(e, "1", at), at), at);
+        let mut body_stmts: *mut AstNode = (0).as(*mut AstNode);
+        if s.right != (0).as(*mut AstNode) { body_stmts = dz_stmts(e, s.right.left); }
+        let inner: *mut AstNode = dz_block(e, body_stmts, at);
+        bind_v.next = step;
+        step.next = inner;
+        let w: *mut AstNode = ast_alloc_node(e.arena, NODE_WHILE, dz_tok(at, TOK_WHILE, "while"));
+        w.left = cond;
+        w.right = dz_block(e, bind_v, at);
+        init_i.next = init_e;
+        init_e.next = w;
+        e.sym_count = scope;
+        return dz_block(e, init_i, at);
+    }
+
+    // Collection loop: string, []T, [N]T, or *[N]T
+    dz_expr(e, s.left);
+    let ct: string = dz_type_of(e, s.left);
+    let mut valid_coll: bool = str_eq(ct, "string");
+    if dz_is_slice_type(ct) { valid_coll = true; }
+    if dz_array_len(ct).len > 0 { valid_coll = true; }
+    if !valid_coll {
+        dz_err(e, s.tok, "for-in needs a range (a..b), string, slice ([]T) or array ([N]T)", "", "");
+        e.sym_count = scope;
+        return s;
+    }
+    let et: string = dz_elem_type(ct);
+    let arr_n: string = dz_array_len(ct);
+    let mut head: *mut AstNode = (0).as(*mut AstNode);
+    let mut base: *mut AstNode = s.left;
+    if !dz_pure(base) {
+        let coll_v: string = dz_tmp(e);
+        head = dz_let(e, coll_v, ct, base, false, at);
+        base = dz_ident(e, coll_v, at);
+    }
+    let mut len_expr: *mut AstNode = (0).as(*mut AstNode);
+    if arr_n.len > 0 {
+        len_expr = dz_len_expr(e, arr_n, at);
+    } else {
+        len_expr = dz_field(e, dz_copy(e, base), "len", at);
+    }
+    let len_v: string = dz_tmp(e);
+    let k_v: string = dz_tmp(e);
+    let init_n: *mut AstNode = dz_let(e, len_v, "usize", len_expr, false, at);
+    let init_k: *mut AstNode = dz_let(e, k_v, "usize", dz_int(e, "0", at), true, at);
+    let mut idx_name: string = s.type_name;
+    if idx_name.len == 0 { idx_name = dz_tmp(e); }
+    let bind_idx: *mut AstNode = dz_let(e, idx_name, "usize", dz_ident(e, k_v, at), false, at);
+    let step_k: *mut AstNode = dz_assign(e, dz_ident(e, k_v, at), dz_bin(e, TOK_PLUS, "+", dz_ident(e, k_v, at), dz_int(e, "1", at), at), at);
+    let idx_node: *mut AstNode = ast_alloc_node(e.arena, NODE_INDEX, at);
+    idx_node.left = dz_copy(e, base);
+    idx_node.right = dz_ident(e, idx_name, at);
+    dz_lower_index(e, idx_node);
+    let bind_el: *mut AstNode = dz_let(e, s.tok.slice, et, idx_node, false, s.tok);
+    let mut body_stmts: *mut AstNode = (0).as(*mut AstNode);
+    if s.right != (0).as(*mut AstNode) { body_stmts = dz_stmts(e, s.right.left); }
+    let inner: *mut AstNode = dz_block(e, body_stmts, at);
+    bind_idx.next = step_k;
+    step_k.next = bind_el;
+    bind_el.next = inner;
+    let cond: *mut AstNode = dz_bin(e, TOK_LT, "<", dz_ident(e, k_v, at), dz_ident(e, len_v, at), at);
+    let w: *mut AstNode = ast_alloc_node(e.arena, NODE_WHILE, dz_tok(at, TOK_WHILE, "while"));
+    w.left = cond;
+    w.right = dz_block(e, bind_idx, at);
+    init_n.next = init_k;
+    init_k.next = w;
+    head = dz_append(head, init_n);
+    e.sym_count = scope;
+    return dz_block(e, head, at);
+}
+
+fn df_check(e: *mut Errs, n: *mut AstNode, loop_depth: i32) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_RETURN {
+            dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+        } else if cur.tag == NODE_TRY {
+            dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+        } else if cur.tag == NODE_BREAK {
+            if loop_depth <= 0 {
+                dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+            }
+        } else if cur.tag == NODE_CONTINUE {
+            if loop_depth <= 0 {
+                dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+            }
+        } else {
+            let mut sub_depth: i32 = loop_depth;
+            if cur.tag == NODE_WHILE { sub_depth = sub_depth + 1; }
+            if cur.tag == NODE_FOR { sub_depth = sub_depth + 1; }
+            df_check(e, cur.left, sub_depth);
+            df_check(e, cur.right, sub_depth);
+        }
+        cur = cur.next;
+    }
+}
+
+struct DfRename {
+    old_names: [64]string,
+    new_names: [64]string,
+    count: usize,
+    tag: string,
+}
+
+fn df_lookup_rename(r: *DfRename, name: string) -> string {
+    let mut i: usize = r.count;
+    while i > 0 {
+        i = i - 1;
+        if str_eq(r.old_names[i], name) { return r.new_names[i]; }
+    }
+    return name;
+}
+
+fn df_clone_node(arena: *mut Arena, n: *mut AstNode, r: *mut DfRename) -> *mut AstNode {
+    if n == (0).as(*mut AstNode) { return n; }
+    let c: *mut AstNode = ast_alloc_node(arena, n.tag, n.tok);
+    c.type_name = n.type_name;
+    if n.tag == NODE_BLOCK {
+        let mark: usize = r.count;
+        c.left = df_clone_node(arena, n.left, r);
+        r.count = mark;
+        c.right = df_clone_node(arena, n.right, r);
+        c.next = df_clone_node(arena, n.next, r);
+        return c;
+    }
+    if n.tag == NODE_LET {
+        c.left = df_clone_node(arena, n.left, r);
+        if n.tok.slice.len > 0 {
+            let renamed: string = str_concat(arena, n.tok.slice, r.tag);
+            if r.count < 64 {
+                r.old_names[r.count] = n.tok.slice;
+                r.new_names[r.count] = renamed;
+                r.count = r.count + 1;
+            }
+            c.tok.slice = renamed;
+        }
+        c.right = df_clone_node(arena, n.right, r);
+        c.next = df_clone_node(arena, n.next, r);
+        return c;
+    }
+    if n.tag == NODE_IDENT {
+        c.tok.slice = df_lookup_rename(r, n.tok.slice);
+    }
+    c.left = df_clone_node(arena, n.left, r);
+    c.right = df_clone_node(arena, n.right, r);
+    c.next = df_clone_node(arena, n.next, r);
+    return c;
+}
+
+struct DeferCtx {
+    e: *mut Errs,
+    defers: [128]*mut AstNode,
+    count: usize,
+    loop_base: [32]usize,
+    loop_depth: usize,
+    clone_id: u32,
+}
+
+fn df_emit_range(ctx: *mut DeferCtx, hi: usize, lo: usize) -> *mut AstNode {
+    let mut head: *mut AstNode = (0).as(*mut AstNode);
+    let mut k: usize = hi;
+    while k > lo {
+        k = k - 1;
+        ctx.clone_id = ctx.clone_id + 1;
+        let mut digits: [10]u8 = [0];
+        let mut pos: usize = 10;
+        let mut v: u32 = ctx.clone_id;
+        while pos > 0 {
+            pos = pos - 1;
+            digits[pos] = (48 + (v % 10)).as(u8);
+            v = v / 10;
+            if v == 0 { break; }
+        }
+        let mut sb: StrBuf = strbuf_init(ctx.e.arena, 16);
+        strbuf_push_str(&mut sb, "__df");
+        while pos < 10 {
+            strbuf_push(&mut sb, digits[pos]);
+            pos = pos + 1;
+        }
+        let mut rn: DfRename = DfRename { old_names: [""], new_names: [""], count: 0, tag: gx_done(sb) };
+        let orig: *mut AstNode = ctx.defers[k];
+        let mut cloned: *mut AstNode = (0).as(*mut AstNode);
+        if orig != (0).as(*mut AstNode) {
+            cloned = dz_block(ctx.e, df_clone_node(ctx.e.arena, orig.left, &mut rn), orig.tok);
+        }
+        head = dz_append(head, cloned);
+    }
+    return head;
+}
+
+fn df_always_exits(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    if s.tag == NODE_RETURN { return true; }
+    if s.tag == NODE_BREAK { return true; }
+    if s.tag == NODE_CONTINUE { return true; }
+    if s.tag == NODE_BLOCK {
+        let mut cur: *mut AstNode = s.left;
+        while cur != (0).as(*mut AstNode) {
+            if df_always_exits(cur) { return true; }
+            cur = cur.next;
+        }
+        return false;
+    }
+    if s.tag == NODE_IF {
+        if s.right == (0).as(*mut AstNode) { return false; }
+        if s.right.next == (0).as(*mut AstNode) { return false; }
+        if !df_always_exits(s.right) { return false; }
+        return df_always_exits(s.right.next);
+    }
+    if s.tag == NODE_WHILE {
+        if s.left == (0).as(*mut AstNode) { return false; }
+        if s.left.tag != NODE_BOOL { return false; }
+        if !str_eq(s.left.tok.slice, "true") { return false; }
+        return !dz_has_break(s.right);
+    }
+    return false;
+}
+
+extern fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode);
+
+fn df_expand_if(ctx: *mut DeferCtx, if_node: *mut AstNode) {
+    if if_node == (0).as(*mut AstNode) { return; }
+    df_expand_block(ctx, if_node.right);
+    if if_node.right != (0).as(*mut AstNode) {
+        let els: *mut AstNode = if_node.right.next;
+        if els != (0).as(*mut AstNode) {
+            if els.tag == NODE_BLOCK { df_expand_block(ctx, els); }
+            else if els.tag == NODE_IF { df_expand_if(ctx, els); }
+        }
+    }
+}
+
+fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
+    if blk == (0).as(*mut AstNode) { return; }
+    let base: usize = ctx.count;
+    let mut out_head: *mut AstNode = (0).as(*mut AstNode);
+    let mut s: *mut AstNode = blk.left;
+    while s != (0).as(*mut AstNode) {
+        let nxt: *mut AstNode = s.next;
+        s.next = (0).as(*mut AstNode);
+        if s.tag == NODE_DEFER {
+            if s.left != (0).as(*mut AstNode) {
+                df_expand_block(ctx, s.left);
+                if ctx.count < 128 {
+                    ctx.defers[ctx.count] = s.left;
+                    ctx.count = ctx.count + 1;
+                } else {
+                    dz_err(ctx.e, s.tok, "too many active defer statements in one function (128)", "", "");
+                }
+            }
+        } else if s.tag == NODE_BLOCK {
+            df_expand_block(ctx, s);
+            out_head = dz_append(out_head, s);
+        } else if s.tag == NODE_IF {
+            df_expand_if(ctx, s);
+            out_head = dz_append(out_head, s);
+        } else if s.tag == NODE_WHILE {
+            if ctx.loop_depth < 32 {
+                ctx.loop_base[ctx.loop_depth] = ctx.count;
+                ctx.loop_depth = ctx.loop_depth + 1;
+                df_expand_block(ctx, s.right);
+                ctx.loop_depth = ctx.loop_depth - 1;
+            } else {
+                df_expand_block(ctx, s.right);
+            }
+            out_head = dz_append(out_head, s);
+        } else if s.tag == NODE_BREAK {
+            let mut lo: usize = 0;
+            if ctx.loop_depth > 0 { lo = ctx.loop_base[ctx.loop_depth - 1]; }
+            if ctx.count > lo {
+                let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
+                chain = dz_append(chain, s);
+                out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+            } else {
+                out_head = dz_append(out_head, s);
+            }
+        } else if s.tag == NODE_CONTINUE {
+            let mut lo: usize = 0;
+            if ctx.loop_depth > 0 { lo = ctx.loop_base[ctx.loop_depth - 1]; }
+            if ctx.count > lo {
+                let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
+                chain = dz_append(chain, s);
+                out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+            } else {
+                out_head = dz_append(out_head, s);
+            }
+        } else if s.tag == NODE_RETURN {
+            if ctx.count > 0 {
+                let mut has_val: bool = false;
+                if s.left != (0).as(*mut AstNode) {
+                    if ctx.e.fn_ret.len > 0 {
+                        if !str_eq(ctx.e.fn_ret, "void") { has_val = true; }
+                    }
+                }
+                if has_val {
+                    let tmp: string = dz_tmp(ctx.e);
+                    let mut ret_let: *mut AstNode = dz_let(ctx.e, tmp, ctx.e.fn_ret, s.left, false, s.tok);
+                    let chain: *mut AstNode = df_emit_range(ctx, ctx.count, 0);
+                    let ret_stmt: *mut AstNode = ast_alloc_node(ctx.e.arena, NODE_RETURN, s.tok);
+                    ret_stmt.left = dz_ident(ctx.e, tmp, s.tok);
+                    ret_let.next = chain;
+                    ret_let = dz_append(ret_let, ret_stmt);
+                    out_head = dz_append(out_head, dz_block(ctx.e, ret_let, s.tok));
+                } else {
+                    let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, 0);
+                    chain = dz_append(chain, s);
+                    out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+                }
+            } else {
+                out_head = dz_append(out_head, s);
+            }
+        } else {
+            out_head = dz_append(out_head, s);
+        }
+        s = nxt;
+    }
+    if ctx.count > base {
+        let mut exits: bool = false;
+        let mut chk: *mut AstNode = out_head;
+        while chk != (0).as(*mut AstNode) {
+            if df_always_exits(chk) { exits = true; break; }
+            chk = chk.next;
+        }
+        if !exits {
+            out_head = dz_append(out_head, df_emit_range(ctx, ctx.count, base));
+        }
+    }
+    ctx.count = base;
+    blk.left = out_head;
+}
+
+fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
+    if f.right == (0).as(*mut AstNode) { return; }
+    let mut ctx: DeferCtx = DeferCtx {
+        e: e,
+        defers: [(0).as(*mut AstNode)],
+        count: 0,
+        loop_base: [0],
+        loop_depth: 0,
+        clone_id: 0,
+    };
+    df_expand_block(&mut ctx, f.right);
+}
+
 // One statement, lowered; may become several.
 fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     if s.tag == NODE_BLOCK {
@@ -5276,6 +5716,14 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
             dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call (it is evaluated again on every iteration): compute the value in the loop body", "", "");
         }
         if s.right != (0).as(*mut AstNode) { s.right.left = dz_stmts(e, s.right.left); }
+        return s;
+    }
+    if s.tag == NODE_FOR { return dz_for(e, s); }
+    if s.tag == NODE_DEFER {
+        if s.left != (0).as(*mut AstNode) {
+            df_check(e, s.left.left, 0);
+            s.left.left = dz_stmts(e, s.left.left);
+        }
         return s;
     }
     if s.tag == NODE_MATCH { return dz_match(e, s); }
@@ -5702,8 +6150,10 @@ fn dz_has_break(n: *mut AstNode) -> bool {
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_BREAK { return true; }
         if cur.tag != NODE_WHILE {
-            if dz_has_break(cur.left) { return true; }
-            if dz_has_break(cur.right) { return true; }
+            if cur.tag != NODE_FOR {
+                if dz_has_break(cur.left) { return true; }
+                if dz_has_break(cur.right) { return true; }
+            }
         }
         cur = cur.next;
     }
@@ -5767,6 +6217,7 @@ fn dz_fn(e: *mut Errs, f: *mut AstNode) {
         p = p.next;
     }
     f.right.left = dz_stmts(e, f.right.left);
+    df_expand_fn(e, f);
 }
 
 fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {

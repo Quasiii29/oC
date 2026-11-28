@@ -39,6 +39,8 @@ let NODE_ARM: u32 = 33;    // pattern => body: tok = pattern (Ok, Err, _, Varian
                            // binding name, left = body; right = qualifier (Enum in Enum.Variant)
 let NODE_TRY: u32 = 34;    // try expr: left = expr
 let NODE_CATCH: u32 = 35;  // expr catch default: left = expr, right = default
+let NODE_DEFER: u32 = 36;  // defer { ... }: left = NODE_BLOCK
+let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
 
 struct AstNode {
     tag: u32,

@@ -92,6 +92,10 @@ COMPILE_REJECT=(
   "probe_arena_slice_uaf.oc|use-after-free: variable 'xs' used after arena 'a' was reset"
   "probe_arena_try_alloc_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
   "probe_arena_slice_u8_reject.oc|[]u8 is string (read-only bytes)"
+  "probe_defer_return_reject.oc|cannot jump out of a defer block"
+  "probe_defer_uaf_return.oc|use-after-free: variable"
+  "probe_defer_block_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
+  "probe_for_slice_uaf.oc|use-after-free: variable 'parts' used after arena 'a' was reset"
 )
 
 RUNTIME_TRAP=(

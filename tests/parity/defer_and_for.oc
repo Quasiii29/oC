@@ -1,0 +1,91 @@
+import "std/str.oc";
+
+enum TestErr { Bad }
+
+fn with_defer_try(fail: bool) -> i32!TestErr {
+    defer print("defer:outer");
+    if fail {
+        return Err(TestErr.Bad);
+    }
+    defer {
+        let mut x: i32 = 10;
+        x = x + 1;
+        print(x);
+    }
+    print("work");
+    return Ok(7);
+}
+
+fn propagate_try(fail: bool) -> i32!TestErr {
+    defer print("defer:prop");
+    let v: i32 = try with_defer_try(fail);
+    return Ok(v + 1);
+}
+
+fn early_return_val() -> i32 {
+    let mut x: i32 = 10;
+    defer {
+        x = x + 90;
+        print("defer:mod");
+    }
+    return x + 5;
+}
+
+fn loop_defer() {
+    for i in 0..4 {
+        defer print("iter-end");
+        if i == 1 {
+            continue;
+        }
+        if i == 3 {
+            break;
+        }
+        print(i);
+    }
+}
+
+fn main() -> i32 {
+    let r1: i32 = propagate_try(false) catch -1;
+    print(r1);
+    let r2: i32 = propagate_try(true) catch -1;
+    print(r2);
+    print(early_return_val());
+    loop_defer();
+
+    // Empty range & u8 boundary range
+    let mut empty_cnt: i32 = 0;
+    for k in 5..2 {
+        empty_cnt = empty_cnt + 1;
+    }
+    print(empty_cnt);
+
+    let mut u8_sum: i32 = 0;
+    for b in (252).as(u8)..(255).as(u8) {
+        u8_sum = u8_sum + b.as(i32);
+    }
+    print(u8_sum);
+
+    // String & fixed array & slice for-in
+    let word: string = "oC";
+    for ch in word {
+        print(ch);
+    }
+    let arr: [3]i32 = [10, 20, 30];
+    let mut arr_sum: i32 = 0;
+    for idx, val in arr {
+        arr_sum = arr_sum + (idx.as(i32) * 100) + val;
+    }
+    print(arr_sum);
+
+    let sl: []i32 = arr[1..3];
+    for idx2, v2 in sl {
+        print(idx2);
+        print(v2);
+    }
+
+    let mut a: Arena = arena_init(4096);
+    defer arena_deinit(&mut a);
+    let msg: string = str_concat(&mut a, "clean-", "defer");
+    print(msg);
+    return 0;
+}
