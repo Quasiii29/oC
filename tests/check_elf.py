@@ -28,7 +28,7 @@ def check(path):
     e_entry, e_phoff = struct.unpack_from("<QQ", data, 24)
     e_phentsize, e_phnum = struct.unpack_from("<HH", data, 54)
     assert e_phentsize == 56, "e_phentsize != 56"
-    assert e_phnum == 3, "expected 3 program headers, got %d" % e_phnum
+    assert e_phnum in (3, 4), "expected 3 or 4 program headers, got %d" % e_phnum
 
     phdrs = []
     for i in range(e_phnum):
@@ -39,12 +39,17 @@ def check(path):
         assert not ((p_flags & PF_W) and (p_flags & PF_X)), "W+X segment detected!"
         phdrs.append((p_type, p_flags, p_offset, p_vaddr, p_paddr, p_filesz, p_memsz, p_align))
 
-    p0, p1, p2 = phdrs
+    if e_phnum == 3:
+        p0, p1, p_stk = phdrs
+    else:
+        p0, p1, p_bss, p_stk = phdrs
+        assert p_bss[0] == PT_LOAD and p_bss[1] == (PF_R | PF_W), "Phdr[2] .bss must be RW NX PT_LOAD"
+        assert p_bss[5] == 0 and p_bss[6] > 0, "Phdr[2] .bss must be zero-initialized (filesz==0)"
     assert p0[0] == PT_LOAD and p0[1] == PF_R, "Phdr[0] must be read-only PT_LOAD"
     assert p0[3] == 0 and p0[4] == 0, "Phdr[0] vaddr/paddr must be 0 for PIE"
     assert p1[0] == PT_LOAD and p1[1] == (PF_R | PF_X), "Phdr[1] must be RX PT_LOAD"
     assert p1[3] >= 0x1000 and p1[3] == e_entry, "Phdr[1] vaddr must match e_entry >= 0x1000"
-    assert p2[0] == PT_GNU_STACK and not (p2[1] & PF_X), "Phdr[2] PT_GNU_STACK must be NX"
+    assert p_stk[0] == PT_GNU_STACK and not (p_stk[1] & PF_X), "PT_GNU_STACK must be NX"
 
     text = data[p1[2]:p1[2] + p1[5]]
     for idx in range(max(0, len(text) - 9)):

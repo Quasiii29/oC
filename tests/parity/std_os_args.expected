@@ -1,0 +1,6 @@
+argc_ok
+arg0_ok
+args_slice_ok
+env_path_ok
+env_missing_ok
+exit 0

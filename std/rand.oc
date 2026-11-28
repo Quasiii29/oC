@@ -1,0 +1,144 @@
+// OS CSPRNG entropy and keyed SipHash-2-4.
+//
+// fill_random / random_u64 / random_range draw directly from OS entropy (Linux getrandom(2),
+// BSD/macOS getrandom or /dev/urandom, Windows SystemFunction036) and fail closed on error.
+// siphash24 implements the Aumasson-Bernstein SipHash-2-4 PRF cleanly using wrapping arithmetic.
+
+import "mem.oc";
+
+extern fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64;
+
+enum RandError {
+    EntropyFailed,
+}
+
+fn fill_random(dst: MutBytes) -> usize!RandError {
+    let mut filled: usize = 0;
+    while filled < dst.len {
+        let n: i64 = sys_getrandom((dst.ptr + filled).as(*mut u8), dst.len - filled, 0);
+        if n <= 0 {
+            return Err(RandError.EntropyFailed);
+        }
+        filled = filled + n.as(usize);
+    }
+    return Ok(dst.len);
+}
+
+fn random_u64() -> u64!RandError {
+    let mut buf: [8]u8 = [0];
+    let mb: MutBytes = MutBytes { ptr: (&mut buf).as(*mut u8), len: 8 };
+    let _ = try fill_random(mb);
+    let mut v: u64 = 0;
+    let mut i: usize = 0;
+    while i < 8 {
+        v = v | ((buf[i].as(u64)) << ((i * 8).as(u32)));
+        i = i + 1;
+    }
+    return Ok(v);
+}
+
+// Rejection-sampled uniform integer in [0, bound); returns 0 if bound <= 1.
+fn random_range(bound: u64) -> u64!RandError {
+    if bound <= 1 {
+        return Ok(0);
+    }
+    let threshold: u64 = wrapping_sub((0).as(u64), bound) % bound;
+    while true {
+        let r: u64 = try random_u64();
+        if r >= threshold {
+            return Ok(r % bound);
+        }
+    }
+    return Ok(0);
+}
+
+fn __sip_rotl(x: u64, b: u32) -> u64 {
+    return (x << b) | (x >> (64 - b));
+}
+
+fn siphash24(key0: u64, key1: u64, data: string) -> u64 {
+    let mut v0: u64 = 8317987319222330741 ^ key0; // 0x736f6d6570736575
+    let mut v1: u64 = 7237128888997146477 ^ key1; // 0x646f72616e646f6d
+    let mut v2: u64 = 7816392313619706465 ^ key0; // 0x6c7967656e657261
+    let mut v3: u64 = 8387220255154660723 ^ key1; // 0x7465646279746573
+
+    let mut i: usize = 0;
+    while i + 8 <= data.len {
+        let mut m: u64 = 0;
+        let mut k: usize = 0;
+        while k < 8 {
+            m = m | ((data[i + k].as(u64)) << ((k * 8).as(u32)));
+            k = k + 1;
+        }
+        v3 = v3 ^ m;
+        let mut r: u32 = 0;
+        while r < 2 {
+            v0 = wrapping_add(v0, v1);
+            v1 = __sip_rotl(v1, 13);
+            v1 = v1 ^ v0;
+            v0 = __sip_rotl(v0, 32);
+            v2 = wrapping_add(v2, v3);
+            v3 = __sip_rotl(v3, 16);
+            v3 = v3 ^ v2;
+            v0 = wrapping_add(v0, v3);
+            v3 = __sip_rotl(v3, 21);
+            v3 = v3 ^ v0;
+            v2 = wrapping_add(v2, v1);
+            v1 = __sip_rotl(v1, 17);
+            v1 = v1 ^ v2;
+            v2 = __sip_rotl(v2, 32);
+            r = r + 1;
+        }
+        v0 = v0 ^ m;
+        i = i + 8;
+    }
+
+    let mut b: u64 = (data.len.as(u64) & 255) << 56;
+    let rem: usize = data.len - i;
+    let mut k: usize = 0;
+    while k < rem {
+        b = b | ((data[i + k].as(u64)) << ((k * 8).as(u32)));
+        k = k + 1;
+    }
+    v3 = v3 ^ b;
+    let mut r2: u32 = 0;
+    while r2 < 2 {
+        v0 = wrapping_add(v0, v1);
+        v1 = __sip_rotl(v1, 13);
+        v1 = v1 ^ v0;
+        v0 = __sip_rotl(v0, 32);
+        v2 = wrapping_add(v2, v3);
+        v3 = __sip_rotl(v3, 16);
+        v3 = v3 ^ v2;
+        v0 = wrapping_add(v0, v3);
+        v3 = __sip_rotl(v3, 21);
+        v3 = v3 ^ v0;
+        v2 = wrapping_add(v2, v1);
+        v1 = __sip_rotl(v1, 17);
+        v1 = v1 ^ v2;
+        v2 = __sip_rotl(v2, 32);
+        r2 = r2 + 1;
+    }
+    v0 = v0 ^ b;
+
+    v2 = v2 ^ 255;
+    let mut r3: u32 = 0;
+    while r3 < 4 {
+        v0 = wrapping_add(v0, v1);
+        v1 = __sip_rotl(v1, 13);
+        v1 = v1 ^ v0;
+        v0 = __sip_rotl(v0, 32);
+        v2 = wrapping_add(v2, v3);
+        v3 = __sip_rotl(v3, 16);
+        v3 = v3 ^ v2;
+        v0 = wrapping_add(v0, v3);
+        v3 = __sip_rotl(v3, 21);
+        v3 = v3 ^ v0;
+        v2 = wrapping_add(v2, v1);
+        v1 = __sip_rotl(v1, 17);
+        v1 = v1 ^ v2;
+        v2 = __sip_rotl(v2, 32);
+        r3 = r3 + 1;
+    }
+    return v0 ^ v1 ^ v2 ^ v3;
+}

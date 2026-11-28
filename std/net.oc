@@ -1,8 +1,31 @@
+// IPv4 TCP networking, timeouts, strict dotted-decimal IPv4 parsing, and wire codecs.
+
 import "os.oc";
+import "mem.oc";
 
 extern fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32;
 extern fn sys_connect(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
+extern fn sys_bind(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
+extern fn sys_listen(fd: i32, backlog: i32) -> i32;
+extern fn sys_accept(fd: i32) -> i32;
+extern fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32;
+extern fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32;
+extern fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64;
+extern fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64;
+extern fn sys_net_close(fd: i32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
+
+enum NetError {
+    InvalidAddress,
+    SocketFailed,
+    BindFailed,
+    ListenFailed,
+    AcceptFailed,
+    ConnectFailed,
+    TimeoutFailed,
+    IoFailed,
+    UnexpectedEof,
+}
 
 fn htons(hostshort: u16) -> u16 {
     let hi: u16 = (hostshort / 256).as(u16);
@@ -10,11 +33,248 @@ fn htons(hostshort: u16) -> u16 {
     return ((lo * 256) + hi).as(u16);
 }
 
+fn ntohs(netshort: u16) -> u16 {
+    return htons(netshort);
+}
+
+fn htonl(v: u32) -> u32 {
+    let b0: u32 = (v & 255) << 24;
+    let b1: u32 = ((v >> 8) & 255) << 16;
+    let b2: u32 = ((v >> 16) & 255) << 8;
+    let b3: u32 = (v >> 24) & 255;
+    return b0 | b1 | b2 | b3;
+}
+
+fn ntohl(v: u32) -> u32 {
+    return htonl(v);
+}
+
+fn read_u16_be(s: string, off: usize) -> u16 {
+    let b0: u16 = s[off].as(u16);
+    let b1: u16 = s[off + 1].as(u16);
+    return (b0 << 8) | b1;
+}
+
+fn read_u32_be(s: string, off: usize) -> u32 {
+    let b0: u32 = s[off].as(u32);
+    let b1: u32 = s[off + 1].as(u32);
+    let b2: u32 = s[off + 2].as(u32);
+    let b3: u32 = s[off + 3].as(u32);
+    return (b0 << 24) | (b1 << 16) | (b2 << 8) | b3;
+}
+
+fn read_u64_be(s: string, off: usize) -> u64 {
+    let hi: u64 = read_u32_be(s, off).as(u64);
+    let lo: u64 = read_u32_be(s, off + 4).as(u64);
+    return (hi << 32) | lo;
+}
+
+fn read_u16_le(s: string, off: usize) -> u16 {
+    let b0: u16 = s[off].as(u16);
+    let b1: u16 = s[off + 1].as(u16);
+    return b0 | (b1 << 8);
+}
+
+fn read_u32_le(s: string, off: usize) -> u32 {
+    let b0: u32 = s[off].as(u32);
+    let b1: u32 = s[off + 1].as(u32);
+    let b2: u32 = s[off + 2].as(u32);
+    let b3: u32 = s[off + 3].as(u32);
+    return b0 | (b1 << 8) | (b2 << 16) | (b3 << 24);
+}
+
+fn read_u64_le(s: string, off: usize) -> u64 {
+    let lo: u64 = read_u32_le(s, off).as(u64);
+    let hi: u64 = read_u32_le(s, off + 4).as(u64);
+    return lo | (hi << 32);
+}
+
+fn write_u16_be(b: MutBytes, off: usize, v: u16) {
+    bytes_set(b, off + 1, (v & 255).as(u8));
+    bytes_set(b, off, ((v >> 8) & 255).as(u8));
+}
+
+fn write_u32_be(b: MutBytes, off: usize, v: u32) {
+    bytes_set(b, off + 3, (v & 255).as(u8));
+    bytes_set(b, off + 2, ((v >> 8) & 255).as(u8));
+    bytes_set(b, off + 1, ((v >> 16) & 255).as(u8));
+    bytes_set(b, off, ((v >> 24) & 255).as(u8));
+}
+
+fn write_u64_be(b: MutBytes, off: usize, v: u64) {
+    write_u32_be(b, off, ((v >> 32) & 4294967295).as(u32));
+    write_u32_be(b, off + 4, (v & 4294967295).as(u32));
+}
+
+fn write_u16_le(b: MutBytes, off: usize, v: u16) {
+    bytes_set(b, off + 1, ((v >> 8) & 255).as(u8));
+    bytes_set(b, off, (v & 255).as(u8));
+}
+
+fn write_u32_le(b: MutBytes, off: usize, v: u32) {
+    bytes_set(b, off + 3, ((v >> 24) & 255).as(u8));
+    bytes_set(b, off + 2, ((v >> 16) & 255).as(u8));
+    bytes_set(b, off + 1, ((v >> 8) & 255).as(u8));
+    bytes_set(b, off, (v & 255).as(u8));
+}
+
+fn write_u64_le(b: MutBytes, off: usize, v: u64) {
+    write_u32_le(b, off + 4, ((v >> 32) & 4294967295).as(u32));
+    write_u32_le(b, off, (v & 4294967295).as(u32));
+}
+
 packed struct sockaddr_in {
     sin_family: u16,
     sin_port: u16,
     sin_addr: u32,
     sin_zero: [8]u8,
+}
+
+fn ipv4_addr(a: u8, b: u8, c: u8, d: u8) -> u32 {
+    return a.as(u32) | (b.as(u32) << 8) | (c.as(u32) << 16) | (d.as(u32) << 24);
+}
+
+// Strict dotted-decimal IPv4 parser (blocks octal "0177" and hex "0x7f" SSRF confusion).
+fn parse_ipv4(s: string) -> u32!NetError {
+    if s.len < 7 { return Err(NetError.InvalidAddress); }
+    if s.len > 15 { return Err(NetError.InvalidAddress); }
+    let mut octets: [4]u8 = [0];
+    let mut part: usize = 0;
+    let mut i: usize = 0;
+    while part < 4 {
+        if i >= s.len { return Err(NetError.InvalidAddress); }
+        let c0: u8 = s[i];
+        if c0 < 48 { return Err(NetError.InvalidAddress); }
+        if c0 > 57 { return Err(NetError.InvalidAddress); }
+        let mut val: u32 = (c0 - 48).as(u32);
+        let mut digits: usize = 1;
+        i = i + 1;
+        while i < s.len {
+            let c: u8 = s[i];
+            if c == 46 { break; }
+            if c0 == 48 { return Err(NetError.InvalidAddress); } // reject leading zeros
+            if c < 48 { return Err(NetError.InvalidAddress); }
+            if c > 57 { return Err(NetError.InvalidAddress); }
+            digits = digits + 1;
+            if digits > 3 { return Err(NetError.InvalidAddress); }
+            val = val * 10 + (c - 48).as(u32);
+            if val > 255 { return Err(NetError.InvalidAddress); }
+            i = i + 1;
+        }
+        octets[part] = val.as(u8);
+        part = part + 1;
+        if part < 4 {
+            if i >= s.len { return Err(NetError.InvalidAddress); }
+            if s[i] != 46 { return Err(NetError.InvalidAddress); }
+            i = i + 1;
+        }
+    }
+    if i != s.len { return Err(NetError.InvalidAddress); }
+    return Ok(ipv4_addr(octets[0], octets[1], octets[2], octets[3]));
+}
+
+fn net_close(fd: i32) {
+    let _ = sys_net_close(fd);
+}
+
+fn net_set_timeout(fd: i32, timeout_ms: u32) -> i32!NetError {
+    if sys_setsockopt_timeo(fd, 0, timeout_ms) < 0 {
+        return Err(NetError.TimeoutFailed);
+    }
+    if sys_setsockopt_timeo(fd, 1, timeout_ms) < 0 {
+        return Err(NetError.TimeoutFailed);
+    }
+    return Ok(0);
+}
+
+fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
+    let fd: i32 = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0);
+    if fd < 0 {
+        return Err(NetError.SocketFailed);
+    }
+    if sys_setsockopt_reuseaddr(fd, 1) < 0 {
+        sys_net_close(fd);
+        return Err(NetError.BindFailed);
+    }
+    let addr: sockaddr_in = sockaddr_in {
+        sin_family: 2,
+        sin_port: htons(port),
+        sin_addr: addr_nbo,
+        sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    if sys_bind(fd, &addr, 16) < 0 {
+        sys_net_close(fd);
+        return Err(NetError.BindFailed);
+    }
+    if sys_listen(fd, backlog) < 0 {
+        sys_net_close(fd);
+        return Err(NetError.ListenFailed);
+    }
+    return Ok(fd);
+}
+
+fn tcp_accept(listener_fd: i32) -> i32!NetError {
+    let cfd: i32 = sys_accept(listener_fd);
+    if cfd < 0 {
+        return Err(NetError.AcceptFailed);
+    }
+    return Ok(cfd);
+}
+
+fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
+    let fd: i32 = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0);
+    if fd < 0 {
+        return Err(NetError.SocketFailed);
+    }
+    if timeout_ms > 0 {
+        if sys_setsockopt_timeo(fd, 0, timeout_ms) < 0 {
+            sys_net_close(fd);
+            return Err(NetError.TimeoutFailed);
+        }
+        if sys_setsockopt_timeo(fd, 1, timeout_ms) < 0 {
+            sys_net_close(fd);
+            return Err(NetError.TimeoutFailed);
+        }
+    }
+    let addr: sockaddr_in = sockaddr_in {
+        sin_family: 2,
+        sin_port: htons(port),
+        sin_addr: addr_nbo,
+        sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
+    };
+    if sys_connect(fd, &addr, 16) < 0 {
+        sys_net_close(fd);
+        return Err(NetError.ConnectFailed);
+    }
+    return Ok(fd);
+}
+
+fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
+    if dst.len == 0 { return Ok(0); }
+    let n: i64 = sys_net_read(fd, dst.ptr, dst.len);
+    if n < 0 { return Err(NetError.IoFailed); }
+    return Ok(n.as(usize));
+}
+
+fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
+    let mut got: usize = 0;
+    while got < dst.len {
+        let n: i64 = sys_net_read(fd, (dst.ptr + got).as(*mut u8), dst.len - got);
+        if n < 0 { return Err(NetError.IoFailed); }
+        if n == 0 { return Err(NetError.UnexpectedEof); }
+        got = got + n.as(usize);
+    }
+    return Ok(dst.len);
+}
+
+fn net_send_all(fd: i32, data: string) -> usize!NetError {
+    let mut sent: usize = 0;
+    while sent < data.len {
+        let n: i64 = sys_net_write(fd, (data.ptr + sent).as(*u8), data.len - sent);
+        if n <= 0 { return Err(NetError.IoFailed); }
+        sent = sent + n.as(usize);
+    }
+    return Ok(data.len);
 }
 
 fn probe_port(port: u16) -> bool {
@@ -29,6 +289,6 @@ fn probe_port(port: u16) -> bool {
         sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
     }
     let res: i32 = sys_connect(fd, &addr, 16)
-    sys_close(fd)
+    sys_net_close(fd)
     return res == 0
 }

@@ -1,0 +1,12 @@
+ipv4_ok
+reject_256
+reject_oct
+reject_short
+4660
+305419896
+305419896
+8080
+16909060
+PING42
+PONG99
+exit 0

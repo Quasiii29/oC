@@ -1,3 +1,5 @@
+import "mem.oc";
+
 // Canonical oC OS constants. Values match Linux x86_64 (used directly by --backend native);
 // the C backend preamble translates them to the host's native flags (macOS, BSD, Windows).
 let OC_PROT_READ: i32 = 1;
@@ -24,3 +26,62 @@ let OC_TARGET_MACOS_X86_64: i32 = 3;
 let OC_TARGET_MACOS_AARCH64: i32 = 4;
 
 extern fn sys_host_target() -> i32;
+extern fn sys_argc() -> i32;
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn getenv(name: *u8) -> *u8;
+
+fn arg_count() -> usize {
+    let n: i32 = sys_argc();
+    if n <= 0 { return 0; }
+    return n.as(usize);
+}
+
+fn arg_at(idx: usize) -> string {
+    if idx >= arg_count() { return ""; }
+    let p: *u8 = sys_argv(idx.as(i32));
+    if p.as(usize) == 0 { return ""; }
+    let mut n: usize = 0;
+    while p[n] != 0 {
+        n = n + 1;
+    }
+    return string { ptr: p, len: n };
+}
+
+fn args_slice(arena: *mut Arena) -> []string!MemError {
+    let count: usize = arg_count();
+    let out: []string = try arena_try_slice<string>(arena, count);
+    let mut i: usize = 0;
+    while i < count {
+        out[i] = arg_at(i);
+        i = i + 1;
+    }
+    return Ok(out);
+}
+
+fn env_get(arena: *mut Arena, key: string) -> string {
+    if key.len == 0 { return ""; }
+    if key.len >= 4096 { return ""; }
+    let mut kbuf: [4096]u8 = [0];
+    let mut i: usize = 0;
+    while i < key.len {
+        if key[i] == 0 { return ""; }
+        kbuf[i] = key[i];
+        i = i + 1;
+    }
+    kbuf[key.len] = 0;
+    let val: *u8 = getenv((&kbuf).as(*u8));
+    if val.as(usize) == 0 { return ""; }
+    let mut vlen: usize = 0;
+    while val[vlen] != 0 {
+        vlen = vlen + 1;
+    }
+    if vlen == 0 { return ""; }
+    let dst: *mut u8 = arena_alloc(arena, vlen);
+    if dst.as(usize) == 0 { return ""; }
+    i = 0;
+    while i < vlen {
+        dst[i] = val[i];
+        i = i + 1;
+    }
+    return string { ptr: dst.as(*u8), len: vlen };
+}

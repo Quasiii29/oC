@@ -1,0 +1,103 @@
+// Linux implementation of runtime shims for `--backend native --target linux-x86_64`.
+//
+// Core Linux syscalls (sys_read, sys_write, sys_open, sys_close, sys_mmap, sys_socket,
+// sys_connect, sys_bind, sys_listen, sys_net_close, sys_getrandom, ...) are lowered
+// directly to `syscall` instructions by compiler/elf.oc. This file fills in CLI/env
+// inspection from `.bss` (saved by `_start`) and the socket wrappers that need OS structs
+// or flags (accept, setsockopt, sendto/recvfrom with MSG_NOSIGNAL).
+
+extern fn sys_bss() -> *mut u8;
+extern fn __lin_accept(fd: i32, addr: usize, addrlen: usize) -> i32;
+extern fn __lin_setsockopt(fd: i32, level: i32, optname: i32, optval: *u8, optlen: u32) -> i32;
+extern fn __lin_sendto(fd: i32, buf: *u8, count: usize, flags: i32, dest: usize, dlen: u32) -> i64;
+extern fn __lin_recvfrom(fd: i32, buf: *mut u8, count: usize, flags: i32, src: usize, slen: usize) -> i64;
+
+struct __lin_timeval {
+    tv_sec: i64,
+    tv_usec: i64,
+}
+
+fn sys_argc() -> i32 {
+    let argc: usize = *(sys_bss().as(*usize));
+    return argc.as(i32);
+}
+
+fn sys_argv(idx: i32) -> *u8 {
+    if idx < 0 { return (0).as(*u8); }
+    let base: usize = sys_bss().as(usize);
+    let argc: usize = *(base.as(*usize));
+    if idx.as(usize) >= argc { return (0).as(*u8); }
+    let argv_ptr: usize = *((base + 8).as(*usize));
+    if argv_ptr == 0 { return (0).as(*u8); }
+    return (*((argv_ptr + idx.as(usize) * 8).as(*usize))).as(*u8);
+}
+
+fn getenv(name: *u8) -> *u8 {
+    if name.as(usize) == 0 { return (0).as(*u8); }
+    let mut nlen: usize = 0;
+    while name[nlen] != 0 { nlen = nlen + 1; }
+    if nlen == 0 { return (0).as(*u8); }
+    let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
+    if envp == 0 { return (0).as(*u8); }
+    let mut ei: usize = 0;
+    while true {
+        let entry_addr: usize = *((envp + ei * 8).as(*usize));
+        if entry_addr == 0 { break; }
+        let entry: *u8 = entry_addr.as(*u8);
+        let mut ok: bool = true;
+        let mut k: usize = 0;
+        while k < nlen {
+            if entry[k] == 0 {
+                ok = false;
+                break;
+            }
+            if entry[k] != name[k] {
+                ok = false;
+                break;
+            }
+            k = k + 1;
+        }
+        if ok {
+            if entry[nlen] == 61 {
+                return (entry_addr + nlen + 1).as(*u8);
+            }
+        }
+        ei = ei + 1;
+    }
+    return (0).as(*u8);
+}
+
+fn sys_accept(fd: i32) -> i32 {
+    let r: i32 = __lin_accept(fd, 0, 0);
+    if r < 0 { return -1; }
+    return r;
+}
+
+fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
+    let v: i32 = val;
+    if __lin_setsockopt(fd, 1, 2, (&v).as(*u8), 4) < 0 { return -1; }
+    return 0;
+}
+
+fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
+    let tv: __lin_timeval = __lin_timeval {
+        tv_sec: (ms / 1000).as(i64),
+        tv_usec: ((ms % 1000) * 1000).as(i64),
+    };
+    let mut opt: i32 = 20; // SO_RCVTIMEO
+    if is_send != 0 { opt = 21; } // SO_SNDTIMEO
+    if __lin_setsockopt(fd, 1, opt, (&tv).as(*u8), 16) < 0 { return -1; }
+    return 0;
+}
+
+fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
+    let r: i64 = __lin_recvfrom(fd, buf, count, 0, 0, 0);
+    if r < 0 { return -1; }
+    return r;
+}
+
+fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
+    let r: i64 = __lin_sendto(fd, buf, count, 16384, 0, 0); // MSG_NOSIGNAL = 0x4000
+    if r < 0 { return -1; }
+    return r;
+}

@@ -1,0 +1,83 @@
+import "std/net.oc";
+import "std/mem.oc";
+import "std/str.oc";
+
+fn bind_ephemeral_loopback(addr: u32, start_port: u16, end_port: u16, out_port: *mut u16) -> i32!NetError {
+    let mut p: u16 = start_port;
+    while p <= end_port {
+        match tcp_listen(addr, p, 4) {
+            Ok(fd) => {
+                *out_port = p;
+                return Ok(fd);
+            }
+            Err(_) => {}
+        }
+        p = p + 1;
+    }
+    return Err(NetError.BindFailed);
+}
+
+fn run_net_test() -> i32!NetError {
+    let mut a: Arena = arena_init(32768);
+    defer { arena_deinit(&mut a); }
+
+    let lo: u32 = try parse_ipv4("127.0.0.1");
+    if lo == ipv4_addr(127, 0, 0, 1) { print("ipv4_ok"); }
+
+    match parse_ipv4("256.0.0.1") {
+        Ok(_) => { print("bad_256"); }
+        Err(_) => { print("reject_256"); }
+    }
+    match parse_ipv4("01.2.3.4") {
+        Ok(_) => { print("bad_oct"); }
+        Err(_) => { print("reject_oct"); }
+    }
+    match parse_ipv4("127.0.0") {
+        Ok(_) => { print("bad_short"); }
+        Err(_) => { print("reject_short"); }
+    }
+
+    let wbuf: MutBytes = arena_bytes(&mut a, 12);
+    write_u16_be(wbuf, 0, 4660);      // 0x1234
+    write_u32_be(wbuf, 2, 305419896); // 0x12345678
+    write_u32_le(wbuf, 6, 305419896);
+    let wview: string = bytes_view(wbuf);
+    print(read_u16_be(wview, 0));
+    print(read_u32_be(wview, 2));
+    print(read_u32_le(wview, 6));
+    print(ntohs(htons(8080)));
+    print(ntohl(htonl(16909060)));
+
+    let mut port: u16 = 0;
+    let lfd: i32 = try bind_ephemeral_loopback(lo, 39481, 39510, &mut port);
+    defer { net_close(lfd); }
+
+    let cfd: i32 = try tcp_connect(lo, port, 3000);
+    defer { net_close(cfd); }
+
+    let _s1: usize = try net_send_all(cfd, "PING42");
+
+    let sfd: i32 = try tcp_accept(lfd);
+    defer { net_close(sfd); }
+    let _to: i32 = try net_set_timeout(sfd, 3000);
+
+    let srv_buf: MutBytes = arena_bytes(&mut a, 6);
+    let _r1: usize = try net_recv_exact(sfd, srv_buf);
+    print(bytes_view(srv_buf));
+
+    let _s2: usize = try net_send_all(sfd, "PONG99");
+
+    let cli_buf: MutBytes = arena_bytes(&mut a, 6);
+    let _r2: usize = try net_recv_exact(cfd, cli_buf);
+    print(bytes_view(cli_buf));
+
+    return Ok(0);
+}
+
+fn main() -> i32 {
+    match run_net_test() {
+        Ok(rc) => { return rc; }
+        Err(_) => { print("net_err"); return 1; }
+    }
+    return 1;
+}

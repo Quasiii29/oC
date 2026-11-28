@@ -75,6 +75,7 @@ struct NativeGen {
 
     data_reloc_code: [4096]usize,
     data_reloc_data: [4096]usize,
+    data_reloc_is_bss: [4096]bool,
     data_reloc_count: usize,
 
     var_names: [256]string,
@@ -117,8 +118,8 @@ struct NativeGen {
 
     target: i32,
     has_error: bool,
-    iat_fix_code: [64]usize,
-    iat_fix_slot: [64]usize,
+    iat_fix_code: [256]usize,
+    iat_fix_slot: [256]usize,
     iat_fix_count: usize,
 }
 
@@ -128,7 +129,7 @@ struct NativeGen {
 let NG_IMP_EXIT_PROCESS: usize = 0;
 let NG_IMP_GET_STD_HANDLE: usize = 1;
 let NG_IMP_WRITE_FILE: usize = 2;
-let NG_IMP_COUNT: usize = 10;
+let NG_IMP_COUNT: usize = 14;
 
 fn ng_imp_name(slot: usize) -> string {
     if slot == 0 { return "ExitProcess"; }
@@ -140,7 +141,11 @@ fn ng_imp_name(slot: usize) -> string {
     if slot == 6 { return "DeleteFileA"; }
     if slot == 7 { return "VirtualAlloc"; }
     if slot == 8 { return "VirtualFree"; }
-    return "VirtualProtect";
+    if slot == 9 { return "VirtualProtect"; }
+    if slot == 10 { return "GetCommandLineA"; }
+    if slot == 11 { return "GetEnvironmentVariableA"; }
+    if slot == 12 { return "LoadLibraryA"; }
+    return "GetProcAddress";
 }
 
 // IAT slot of a KERNEL32 import by name, -1 if this image does not import it.
@@ -175,6 +180,18 @@ fn ng_add_data_reloc(ng: *mut NativeGen, code_off: usize, data_off: usize) {
     if ng.data_reloc_count < 4096 {
         ng.data_reloc_code[ng.data_reloc_count] = code_off;
         ng.data_reloc_data[ng.data_reloc_count] = data_off;
+        ng.data_reloc_is_bss[ng.data_reloc_count] = false;
+        ng.data_reloc_count = ng.data_reloc_count + 1;
+    } else {
+        ng_fail(ng, "native codegen error: data relocation table full (4096)");
+    }
+}
+
+fn ng_add_bss_reloc(ng: *mut NativeGen, code_off: usize, bss_off: usize) {
+    if ng.data_reloc_count < 4096 {
+        ng.data_reloc_code[ng.data_reloc_count] = code_off;
+        ng.data_reloc_data[ng.data_reloc_count] = bss_off;
+        ng.data_reloc_is_bss[ng.data_reloc_count] = true;
         ng.data_reloc_count = ng.data_reloc_count + 1;
     } else {
         ng_fail(ng, "native codegen error: data relocation table full (4096)");
@@ -182,12 +199,12 @@ fn ng_add_data_reloc(ng: *mut NativeGen, code_off: usize, data_off: usize) {
 }
 
 fn ng_add_iat_fixup(ng: *mut NativeGen, code_off: usize, slot: usize) {
-    if ng.iat_fix_count < 64 {
+    if ng.iat_fix_count < 256 {
         ng.iat_fix_code[ng.iat_fix_count] = code_off;
         ng.iat_fix_slot[ng.iat_fix_count] = slot;
         ng.iat_fix_count = ng.iat_fix_count + 1;
     } else {
-        ng_fail(ng, "native codegen error: import fixup table full (64)");
+        ng_fail(ng, "native codegen error: import fixup table full (256)");
     }
 }
 
@@ -2433,14 +2450,22 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         else if str_eq(fn_name, "sys_write") { is_sys = true; sys_nr = 1; }
         else if str_eq(fn_name, "sys_open") { is_sys = true; sys_nr = 2; }
         else if str_eq(fn_name, "sys_close") { is_sys = true; sys_nr = 3; }
+        else if str_eq(fn_name, "sys_net_close") { is_sys = true; sys_nr = 3; }
         else if str_eq(fn_name, "sys_mmap") { is_sys = true; sys_nr = 9; }
         else if str_eq(fn_name, "sys_munmap") { is_sys = true; sys_nr = 11; }
         else if str_eq(fn_name, "sys_mprotect") { is_sys = true; sys_nr = 10; }
         else if str_eq(fn_name, "sys_socket") { is_sys = true; sys_nr = 41; }
         else if str_eq(fn_name, "sys_connect") { is_sys = true; sys_nr = 42; }
+        else if str_eq(fn_name, "__lin_accept") { is_sys = true; sys_nr = 43; }
+        else if str_eq(fn_name, "__lin_sendto") { is_sys = true; sys_nr = 44; }
+        else if str_eq(fn_name, "__lin_recvfrom") { is_sys = true; sys_nr = 45; }
+        else if str_eq(fn_name, "sys_bind") { is_sys = true; sys_nr = 49; }
+        else if str_eq(fn_name, "sys_listen") { is_sys = true; sys_nr = 50; }
+        else if str_eq(fn_name, "__lin_setsockopt") { is_sys = true; sys_nr = 54; }
         else if str_eq(fn_name, "sys_exit") { is_sys = true; sys_nr = 60; }
         else if str_eq(fn_name, "sys_unlink") { is_sys = true; sys_nr = 87; }
         else if str_eq(fn_name, "sys_chmod") { is_sys = true; sys_nr = 90; }
+        else if str_eq(fn_name, "sys_getrandom") { is_sys = true; sys_nr = 318; }
 
         if stack_args {
             let mut direct: bool = !is_sys;
@@ -2511,6 +2536,34 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             return;
         }
 
+        if str_eq(fn_name, "sys_bss") {
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 184);
+            let bss_patch: usize = code.len;
+            elf_append_u64(code, 0);
+            ng_add_bss_reloc(ng, bss_patch, 0);
+            return;
+        }
+
+        if str_eq(fn_name, "win_call5") {
+            if ng.target != OC_TARGET_WINDOWS_X86_64 {
+                ng_fail(ng, "native codegen error: win_call5 exists only on target windows-x86_64");
+                return;
+            }
+            ng_emit_call(ng, code, "__win_call_fn");
+            return;
+        }
+
+        if str_eq(fn_name, "win_call5_i32") {
+            if ng.target != OC_TARGET_WINDOWS_X86_64 {
+                ng_fail(ng, "native codegen error: win_call5_i32 exists only on target windows-x86_64");
+                return;
+            }
+            ng_emit_call(ng, code, "__win_call_fn");
+            buf_append_u8(code, 72); buf_append_u8(code, 99); buf_append_u8(code, 192); // movslq %eax, %rax
+            return;
+        }
+
         if is_sys {
             if ng.target == OC_TARGET_WINDOWS_X86_64 {
                 // Linux syscall numbers are meaningless on Windows. sys_exit maps to the built-in
@@ -2531,7 +2584,12 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 elf_append_u32(code, sys_nr);
                 buf_append_u8(code, 15);
                 buf_append_u8(code, 5); // syscall
-                if sys_nr <= 1 {
+                let mut eintr_retry: bool = sys_nr <= 1;
+                if sys_nr == 43 { eintr_retry = true; }
+                if sys_nr == 44 { eintr_retry = true; }
+                if sys_nr == 45 { eintr_retry = true; }
+                if sys_nr == 318 { eintr_retry = true; }
+                if eintr_retry {
                     buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 248); buf_append_u8(code, 252); // cmp $-4, %rax
                     let rel8: i32 = (retry_pos.as(i64) - (code.len + 2).as(i64)).as(i32);
                     buf_append_u8(code, 116); // je retry_pos
@@ -3277,6 +3335,21 @@ fn ng_emit_win_runtime(ng: *mut NativeGen, code: *mut CodeBuffer, has_offset: *m
     buf_append_u8(code, 93);                                                        // pop %rbp
     buf_append_u8(code, 195);                                                       // ret
 
+    // __win_call_fn(%rdi = fn_ptr; %rsi=a1, %rdx=a2, %rcx=a3, %r8=a4, %r9=a5): indirect Win64 call
+    ng_define_helper(ng, has_offset, "__win_call_fn", code.len);
+    buf_append_u8(code, 85);                                                        // push %rbp
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 229);    // mov %rsp, %rbp
+    buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 228); buf_append_u8(code, 240); // and $-16, %rsp
+    buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 236); buf_append_u8(code, 48);  // sub $48, %rsp (shadow + arg5)
+    buf_append_u8(code, 76); buf_append_u8(code, 137); buf_append_u8(code, 76); buf_append_u8(code, 36); buf_append_u8(code, 32); // mov %r9, 32(%rsp)
+    buf_append_u8(code, 77); buf_append_u8(code, 137); buf_append_u8(code, 193);    // mov %r8, %r9   (arg 4)
+    buf_append_u8(code, 73); buf_append_u8(code, 137); buf_append_u8(code, 200);    // mov %rcx, %r8  (arg 3)
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 241);    // mov %rsi, %rcx (arg 1; %rdx already arg 2)
+    buf_append_u8(code, 255); buf_append_u8(code, 215);                             // call *%rdi
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 236);    // mov %rbp, %rsp
+    buf_append_u8(code, 93);                                                        // pop %rbp
+    buf_append_u8(code, 195);                                                       // ret
+
     // __win_exit(code = %rdi): never returns
     ng_define_helper(ng, has_offset, "__win_exit", code.len);
     buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 228); buf_append_u8(code, 240); // and $-16, %rsp
@@ -3320,7 +3393,7 @@ fn pe_append_section_header(pe: *mut CodeBuffer, name: string, vsize: usize, rva
 }
 
 // Rewrite absolute data loads (movabs $imm64, %reg) as RIP-relative lea + 3-byte nop (same length).
-fn ng_patch_rip_data_relocs(ng: *mut NativeGen, code: *mut CodeBuffer, text_rva: usize, data_rva: usize) -> bool {
+fn ng_patch_rip_data_relocs(ng: *mut NativeGen, code: *mut CodeBuffer, text_rva: usize, data_rva: usize, bss_rva: usize) -> bool {
     let mut ri: usize = 0;
     while ri < ng.data_reloc_count {
         let c_pos: usize = ng.data_reloc_code[ri];
@@ -3339,7 +3412,10 @@ fn ng_patch_rip_data_relocs(ng: *mut NativeGen, code: *mut CodeBuffer, text_rva:
             return false;
         }
         let reg: u8 = code.buffer[c_pos - 1] - 184;
-        let target_rva: usize = data_rva + ng.data_reloc_data[ri];
+        let mut target_rva: usize = data_rva + ng.data_reloc_data[ri];
+        if ng.data_reloc_is_bss[ri] {
+            target_rva = bss_rva + ng.data_reloc_data[ri];
+        }
         let rel: i64 = target_rva.as(i64) - (text_rva + c_pos + 5).as(i64);
         if rel < -2147483648 {
             print("native codegen error: RIP-relative data displacement out of range");
@@ -3360,9 +3436,9 @@ fn ng_patch_rip_data_relocs(ng: *mut NativeGen, code: *mut CodeBuffer, text_rva:
     return true;
 }
 
-// PE32+ image: headers | .text (RX, RVA 0x1000) | .rdata (R: IAT, import table, strings).
-// No section is ever writable; the loader temporarily unprotects the IAT (data directory 12)
-// while binding imports. Code is position independent, so ASLR needs no .reloc section.
+// PE32+ image: headers | .text (RX, RVA 0x1000) | .rdata (R: IAT, import table, strings) | .bss (RW zeroed 4 KiB).
+// The loader temporarily unprotects the IAT (data directory 12) while binding imports.
+// Code is position independent, so ASLR needs no .reloc section.
 fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, out_file_str: string) -> bool {
     let dll_name: string = "KERNEL32.dll";
 
@@ -3372,7 +3448,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     let ilt_off: usize = iat_off + thunk_bytes;
     let idt_off: usize = ilt_off + thunk_bytes;
     let idt_bytes: usize = 2 * 20;
-    let mut hint_offs: [10]usize = [0]; // NG_IMP_COUNT entries
+    let mut hint_offs: [14]usize = [0]; // NG_IMP_COUNT entries
     let mut cur: usize = idt_off + idt_bytes;
     let mut k: usize = 0;
     while k < NG_IMP_COUNT {
@@ -3393,7 +3469,9 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     let rdata_rva: usize = text_rva + pe_align(code.len, sect_align);
     let rdata_raw_off: usize = text_raw_off + text_raw_size;
     let rdata_raw_size: usize = pe_align(rdata_len, file_align);
-    let image_size: usize = rdata_rva + pe_align(rdata_len, sect_align);
+    let bss_vsize: usize = 4096;
+    let bss_rva: usize = rdata_rva + pe_align(rdata_len, sect_align);
+    let image_size: usize = bss_rva + pe_align(bss_vsize, sect_align);
     let file_size: usize = rdata_raw_off + rdata_raw_size;
 
     // Bind runtime IAT calls: call *disp32(%rip) -> IAT slot in .rdata
@@ -3406,7 +3484,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
         fi = fi + 1;
     }
 
-    if !ng_patch_rip_data_relocs(ng, code, text_rva, rdata_rva + udata_off) {
+    if !ng_patch_rip_data_relocs(ng, code, text_rva, rdata_rva + udata_off, bss_rva) {
         return false;
     }
 
@@ -3431,7 +3509,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     // PE signature + COFF file header
     elf_append_u32(pe, 17744);  // "PE\0\0"
     elf_append_u16(pe, 34404);  // Machine = AMD64 (0x8664)
-    elf_append_u16(pe, 2);      // NumberOfSections
+    elf_append_u16(pe, 3);      // NumberOfSections (.text, .rdata, .bss)
     elf_append_u32(pe, 0);      // TimeDateStamp (0: reproducible output)
     elf_append_u32(pe, 0);      // PointerToSymbolTable
     elf_append_u32(pe, 0);      // NumberOfSymbols
@@ -3444,7 +3522,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     buf_append_u8(pe, 0);       // MinorLinkerVersion
     elf_append_u32(pe, text_raw_size.as(u32));  // SizeOfCode
     elf_append_u32(pe, rdata_raw_size.as(u32)); // SizeOfInitializedData
-    elf_append_u32(pe, 0);      // SizeOfUninitializedData
+    elf_append_u32(pe, bss_vsize.as(u32));      // SizeOfUninitializedData
     elf_append_u32(pe, text_rva.as(u32)); // AddressOfEntryPoint (_start)
     elf_append_u32(pe, text_rva.as(u32)); // BaseOfCode
     elf_append_u64(pe, 5368709120);       // ImageBase = 0x140000000
@@ -3482,9 +3560,10 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
         d = d + 1;
     }
 
-    // Section table: strict W^X, nothing writable
+    // Section table: strict W^X (.text RX, .rdata R, .bss RW NX zero-init)
     pe_append_section_header(pe, ".text", code.len, text_rva, text_raw_size, text_raw_off, 1610612768);    // CODE | EXECUTE | READ (0x60000020)
     pe_append_section_header(pe, ".rdata", rdata_len, rdata_rva, rdata_raw_size, rdata_raw_off, 1073741888); // INITIALIZED_DATA | READ (0x40000040)
+    pe_append_section_header(pe, ".bss", bss_vsize, bss_rva, 0, 0, 3221225600);                              // UNINITIALIZED_DATA | READ | WRITE (0xC0000080)
     pe_append_zeros(pe, headers_size - pe.len);
 
     // .text
@@ -3565,6 +3644,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         fixup_count: 0,
         data_reloc_code: [0],
         data_reloc_data: [0],
+        data_reloc_is_bss: [false],
         data_reloc_count: 0,
         var_names: [""],
         var_offsets: [0],
@@ -3716,6 +3796,25 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         buf_append_u8(code, 131);
         buf_append_u8(code, 236);
         buf_append_u8(code, 40); // sub $40, %rsp
+        ng_emit_call(ng, code, "__win_init_args");
+        buf_append_u8(code, 72); buf_append_u8(code, 184);
+        let bss_win: usize = code.len;
+        elf_append_u64(code, 0);
+        ng_add_bss_reloc(ng, bss_win, 0);
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 56);    // mov (%rax), %rdi (argc)
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 112); buf_append_u8(code, 8); // mov 8(%rax), %rsi (argv)
+    } else {
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 60); buf_append_u8(code, 36); // mov (%rsp), %rdi (argc)
+        buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 116); buf_append_u8(code, 36); buf_append_u8(code, 8); // lea 8(%rsp), %rsi (argv)
+        buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 84); buf_append_u8(code, 252); buf_append_u8(code, 16); // lea 16(%rsp,%rdi,8), %rdx (envp)
+        buf_append_u8(code, 72); buf_append_u8(code, 184);
+        let bss_lin: usize = code.len;
+        elf_append_u64(code, 0);
+        ng_add_bss_reloc(ng, bss_lin, 0);
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 56);    // mov %rdi, (%rax)
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 112); buf_append_u8(code, 8); // mov %rsi, 8(%rax)
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 80); buf_append_u8(code, 16); // mov %rdx, 16(%rax)
+        buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 228); buf_append_u8(code, 240); // and $-16, %rsp
     }
     ng_add_fixup(ng, code.len, "main", false);
     buf_append_u8(code, 232); // call main
@@ -4134,16 +4233,19 @@ fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena
 
 fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, out_file_str: string) -> bool {
     // 5. Compute W^X PIE segment layout and patch RIP-relative data relocations
-    let rodata_end_off: usize = 256 + data.len;
+    let rodata_off: usize = 512; // 64 Ehdr + 4*56 Phdrs = 288 -> padded to 512
+    let rodata_end_off: usize = rodata_off + data.len;
     let code_file_off: usize = ((rodata_end_off + 4095) / 4096) * 4096;
     let code_vaddr: u64 = code_file_off.as(u64);
+    let total_code_len: usize = code.len;
+    let bss_vsize: usize = 4096;
+    let bss_vaddr: usize = ((code_file_off + total_code_len + 4095) / 4096) * 4096;
 
-    if !ng_patch_rip_data_relocs(ng, code, code_file_off, 256) {
+    if !ng_patch_rip_data_relocs(ng, code, code_file_off, rodata_off, bss_vaddr) {
         return false;
     }
 
-    // 6. Assemble static PIE ELF (ET_DYN) with strict W^X segments + PT_GNU_STACK
-    let total_code_len: usize = code.len;
+    // 6. Assemble static PIE ELF (ET_DYN) with strict W^X segments + RW NX .bss + PT_GNU_STACK
     let mut elf_buf: CodeBuffer = buf_init(524288);
     let elf: *mut CodeBuffer = &mut elf_buf;
 
@@ -4170,7 +4272,7 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     elf_append_u32(elf, 0);          // e_flags = 0
     elf_append_u16(elf, 64);         // e_ehsize = 64
     elf_append_u16(elf, 56);         // e_phentsize = 56
-    elf_append_u16(elf, 3);          // e_phnum = 3
+    elf_append_u16(elf, 4);          // e_phnum = 4
     elf_append_u16(elf, 0);          // e_shentsize = 0
     elf_append_u16(elf, 0);          // e_shnum = 0
     elf_append_u16(elf, 0);          // e_shstrndx = 0
@@ -4195,7 +4297,17 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     elf_append_u64(elf, total_code_len.as(u64));
     elf_append_u64(elf, 4096);
 
-    // Phdr[2]: PT_GNU_STACK (PF_R | PF_W = 6)
+    // Phdr[2]: PT_LOAD for .bss (PF_R | PF_W = 6, zero-filled, non-executable)
+    elf_append_u32(elf, 1);
+    elf_append_u32(elf, 6);
+    elf_append_u64(elf, 0);
+    elf_append_u64(elf, bss_vaddr.as(u64));
+    elf_append_u64(elf, bss_vaddr.as(u64));
+    elf_append_u64(elf, 0);
+    elf_append_u64(elf, bss_vsize.as(u64));
+    elf_append_u64(elf, 4096);
+
+    // Phdr[3]: PT_GNU_STACK (PF_R | PF_W = 6)
     elf_append_u32(elf, 1685382481);
     elf_append_u32(elf, 6);
     elf_append_u64(elf, 0);
@@ -4205,21 +4317,21 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     elf_append_u64(elf, 0);
     elf_append_u64(elf, 16);
 
-    // Pad from offset 232 to 256 (24 bytes)
+    // Pad from offset 288 to 512 (224 bytes)
     p = 0;
-    while p < 24 {
+    while p < 224 {
         buf_append_u8(elf, 0);
         p = p + 1;
     }
 
-    // Append .rodata at offset 256 (vaddr 0x400100)
+    // Append .rodata at offset 512
     p = 0;
     while p < data.len {
         buf_append_u8(elf, data.buffer[p]);
         p = p + 1;
     }
 
-    // Pad from 256 + data.len to code_file_off (4096)
+    // Pad from rodata_end_off to code_file_off
     let pad_to_code: usize = code_file_off - rodata_end_off;
     p = 0;
     while p < pad_to_code {
