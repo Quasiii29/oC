@@ -153,7 +153,7 @@ fn load_module_recursive(
         i = i + 1;
     }
 
-    let file_buf: *mut u8 = str_alloc(arena, 262144);
+    let file_buf: *mut u8 = str_alloc(arena, 2097152);
     let mut bytes: i64 = -1;
     let mut resolved_path: string = path;
     let mut shown_path: string = path; // name used in diagnostics
@@ -162,7 +162,7 @@ fn load_module_recursive(
         if path.len > 0 {
             if !is_abs_path(path) {
                 let cand1: string = str_concat(arena, base_dir, path);
-                bytes = read_file(cand1, file_buf, 262143);
+                bytes = read_file(cand1, file_buf, 2097152);
                 if bytes >= 0 {
                     resolved_path = cand1;
                     shown_path = cand1;
@@ -172,7 +172,7 @@ fn load_module_recursive(
     }
 
     if bytes < 0 {
-        bytes = read_file(path, file_buf, 262143);
+        bytes = read_file(path, file_buf, 2097152);
         if bytes >= 0 {
             resolved_path = path;
         }
@@ -181,7 +181,7 @@ fn load_module_recursive(
     if bytes < 0 {
         if exe_dir.len > 0 {
             let cand2: string = str_concat(arena, exe_dir, path);
-            bytes = read_file(cand2, file_buf, 262143);
+            bytes = read_file(cand2, file_buf, 2097152);
             if bytes >= 0 {
                 resolved_path = cand2;
             }
@@ -192,7 +192,7 @@ fn load_module_recursive(
         if exe_dir.len > 0 {
             let up1: string = str_concat(arena, exe_dir, "../");
             let cand3: string = str_concat(arena, up1, path);
-            bytes = read_file(cand3, file_buf, 262143);
+            bytes = read_file(cand3, file_buf, 2097152);
             if bytes >= 0 {
                 resolved_path = cand3;
             }
@@ -203,7 +203,7 @@ fn load_module_recursive(
         if exe_dir.len > 0 {
             let up2: string = str_concat(arena, exe_dir, "../../");
             let cand4: string = str_concat(arena, up2, path);
-            bytes = read_file(cand4, file_buf, 262143);
+            bytes = read_file(cand4, file_buf, 2097152);
             if bytes >= 0 {
                 resolved_path = cand4;
             }
@@ -212,6 +212,11 @@ fn load_module_recursive(
 
     if bytes < 0 {
         print("error: failed to read file: ");
+        print(path);
+        return false;
+    }
+    if bytes >= 2097152 {
+        print("error: source file exceeds 2 MiB module limit:");
         print(path);
         return false;
     }
@@ -710,7 +715,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
     }
 
-    let mut arena: Arena = arena_init(33554432);
+    let mut arena: Arena = arena_init(67108864);
     if !is_temp_out {
         if out_target == OC_TARGET_WINDOWS_X86_64 {
             if !ends_with_exe(out_file_str) {
@@ -732,7 +737,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         map: SourceMap { count: 0, first_line: [0], path: [""] },
         lines: 0,
     };
-    let mut combined_buf: CodeBuffer = buf_init(4194304);
+    let mut combined_buf: CodeBuffer = buf_init(8388608);
 
     let load_ok: bool = load_module_recursive(in_file_str, "", std_root, &mut combined_buf, &mut loader, &mut arena);
     if !load_ok {
@@ -839,6 +844,13 @@ fn main(argc: i32, argv: **u8) -> i32 {
             out_file_str = str_concat(&mut arena, tmp_dir, "/run");
         }
     }
+    if !is_safe_path(out_file_str, host_is_windows) {
+        print("error: unsafe characters in output file path");
+        buf_deinit(&mut combined_buf);
+        remove_private_tmp_dir(&mut arena, tmp_dir);
+        arena_deinit(&mut arena);
+        return 1;
+    }
 
     if is_native {
         let mut ok_native: bool = false;
@@ -855,7 +867,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             return 1;
         }
     } else {
-        let mut out: CodeBuffer = buf_init(4194304);
+        let mut out: CodeBuffer = buf_init(8388608);
         out.fp_trap = fp_trap;
         out.arena_poison = arena_poison;
         out.srcmap = &loader.map;

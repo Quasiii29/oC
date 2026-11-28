@@ -1,0 +1,53 @@
+import "std/str.oc";
+import "std/fs.oc";
+
+extern fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32;
+
+fn is_safe_cmd(s: string) -> bool {
+    return s.len > 0;
+}
+
+fn is_safe_path(path: string, allow_backslash: bool) -> bool {
+    let mut i: usize = 0;
+    while i < path.len {
+        let c: u8 = path[i];
+        if c == 59 { return false; }
+        if c == 124 { return false; }
+        if !allow_backslash {
+            if c == 92 { return false; }
+        }
+        i = i + 1;
+    }
+    return path.len > 0;
+}
+
+enum FdErr { Fail }
+
+fn checked_open(path: string) -> i32!FdErr {
+    let mut pbuf: [4096]u8 = [0];
+    let fd: i32 = sys_open(cstr_path(path, (&mut pbuf).as(*mut u8)), 0, 0);
+    if fd < 0 {
+        return Err(FdErr.Fail);
+    }
+    return Ok(fd);
+}
+
+fn main(argc: i32, argv: **u8) -> i32 {
+    let raw: string = "examples/hello.oc";
+    if argc > 999 {
+        let arg: string = cstr_to_string(argv[1]);
+        if is_safe_path(arg, false) {
+            let mut pbuf: [4096]u8 = [0];
+            let p: *u8 = cstr_path(arg, (&mut pbuf).as(*mut u8));
+            if p.as(usize) != 0 { print("sanitized"); }
+        }
+    }
+    let fd: i32 = checked_open(raw) catch -1;
+    if fd >= 0 {
+        defer { let _ = sys_close(fd); }
+        let mut buf: [16]u8 = [0];
+        let n: i64 = sys_read(fd, (&mut buf).as(*mut u8), 2);
+        print(n);
+    }
+    return 0;
+}
