@@ -225,6 +225,30 @@ class While(Stmt):
         return out
 
 
+class ForRange(Stmt):
+    def __init__(self, i, n, body): self.i, self.n, self.body = i, n, body
+    def children(self): return [self.body]
+
+    def render(self, ind):
+        out = [ind + "for %s in 0..%d {" % (self.i, self.n)]
+        for s in self.body:
+            out += s.render(ind + "    ")
+        out.append(ind + "}")
+        return out
+
+
+class DeferBlock(Stmt):
+    def __init__(self, a, body): self.a, self.body = a, body
+    def children(self): return [self.body]
+
+    def render(self, ind):
+        out = [ind + "{", ind + "    defer arena_reset(&mut %s);" % self.a]
+        for s in self.body:
+            out += s.render(ind + "    ")
+        out.append(ind + "}")
+        return out
+
+
 HELPERS = {
     "fz_alloc": "fn fz_alloc(a: *mut Arena) -> *mut u8 {\n    return arena_alloc(a, 16);\n}",
     "fz_alloc2": "fn fz_alloc2(a: *mut Arena) -> *mut u8 {\n    return fz_alloc(a);\n}",
@@ -450,7 +474,7 @@ def step(s, st, static, trace):
             other = st.copy()
             return run(s.then, [st], static, trace) + run(s.els, [other], static, trace)
         return run(s.then if st.conds[s.c] else s.els, [st], static, trace)
-    elif isinstance(s, While):
+    elif isinstance(s, (While, ForRange)):
         if static:
             out = [st.copy()]
             seen = {st.static_key()}
@@ -470,6 +494,11 @@ def step(s, st, static, trace):
         for _ in range(s.n):
             cur = run(s.body, cur, static, trace)
         return cur
+    elif isinstance(s, DeferBlock):
+        after = run(s.body, [st], static, trace)
+        for c in after:
+            c.reset(s.a)
+        return after
     return [st]
 
 
@@ -629,7 +658,7 @@ class Gen:
             if self.phase != "A":
                 choices += ["store", "copyvar", "rebindref", "mutlocal", "useref"]
             if self.phase == "C" and depth < 2:
-                choices += ["if", "while"]
+                choices += ["if", "while", "forrange", "deferblock"]
             what = r.choice(choices)
             s = getattr(self, "gen_" + what)(depth)
             if s is not None:
@@ -811,6 +840,18 @@ class Gen:
         body = self.block(self.rng.randint(1, 4), depth=depth + 1)
         self.valid = {c: k for c, k in self.valid.items() if c in before}
         return While(self.name("i"), self.rng.randint(1, 5), body)
+
+    def gen_forrange(self, depth):
+        before = dict(self.valid)
+        body = self.block(self.rng.randint(1, 3), depth=depth + 1)
+        self.valid = {c: k for c, k in self.valid.items() if c in before}
+        return ForRange(self.name("fi"), self.rng.randint(1, 4), body)
+
+    def gen_deferblock(self, depth):
+        a = self.rng.choice(self.arenas)
+        body = self.block(self.rng.randint(1, 3), depth=depth + 1)
+        self.drop_arena(a)
+        return DeferBlock(a, body)
 
 
 def find_uses(body, trace):

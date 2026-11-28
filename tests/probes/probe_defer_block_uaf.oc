@@ -1,0 +1,15 @@
+import "std/mem.oc";
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(4096);
+    let mut p: *mut u8 = arena_alloc(&mut a, 8);
+    *p = 1;
+    {
+        defer arena_reset(&mut a);
+        p = arena_alloc(&mut a, 8);
+        *p = 2;
+    }
+    print(*p);
+    arena_deinit(&mut a);
+    return 0;
+}

@@ -9,6 +9,9 @@ let TOK_MATCH: u32 = 87;
 let TOK_TRY: u32 = 88;
 let TOK_CATCH: u32 = 89;
 let TOK_FATARROW: u32 = 90; // =>
+let TOK_DEFER: u32 = 91;
+let TOK_FOR: u32 = 92;
+let TOK_IN: u32 = 93;
 let TOK_ERROR: u32 = 99;
 
 struct Lexer {
@@ -90,6 +93,9 @@ fn check_keyword(s: string) -> u32 {
     if str_eq(s, "match") { return TOK_MATCH; }
     if str_eq(s, "try") { return TOK_TRY; }
     if str_eq(s, "catch") { return TOK_CATCH; }
+    if str_eq(s, "defer") { return TOK_DEFER; }
+    if str_eq(s, "for") { return TOK_FOR; }
+    if str_eq(s, "in") { return TOK_IN; }
     return TOK_IDENT;
 }
 

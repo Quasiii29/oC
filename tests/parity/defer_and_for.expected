@@ -1,0 +1,27 @@
+work
+11
+defer:outer
+defer:prop
+8
+defer:outer
+defer:prop
+-1
+defer:mod
+15
+0
+iter-end
+iter-end
+2
+iter-end
+iter-end
+0
+759
+111
+67
+360
+0
+20
+1
+30
+clean-defer
+exit 0

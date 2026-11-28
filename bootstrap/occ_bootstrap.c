@@ -259,6 +259,9 @@ static const uint32_t TOK_MATCH = 87;
 static const uint32_t TOK_TRY = 88;
 static const uint32_t TOK_CATCH = 89;
 static const uint32_t TOK_FATARROW = 90;
+static const uint32_t TOK_DEFER = 91;
+static const uint32_t TOK_FOR = 92;
+static const uint32_t TOK_IN = 93;
 static const uint32_t TOK_ERROR = 99;
 static const uint32_t NODE_PROGRAM = 1;
 static const uint32_t NODE_FN = 2;
@@ -293,6 +296,8 @@ static const uint32_t NODE_MATCH = 32;
 static const uint32_t NODE_ARM = 33;
 static const uint32_t NODE_TRY = 34;
 static const uint32_t NODE_CATCH = 35;
+static const uint32_t NODE_DEFER = 36;
+static const uint32_t NODE_FOR = 37;
 static const uint32_t NODE_BREAK = 27;
 static const uint32_t NODE_CONTINUE = 28;
 static const size_t NG_IMP_EXIT_PROCESS = 0;
@@ -321,6 +326,8 @@ typedef struct Generics Generics;
 typedef struct GArgs GArgs;
 typedef struct GBind GBind;
 typedef struct Errs Errs;
+typedef struct DfRename DfRename;
+typedef struct DeferCtx DeferCtx;
 typedef struct CodeBuffer CodeBuffer;
 typedef struct LitByte LitByte;
 typedef struct NativeGen NativeGen;
@@ -506,6 +513,22 @@ struct Errs {
     AstNode* pre;
 };
 
+struct DfRename {
+    oc_string old_names[64];
+    oc_string new_names[64];
+    size_t count;
+    oc_string tag;
+};
+
+struct DeferCtx {
+    Errs* e;
+    AstNode* defers[128];
+    size_t count;
+    size_t loop_base[32];
+    size_t loop_depth;
+    uint32_t clone_id;
+};
+
 struct CodeBuffer {
     uint8_t* buffer;
     size_t len;
@@ -577,9 +600,9 @@ struct NativeGen {
     bool arena_poison;
     SourceMap* srcmap;
     oc_string cur_ret;
-    oc_string const_types[128];
-    oc_string const_names[128];
-    uint64_t const_vals[128];
+    oc_string const_types[512];
+    oc_string const_names[512];
+    uint64_t const_vals[512];
     size_t const_count;
     size_t loop_start;
     int32_t loop_depth;
@@ -764,6 +787,8 @@ AstNode* parse_let_stmt(Parser* p);
 AstNode* parse_return_stmt(Parser* p);
 AstNode* parse_if_stmt(Parser* p);
 AstNode* parse_while_stmt(Parser* p);
+AstNode* parse_defer_stmt(Parser* p);
+AstNode* parse_for_stmt(Parser* p);
 AstNode* parse_stmt(Parser* p);
 AstNode* parse_struct_decl(Parser* p, bool is_packed);
 AstNode* parse_fn_decl(Parser* p);
@@ -922,6 +947,8 @@ AstNode* dz_stmts(Errs* e, AstNode* first);
 AstNode* dz_stmt(Errs* e, AstNode* s);
 void dz_try(Errs* e, AstNode* t);
 void dz_catch(Errs* e, AstNode* c);
+AstNode* dz_for(Errs* e, AstNode* s);
+void df_check(Errs* e, AstNode* n, int32_t loop_depth);
 oc_string dz_value_type(Errs* e, AstNode* x);
 void dz_expect(Errs* e, AstNode* x, oc_string expected);
 void dz_expr(Errs* e, AstNode* x);
@@ -930,6 +957,16 @@ AstNode* dz_append(AstNode* first, AstNode* more);
 AstNode* dz_match(Errs* e, AstNode* s);
 void dz_try(Errs* e, AstNode* t);
 void dz_catch(Errs* e, AstNode* c);
+AstNode* dz_for(Errs* e, AstNode* s);
+void df_check(Errs* e, AstNode* n, int32_t loop_depth);
+oc_string df_lookup_rename(DfRename* r, oc_string name);
+AstNode* df_clone_node(Arena* arena, AstNode* n, DfRename* r);
+AstNode* df_emit_range(DeferCtx* ctx, size_t hi, size_t lo);
+bool df_always_exits(AstNode* s);
+void df_expand_block(DeferCtx* ctx, AstNode* blk);
+void df_expand_if(DeferCtx* ctx, AstNode* if_node);
+void df_expand_block(DeferCtx* ctx, AstNode* blk);
+void df_expand_fn(Errs* e, AstNode* f);
 AstNode* dz_stmt_in(Errs* e, AstNode* s);
 AstNode* dz_stmt(Errs* e, AstNode* s);
 AstNode* dz_stmts(Errs* e, AstNode* first);
@@ -2555,6 +2592,15 @@ uint32_t check_keyword(oc_string s) {
     if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("catch"), .len = sizeof("catch") - 1 })) {
     return TOK_CATCH;
     }
+    if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("defer"), .len = sizeof("defer") - 1 })) {
+    return TOK_DEFER;
+    }
+    if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("for"), .len = sizeof("for") - 1 })) {
+    return TOK_FOR;
+    }
+    if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("in"), .len = sizeof("in") - 1 })) {
+    return TOK_IN;
+    }
     return TOK_IDENT;
 }
 
@@ -3903,6 +3949,70 @@ AstNode* parse_while_stmt(Parser* p) {
     return node;
 }
 
+AstNode* parse_defer_stmt(Parser* p) {
+    Token tok = parser_expect(p, TOK_DEFER);
+    AstNode* node = ast_alloc_node(((__oc_notnull(p))->arena), NODE_DEFER, tok);
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_LBRACE)) {
+    ((__oc_notnull(node))->left) = parse_block(p);
+    }
+    else {
+    AstNode* stmt = parse_stmt(p);
+    if (__OC_SEQ(stmt, !=, ((AstNode*)(0)))) {
+    ((__oc_notnull(stmt))->next) = ((AstNode*)(0));
+    }
+    AstNode* blk = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BLOCK, tok);
+    ((__oc_notnull(blk))->left) = stmt;
+    ((__oc_notnull(node))->left) = blk;
+    }
+    return node;
+}
+
+AstNode* parse_for_stmt(Parser* p) {
+    Token tok = parser_expect(p, TOK_FOR);
+    Token v1 = parser_expect(p, TOK_IDENT);
+    bool has_v2 = false;
+    Token v2 = v1;
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_COMMA)) {
+    parser_advance(p);
+    v2 = parser_expect(p, TOK_IDENT);
+    has_v2 = true;
+    }
+    parser_expect(p, TOK_IN);
+    bool prev_allow = ((__oc_notnull(p))->allow_struct_init);
+    ((__oc_notnull(p))->allow_struct_init) = false;
+    AstNode* e1 = parse_expr(p, ((uint32_t)0));
+    AstNode* node = ast_alloc_node(((__oc_notnull(p))->arena), NODE_FOR, tok);
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_DOTDOT)) {
+    parser_advance(p);
+    AstNode* e2 = parse_expr(p, ((uint32_t)0));
+    if (has_v2) {
+    parser_error(p, v2, (oc_string){ .ptr = (const uint8_t*)("parse error: range 'for' takes one variable, not two"), .len = sizeof("parse error: range 'for' takes one variable, not two") - 1 });
+    }
+    AstNode* range = ast_alloc_node(((__oc_notnull(p))->arena), NODE_PARAM, tok);
+    ((__oc_notnull(range))->type_name) = (oc_string){ .ptr = (const uint8_t*)(".."), .len = sizeof("..") - 1 };
+    ((__oc_notnull(range))->left) = e1;
+    ((__oc_notnull(range))->right) = e2;
+    ((__oc_notnull(node))->left) = range;
+    ((__oc_notnull(node))->tok) = v1;
+    }
+    else {
+    ((__oc_notnull(node))->left) = e1;
+    if (has_v2) {
+    ((__oc_notnull(node))->tok) = v2;
+    ((__oc_notnull(node))->type_name) = ((v1).slice);
+    }
+    else {
+    ((__oc_notnull(node))->tok) = v1;
+    ((__oc_notnull(node))->type_name) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    }
+    ((__oc_notnull(p))->allow_struct_init) = prev_allow;
+    ((__oc_notnull(p))->loop_depth) = __OC_ADD(((__oc_notnull(p))->loop_depth), ((int32_t)1));
+    ((__oc_notnull(node))->right) = parse_block(p);
+    ((__oc_notnull(p))->loop_depth) = __OC_SUB(((__oc_notnull(p))->loop_depth), ((int32_t)1));
+    return node;
+}
+
 AstNode* parse_stmt(Parser* p) {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_PRINT)) {
     return parse_print_stmt(p);
@@ -3918,6 +4028,12 @@ AstNode* parse_stmt(Parser* p) {
     }
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_WHILE)) {
     return parse_while_stmt(p);
+    }
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_FOR)) {
+    return parse_for_stmt(p);
+    }
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_DEFER)) {
+    return parse_defer_stmt(p);
     }
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_BREAK)) {
     Token tok = ((__oc_notnull(p))->current);
@@ -8572,6 +8688,14 @@ oc_string dz_type_of(Errs* e, AstNode* x) {
     if (starts_with(st, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) {
     st = __oc_slice_str(st, 1, ((st).len));
     }
+    if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    if (str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
+    return (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 };
+    }
+    if (str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 })) {
+    return (oc_string){ .ptr = (const uint8_t*)("*u8"), .len = sizeof("*u8") - 1 };
+    }
+    }
     if (dz_is_slice_type(st)) {
     if (str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
     return (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 };
@@ -9250,6 +9374,453 @@ void dz_catch(Errs* e, AstNode* c) {
     ((__oc_notnull(c))->right) = ((AstNode*)(0));
 }
 
+AstNode* dz_for(Errs* e, AstNode* s) {
+    Token at = ((__oc_notnull(s))->tok);
+    size_t scope = ((__oc_notnull(e))->sym_count);
+    bool is_range = false;
+    if (__OC_SEQ(((__oc_notnull(s))->left), !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(s))->left)))->tag), ==, NODE_PARAM)) {
+    if (str_eq(((__oc_notnull(((__oc_notnull(s))->left)))->type_name), (oc_string){ .ptr = (const uint8_t*)(".."), .len = sizeof("..") - 1 })) {
+    is_range = true;
+    }
+    }
+    }
+    if (is_range) {
+    AstNode* start = ((__oc_notnull(((__oc_notnull(s))->left)))->left);
+    AstNode* end = ((__oc_notnull(((__oc_notnull(s))->left)))->right);
+    dz_expr(e, start);
+    dz_expr(e, end);
+    oc_string rt = dz_type_of(e, start);
+    if (__OC_SEQ(((rt).len), ==, ((size_t)0))) {
+    rt = dz_type_of(e, end);
+    }
+    if (__OC_SEQ(((rt).len), ==, ((size_t)0))) {
+    rt = (oc_string){ .ptr = (const uint8_t*)("i32"), .len = sizeof("i32") - 1 };
+    }
+    dz_expect(e, start, rt);
+    dz_expect(e, end, rt);
+    oc_string idx_v = dz_tmp(e);
+    oc_string end_v = dz_tmp(e);
+    AstNode* init_i = dz_let(e, idx_v, rt, start, true, at);
+    AstNode* init_e = dz_let(e, end_v, rt, end, false, at);
+    AstNode* cond = dz_bin(e, TOK_LT, (oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 }, dz_ident(e, idx_v, at), dz_ident(e, end_v, at), at);
+    AstNode* bind_v = dz_let(e, ((((__oc_notnull(s))->tok)).slice), rt, dz_ident(e, idx_v, at), false, ((__oc_notnull(s))->tok));
+    AstNode* step = dz_assign(e, dz_ident(e, idx_v, at), dz_bin(e, TOK_PLUS, (oc_string){ .ptr = (const uint8_t*)("+"), .len = sizeof("+") - 1 }, dz_ident(e, idx_v, at), dz_int(e, (oc_string){ .ptr = (const uint8_t*)("1"), .len = sizeof("1") - 1 }, at), at), at);
+    AstNode* body_stmts = ((AstNode*)(0));
+    if (__OC_SEQ(((__oc_notnull(s))->right), !=, ((AstNode*)(0)))) {
+    body_stmts = dz_stmts(e, ((__oc_notnull(((__oc_notnull(s))->right)))->left));
+    }
+    AstNode* inner = dz_block(e, body_stmts, at);
+    ((__oc_notnull(bind_v))->next) = step;
+    ((__oc_notnull(step))->next) = inner;
+    AstNode* w = ast_alloc_node(((__oc_notnull(e))->arena), NODE_WHILE, dz_tok(at, TOK_WHILE, (oc_string){ .ptr = (const uint8_t*)("while"), .len = sizeof("while") - 1 }));
+    ((__oc_notnull(w))->left) = cond;
+    ((__oc_notnull(w))->right) = dz_block(e, bind_v, at);
+    ((__oc_notnull(init_i))->next) = init_e;
+    ((__oc_notnull(init_e))->next) = w;
+    ((__oc_notnull(e))->sym_count) = scope;
+    return dz_block(e, init_i, at);
+    }
+    dz_expr(e, ((__oc_notnull(s))->left));
+    oc_string ct = dz_type_of(e, ((__oc_notnull(s))->left));
+    bool valid_coll = str_eq(ct, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
+    if (dz_is_slice_type(ct)) {
+    valid_coll = true;
+    }
+    if (__OC_SEQ(((dz_array_len(ct)).len), >, ((size_t)0))) {
+    valid_coll = true;
+    }
+    if ((!valid_coll)) {
+    dz_err(e, ((__oc_notnull(s))->tok), (oc_string){ .ptr = (const uint8_t*)("for-in needs a range (a..b), string, slice ([]T) or array ([N]T)"), .len = sizeof("for-in needs a range (a..b), string, slice ([]T) or array ([N]T)") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    ((__oc_notnull(e))->sym_count) = scope;
+    return s;
+    }
+    oc_string et = dz_elem_type(ct);
+    oc_string arr_n = dz_array_len(ct);
+    AstNode* head = ((AstNode*)(0));
+    AstNode* base = ((__oc_notnull(s))->left);
+    if ((!dz_pure(base))) {
+    oc_string coll_v = dz_tmp(e);
+    head = dz_let(e, coll_v, ct, base, false, at);
+    base = dz_ident(e, coll_v, at);
+    }
+    AstNode* len_expr = ((AstNode*)(0));
+    if (__OC_SEQ(((arr_n).len), >, ((size_t)0))) {
+    len_expr = dz_len_expr(e, arr_n, at);
+    }
+    else {
+    len_expr = dz_field(e, dz_copy(e, base), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 }, at);
+    }
+    oc_string len_v = dz_tmp(e);
+    oc_string k_v = dz_tmp(e);
+    AstNode* init_n = dz_let(e, len_v, (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 }, len_expr, false, at);
+    AstNode* init_k = dz_let(e, k_v, (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 }, dz_int(e, (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 }, at), true, at);
+    oc_string idx_name = ((__oc_notnull(s))->type_name);
+    if (__OC_SEQ(((idx_name).len), ==, ((size_t)0))) {
+    idx_name = dz_tmp(e);
+    }
+    AstNode* bind_idx = dz_let(e, idx_name, (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 }, dz_ident(e, k_v, at), false, at);
+    AstNode* step_k = dz_assign(e, dz_ident(e, k_v, at), dz_bin(e, TOK_PLUS, (oc_string){ .ptr = (const uint8_t*)("+"), .len = sizeof("+") - 1 }, dz_ident(e, k_v, at), dz_int(e, (oc_string){ .ptr = (const uint8_t*)("1"), .len = sizeof("1") - 1 }, at), at), at);
+    AstNode* idx_node = ast_alloc_node(((__oc_notnull(e))->arena), NODE_INDEX, at);
+    ((__oc_notnull(idx_node))->left) = dz_copy(e, base);
+    ((__oc_notnull(idx_node))->right) = dz_ident(e, idx_name, at);
+    dz_lower_index(e, idx_node);
+    AstNode* bind_el = dz_let(e, ((((__oc_notnull(s))->tok)).slice), et, idx_node, false, ((__oc_notnull(s))->tok));
+    AstNode* body_stmts = ((AstNode*)(0));
+    if (__OC_SEQ(((__oc_notnull(s))->right), !=, ((AstNode*)(0)))) {
+    body_stmts = dz_stmts(e, ((__oc_notnull(((__oc_notnull(s))->right)))->left));
+    }
+    AstNode* inner = dz_block(e, body_stmts, at);
+    ((__oc_notnull(bind_idx))->next) = step_k;
+    ((__oc_notnull(step_k))->next) = bind_el;
+    ((__oc_notnull(bind_el))->next) = inner;
+    AstNode* cond = dz_bin(e, TOK_LT, (oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 }, dz_ident(e, k_v, at), dz_ident(e, len_v, at), at);
+    AstNode* w = ast_alloc_node(((__oc_notnull(e))->arena), NODE_WHILE, dz_tok(at, TOK_WHILE, (oc_string){ .ptr = (const uint8_t*)("while"), .len = sizeof("while") - 1 }));
+    ((__oc_notnull(w))->left) = cond;
+    ((__oc_notnull(w))->right) = dz_block(e, bind_idx, at);
+    ((__oc_notnull(init_n))->next) = init_k;
+    ((__oc_notnull(init_k))->next) = w;
+    head = dz_append(head, init_n);
+    ((__oc_notnull(e))->sym_count) = scope;
+    return dz_block(e, head, at);
+}
+
+void df_check(Errs* e, AstNode* n, int32_t loop_depth) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_RETURN)) {
+    dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("cannot jump out of a defer block with return, try, break or continue"), .len = sizeof("cannot jump out of a defer block with return, try, break or continue") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_TRY)) {
+    dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("cannot jump out of a defer block with return, try, break or continue"), .len = sizeof("cannot jump out of a defer block with return, try, break or continue") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_BREAK)) {
+    if (__OC_SEQ(loop_depth, <=, ((int32_t)0))) {
+    dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("cannot jump out of a defer block with return, try, break or continue"), .len = sizeof("cannot jump out of a defer block with return, try, break or continue") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CONTINUE)) {
+    if (__OC_SEQ(loop_depth, <=, ((int32_t)0))) {
+    dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("cannot jump out of a defer block with return, try, break or continue"), .len = sizeof("cannot jump out of a defer block with return, try, break or continue") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    }
+    else {
+    int32_t sub_depth = loop_depth;
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_WHILE)) {
+    sub_depth = __OC_ADD(sub_depth, ((int32_t)1));
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_FOR)) {
+    sub_depth = __OC_ADD(sub_depth, ((int32_t)1));
+    }
+    df_check(e, ((__oc_notnull(cur))->left), sub_depth);
+    df_check(e, ((__oc_notnull(cur))->right), sub_depth);
+    }
+    }
+    }
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+}
+
+oc_string df_lookup_rename(DfRename* r, oc_string name) {
+    size_t i = ((__oc_notnull(r))->count);
+    while (__OC_SEQ(i, >, ((size_t)0))) {
+    i = __OC_SUB(i, ((size_t)1));
+    if (str_eq(__OC_AT((((__oc_notnull(r))->old_names)), (i)), name)) {
+    return __OC_AT((((__oc_notnull(r))->new_names)), (i));
+    }
+    }
+    return name;
+}
+
+AstNode* df_clone_node(Arena* arena, AstNode* n, DfRename* r) {
+    if (__OC_SEQ(n, ==, ((AstNode*)(0)))) {
+    return n;
+    }
+    AstNode* c = ast_alloc_node(arena, ((__oc_notnull(n))->tag), ((__oc_notnull(n))->tok));
+    ((__oc_notnull(c))->type_name) = ((__oc_notnull(n))->type_name);
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_BLOCK)) {
+    size_t mark = ((__oc_notnull(r))->count);
+    ((__oc_notnull(c))->left) = df_clone_node(arena, ((__oc_notnull(n))->left), r);
+    ((__oc_notnull(r))->count) = mark;
+    ((__oc_notnull(c))->right) = df_clone_node(arena, ((__oc_notnull(n))->right), r);
+    ((__oc_notnull(c))->next) = df_clone_node(arena, ((__oc_notnull(n))->next), r);
+    return c;
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_LET)) {
+    ((__oc_notnull(c))->left) = df_clone_node(arena, ((__oc_notnull(n))->left), r);
+    if (__OC_SEQ(((((((__oc_notnull(n))->tok)).slice)).len), >, ((size_t)0))) {
+    oc_string renamed = str_concat(arena, ((((__oc_notnull(n))->tok)).slice), ((__oc_notnull(r))->tag));
+    if (__OC_SEQ(((__oc_notnull(r))->count), <, ((size_t)64))) {
+    __OC_AT((((__oc_notnull(r))->old_names)), (((__oc_notnull(r))->count))) = ((((__oc_notnull(n))->tok)).slice);
+    __OC_AT((((__oc_notnull(r))->new_names)), (((__oc_notnull(r))->count))) = renamed;
+    ((__oc_notnull(r))->count) = __OC_ADD(((__oc_notnull(r))->count), ((size_t)1));
+    }
+    ((((__oc_notnull(c))->tok)).slice) = renamed;
+    }
+    ((__oc_notnull(c))->right) = df_clone_node(arena, ((__oc_notnull(n))->right), r);
+    ((__oc_notnull(c))->next) = df_clone_node(arena, ((__oc_notnull(n))->next), r);
+    return c;
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_IDENT)) {
+    ((((__oc_notnull(c))->tok)).slice) = df_lookup_rename(r, ((((__oc_notnull(n))->tok)).slice));
+    }
+    ((__oc_notnull(c))->left) = df_clone_node(arena, ((__oc_notnull(n))->left), r);
+    ((__oc_notnull(c))->right) = df_clone_node(arena, ((__oc_notnull(n))->right), r);
+    ((__oc_notnull(c))->next) = df_clone_node(arena, ((__oc_notnull(n))->next), r);
+    return c;
+}
+
+AstNode* df_emit_range(DeferCtx* ctx, size_t hi, size_t lo) {
+    AstNode* head = ((AstNode*)(0));
+    size_t k = hi;
+    while (__OC_SEQ(k, >, lo)) {
+    k = __OC_SUB(k, ((size_t)1));
+    ((__oc_notnull(ctx))->clone_id) = __OC_ADD(((__oc_notnull(ctx))->clone_id), ((uint32_t)1));
+    uint8_t digits[10] = {0};
+    size_t pos = ((size_t)10);
+    uint32_t v = ((__oc_notnull(ctx))->clone_id);
+    while (__OC_SEQ(pos, >, ((size_t)0))) {
+    pos = __OC_SUB(pos, ((size_t)1));
+    __OC_AT((digits), (pos)) = ({ __auto_type _v = (__OC_ADD(((uint32_t)48), __OC_MOD(v, ((uint32_t)10)))); if (_v < 0 || (uint64_t)_v > 255ULL) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint8_t)_v; });
+    v = __OC_DIV(v, ((uint32_t)10));
+    if (__OC_SEQ(v, ==, ((uint32_t)0))) {
+    break;
+    }
+    }
+    StrBuf sb = strbuf_init(((__oc_notnull(((__oc_notnull(ctx))->e)))->arena), ((size_t)16));
+    strbuf_push_str((&(sb)), (oc_string){ .ptr = (const uint8_t*)("__df"), .len = sizeof("__df") - 1 });
+    while (__OC_SEQ(pos, <, ((size_t)10))) {
+    strbuf_push((&(sb)), __OC_AT((digits), (pos)));
+    pos = __OC_ADD(pos, ((size_t)1));
+    }
+    DfRename rn = (DfRename){ .old_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .new_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .count = ((size_t)0), .tag = gx_done(sb) };
+    AstNode* orig = __OC_AT((((__oc_notnull(ctx))->defers)), (k));
+    AstNode* cloned = ((AstNode*)(0));
+    if (__OC_SEQ(orig, !=, ((AstNode*)(0)))) {
+    cloned = dz_block(((__oc_notnull(ctx))->e), df_clone_node(((__oc_notnull(((__oc_notnull(ctx))->e)))->arena), ((__oc_notnull(orig))->left), (&(rn))), ((__oc_notnull(orig))->tok));
+    }
+    head = dz_append(head, cloned);
+    }
+    return head;
+}
+
+bool df_always_exits(AstNode* s) {
+    if (__OC_SEQ(s, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_RETURN)) {
+    return true;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BREAK)) {
+    return true;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_CONTINUE)) {
+    return true;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
+    AstNode* cur = ((__oc_notnull(s))->left);
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if (df_always_exits(cur)) {
+    return true;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_IF)) {
+    if (__OC_SEQ(((__oc_notnull(s))->right), ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(s))->right)))->next), ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if ((!df_always_exits(((__oc_notnull(s))->right)))) {
+    return false;
+    }
+    return df_always_exits(((__oc_notnull(((__oc_notnull(s))->right)))->next));
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_WHILE)) {
+    if (__OC_SEQ(((__oc_notnull(s))->left), ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(s))->left)))->tag), !=, NODE_BOOL)) {
+    return false;
+    }
+    if ((!str_eq(((((__oc_notnull(((__oc_notnull(s))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("true"), .len = sizeof("true") - 1 }))) {
+    return false;
+    }
+    return (!dz_has_break(((__oc_notnull(s))->right)));
+    }
+    return false;
+}
+
+void df_expand_if(DeferCtx* ctx, AstNode* if_node) {
+    if (__OC_SEQ(if_node, ==, ((AstNode*)(0)))) {
+    return;
+    }
+    df_expand_block(ctx, ((__oc_notnull(if_node))->right));
+    if (__OC_SEQ(((__oc_notnull(if_node))->right), !=, ((AstNode*)(0)))) {
+    AstNode* els = ((__oc_notnull(((__oc_notnull(if_node))->right)))->next);
+    if (__OC_SEQ(els, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(els))->tag), ==, NODE_BLOCK)) {
+    df_expand_block(ctx, els);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(els))->tag), ==, NODE_IF)) {
+    df_expand_if(ctx, els);
+    }
+    }
+    }
+    }
+}
+
+void df_expand_block(DeferCtx* ctx, AstNode* blk) {
+    if (__OC_SEQ(blk, ==, ((AstNode*)(0)))) {
+    return;
+    }
+    size_t base = ((__oc_notnull(ctx))->count);
+    AstNode* out_head = ((AstNode*)(0));
+    AstNode* s = ((__oc_notnull(blk))->left);
+    while (__OC_SEQ(s, !=, ((AstNode*)(0)))) {
+    AstNode* nxt = ((__oc_notnull(s))->next);
+    ((__oc_notnull(s))->next) = ((AstNode*)(0));
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_DEFER)) {
+    if (__OC_SEQ(((__oc_notnull(s))->left), !=, ((AstNode*)(0)))) {
+    df_expand_block(ctx, ((__oc_notnull(s))->left));
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), <, ((size_t)128))) {
+    __OC_AT((((__oc_notnull(ctx))->defers)), (((__oc_notnull(ctx))->count))) = ((__oc_notnull(s))->left);
+    ((__oc_notnull(ctx))->count) = __OC_ADD(((__oc_notnull(ctx))->count), ((size_t)1));
+    }
+    else {
+    dz_err(((__oc_notnull(ctx))->e), ((__oc_notnull(s))->tok), (oc_string){ .ptr = (const uint8_t*)("too many active defer statements in one function (128)"), .len = sizeof("too many active defer statements in one function (128)") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    }
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
+    df_expand_block(ctx, s);
+    out_head = dz_append(out_head, s);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_IF)) {
+    df_expand_if(ctx, s);
+    out_head = dz_append(out_head, s);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_WHILE)) {
+    if (__OC_SEQ(((__oc_notnull(ctx))->loop_depth), <, ((size_t)32))) {
+    __OC_AT((((__oc_notnull(ctx))->loop_base)), (((__oc_notnull(ctx))->loop_depth))) = ((__oc_notnull(ctx))->count);
+    ((__oc_notnull(ctx))->loop_depth) = __OC_ADD(((__oc_notnull(ctx))->loop_depth), ((size_t)1));
+    df_expand_block(ctx, ((__oc_notnull(s))->right));
+    ((__oc_notnull(ctx))->loop_depth) = __OC_SUB(((__oc_notnull(ctx))->loop_depth), ((size_t)1));
+    }
+    else {
+    df_expand_block(ctx, ((__oc_notnull(s))->right));
+    }
+    out_head = dz_append(out_head, s);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BREAK)) {
+    size_t lo = ((size_t)0);
+    if (__OC_SEQ(((__oc_notnull(ctx))->loop_depth), >, ((size_t)0))) {
+    lo = __OC_AT((((__oc_notnull(ctx))->loop_base)), (__OC_SUB(((__oc_notnull(ctx))->loop_depth), ((size_t)1))));
+    }
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), >, lo)) {
+    AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), lo);
+    chain = dz_append(chain, s);
+    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    }
+    else {
+    out_head = dz_append(out_head, s);
+    }
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_CONTINUE)) {
+    size_t lo = ((size_t)0);
+    if (__OC_SEQ(((__oc_notnull(ctx))->loop_depth), >, ((size_t)0))) {
+    lo = __OC_AT((((__oc_notnull(ctx))->loop_base)), (__OC_SUB(((__oc_notnull(ctx))->loop_depth), ((size_t)1))));
+    }
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), >, lo)) {
+    AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), lo);
+    chain = dz_append(chain, s);
+    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    }
+    else {
+    out_head = dz_append(out_head, s);
+    }
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_RETURN)) {
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), >, ((size_t)0))) {
+    bool has_val = false;
+    if (__OC_SEQ(((__oc_notnull(s))->left), !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((((__oc_notnull(((__oc_notnull(ctx))->e)))->fn_ret)).len), >, ((size_t)0))) {
+    if ((!str_eq(((__oc_notnull(((__oc_notnull(ctx))->e)))->fn_ret), (oc_string){ .ptr = (const uint8_t*)("void"), .len = sizeof("void") - 1 }))) {
+    has_val = true;
+    }
+    }
+    }
+    if (has_val) {
+    oc_string tmp = dz_tmp(((__oc_notnull(ctx))->e));
+    AstNode* ret_let = dz_let(((__oc_notnull(ctx))->e), tmp, ((__oc_notnull(((__oc_notnull(ctx))->e)))->fn_ret), ((__oc_notnull(s))->left), false, ((__oc_notnull(s))->tok));
+    AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), ((size_t)0));
+    AstNode* ret_stmt = ast_alloc_node(((__oc_notnull(((__oc_notnull(ctx))->e)))->arena), NODE_RETURN, ((__oc_notnull(s))->tok));
+    ((__oc_notnull(ret_stmt))->left) = dz_ident(((__oc_notnull(ctx))->e), tmp, ((__oc_notnull(s))->tok));
+    ((__oc_notnull(ret_let))->next) = chain;
+    ret_let = dz_append(ret_let, ret_stmt);
+    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), ret_let, ((__oc_notnull(s))->tok)));
+    }
+    else {
+    AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), ((size_t)0));
+    chain = dz_append(chain, s);
+    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    }
+    }
+    else {
+    out_head = dz_append(out_head, s);
+    }
+    }
+    else {
+    out_head = dz_append(out_head, s);
+    }
+    }
+    }
+    }
+    }
+    }
+    }
+    s = nxt;
+    }
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), >, base)) {
+    bool exits = false;
+    AstNode* chk = out_head;
+    while (__OC_SEQ(chk, !=, ((AstNode*)(0)))) {
+    if (df_always_exits(chk)) {
+    exits = true;
+    break;
+    }
+    chk = ((__oc_notnull(chk))->next);
+    }
+    if ((!exits)) {
+    out_head = dz_append(out_head, df_emit_range(ctx, ((__oc_notnull(ctx))->count), base));
+    }
+    }
+    ((__oc_notnull(ctx))->count) = base;
+    ((__oc_notnull(blk))->left) = out_head;
+}
+
+void df_expand_fn(Errs* e, AstNode* f) {
+    if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
+    return;
+    }
+    DeferCtx ctx = (DeferCtx){ .e = e, .defers = { ((AstNode*)(0)) }, .count = ((size_t)0), .loop_base = { ((size_t)0) }, .loop_depth = ((size_t)0), .clone_id = ((uint32_t)0) };
+    df_expand_block((&(ctx)), ((__oc_notnull(f))->right));
+}
+
 AstNode* dz_stmt_in(Errs* e, AstNode* s) {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
     ((__oc_notnull(s))->left) = dz_stmts(e, ((__oc_notnull(s))->left));
@@ -9279,6 +9850,16 @@ AstNode* dz_stmt_in(Errs* e, AstNode* s) {
     }
     if (__OC_SEQ(((__oc_notnull(s))->right), !=, ((AstNode*)(0)))) {
     ((__oc_notnull(((__oc_notnull(s))->right)))->left) = dz_stmts(e, ((__oc_notnull(((__oc_notnull(s))->right)))->left));
+    }
+    return s;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_FOR)) {
+    return dz_for(e, s);
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_DEFER)) {
+    if (__OC_SEQ(((__oc_notnull(s))->left), !=, ((AstNode*)(0)))) {
+    df_check(e, ((__oc_notnull(((__oc_notnull(s))->left)))->left), ((int32_t)0));
+    ((__oc_notnull(((__oc_notnull(s))->left)))->left) = dz_stmts(e, ((__oc_notnull(((__oc_notnull(s))->left)))->left));
     }
     return s;
     }
@@ -9791,11 +10372,13 @@ bool dz_has_break(AstNode* n) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), !=, NODE_WHILE)) {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), !=, NODE_FOR)) {
     if (dz_has_break(((__oc_notnull(cur))->left))) {
     return true;
     }
     if (dz_has_break(((__oc_notnull(cur))->right))) {
     return true;
+    }
     }
     }
     cur = ((__oc_notnull(cur))->next);
@@ -9892,6 +10475,7 @@ void dz_fn(Errs* e, AstNode* f) {
     p = ((__oc_notnull(p))->next);
     }
     ((__oc_notnull(((__oc_notnull(f))->right)))->left) = dz_stmts(e, ((__oc_notnull(((__oc_notnull(f))->right)))->left));
+    df_expand_fn(e, f);
 }
 
 bool desugar_errors(AstNode* root, Arena* arena, SourceMap* m) {
@@ -16741,7 +17325,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     else {
     if (__OC_SEQ(((__oc_notnull(scan))->tag), ==, NODE_LET)) {
     if (__OC_SEQ(((__oc_notnull(scan))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(ng))->const_count), <, ((size_t)128))) {
+    if (__OC_SEQ(((__oc_notnull(ng))->const_count), <, ((size_t)512))) {
     AstNode* lit = ((__oc_notnull(scan))->left);
     bool negative = false;
     if (__OC_SEQ(((__oc_notnull(lit))->tag), ==, NODE_UNARY)) {
@@ -16785,7 +17369,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     ((__oc_notnull(ng))->const_count) = __OC_ADD(((__oc_notnull(ng))->const_count), ((size_t)1));
     }
     else {
-    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many top-level constants (128)"), .len = sizeof("native codegen error: too many top-level constants (128)") - 1 });
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many top-level constants (512)"), .len = sizeof("native codegen error: too many top-level constants (512)") - 1 });
     }
     }
     }
