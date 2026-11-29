@@ -1117,8 +1117,11 @@ struct VarInfo {
     fd_open: bool,
     fd_closed: bool,
     fd_source: bool,
-    cmd_tainted: bool,
-    path_tainted: bool,
+    // Taint masks, one for command sinks and one for path sinks (sanitize_path clears only
+    // the path one): bit 0 = external input; bit k + 1 = data from parameter k of the function
+    // being checked, so the function's summary can say what reaches its sinks and results.
+    cmd_taint: u32,
+    path_taint: u32,
     // A copy of a file descriptor (`let g = fd`, or the field fd_field of `S { fd: fd }`):
     // 1 + index of the variable that owns it, whose state closing either name changes. 0: none.
     fd_owner: usize,
@@ -1129,6 +1132,7 @@ struct VarInfo {
 // (0 = none, 1 = may reset, 2 = may deinit). 16 parameter slots per function.
 struct FnEffects {
     names: [1024]string,
+    index: [2048]u32, // open-addressing hash of names: 1 + slot, 0 = empty
     effects: [16384]u8,
     // borrows[f * 16 + n]: the value returned by function f may point into the arena behind
     // its parameter n (f allocates from it, directly or through its callees).
@@ -1141,7 +1145,18 @@ struct FnEffects {
     outs: [16384]bool,
     fd_closes: [16384]bool,
     fd_returns: [1024]bool,
-    ret_tainted: [1024]bool,
+    ret_tainted: [1024]bool, // syntactic fallback, for a callee not checked yet (recursion)
+    // Taint summaries recorded while each function is checked (callees are checked first):
+    // masks over the function's parameters as in VarInfo.cmd_taint. ret_*: what the result
+    // may hold; sink_*: parameters that reach a command / path sink; out_*[f * 16 + m]: what f
+    // may store into the memory its parameter m points to.
+    checked: [1024]bool,
+    ret_cmd: [1024]u32,
+    ret_path: [1024]u32,
+    sink_cmd: [1024]u32,
+    sink_path: [1024]u32,
+    out_cmd: [16384]u32,
+    out_path: [16384]u32,
     // names of the function being summarized whose elements are numbers (s: string, p: *u8,
     // buf: [64]u8): s[i] reads a number, never a view
     scalar_names: [512]string,
@@ -1168,6 +1183,9 @@ struct Validator {
     loop_var_marks: [32]usize,
     loop_depth: usize,
     sanitized_arr: string,
+    fn_slot: i32, // FnEffects slot of the function being checked, -1 if none
+    param_count: usize, // its parameters are vars[0 .. param_count]
+    std_fn: bool,       // defined in std/: its file functions are the sanctioned path API
 }
 
 fn validator_find_var(v: *mut Validator, name: string) -> i32 {
@@ -1363,12 +1381,23 @@ fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return false;
 }
 
+fn fx_hash(name: string) -> usize {
+    let mut h: u64 = 14695981039346656037; // FNV-1a
+    let mut i: usize = 0;
+    while i < name.len {
+        h = wrapping_mul(h ^ name[i].as(u64), 1099511628211);
+        i = i + 1;
+    }
+    return (h % 2048).as(usize);
+}
+
 fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
     if fx == (0).as(*mut FnEffects) { return -1; }
-    let mut i: usize = 0;
-    while i < fx.count {
-        if str_eq(fx.names[i], fn_name) { return i.as(i32); }
-        i = i + 1;
+    let mut h: usize = fx_hash(fn_name);
+    while fx.index[h] != 0 {
+        let slot: usize = (fx.index[h] - 1).as(usize);
+        if str_eq(fx.names[slot], fn_name) { return slot.as(i32); }
+        h = (h + 1) % 2048;
     }
     return -1;
 }
@@ -1416,6 +1445,14 @@ fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
 }
 
 fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
+    if is_taint_source(fn_name) { return true; }
+    if fx == (0).as(*mut FnEffects) { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.ret_tainted[f.as(usize)];
+}
+
+fn is_taint_source(fn_name: string) -> bool {
     if str_eq(fn_name, "getenv") { return true; }
     if str_eq(fn_name, "sys_argv") { return true; }
     if str_eq(fn_name, "stdin_line") { return true; }
@@ -1427,10 +1464,36 @@ fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
     if str_eq(fn_name, "env_get") { return true; }
     if str_eq(fn_name, "net_recv") { return true; }
     if str_eq(fn_name, "file_read_arena") { return true; }
-    if fx == (0).as(*mut FnEffects) { return false; }
-    let f: i32 = fx_lookup(fx, fn_name);
+    return false;
+}
+
+// Whether `tok` is in a module of the standard library (std/..., or .../std/... when it was
+// found next to the compiler).
+fn in_std_module(m: *SourceMap, tok: Token) -> bool {
+    let f: i32 = srcmap_file(m, tok.line);
     if f < 0 { return false; }
-    return fx.ret_tainted[f.as(usize)];
+    let path: string = m.path[f.as(usize)];
+    if starts_with(path, "std/") { return true; }
+    return contains(path, "/std/");
+}
+
+fn taint_bit(k: usize) -> u32 { return (1).as(u32) << (k + 1).as(u32); }
+
+// Arenas hold allocator state, not data: storing a size derived from input does not make
+// what is allocated from them tainted.
+fn taint_carrier(t: string) -> bool {
+    if str_eq(t, "Arena") { return false; }
+    if str_eq(t, "*mut Arena") { return false; }
+    if str_eq(t, "*Arena") { return false; }
+    return true;
+}
+
+// The checked summary slot of the function a call names, -1 if it has none (yet).
+fn taint_summary_slot(fx: *mut FnEffects, fn_name: string) -> i32 {
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return -1; }
+    if !fx.checked[f.as(usize)] { return -1; }
+    return f;
 }
 
 fn fn_has_call_named(n: *mut AstNode, target: string) -> bool {
@@ -2960,66 +3023,111 @@ fn is_taint_combinator(fn_name: string) -> bool {
 }
 
 fn expr_is_tainted(v: *mut Validator, expr: *mut AstNode, for_cmd_sink: bool) -> bool {
-    if expr == (0).as(*mut AstNode) { return false; }
-    if expr.tag == NODE_INT { return false; }
-    if expr.tag == NODE_BOOL { return false; }
-    if expr.tag == NODE_FLOAT { return false; }
-    if expr.tag == NODE_STRING { return false; }
+    return (expr_taint(v, expr, for_cmd_sink) & 1) != 0;
+}
+
+fn var_taint(vi: VarInfo, for_cmd_sink: bool) -> u32 {
+    if for_cmd_sink { return vi.cmd_taint; }
+    return vi.path_taint;
+}
+
+// Taint mask of `expr` (see VarInfo.cmd_taint).
+fn expr_taint(v: *mut Validator, expr: *mut AstNode, for_cmd_sink: bool) -> u32 {
+    if expr == (0).as(*mut AstNode) { return 0; }
+    if expr.tag == NODE_INT { return 0; }
+    if expr.tag == NODE_BOOL { return 0; }
+    if expr.tag == NODE_FLOAT { return 0; }
+    if expr.tag == NODE_STRING { return 0; }
     if expr.tag == NODE_IDENT {
         if v.sanitized_arr.len > 0 {
-            if str_eq(expr.tok.slice, v.sanitized_arr) { return false; }
+            if str_eq(expr.tok.slice, v.sanitized_arr) { return 0; }
         }
         let idx: i32 = validator_find_var(v, expr.tok.slice);
-        if idx < 0 { return false; }
-        if for_cmd_sink { return v.vars[idx.as(usize)].cmd_tainted; }
-        return v.vars[idx.as(usize)].path_tainted;
+        if idx < 0 { return 0; }
+        return var_taint(v.vars[idx.as(usize)], for_cmd_sink);
     }
     if expr.tag == NODE_FIELD_ACCESS {
-        if str_eq(expr.tok.slice, "len") { return false; }
-        return expr_is_tainted(v, expr.left, for_cmd_sink);
+        if str_eq(expr.tok.slice, "len") { return 0; }
+        return expr_taint(v, expr.left, for_cmd_sink);
     }
     if expr.tag == NODE_INDEX {
         if v.sanitized_arr.len > 0 {
-            if str_eq(get_ident_name(expr.left), v.sanitized_arr) { return false; }
+            if str_eq(get_ident_name(expr.left), v.sanitized_arr) { return 0; }
         }
-        return expr_is_tainted(v, expr.left, for_cmd_sink);
+        return expr_taint(v, expr.left, for_cmd_sink);
     }
-    if expr.tag == NODE_SLICE { return expr_is_tainted(v, expr.left, for_cmd_sink); }
-    if expr.tag == NODE_CAST { return expr_is_tainted(v, expr.left, for_cmd_sink); }
-    if expr.tag == NODE_ADDRESS_OF { return expr_is_tainted(v, expr.left, for_cmd_sink); }
-    if expr.tag == NODE_DEREF { return expr_is_tainted(v, expr.left, for_cmd_sink); }
-    if expr.tag == NODE_UNARY { return expr_is_tainted(v, expr.left, for_cmd_sink); }
+    if expr.tag == NODE_SLICE { return expr_taint(v, expr.left, for_cmd_sink); }
+    if expr.tag == NODE_CAST { return expr_taint(v, expr.left, for_cmd_sink); }
+    if expr.tag == NODE_ADDRESS_OF { return expr_taint(v, expr.left, for_cmd_sink); }
+    if expr.tag == NODE_DEREF { return expr_taint(v, expr.left, for_cmd_sink); }
+    if expr.tag == NODE_UNARY { return expr_taint(v, expr.left, for_cmd_sink); }
     if expr.tag == NODE_BINARY {
-        if expr_is_tainted(v, expr.left, for_cmd_sink) { return true; }
-        return expr_is_tainted(v, expr.right, for_cmd_sink);
+        return expr_taint(v, expr.left, for_cmd_sink) | expr_taint(v, expr.right, for_cmd_sink);
+    }
+    if expr.tag == NODE_STRUCT_INIT { // S { p: x }: holds every field value
+        let mut t: u32 = 0;
+        let mut f: *mut AstNode = expr.left;
+        while f != (0).as(*mut AstNode) {
+            t = t | expr_taint(v, f.left, for_cmd_sink);
+            f = f.next;
+        }
+        return t;
+    }
+    if expr.tag == NODE_ARRAY_INIT {
+        let mut t: u32 = 0;
+        let mut el: *mut AstNode = expr.left;
+        while el != (0).as(*mut AstNode) {
+            t = t | expr_taint(v, el, for_cmd_sink);
+            el = el.next;
+        }
+        return t;
     }
     if expr.tag == NODE_CALL {
         if str_eq(expr.tok.slice, "sanitize_path") {
-            if !for_cmd_sink { return false; }
-            return expr_is_tainted(v, expr.left, for_cmd_sink);
+            if !for_cmd_sink { return 0; }
+            return call_args_taint(v, expr.left, for_cmd_sink, 4294967295);
         }
-        if str_eq(expr.tok.slice, "is_safe_path") { return false; }
-        if fx_ret_tainted(v.fx, expr.tok.slice) { return true; }
+        if str_eq(expr.tok.slice, "is_safe_path") { return 0; }
+        if is_taint_source(expr.tok.slice) { return 1; }
         if is_taint_combinator(expr.tok.slice) {
-            let mut a: *mut AstNode = expr.left;
-            while a != (0).as(*mut AstNode) {
-                if expr_is_tainted(v, a, for_cmd_sink) { return true; }
-                a = a.next;
-            }
-            return false;
+            return call_args_taint(v, expr.left, for_cmd_sink, 4294967295);
         }
+        let f: i32 = taint_summary_slot(v.fx, expr.tok.slice);
+        if f >= 0 {
+            let mut r: u32 = v.fx.ret_path[f.as(usize)];
+            if for_cmd_sink { r = v.fx.ret_cmd[f.as(usize)]; }
+            return (r & 1) | call_args_taint(v, expr.left, for_cmd_sink, r >> 1);
+        }
+        // Not checked yet (a recursive call): the syntactic summaries.
+        if fx_ret_tainted(v.fx, expr.tok.slice) { return 1; }
+        let mut t: u32 = 0;
         let mut a: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while a != (0).as(*mut AstNode) {
             if fx_param_views(v.fx, expr.tok.slice, ai) {
-                if expr_is_tainted(v, a, for_cmd_sink) { return true; }
+                t = t | expr_taint(v, a, for_cmd_sink);
             }
             a = a.next;
             ai = ai + 1;
         }
-        return false;
+        return t;
     }
-    return false;
+    return 0;
+}
+
+// Union of the taint of the arguments selected by `params` (bit k = argument k).
+fn call_args_taint(v: *mut Validator, args: *mut AstNode, for_cmd_sink: bool, params: u32) -> u32 {
+    let mut t: u32 = 0;
+    let mut a: *mut AstNode = args;
+    let mut k: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        let mut sel: bool = k >= 16;
+        if k < 16 { sel = ((params >> k.as(u32)) & 1) != 0; }
+        if sel { t = t | expr_taint(v, a, for_cmd_sink); }
+        a = a.next;
+        k = k + 1;
+    }
+    return t;
 }
 
 fn is_bytes_view_call(e: *mut AstNode) -> bool {
@@ -3108,31 +3216,71 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
             close_arg = close_arg.next;
             ci = ci + 1;
         }
-        if str_eq(expr.tok.slice, "system") {
-            if expr.left != (0).as(*mut AstNode) {
-                if expr_is_tainted(v, expr.left, true) {
-                    print_src_loc(v.srcmap, expr.tok);
-                    print_str_raw("security error: tainted external input passed to command sink 'system' without is_safe_path sanitization (CWE-78)\n");
-                    v.has_error = true;
-                    return false;
+        // Sinks: the command and path arguments of these calls, and the arguments a checked
+        // function passes on to one (its sink summary). Parameter bits that reach a sink go
+        // into this function's own summary, so its callers are checked in turn.
+        let mut sink_cmd: u32 = 0;
+        let mut sink_path: u32 = 0;
+        let mut wrapper: bool = false;
+        if str_eq(expr.tok.slice, "system") { sink_cmd = 1; }
+        if str_eq(expr.tok.slice, "sys_open") { sink_path = 1; }
+        if str_eq(expr.tok.slice, "sys_unlink") { sink_path = 1; }
+        if str_eq(expr.tok.slice, "sys_chmod") { sink_path = 1; }
+        if str_eq(expr.tok.slice, "sys_rmdir") { sink_path = 1; }
+        let sink_f: i32 = taint_summary_slot(v.fx, expr.tok.slice);
+        if sink_f >= 0 {
+            if sink_cmd == 0 {
+                if sink_path == 0 {
+                    sink_cmd = v.fx.sink_cmd[sink_f.as(usize)] >> 1;
+                    sink_path = v.fx.sink_path[sink_f.as(usize)] >> 1;
+                    wrapper = true;
                 }
             }
         }
-        let mut is_path_sink: bool = str_eq(expr.tok.slice, "sys_open");
-        if str_eq(expr.tok.slice, "sys_unlink") { is_path_sink = true; }
-        if str_eq(expr.tok.slice, "sys_chmod") { is_path_sink = true; }
-        if str_eq(expr.tok.slice, "sys_rmdir") { is_path_sink = true; }
-        if is_path_sink {
-            if expr.left != (0).as(*mut AstNode) {
-                if expr_is_tainted(v, expr.left, false) {
+        let mut sa: *mut AstNode = expr.left;
+        let mut sk: usize = 0;
+        while sa != (0).as(*mut AstNode) {
+            if sk >= 16 { break; }
+            let sel: u32 = (1).as(u32) << sk.as(u32);
+            if (sink_cmd & sel) != 0 {
+                let t: u32 = expr_taint(v, sa, true);
+                if (t & 1) != 0 {
                     print_src_loc(v.srcmap, expr.tok);
-                    print_str_raw("security error: tainted path passed to syscall '");
-                    print_str_raw(expr.tok.slice);
-                    print_str_raw("' without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\n");
+                    if wrapper {
+                        print_str_raw("security error: tainted external input passed to '");
+                        print_str_raw(expr.tok.slice);
+                        print_str_raw("', which passes it to command sink 'system', without is_safe_path sanitization (CWE-78)\n");
+                    } else {
+                        print_str_raw("security error: tainted external input passed to command sink 'system' without is_safe_path sanitization (CWE-78)\n");
+                    }
                     v.has_error = true;
                     return false;
                 }
+                if v.fn_slot >= 0 { v.fx.sink_cmd[v.fn_slot.as(usize)] = v.fx.sink_cmd[v.fn_slot.as(usize)] | t; }
             }
+            if (sink_path & sel) != 0 {
+                let t: u32 = expr_taint(v, sa, false);
+                if (t & 1) != 0 {
+                    print_src_loc(v.srcmap, expr.tok);
+                    if wrapper {
+                        print_str_raw("security error: tainted path passed to '");
+                        print_str_raw(expr.tok.slice);
+                        print_str_raw("', which passes it to a path syscall,");
+                    } else {
+                        print_str_raw("security error: tainted path passed to syscall '");
+                        print_str_raw(expr.tok.slice);
+                        print_str_raw("'");
+                    }
+                    print_str_raw(" without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\n");
+                    v.has_error = true;
+                    return false;
+                }
+                if v.fn_slot >= 0 {
+                    if !v.std_fn { v.fx.sink_path[v.fn_slot.as(usize)] = v.fx.sink_path[v.fn_slot.as(usize)] | t; }
+                }
+            }
+            sa = sa.next;
+            sk = sk + 1;
         }
         if wrapping_op(expr.tok.slice).len > 0 {
             // wrapping_add(x, 1): a literal argument takes the other argument's type.
@@ -3264,8 +3412,8 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
                     if b_name.len == 0 { b_name = get_ident_name(expr.left.next); }
                     let b_idx: i32 = validator_find_var(v, b_name);
                     if b_idx >= 0 {
-                        v.vars[b_idx.as(usize)].cmd_tainted = true;
-                        v.vars[b_idx.as(usize)].path_tainted = true;
+                        v.vars[b_idx.as(usize)].cmd_taint = v.vars[b_idx.as(usize)].cmd_taint | 1;
+                        v.vars[b_idx.as(usize)].path_taint = v.vars[b_idx.as(usize)].path_taint | 1;
                     }
                 }
             }
@@ -3277,8 +3425,8 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
             let b_name: string = get_ident_name(expr.left);
             let b_idx: i32 = validator_find_var(v, b_name);
             if b_idx >= 0 {
-                v.vars[b_idx.as(usize)].cmd_tainted = true;
-                v.vars[b_idx.as(usize)].path_tainted = true;
+                v.vars[b_idx.as(usize)].cmd_taint = v.vars[b_idx.as(usize)].cmd_taint | 1;
+                v.vars[b_idx.as(usize)].path_taint = v.vars[b_idx.as(usize)].path_taint | 1;
             }
         }
         let mut is_sb_append: bool = str_eq(expr.tok.slice, "buf_append");
@@ -3290,14 +3438,35 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
                     let dst_name: string = get_arena_arg_name(expr.left);
                     let dst_idx: i32 = validator_find_var(v, dst_name);
                     if dst_idx >= 0 {
-                        if expr_is_tainted(v, expr.left.next, true) {
-                            v.vars[dst_idx.as(usize)].cmd_tainted = true;
-                        }
-                        if expr_is_tainted(v, expr.left.next, false) {
-                            v.vars[dst_idx.as(usize)].path_tainted = true;
+                        v.vars[dst_idx.as(usize)].cmd_taint = v.vars[dst_idx.as(usize)].cmd_taint | expr_taint(v, expr.left.next, true);
+                        v.vars[dst_idx.as(usize)].path_taint = v.vars[dst_idx.as(usize)].path_taint | expr_taint(v, expr.left.next, false);
+                    }
+                }
+            }
+        }
+        // What a checked callee stores through its pointer parameters (out_* summary).
+        let out_f: i32 = taint_summary_slot(v.fx, expr.tok.slice);
+        if out_f >= 0 {
+            let mut oa: *mut AstNode = expr.left;
+            let mut om: usize = 0;
+            while oa != (0).as(*mut AstNode) {
+                if om >= 16 { break; }
+                let oc: u32 = v.fx.out_cmd[out_f.as(usize) * 16 + om];
+                let op: u32 = v.fx.out_path[out_f.as(usize) * 16 + om];
+                if (oc | op) != 0 {
+                    let mut tgt: string = get_underlying_address_of(oa);
+                    if tgt.len == 0 { tgt = fx_root_name(oa); }
+                    let t_idx: i32 = validator_find_var(v, tgt);
+                    if t_idx >= 0 {
+                        let ti: usize = t_idx.as(usize);
+                        if taint_carrier(v.vars[ti].type_name) {
+                            v.vars[ti].cmd_taint = v.vars[ti].cmd_taint | (oc & 1) | call_args_taint(v, expr.left, true, oc >> 1);
+                            v.vars[ti].path_taint = v.vars[ti].path_taint | (op & 1) | call_args_taint(v, expr.left, false, op >> 1);
                         }
                     }
                 }
+                oa = oa.next;
+                om = om + 1;
             }
         }
         // Mark FDs closed AFTER validating arguments (so `sys_close(fd)` does not see itself as closed).
@@ -3471,8 +3640,8 @@ struct VSnap {
     fd_open: [512]bool,
     fd_closed: [512]bool,
     fd_source: [512]bool,
-    cmd_tainted: [512]bool,
-    path_tainted: [512]bool,
+    cmd_taint: [512]u32,
+    path_taint: [512]u32,
     deinit: [128]string,
     deinit_count: usize,
 }
@@ -3486,8 +3655,8 @@ fn vsnap_take(v: *mut Validator, s: *mut VSnap) {
         s.fd_open[i] = v.vars[i].fd_open;
         s.fd_closed[i] = v.vars[i].fd_closed;
         s.fd_source[i] = v.vars[i].fd_source;
-        s.cmd_tainted[i] = v.vars[i].cmd_tainted;
-        s.path_tainted[i] = v.vars[i].path_tainted;
+        s.cmd_taint[i] = v.vars[i].cmd_taint;
+        s.path_taint[i] = v.vars[i].path_taint;
         i = i + 1;
     }
     i = 0;
@@ -3507,8 +3676,8 @@ fn vsnap_restore(v: *mut Validator, s: *VSnap) {
         v.vars[i].fd_open = s.fd_open[i];
         v.vars[i].fd_closed = s.fd_closed[i];
         v.vars[i].fd_source = s.fd_source[i];
-        v.vars[i].cmd_tainted = s.cmd_tainted[i];
-        v.vars[i].path_tainted = s.path_tainted[i];
+        v.vars[i].cmd_taint = s.cmd_taint[i];
+        v.vars[i].path_taint = s.path_taint[i];
         i = i + 1;
     }
     i = 0;
@@ -3530,8 +3699,8 @@ fn vsnap_join(v: *mut Validator, s: *VSnap) {
         if s.fd_open[i] { v.vars[i].fd_open = true; }
         if s.fd_closed[i] { v.vars[i].fd_closed = true; }
         if s.fd_source[i] { v.vars[i].fd_source = true; }
-        if s.cmd_tainted[i] { v.vars[i].cmd_tainted = true; }
-        if s.path_tainted[i] { v.vars[i].path_tainted = true; }
+        v.vars[i].cmd_taint = v.vars[i].cmd_taint | s.cmd_taint[i];
+        v.vars[i].path_taint = v.vars[i].path_taint | s.path_taint[i];
         i = i + 1;
     }
     i = 0;
@@ -3550,8 +3719,8 @@ fn vsnap_changed(v: *mut Validator, s: *VSnap, n: usize) -> bool {
         if !arena_list_eq(v.vars[i].borrowed_from_var, s.vars[i]) { return true; }
         if v.vars[i].fd_open != s.fd_open[i] { return true; }
         if v.vars[i].fd_closed != s.fd_closed[i] { return true; }
-        if v.vars[i].cmd_tainted != s.cmd_tainted[i] { return true; }
-        if v.vars[i].path_tainted != s.path_tainted[i] { return true; }
+        if v.vars[i].cmd_taint != s.cmd_taint[i] { return true; }
+        if v.vars[i].path_taint != s.path_taint[i] { return true; }
         i = i + 1;
     }
     return false;
@@ -3683,8 +3852,8 @@ fn apply_if_refinement(v: *mut Validator, cond: *mut AstNode, is_then: bool) -> 
                     if cond.left.tag == NODE_IDENT {
                         let idx: i32 = validator_find_var(v, cond.left.tok.slice);
                         if idx >= 0 {
-                            v.vars[idx.as(usize)].cmd_tainted = false;
-                            v.vars[idx.as(usize)].path_tainted = false;
+                            v.vars[idx.as(usize)].cmd_taint = 0;
+                            v.vars[idx.as(usize)].path_taint = 0;
                         }
                     } else if cond.left.tag == NODE_INDEX {
                         if cond.left.left != (0).as(*mut AstNode) {
@@ -3793,6 +3962,21 @@ fn check_fd_leaks_range(v: *mut Validator, lo: usize, hi: usize, tok: Token, ctx
         i = i + 1;
     }
     return true;
+}
+
+// At an exit of the function: what its parameters (the first variables) now hold besides
+// themselves was stored into the memory they point to: the out_* summary.
+fn taint_record_exit(v: *mut Validator) {
+    if v.fn_slot < 0 { return; }
+    let slot: usize = v.fn_slot.as(usize);
+    let mut k: usize = 0;
+    while k < v.param_count {
+        if k >= 16 { break; }
+        let own: u32 = taint_bit(k);
+        v.fx.out_cmd[slot * 16 + k] = v.fx.out_cmd[slot * 16 + k] | (v.vars[k].cmd_taint & ~own);
+        v.fx.out_path[slot * 16 + k] = v.fx.out_path[slot * 16 + k] | (v.vars[k].path_taint & ~own);
+        k = k + 1;
+    }
 }
 
 fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
@@ -3991,8 +4175,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         }
-        let let_cmd_taint: bool = expr_is_tainted(v, stmt.left, true);
-        let let_path_taint: bool = expr_is_tainted(v, stmt.left, false);
+        let let_cmd_taint: u32 = expr_taint(v, stmt.left, true);
+        let let_path_taint: u32 = expr_taint(v, stmt.left, false);
         v.vars[v.vars_count] = VarInfo {
             name: stmt.tok.slice,
             type_name: inferred_type,
@@ -4006,8 +4190,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             fd_open: let_fd_open,
             fd_closed: false,
             fd_source: let_fd_src,
-            cmd_tainted: let_cmd_taint,
-            path_tainted: let_path_taint,
+            cmd_taint: let_cmd_taint,
+            path_taint: let_path_taint,
             fd_owner: let_fd_owner,
             fd_field: let_fd_field,
         };
@@ -4117,6 +4301,18 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
 
         if !is_direct_ident {
+            // a[i] = x, s.f = x, *p = x: the variable at the root holds x as well as what it held.
+            let st_idx: i32 = validator_find_var(v, fx_root_name(stmt.left));
+            if st_idx >= 0 {
+                let si: usize = st_idx.as(usize);
+                if taint_carrier(v.vars[si].type_name) {
+                    v.vars[si].cmd_taint = v.vars[si].cmd_taint | expr_taint(v, stmt.right, true);
+                    v.vars[si].path_taint = v.vars[si].path_taint | expr_taint(v, stmt.right, false);
+                }
+            }
+        }
+
+        if !is_direct_ident {
             // ptrs[i] = arena_alloc(...) or h.p = ...: storing an arena pointer into a local
             // array or struct makes the whole aggregate borrow from that arena.
             if rhs_arena.len > 0 {
@@ -4159,8 +4355,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 v.vars[lhs_idx.as(usize)].fd_open = new_fd_open;
                 v.vars[lhs_idx.as(usize)].fd_closed = false;
                 v.vars[lhs_idx.as(usize)].fd_source = new_fd_src;
-                v.vars[lhs_idx.as(usize)].cmd_tainted = expr_is_tainted(v, stmt.right, true);
-                v.vars[lhs_idx.as(usize)].path_tainted = expr_is_tainted(v, stmt.right, false);
+                v.vars[lhs_idx.as(usize)].cmd_taint = expr_taint(v, stmt.right, true);
+                v.vars[lhs_idx.as(usize)].path_taint = expr_taint(v, stmt.right, false);
                 let mut new_var_borrow: string = "";
                 if stmt.right != (0).as(*mut AstNode) {
                     if stmt.right.tag == NODE_ADDRESS_OF {
@@ -4260,8 +4456,14 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     }
 
     if stmt.tag == NODE_RETURN {
+        taint_record_exit(v);
         if stmt.left != (0).as(*mut AstNode) {
             if !check_expr_use(v, stmt.left) { return false; }
+            if v.fn_slot >= 0 {
+                let rs: usize = v.fn_slot.as(usize);
+                v.fx.ret_cmd[rs] = v.fx.ret_cmd[rs] | expr_taint(v, stmt.left, true);
+                v.fx.ret_path[rs] = v.fx.ret_path[rs] | expr_taint(v, stmt.left, false);
+            }
             if !validator_check_conversion(v, v.ret_type, stmt.left, "a return value") { return false; }
             let mut src_name: string = contains_stack_ref(v, stmt.left);
             if stmt.left.tag == NODE_CALL {
@@ -4344,8 +4546,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if !check_expr_use(v, stmt.left) { return false; }
         // Each branch starts from the state before the `if`; afterwards the paths that fall
         // out of a branch are joined. A branch that always returns adds no path.
-        let mut before: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_tainted: [false], path_tainted: [false], deinit: [""], deinit_count: 0 };
-        let mut after_then: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_tainted: [false], path_tainted: [false], deinit: [""], deinit_count: 0 };
+        let mut before: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
+        let mut after_then: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
         vsnap_take(v, &mut before);
         let prev_san: string = v.sanitized_arr;
         let then_san: string = apply_if_refinement(v, stmt.left, true);
@@ -4382,7 +4584,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             v.loop_var_marks[v.loop_depth] = pre_vars_len;
             v.loop_depth = v.loop_depth + 1;
         }
-        let mut head: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_tainted: [false], path_tainted: [false], deinit: [""], deinit_count: 0 };
+        let mut head: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
         let mut running: bool = true;
         while running {
             vsnap_take(v, &mut head);
@@ -4428,8 +4630,6 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             fd_open: false,
             fd_closed: false,
             fd_source: false,
-            cmd_tainted: false,
-            path_tainted: false,
         }],
         vars_count: 0,
         deinit_arenas: [""],
@@ -4444,6 +4644,9 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         loop_var_marks: [0],
         loop_depth: 0,
         sanitized_arr: "",
+        fn_slot: fx_lookup(fx, f.tok.slice),
+        param_count: 0,
+        std_fn: in_std_module(m, f.tok),
     };
 
     let mut p: *mut AstNode = f.left;
@@ -4462,9 +4665,10 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         if starts_with(p.type_name, "&") { param_is_local = false; }
         if str_eq(p.type_name, "string") { param_is_local = false; }
         if starts_with(p.type_name, "[]") { param_is_local = false; }
-        let mut param_tainted: bool = false;
+        let mut param_taint: u32 = 0;
+        if pi < 16 { param_taint = taint_bit(pi); }
         if str_eq(f.tok.slice, "main") {
-            if pi == 1 { param_tainted = true; } // argv: **u8
+            if pi == 1 { param_taint = param_taint | 1; } // argv: **u8
         }
         v.vars[v.vars_count] = VarInfo {
             name: p.tok.slice,
@@ -4479,14 +4683,15 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             fd_open: false,
             fd_closed: false,
             fd_source: false,
-            cmd_tainted: param_tainted,
-            path_tainted: param_tainted,
+            cmd_taint: param_taint,
+            path_taint: param_taint,
         };
         v.vars_count = v.vars_count + 1;
         p = p.next;
         pi = pi + 1;
     }
 
+    v.param_count = pi;
     let body_block: *mut AstNode = f.right;
     let mut stmt: *mut AstNode = body_block.left;
     while stmt != (0).as(*mut AstNode) {
@@ -4495,10 +4700,12 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     }
     if !block_always_returns(body_block) {
         if !check_fd_leaks_range(&mut v, 0, v.vars_count, f.tok, "at end of scope") { return false; }
+        taint_record_exit(&mut v);
     }
     if v.has_error {
         return false;
     }
+    if v.fn_slot >= 0 { fx.checked[v.fn_slot.as(usize)] = true; }
     let typed: bool = bind_free_ints(&mut v, body_block.left);
     return typed;
 }
@@ -4533,8 +4740,8 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         if top.tag == NODE_LET { bind_to_target(top.type_name, top.left); } // let K: f32 = 0.1;
         top = top.next;
     }
-    let mut fx_arena: Arena = arena_init(524288);
-    let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 262144);
+    let mut fx_arena: Arena = arena_init(1048576);
+    let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 524288);
     if fx_raw.as(usize) == 0 {
         arena_deinit(&mut fx_arena);
         return false;
@@ -4543,6 +4750,11 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     fx.scalar_count = 0;
     fx.overflow = false;
     fx.count = 0;
+    let mut hi: usize = 0;
+    while hi < 2048 {
+        fx.index[hi] = 0;
+        hi = hi + 1;
+    }
     let mut decl: *mut AstNode = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
@@ -4560,8 +4772,22 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
             if decl.right != (0).as(*mut AstNode) {
                 if fx.count < 1024 {
                     fx.names[fx.count] = decl.tok.slice;
+                    let mut h: usize = fx_hash(decl.tok.slice);
+                    while fx.index[h] != 0 { h = (h + 1) % 2048; } // at most 1024 of 2048 used
+                    fx.index[h] = (fx.count + 1).as(u32);
                     fx.fd_returns[fx.count] = false;
                     fx.ret_tainted[fx.count] = false;
+                    fx.checked[fx.count] = false;
+                    fx.ret_cmd[fx.count] = 0;
+                    fx.ret_path[fx.count] = 0;
+                    fx.sink_cmd[fx.count] = 0;
+                    fx.sink_path[fx.count] = 0;
+                    let mut om: usize = 0;
+                    while om < 16 {
+                        fx.out_cmd[fx.count * 16 + om] = 0;
+                        fx.out_path[fx.count * 16 + om] = 0;
+                        om = om + 1;
+                    }
                     fx.count = fx.count + 1;
                 } else {
                     print("security error: validator function summary capacity (1024) exceeded");
@@ -4611,18 +4837,65 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         return false;
     }
 
+    // Callees are checked before their callers, so each call sees the taint summary of the
+    // function it calls (a call back into a function still being checked does not).
+    let mut by_slot: [1024]*mut AstNode = [(0).as(*mut AstNode)];
+    let mut slot_n: usize = 0;
     decl = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
-            if !validate_function(decl, fx, root, m, g) {
-                arena_deinit(&mut fx_arena);
-                return false;
+            if decl.right == (0).as(*mut AstNode) {
+                if !validate_function(decl, fx, root, m, g) { // a prototype: nothing to check
+                    arena_deinit(&mut fx_arena);
+                    return false;
+                }
+            } else {
+                if slot_n < 1024 { by_slot[slot_n] = decl; }
+                slot_n = slot_n + 1;
             }
         }
         decl = decl.next;
     }
+    let mut seen: [1024]bool = [false];
+    let mut order: [1024]usize = [0];
+    let mut order_n: usize = 0;
+    let mut si: usize = 0;
+    while si < fx.count {
+        callee_first_order(fx, (&by_slot).as(**mut AstNode), si, (&mut seen).as(*mut bool), (&mut order).as(*mut usize), &mut order_n);
+        si = si + 1;
+    }
+    let mut oi: usize = 0;
+    while oi < order_n {
+        if !validate_function(by_slot[order[oi]], fx, root, m, g) {
+            arena_deinit(&mut fx_arena);
+            return false;
+        }
+        oi = oi + 1;
+    }
     arena_deinit(&mut fx_arena);
     return true;
+}
+
+// Appends slot `s` to `order` after every function it calls (depth first, post-order).
+fn callee_first_order(fx: *mut FnEffects, by_slot: **mut AstNode, s: usize, seen: *mut bool, order: *mut usize, order_n: *mut usize) {
+    if seen[s] { return; }
+    seen[s] = true;
+    callee_first_calls(fx, by_slot, by_slot[s].right, seen, order, order_n);
+    order[order_n[0]] = s;
+    order_n[0] = order_n[0] + 1;
+}
+
+fn callee_first_calls(fx: *mut FnEffects, by_slot: **mut AstNode, n: *mut AstNode, seen: *mut bool, order: *mut usize, order_n: *mut usize) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL {
+            let c: i32 = fx_lookup(fx, cur.tok.slice);
+            if c >= 0 { callee_first_order(fx, by_slot, c.as(usize), seen, order, order_n); }
+        }
+        callee_first_calls(fx, by_slot, cur.left, seen, order, order_n);
+        callee_first_calls(fx, by_slot, cur.right, seen, order, order_n);
+        cur = cur.next;
+    }
 }
 
 fn parse_program(p: *mut Parser) -> *mut AstNode {
@@ -5418,8 +5691,6 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
             fd_open: false,
             fd_closed: false,
             fd_source: false,
-            cmd_tainted: false,
-            path_tainted: false,
         }],
         vars_count: 0,
         deinit_arenas: [""],
@@ -5434,6 +5705,9 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         loop_var_marks: [0],
         loop_depth: 0,
         sanitized_arr: "",
+        fn_slot: -1,
+        param_count: 0,
+        std_fn: false,
     };
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;

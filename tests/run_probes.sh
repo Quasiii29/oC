@@ -109,6 +109,13 @@ COMPILE_REJECT=(
   "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"
   "probe_taint_read_unlink.oc|tainted path passed to syscall 'sys_unlink'"
   "probe_taint_cstr_path.oc|probe_taint_cstr_path.oc:7:5: security error: tainted path passed to syscall 'sys_unlink'"
+  "probe_taint_struct_field.oc|probe_taint_struct_field.oc:7:5: security error: tainted external input passed to command sink 'system'"
+  "probe_taint_array_elem.oc|probe_taint_array_elem.oc:7:5: security error: tainted external input passed to command sink 'system'"
+  "probe_taint_wrapper.oc|probe_taint_wrapper.oc:5:13: security error: tainted external input passed to 'run', which passes it to command sink 'system'"
+  "probe_taint_byte_copy.oc|probe_taint_byte_copy.oc:13:5: security error: tainted external input passed to command sink 'system'"
+  "probe_taint_safe_path_mention.oc|probe_taint_safe_path_mention.oc:9:13: security error: tainted external input passed to command sink 'system'"
+  "probe_taint_out_param.oc|probe_taint_out_param.oc:5:53: security error: tainted external input passed to command sink 'system'"
+  "probe_taint_unlink_wrapper.oc|probe_taint_unlink_wrapper.oc:6:21: security error: tainted path passed to 'rm', which passes it to a path syscall"
   "probe_mutbytes_uaf.oc|use-after-free: variable 'b' used after arena 'a' was reset"
   "probe_mutbytes_stack_escape.oc|borrowed pointer escapes enclosing scope"
 )
