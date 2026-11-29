@@ -1,0 +1,32 @@
+// Issue #84: what the interprocedural taint summaries must still accept. A wrapper that
+// checks its parameter before the sink, and out-parameters and results that carry no input.
+import "std/str.oc";
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+
+fn is_safe_path(p: *u8) -> bool {
+    if p.as(usize) == 0 { return false; }
+    return p[0] == 116; // only commands starting with 't' (here: "true")
+}
+
+fn run_checked(c: *u8) -> i32 {
+    if is_safe_path(c) { return system(c); }
+    return -1;
+}
+
+fn set_default(o: *mut *u8, unused: *u8) {
+    *o = "true".ptr;
+}
+
+fn pick(a: *u8, b: *u8) -> *u8 {
+    return b;
+}
+
+fn main() {
+    let input: *u8 = sys_argv(1);
+    let mut cmd: *u8 = "false".ptr;
+    set_default(&mut cmd, input);
+    print(system(cmd));
+    print(system(pick(input, "true".ptr)));
+    print(run_checked(input));
+}

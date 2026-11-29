@@ -1,0 +1,5 @@
+// Issue #84: input stored through an out-parameter taints the caller's variable.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+fn get(o: *mut *u8) { *o = sys_argv(1); }
+fn main() { let mut p: *u8 = "ls".ptr; get(&mut p); system(p); }

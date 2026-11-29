@@ -487,6 +487,11 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
         print(exe);
         return 1;
     }
+    if !is_safe_path(exe_dir, host_is_windows) { // a prefix of exe, but it reaches the command line too
+        print("error: cannot install: the directory of this occ binary has characters that are unsafe on a command line:");
+        print(exe_dir);
+        return 1;
+    }
     let mut cmd: CodeBuffer = buf_init(8192);
     if host_is_windows {
         let bin_dir: string = exe_dir[0..exe_dir.len - 1]; // without the trailing separator
