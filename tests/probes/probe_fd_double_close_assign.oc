@@ -1,0 +1,12 @@
+// Issue #93: a copy made by assignment names the same descriptor: closing both is a double close.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct S { fd: i32 }
+fn main() {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let mut g: i32 = 0;
+    g = fd;
+    sys_close(g);
+    print(sys_close(fd));
+}
