@@ -1,0 +1,39 @@
+// Issue #89: a packed struct has the same size and stride on both backends: pointer
+// arithmetic, arrays of packed records and arena slices step by its exact size.
+import "std/mem.oc";
+packed struct Q { a: u8, b: u32 }
+packed struct Hdr3 { x: u8, y: u16 }
+
+fn main() {
+    print(((64).as(*Q) + 1).as(usize) - 64);    // 5
+    print(((64).as(*Hdr3) + 1).as(usize) - 64); // 3
+
+    let mut buf: [16]u8 = [0];
+    let qs: *mut Q = (&mut buf).as(*mut Q);
+    let mut i: usize = 0;
+    while i < 3 {
+        let q: *mut Q = qs + i;
+        q.a = (i + 1).as(u8);
+        q.b = 1000 + i.as(u32);
+        i = i + 1;
+    }
+    print(buf[5]);       // 2
+    print(buf[10]);      // 3
+    print((qs + 2).b);   // 1002
+
+    let mut g1: u64 = 1111;
+    let arr: [3]Q = [Q { a: 1, b: 2 }, Q { a: 3, b: 4 }, Q { a: 5, b: 4294967295 }];
+    let mut g2: u64 = 2222;
+    let raw: *u8 = (&arr).as(*u8);
+    print(raw[5]);       // 3
+    print(raw[10]);      // 5
+    print(arr[2].b);     // 4294967295
+    print(g1);           // 1111
+    print(g2);           // 2222
+
+    let mut a: Arena = arena_init(4096);
+    let s: []Q = arena_slice<Q>(&mut a, 5);
+    print(s.len);        // 5
+    print(a.offset);     // 25 bytes, rounded up to the arena's 8-byte alignment: 32
+    arena_deinit(&mut a);
+}
