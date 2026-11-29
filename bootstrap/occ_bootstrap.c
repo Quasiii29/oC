@@ -688,6 +688,7 @@ struct CodeBuffer {
     SourceMap* srcmap;
     AstNode* program;
     bool lit64;
+    bool in_main;
     bool overflow;
 };
 
@@ -12329,7 +12330,7 @@ CodeBuffer buf_init(size_t capacity) {
     if (__OC_SEQ(((size_t)(raw)), >=, ((size_t)0xfffffffffffff000))) {
     sys_exit(((int32_t)1));
     }
-    return (CodeBuffer){ .buffer = ((uint8_t*)(raw)), .len = ((size_t)0), .capacity = capacity, .ptr_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_vars_count = ((size_t)0), .str_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_vars_count = ((size_t)0), .ptr_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fields_count = ((size_t)0), .str_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fields_count = ((size_t)0), .ptr_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fns_count = ((size_t)0), .str_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fns_count = ((size_t)0), .var_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types_len = ((size_t)0), .flt_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_count = ((size_t)0), .fp_trap = false, .arena_poison = false, .srcmap = ((SourceMap*)(0)), .program = ((AstNode*)(0)), .lit64 = false, .overflow = false };
+    return (CodeBuffer){ .buffer = ((uint8_t*)(raw)), .len = ((size_t)0), .capacity = capacity, .ptr_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_vars_count = ((size_t)0), .str_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_vars_count = ((size_t)0), .ptr_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fields_count = ((size_t)0), .str_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fields_count = ((size_t)0), .ptr_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fns_count = ((size_t)0), .str_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fns_count = ((size_t)0), .var_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types_len = ((size_t)0), .flt_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_count = ((size_t)0), .fp_trap = false, .arena_poison = false, .srcmap = ((SourceMap*)(0)), .program = ((AstNode*)(0)), .lit64 = false, .in_main = false, .overflow = false };
 }
 
 void buf_append_u8(CodeBuffer* buf, uint8_t byte) {
@@ -14022,6 +14023,11 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
     codegen_expr(((__oc_notnull(stmt))->left), out);
     }
+    else {
+    if (((__oc_notnull(out))->in_main)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" 0"), .len = sizeof(" 0") - 1 });
+    }
+    }
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(";\012"), .len = sizeof(";\012") - 1 });
     return;
     }
@@ -14659,11 +14665,13 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\012"), .len = sizeof("    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\012") - 1 });
     AstNode* body_block = ((__oc_notnull(decl))->right);
     if (__OC_SEQ(body_block, !=, ((AstNode*)(0)))) {
+    ((__oc_notnull(out))->in_main) = true;
     AstNode* stmt = ((__oc_notnull(body_block))->left);
     while (__OC_SEQ(stmt, !=, ((AstNode*)(0)))) {
     codegen_stmt(stmt, out);
     stmt = ((__oc_notnull(stmt))->next);
     }
+    ((__oc_notnull(out))->in_main) = false;
     }
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    return 0;\012"), .len = sizeof("    return 0;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("}\012\012"), .len = sizeof("}\012\012") - 1 });
