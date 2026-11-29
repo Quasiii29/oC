@@ -1,0 +1,6 @@
+// Issue #94: a call to a name that a local hides is diagnosed, not compiled to a C error or to fn h.
+fn h() { print(1); }
+fn main() {
+    let h: i32 = 2;
+    h();
+}

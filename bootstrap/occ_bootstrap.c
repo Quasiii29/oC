@@ -7781,6 +7781,14 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CALL)) {
+    if (__OC_SEQ(validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice)), >=, ((int32_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\012"), .len = sizeof("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     AstNode* close_arg = ((__oc_notnull(expr))->left);
     size_t ci = ((size_t)0);
     while (__OC_SEQ(close_arg, !=, ((AstNode*)(0)))) {
@@ -11800,7 +11808,7 @@ AstNode* df_emit_range(DeferCtx* ctx, size_t hi, size_t lo) {
     Token nt = __OC_AT((((__oc_notnull(ctx))->names)), (j));
     if (__OC_SEQ(((((nt).slice)).len), >, ((size_t)0))) {
     if (df_uses_name(orig, ((nt).slice))) {
-    dz_err(((__oc_notnull(ctx))->e), nt, (oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 }, ((nt).slice), (oc_string){ .ptr = (const uint8_t*)("' shadows a variable used by a pending defer, which runs where this declaration is visible; rename it"), .len = sizeof("' shadows a variable used by a pending defer, which runs where this declaration is visible; rename it") - 1 });
+    dz_err(((__oc_notnull(ctx))->e), nt, (oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 }, ((nt).slice), (oc_string){ .ptr = (const uint8_t*)("' shadows a name used by a pending defer, which runs where this declaration is visible; rename it"), .len = sizeof("' shadows a name used by a pending defer, which runs where this declaration is visible; rename it") - 1 });
     ((__OC_AT((((__oc_notnull(ctx))->names)), (j))).slice) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     }
@@ -11868,7 +11876,11 @@ bool df_always_exits(AstNode* s) {
 bool df_uses_name(AstNode* n, oc_string name) {
     AstNode* cur = n;
     while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_IDENT)) {
+    bool named = __OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_IDENT);
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
+    named = true;
+    }
+    if (named) {
     if (str_eq(((((__oc_notnull(cur))->tok)).slice), name)) {
     return true;
     }
