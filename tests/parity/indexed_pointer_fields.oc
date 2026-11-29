@@ -1,0 +1,11 @@
+// A field reached through an indexed pointer (arrays of pointers, pointer-to-pointer) on both backends.
+struct S { a: i32 }
+fn second(ps: **mut S) -> i32 { return ps[1].a; }
+fn main() {
+    let mut x: S = S { a: 1 };
+    let mut y: S = S { a: 2 };
+    let mut arr: [2]*mut S = [&mut x, &mut y];
+    arr[0].a = 10;
+    print(arr[0].a + arr[1].a);
+    print(second((&arr).as(**mut S)));
+}

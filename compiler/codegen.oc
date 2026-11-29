@@ -376,13 +376,24 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_IDENT { return cg_var_type(out, expr.tok.slice); }
     if expr.tag == NODE_CAST { return expr.type_name; }
-    if expr.tag == NODE_DEREF { // *p: the type p points to, which may be a pointer (*mut *S)
+    let mut elem_of: bool = expr.tag == NODE_DEREF;
+    if expr.tag == NODE_INDEX { elem_of = true; }
+    if elem_of { // *p, p[i], a[i]: the element type, which may be a pointer (*mut *S, [4]*S)
         let pt: string = cg_expr_type(expr.left, out);
         if pt.len > 5 {
             if str_eq(pt[0..5], "*mut ") { return pt[5..pt.len]; }
         }
         if pt.len > 1 {
             if pt[0] == 42 { return pt[1..pt.len]; }
+            if expr.tag == NODE_INDEX {
+                if pt[0] == 91 { // [N]T or []T
+                    let mut close: usize = 1;
+                    while close < pt.len {
+                        if pt[close] == 93 { return pt[close + 1..pt.len]; }
+                        close = close + 1;
+                    }
+                }
+            }
         }
         return "";
     }
@@ -467,6 +478,7 @@ fn is_expr_pointer(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_ADDRESS_OF { return true; }
     if expr.tag == NODE_DEREF { return is_type_ptr(cg_expr_type(expr, out)); }
+    if expr.tag == NODE_INDEX { return is_type_ptr(cg_expr_type(expr, out)); }
     if expr.tag == NODE_CAST {
         return is_type_ptr(expr.type_name);
     }

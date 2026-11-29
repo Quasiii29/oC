@@ -12899,7 +12899,11 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST)) {
     return ((__oc_notnull(expr))->type_name);
     }
-    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) {
+    bool elem_of = __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF);
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
+    elem_of = true;
+    }
+    if (elem_of) {
     oc_string pt = cg_expr_type(((__oc_notnull(expr))->left), out);
     if (__OC_SEQ(((pt).len), >, ((size_t)5))) {
     if (str_eq(__oc_slice_str(pt, 0, 5), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
@@ -12909,6 +12913,17 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(((pt).len), >, ((size_t)1))) {
     if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)42))) {
     return __oc_slice_str(pt, 1, ((pt).len));
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
+    if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)91))) {
+    size_t close = ((size_t)1);
+    while (__OC_SEQ(close, <, ((pt).len))) {
+    if (__OC_SEQ(__oc_index_str(pt, close), ==, ((uint8_t)93))) {
+    return __oc_slice_str(pt, __OC_ADD(close, ((size_t)1)), ((pt).len));
+    }
+    close = __OC_ADD(close, ((size_t)1));
+    }
+    }
     }
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
@@ -13026,6 +13041,9 @@ bool is_expr_pointer(AstNode* expr, CodeBuffer* out) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) {
+    return is_type_ptr(cg_expr_type(expr, out));
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
     return is_type_ptr(cg_expr_type(expr, out));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST)) {
