@@ -2804,6 +2804,11 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     buf_append_u8(code, 116); // je retry_pos
                     buf_append_u8(code, (256 + rel8).as(u8));
                 }
+                // The kernel reports an error as -errno (-4095..-1); sys_* return -1 for it, as
+                // libc does on the C backend and the oC shims in std/sys do.
+                buf_append_u8(code, 72); buf_append_u8(code, 61); elf_append_u32(code, 4294963201); // cmp $-4095, %rax
+                buf_append_u8(code, 114); buf_append_u8(code, 7); // jb +7: not an error
+                buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); elf_append_u32(code, 4294967295); // mov $-1, %rax
                 return;
             }
         }

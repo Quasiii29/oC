@@ -2703,9 +2703,6 @@ __ErrorUnion__usize__u32 stdin_bytes(MutBytes dst) {
     size_t total = ((size_t)0);
     while (__OC_SEQ(total, <, ((dst).len))) {
     int64_t n = sys_read(((int32_t)0), ((uint8_t*)((((dst).ptr) + total))), __OC_SUB(((dst).len), total));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     return (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (0); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
     }
@@ -2721,9 +2718,6 @@ __ErrorUnion__usize__u32 stdout_write(oc_string s) {
     size_t sent = ((size_t)0);
     while (__OC_SEQ(sent, <, ((s).len))) {
     int64_t n = sys_write(((int32_t)1), ((uint8_t*)((((s).ptr) + sent))), __OC_SUB(((s).len), sent));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <=, ((int64_t)0))) {
     return (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
     }
@@ -2736,9 +2730,6 @@ __ErrorUnion__usize__u32 stderr_write(oc_string s) {
     size_t sent = ((size_t)0);
     while (__OC_SEQ(sent, <, ((s).len))) {
     int64_t n = sys_write(((int32_t)2), ((uint8_t*)((((s).ptr) + sent))), __OC_SUB(((s).len), sent));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <=, ((int64_t)0))) {
     return (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
     }
@@ -2861,9 +2852,6 @@ __ErrorUnion__usize__u32 file_read_bytes(oc_string path, MutBytes dst) {
     size_t total = ((size_t)0);
     while (__OC_SEQ(total, <, ((dst).len))) {
     int64_t n = sys_read(fd, ((uint8_t*)((((dst).ptr) + total))), __OC_SUB(((dst).len), total));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     {
     __ErrorUnion__usize__u32 __err16 = (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -2887,9 +2875,6 @@ __ErrorUnion__usize__u32 file_read_bytes(oc_string path, MutBytes dst) {
     uint8_t probe[1] = {0};
     while (true) {
     int64_t m = sys_read(fd, ((uint8_t*)((&(probe)))), ((size_t)1));
-    if (__OC_SEQ(m, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(m, <, ((int64_t)0))) {
     {
     __ErrorUnion__usize__u32 __err18 = (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -2932,9 +2917,6 @@ __ErrorUnion__string__u32 file_read_arena(Arena* arena, oc_string path, size_t m
     uint8_t probe[1] = {0};
     while (true) {
     int64_t m = sys_read(fd, ((uint8_t*)((&(probe)))), ((size_t)1));
-    if (__OC_SEQ(m, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(m, <, ((int64_t)0))) {
     {
     __ErrorUnion__string__u32 __err21 = (__ErrorUnion__string__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -2985,9 +2967,6 @@ __ErrorUnion__string__u32 file_read_arena(Arena* arena, oc_string path, size_t m
     size_t total = ((size_t)0);
     while (__OC_SEQ(total, <, max_bytes)) {
     int64_t n = sys_read(fd, ((uint8_t*)((buf + total))), __OC_SUB(max_bytes, total));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     {
     __ErrorUnion__string__u32 __err26 = (__ErrorUnion__string__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -3011,9 +2990,6 @@ __ErrorUnion__string__u32 file_read_arena(Arena* arena, oc_string path, size_t m
     uint8_t probe2[1] = {0};
     while (true) {
     int64_t m2 = sys_read(fd, ((uint8_t*)((&(probe2)))), ((size_t)1));
-    if (__OC_SEQ(m2, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(m2, <, ((int64_t)0))) {
     {
     __ErrorUnion__string__u32 __err28 = (__ErrorUnion__string__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -3056,9 +3032,6 @@ __ErrorUnion__usize__u32 file_read(oc_string path, uint8_t* out_buf, size_t max_
     size_t total = ((size_t)0);
     while (__OC_SEQ(total, <, max_len)) {
     int64_t n = sys_read(fd, ((uint8_t*)((out_buf + total))), __OC_SUB(max_len, total));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     sys_close(fd);
     return (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (1); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -3085,9 +3058,6 @@ __ErrorUnion__usize__u32 file_write(oc_string path, oc_string content) {
     size_t written = ((size_t)0);
     while (__OC_SEQ(written, <, ((content).len))) {
     int64_t n = sys_write(fd, ((uint8_t*)((((content).ptr) + written))), __OC_SUB(((content).len), written));
-    if (__OC_SEQ(n, ==, ((int64_t)(-(int64_t)4)))) {
-    continue;
-    }
     if (__OC_SEQ(n, <=, ((int64_t)0))) {
     sys_close(fd);
     return (__ErrorUnion__usize__u32){ .code = __OC_ADD(({ __auto_type _v = (2); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
@@ -18859,6 +18829,15 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)116));
     buf_append_u8(code, ({ __auto_type _v = (__OC_ADD(((int32_t)256), rel8)); if (_v < 0 || (uint64_t)_v > 255ULL) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint8_t)_v; }));
     }
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)61));
+    elf_append_u32(code, ((uint32_t)4294963201));
+    buf_append_u8(code, ((uint8_t)114));
+    buf_append_u8(code, ((uint8_t)7));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)192));
+    elf_append_u32(code, ((uint32_t)4294967295));
     return;
     }
     }

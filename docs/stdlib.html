@@ -130,7 +130,7 @@ extern fn sys_host_target() -&gt; i32;</code></pre>
             <tr>
               <td><code>%rax</code></td>
               <td>Syscall Number &amp; Kernel Return Value</td>
-              <td>Loaded with literal syscall number before <code>syscall</code>; holds return value / error code (<code>&lt; 0</code> is <code>-errno</code>)</td>
+              <td>Loaded with literal syscall number before <code>syscall</code>; holds the return value; a kernel error (<code>-errno</code>) is returned to oC as <code>-1</code>, as libc returns it on the C backend</td>
             </tr>
             <tr>
               <td><code>%rdi</code></td>
@@ -196,7 +196,7 @@ extern fn sys_host_target() -&gt; i32;</code></pre>
             <tr>
               <td><span class="sys-num">3</span></td>
               <td><code>sys_close(fd: i32) i32</code></td>
-              <td>Closes open file descriptor <code>fd</code>. Returns <code>0</code> on success, negative error code on failure.</td>
+              <td>Closes open file descriptor <code>fd</code>. Returns <code>0</code> on success, <code>-1</code> on failure.</td>
             </tr>
             <tr>
               <td><span class="sys-num">9</span></td>
@@ -216,7 +216,7 @@ extern fn sys_host_target() -&gt; i32;</code></pre>
             <tr>
               <td><span class="sys-num">42</span></td>
               <td><code>sys_connect(fd: i32, addr: *sockaddr_in, len: u32) i32</code></td>
-              <td>Initiates a TCP connection on socket descriptor <code>fd</code> to target network address. Returns <code>0</code> on success or negative on failure.</td>
+              <td>Initiates a TCP connection on socket descriptor <code>fd</code> to target network address. Returns <code>0</code> on success or <code>-1</code> on failure.</td>
             </tr>
             <tr>
               <td><span class="sys-num">60</span></td>

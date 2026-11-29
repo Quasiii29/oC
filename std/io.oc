@@ -160,7 +160,6 @@ fn stdin_bytes(dst: MutBytes) -> usize!StreamError {
     let mut total: usize = 0;
     while total < dst.len {
         let n: i64 = sys_read(0, (dst.ptr + total).as(*mut u8), dst.len - total);
-        if n == -4 { continue; }
         if n < 0 { return Err(StreamError.ReadFailed); }
         if n == 0 { break; }
         total = total + n.as(usize);
@@ -172,7 +171,6 @@ fn stdout_write(s: string) -> usize!StreamError {
     let mut sent: usize = 0;
     while sent < s.len {
         let n: i64 = sys_write(1, (s.ptr + sent).as(*u8), s.len - sent);
-        if n == -4 { continue; }
         if n <= 0 { return Err(StreamError.WriteFailed); }
         sent = sent + n.as(usize);
     }
@@ -183,7 +181,6 @@ fn stderr_write(s: string) -> usize!StreamError {
     let mut sent: usize = 0;
     while sent < s.len {
         let n: i64 = sys_write(2, (s.ptr + sent).as(*u8), s.len - sent);
-        if n == -4 { continue; }
         if n <= 0 { return Err(StreamError.WriteFailed); }
         sent = sent + n.as(usize);
     }
