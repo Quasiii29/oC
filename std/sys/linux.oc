@@ -163,7 +163,6 @@ fn system(cmd: *u8) -> i32 {
     let mut status: i32 = 0;
     while true {
         let w: i32 = __lin_wait4(pid, &mut status, 0, 0);
-        if w == -4 { continue; }
         if w < 0 { return -1; }
         break;
     }

@@ -108,7 +108,6 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     let mut total: usize = 0;
     while total < dst.len {
         let n: i64 = sys_read(fd, (dst.ptr + total).as(*mut u8), dst.len - total);
-        if n == -4 { continue; }
         if n < 0 { return Err(FsError.ReadFailed); }
         if n == 0 { return Ok(total); }
         total = total + n.as(usize);
@@ -116,7 +115,6 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     let mut probe: [1]u8 = [0];
     while true {
         let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
-        if m == -4 { continue; }
         if m < 0 { return Err(FsError.ReadFailed); }
         if m > 0 { return Err(FsError.TooLarge); }
         break;
@@ -139,7 +137,6 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
         let mut probe: [1]u8 = [0];
         while true {
             let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
-            if m == -4 { continue; }
             if m < 0 { return Err(FsError.ReadFailed); }
             if m > 0 { return Err(FsError.TooLarge); }
             break;
@@ -156,7 +153,6 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     let mut total: usize = 0;
     while total < max_bytes {
         let n: i64 = sys_read(fd, (buf + total).as(*mut u8), max_bytes - total);
-        if n == -4 { continue; }
         if n < 0 { return Err(FsError.ReadFailed); }
         if n == 0 { return Ok(string { ptr: buf.as(*u8), len: total }); }
         total = total + n.as(usize);
@@ -164,7 +160,6 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     let mut probe2: [1]u8 = [0];
     while true {
         let m2: i64 = sys_read(fd, (&mut probe2).as(*mut u8), 1);
-        if m2 == -4 { continue; }
         if m2 < 0 { return Err(FsError.ReadFailed); }
         if m2 > 0 { return Err(FsError.TooLarge); }
         break;
@@ -186,9 +181,6 @@ fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
     let mut total: usize = 0
     while total < max_len {
         let n: i64 = sys_read(fd, (out_buf + total).as(*mut u8), max_len - total)
-        if n == -4 {
-            continue;
-        }
         if n < 0 {
             sys_close(fd)
             return Err(FsError.ReadFailed)
@@ -216,9 +208,6 @@ fn file_write(path: string, content: string) -> usize!FsError {
     let mut written: usize = 0
     while written < content.len {
         let n: i64 = sys_write(fd, (content.ptr + written).as(*u8), content.len - written)
-        if n == -4 {
-            continue;
-        }
         if n <= 0 {
             sys_close(fd)
             return Err(FsError.WriteFailed)
