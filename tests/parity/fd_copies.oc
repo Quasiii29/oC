@@ -1,0 +1,26 @@
+// Issue #86: a descriptor closed through a copy or through the struct field it was stored
+// in is closed, not leaked.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct S { fd: i32, n: i32 }
+
+fn via_copy() {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let g: i32 = fd;
+    print(sys_close(g));
+}
+
+fn via_field() {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let s: S = S { fd: fd, n: 1 };
+    let t: S = s;
+    print(sys_close(t.fd));
+    print(s.n);
+}
+
+fn main() {
+    via_copy();
+    via_field();
+}
