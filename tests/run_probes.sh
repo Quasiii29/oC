@@ -108,6 +108,7 @@ COMPILE_REJECT=(
   "probe_taint_cmd_inject.oc|tainted external input passed to command sink 'system'"
   "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"
   "probe_taint_read_unlink.oc|tainted path passed to syscall 'sys_unlink'"
+  "probe_taint_cstr_path.oc|probe_taint_cstr_path.oc:7:5: security error: tainted path passed to syscall 'sys_unlink'"
   "probe_mutbytes_uaf.oc|use-after-free: variable 'b' used after arena 'a' was reset"
   "probe_mutbytes_stack_escape.oc|borrowed pointer escapes enclosing scope"
 )
