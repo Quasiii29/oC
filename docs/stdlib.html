@@ -476,7 +476,7 @@ fn main() {
           <h3>cstr_path</h3>
           <div class="fn-sig">fn cstr_path(path: string, out_buf: *mut u8) *u8</div>
           <p>
-            Mitigates CWE-170 (Improper Null Termination). Takes an immutable slice <code>path: string</code>, copies up to 4095 bytes into stack buffer <code>out_buf: [4096]u8</code>, and explicitly writes a terminating <code>\0</code> at <code>out_buf[len]</code>. Guarantees kernel path arguments never read uninitialized stack bytes.
+            Mitigates CWE-170 (Improper Null Termination). Takes an immutable slice <code>path: string</code>, copies up to 4095 bytes into stack buffer <code>out_buf: [4096]u8</code>, and explicitly writes a terminating <code>\0</code> at <code>out_buf[len]</code>. Guarantees kernel path arguments never read uninitialized stack bytes. It does not validate the path (<code>..</code> passes through), so a tainted path stays tainted: use <code>sanitize_path</code> for untrusted input.
           </p>
         </div>
 
