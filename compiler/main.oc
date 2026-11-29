@@ -301,11 +301,17 @@ fn load_module_recursive(
     let mut nl: usize = 0;
     while nl < src.len {
         if src[nl] == 10 { loader.lines = loader.lines + 1; }
+        if src[nl] == 0 {
+            print("error: source file contains a NUL byte:");
+            print(shown_path);
+            return false;
+        }
         nl = nl + 1;
     }
     loader.lines = loader.lines + 1; // the newline appended below
 
     buf_append(out, src);
+    buf_append_u8(out, 0); // module boundary, see lexer_next
     buf_append(out, "\n");
     return true;
 }

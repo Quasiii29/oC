@@ -1,0 +1,4 @@
+// Issue #82: tokens and blocks do not span modules.
+import "module_unclosed_a.oc";
+import "module_unclosed_b.oc";
+fn main() { print(f()); }

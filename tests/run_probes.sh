@@ -41,6 +41,7 @@ COMPILE_REJECT=(
   "probe_escape_octal.oc|probe_escape_octal.oc:3:13: error: unknown escape sequence '\\1'"
   "probe_escape_hex_short.oc|probe_escape_hex_short.oc:3:12: error: \\x needs exactly two hex digits"
   "probe_escape_unterminated.oc|probe_escape_unterminated.oc:4:11: error: unterminated string literal"
+  "probe_module_unclosed.oc|module_unclosed_a.oc:4:1: parse error: unexpected 'end of input'"
   "probe_dup_std_name.oc|probe_dup_std_name.oc:5:4: error: 'find' is already defined at std/str.oc:"
   "probe_dup_function.oc|probe_dup_function.oc:4:4: error: 'f' is already defined at"
   "probe_dup_struct.oc|probe_dup_struct.oc:3:8: error: 'P' is already defined at"
