@@ -2940,6 +2940,7 @@ fn contains_stack_ref(v: *mut Validator, expr: *mut AstNode) -> string {
 
 fn is_taint_combinator(fn_name: string) -> bool {
     if str_eq(fn_name, "cstr_to_string") { return true; }
+    if str_eq(fn_name, "cstr_path") { return true; } // a NUL-terminated copy: still the same path (#85)
     if str_eq(fn_name, "str_concat") { return true; }
     if str_eq(fn_name, "str_join") { return true; }
     if str_eq(fn_name, "str_join_slice") { return true; }
@@ -2993,10 +2994,6 @@ fn expr_is_tainted(v: *mut Validator, expr: *mut AstNode, for_cmd_sink: bool) ->
         return expr_is_tainted(v, expr.right, for_cmd_sink);
     }
     if expr.tag == NODE_CALL {
-        if str_eq(expr.tok.slice, "cstr_path") {
-            if !for_cmd_sink { return false; }
-            return expr_is_tainted(v, expr.left, for_cmd_sink);
-        }
         if str_eq(expr.tok.slice, "sanitize_path") {
             if !for_cmd_sink { return false; }
             return expr_is_tainted(v, expr.left, for_cmd_sink);
@@ -3131,7 +3128,7 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
                     print_src_loc(v.srcmap, expr.tok);
                     print_str_raw("security error: tainted path passed to syscall '");
                     print_str_raw(expr.tok.slice);
-                    print_str_raw("' without sanitization barrier (use cstr_path, sanitize_path, or std/fs) (CWE-20)\n");
+                    print_str_raw("' without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\n");
                     v.has_error = true;
                     return false;
                 }

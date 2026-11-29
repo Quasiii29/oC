@@ -7445,6 +7445,9 @@ bool is_taint_combinator(oc_string fn_name) {
     if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("cstr_to_string"), .len = sizeof("cstr_to_string") - 1 })) {
     return true;
     }
+    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("cstr_path"), .len = sizeof("cstr_path") - 1 })) {
+    return true;
+    }
     if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("str_concat"), .len = sizeof("str_concat") - 1 })) {
     return true;
     }
@@ -7560,12 +7563,6 @@ bool expr_is_tainted(Validator* v, AstNode* expr, bool for_cmd_sink) {
     return expr_is_tainted(v, ((__oc_notnull(expr))->right), for_cmd_sink);
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CALL)) {
-    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("cstr_path"), .len = sizeof("cstr_path") - 1 })) {
-    if ((!for_cmd_sink)) {
-    return false;
-    }
-    return expr_is_tainted(v, ((__oc_notnull(expr))->left), for_cmd_sink);
-    }
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("sanitize_path"), .len = sizeof("sanitize_path") - 1 })) {
     if ((!for_cmd_sink)) {
     return false;
@@ -7727,7 +7724,7 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: tainted path passed to syscall '"), .len = sizeof("security error: tainted path passed to syscall '") - 1 });
     print_str_raw(((((__oc_notnull(expr))->tok)).slice));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' without sanitization barrier (use cstr_path, sanitize_path, or std/fs) (CWE-20)\012"), .len = sizeof("' without sanitization barrier (use cstr_path, sanitize_path, or std/fs) (CWE-20)\012") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\012"), .len = sizeof("' without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }

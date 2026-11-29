@@ -1,0 +1,8 @@
+// Issue #85: cstr_path only NUL-terminates; it does not clear path taint (it lets '..' through).
+import "std/fs.oc";
+import "std/str.oc";
+extern fn sys_argv(idx: i32) -> *u8;
+fn main() {
+    let mut b: [4096]u8 = [0];
+    sys_unlink(cstr_path(cstr_to_string(sys_argv(1)), (&mut b).as(*mut u8)));
+}
