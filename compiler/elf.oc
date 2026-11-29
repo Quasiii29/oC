@@ -102,6 +102,7 @@ struct NativeGen {
 
     struct_names: *mut string,
     struct_sizes: *mut i32,
+    struct_packed: *mut bool,
     struct_count: usize,
 
     field_struct: *mut string,
@@ -340,6 +341,32 @@ fn ng_struct_raw_size(ng: *mut NativeGen, name: string) -> i32 {
     return 0;
 }
 
+// Loads field of struct type `ft` of a `bt` at (%rax); see ng_emit_load_struct_at_rax.
+fn ng_emit_load_field_struct(ng: *mut NativeGen, code: *mut CodeBuffer, bt: string, ft: string) -> bool {
+    let mut i: usize = 0;
+    while i < ng.struct_count {
+        if str_eq(ng.struct_names[i], bt) {
+            if !ng.struct_packed[i] { return ng_emit_load_struct_words(ng, code, ft); } // padded slot
+        }
+        i = i + 1;
+    }
+    return ng_emit_load_struct_at_rax(ng, code, ft);
+}
+
+// A packed struct whose size is not whole 8-byte words: it is never moved by value through
+// memory it shares with neighbours (word loads and stores would run past it).
+fn ng_struct_odd_packed(ng: *mut NativeGen, name: string) -> bool {
+    let mut i: usize = 0;
+    while i < ng.struct_count {
+        if str_eq(ng.struct_names[i], name) {
+            if !ng.struct_packed[i] { return false; }
+            return ng.struct_sizes[i] % 8 != 0;
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Size of the stack slot / register group holding a struct by value (whole 8-byte words).
 fn ng_find_struct_size(ng: *mut NativeGen, name: string) -> i32 {
     return ((ng_struct_raw_size(ng, name) + 7) / 8) * 8;
@@ -484,8 +511,10 @@ fn ng_type_stride(t: string) -> i32 {
     return 8;
 }
 
-// Bytes between consecutive array elements: a struct takes its own (8-aligned) size.
+// Bytes between consecutive array elements: a struct takes its own (8-aligned) size, a
+// packed struct exactly its size (no padding, as on the C backend).
 fn ng_stride(ng: *mut NativeGen, t: string) -> i32 {
+    if ng_struct_odd_packed(ng, t) { return ng_struct_raw_size(ng, t); }
     let sz: i32 = ng_find_struct_size(ng, t);
     if sz > 8 { return sz; }
     return ng_type_stride(t);
@@ -543,6 +572,10 @@ fn ng_emit_memcpy_from_rax(code: *mut CodeBuffer, disp: i32, size_bytes: i32, at
 // Stores the value of type t that is in %rax (and %rdx, %rcx, %r8 for a string or small struct,
 // or pointer in %rax when stride > 32) at disp(%rbp), or disp(%rsp) with at_rsp.
 fn ng_emit_store_value(ng: *mut NativeGen, code: *mut CodeBuffer, t: string, disp: i32, at_rsp: bool) {
+    if ng_struct_odd_packed(ng, t) {
+        ng_fail(ng, "native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value into an array; assign its fields through a pointer");
+        return;
+    }
     let stride: i32 = ng_stride(ng, t);
     if stride > 32 {
         ng_emit_memcpy_from_rax(code, disp, stride, at_rsp);
@@ -1004,13 +1037,21 @@ fn ng_value_words(ng: *mut NativeGen, t: string) -> i32 {
 // form in which struct values are copied, passed and returned. Returns false for a type that
 // is not a struct of 9..32 bytes, in which case nothing is emitted.
 fn ng_emit_load_struct_at_rax(ng: *mut NativeGen, code: *mut CodeBuffer, s_name: string) -> bool {
+    if ng_struct_odd_packed(ng, s_name) {
+        // Reading whole words would run past the end of the object.
+        ng_fail(ng, "native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it");
+        return false;
+    }
+    return ng_emit_load_struct_words(ng, code, s_name);
+}
+
+// As ng_emit_load_struct_at_rax, for a value that sits in whole 8-byte words of its own
+// (a field of a struct that is not packed), where reading them cannot run past it.
+fn ng_emit_load_struct_words(ng: *mut NativeGen, code: *mut CodeBuffer, s_name: string) -> bool {
     let size: i32 = ng_find_struct_size(ng, s_name);
     if size <= 8 { return false; }
     if size > 32 {
         ng_fail(ng, "native codegen error: a struct larger than 32 bytes cannot be read by value; use a pointer to it");
-    } else if size != ng_struct_raw_size(ng, s_name) {
-        // Reading whole words would run past the end of the object.
-        ng_fail(ng, "native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it");
     }
     buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 80); buf_append_u8(code, 8); // mov 8(%rax), %rdx
     if size >= 24 {
@@ -1262,15 +1303,24 @@ fn ng_emit_array_init_at(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut C
     let mut k: i32 = 0;
     while el != (0).as(*mut AstNode) {
         if k >= alen { break; }
-        ng_emit_expr_as(ng, code, data, el, elem_t);
-        ng_emit_store_value(ng, code, elem_t, off + (k * stride), at_rsp);
+        let mut in_place: bool = false; // a packed record is written field by field, exactly
+        if el.tag == NODE_STRUCT_INIT {
+            if !at_rsp { in_place = ng_struct_odd_packed(ng, elem_t); }
+        }
+        if in_place {
+            ng_emit_struct_init_at(ng, code, data, off + (k * stride), elem_t, el);
+        } else {
+            ng_emit_expr_as(ng, code, data, el, elem_t);
+            ng_emit_store_value(ng, code, elem_t, off + (k * stride), at_rsp);
+        }
         k = k + 1;
         el = el.next;
     }
 }
 
 fn ng_emit_struct_init_at(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, base_off: i32, t_name: string, init: *mut AstNode) {
-    let struct_sz: i32 = ng_find_struct_size(ng, t_name);
+    let mut struct_sz: i32 = ng_find_struct_size(ng, t_name);
+    if ng_struct_odd_packed(ng, t_name) { struct_sz = ng_struct_raw_size(ng, t_name); } // may be an array element
     ng_emit_zero_fill(code, base_off, struct_sz, false);
     let mut f: *mut AstNode = init.left;
     while f != (0).as(*mut AstNode) {
@@ -1731,7 +1781,7 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             if str_eq(ft, "string") {
                 buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 80); buf_append_u8(code, 8);
                 buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
-            } else if !ng_emit_load_struct_at_rax(ng, code, ft) {
+            } else if !ng_emit_load_field_struct(ng, code, bt, ft) {
                 ng_emit_load_at_rax(code, ft, ng_field_width(ng, bt, expr.tok.slice));
             }
             buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 196); buf_append_u8(code, 32); // add $32, %rsp
@@ -1742,7 +1792,7 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
             return;
         }
-        if ng_emit_load_struct_at_rax(ng, code, ft) { return; }
+        if ng_emit_load_field_struct(ng, code, bt, ft) { return; }
         ng_emit_load_at_rax(code, ft, ng_field_width(ng, bt, expr.tok.slice));
         return;
     }
@@ -1955,7 +2005,9 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
             return;
         }
-        if ng_find_struct_size(ng, elem_t) > 32 { return; }
+        if !ng_struct_odd_packed(ng, elem_t) { // that one is refused below
+            if ng_find_struct_size(ng, elem_t) > 32 { return; }
+        }
         if ng_emit_load_struct_at_rax(ng, code, elem_t) { return; }
         buf_append_u8(code, 72);
         buf_append_u8(code, 139);
@@ -1973,7 +2025,9 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         buf_append_u8(code, 15);
         buf_append_u8(code, 132);
         elf_append_u32(code, 0);
-        if ng_find_struct_size(ng, elem_t) > 32 { return; }
+        if !ng_struct_odd_packed(ng, elem_t) { // that one is refused below
+            if ng_find_struct_size(ng, elem_t) > 32 { return; }
+        }
         if ng_emit_load_struct_at_rax(ng, code, elem_t) { return; }
         if ng_is_byte_type(elem_t) {
             buf_append_u8(code, 15);
@@ -3040,6 +3094,10 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 return;
             }
             let lhs_t: string = ng_expr_type(ng, stmt.left);
+            if ng_struct_odd_packed(ng, lhs_t) {
+                ng_fail(ng, "native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value through a pointer, index or field; assign its fields");
+                return;
+            }
             ng_emit_expr_as(ng, code, data, stmt.right, lhs_t);
             let lhs_sz: i32 = ng_find_struct_size(ng, lhs_t);
             if lhs_sz > 32 {
@@ -3835,6 +3893,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         sret_off: 0,
         struct_names: arena_alloc(&mut ng_arena, NG_STRUCT_CAP * 16).as(*mut string),
         struct_sizes: arena_alloc(&mut ng_arena, NG_STRUCT_CAP * 8).as(*mut i32),
+        struct_packed: arena_alloc(&mut ng_arena, NG_STRUCT_CAP * 8).as(*mut bool),
         struct_count: 0,
         field_struct: arena_alloc(&mut ng_arena, NG_FIELD_CAP * 16).as(*mut string),
         field_names: arena_alloc(&mut ng_arena, NG_FIELD_CAP * 16).as(*mut string),
@@ -3911,6 +3970,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             if ng.struct_count < NG_STRUCT_CAP {
                 ng.struct_names[ng.struct_count] = s_name;
                 ng.struct_sizes[ng.struct_count] = f_off;
+                ng.struct_packed[ng.struct_count] = is_packed;
                 ng.struct_count = ng.struct_count + 1;
             } else {
                 ng_fail(ng, "native codegen error: too many structs in the program (512)");

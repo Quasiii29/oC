@@ -1007,6 +1007,9 @@ fn main() -> i32 {
         <p>
           Standard structs align fields to their natural boundary (e.g. 4-byte alignment for <code>i32</code>, 8-byte for pointers). When initializing a struct literal, <strong>all padding bytes are zero-filled</strong> by the compiler to prevent uninitialized memory leakage (CWE-200 Information Exposure):
         </p>
+        <p>
+          <strong>The memory layout of a standard struct is backend-specific.</strong> The C backend uses the C layout above. The native backend gives every field that is not a byte (<code>u8</code>, <code>i8</code>, <code>bool</code>) its own 8-byte slot, and every element of an array or pointer that is not a byte takes 8 bytes too (<code>(p + 1)</code> on a <code>*i32</code> advances 8 bytes, not 4). Programs behave the same on both backends as long as they only reach memory through its declared types. Code that lays a struct or a number array over raw bytes (file formats, network buffers, hardware registers) must use a <code>packed struct</code> and byte buffers: packed layouts, sizes and strides are identical on both backends. On the native backend, a packed struct whose size is not a multiple of 8 is read and written through its fields (<code>qs[i].b = 2</code>, <code>(qs + i).a</code>); copying one whole by value out of or into an array element or through a pointer is rejected, because whole-word moves would run into the next record.
+        </p>
         <pre><code>struct SensorPacket {
     sensor_id: u32,
     reading: i32,

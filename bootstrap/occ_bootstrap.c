@@ -739,6 +739,7 @@ struct NativeGen {
     int32_t sret_off;
     oc_string* struct_names;
     int32_t* struct_sizes;
+    bool* struct_packed;
     size_t struct_count;
     oc_string* field_struct;
     oc_string* field_names;
@@ -1266,6 +1267,8 @@ int32_t ng_find_var_offset(NativeGen* ng, oc_string name);
 oc_string ng_find_var_type(NativeGen* ng, oc_string name);
 bool ng_is_var_slice(NativeGen* ng, oc_string name);
 int32_t ng_struct_raw_size(NativeGen* ng, oc_string name);
+bool ng_emit_load_field_struct(NativeGen* ng, CodeBuffer* code, oc_string bt, oc_string ft);
+bool ng_struct_odd_packed(NativeGen* ng, oc_string name);
 int32_t ng_find_struct_size(NativeGen* ng, oc_string name);
 int32_t ng_find_field_idx(NativeGen* ng, oc_string s_name, oc_string f_name);
 int32_t ng_find_field_offset(NativeGen* ng, oc_string s_name, oc_string f_name);
@@ -1304,6 +1307,7 @@ void ng_emit_range_check(NativeGen* ng, CodeBuffer* code, oc_string t, oc_string
 void ng_emit_load_at_rax(CodeBuffer* code, oc_string t, int32_t width);
 int32_t ng_value_words(NativeGen* ng, oc_string t);
 bool ng_emit_load_struct_at_rax(NativeGen* ng, CodeBuffer* code, oc_string s_name);
+bool ng_emit_load_struct_words(NativeGen* ng, CodeBuffer* code, oc_string s_name);
 void ng_emit_truncate(CodeBuffer* code, oc_string t);
 void ng_emit_store_at_rcx(CodeBuffer* code, int32_t width);
 uint64_t ng_literal_bits(NativeGen* ng, oc_string text, bool single);
@@ -15496,6 +15500,33 @@ int32_t ng_struct_raw_size(NativeGen* ng, oc_string name) {
     return ((int32_t)0);
 }
 
+bool ng_emit_load_field_struct(NativeGen* ng, CodeBuffer* code, oc_string bt, oc_string ft) {
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, ((__oc_notnull(ng))->struct_count))) {
+    if (str_eq(__OC_AT((((__oc_notnull(ng))->struct_names)), (i)), bt)) {
+    if ((!__OC_AT((((__oc_notnull(ng))->struct_packed)), (i)))) {
+    return ng_emit_load_struct_words(ng, code, ft);
+    }
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return ng_emit_load_struct_at_rax(ng, code, ft);
+}
+
+bool ng_struct_odd_packed(NativeGen* ng, oc_string name) {
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, ((__oc_notnull(ng))->struct_count))) {
+    if (str_eq(__OC_AT((((__oc_notnull(ng))->struct_names)), (i)), name)) {
+    if ((!__OC_AT((((__oc_notnull(ng))->struct_packed)), (i)))) {
+    return false;
+    }
+    return __OC_SEQ(__OC_MOD(__OC_AT((((__oc_notnull(ng))->struct_sizes)), (i)), ((int32_t)8)), !=, ((int32_t)0));
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return false;
+}
+
 int32_t ng_find_struct_size(NativeGen* ng, oc_string name) {
     return __OC_MUL(__OC_DIV(__OC_ADD(ng_struct_raw_size(ng, name), ((int32_t)7)), ((int32_t)8)), ((int32_t)8));
 }
@@ -15700,6 +15731,9 @@ int32_t ng_type_stride(oc_string t) {
 }
 
 int32_t ng_stride(NativeGen* ng, oc_string t) {
+    if (ng_struct_odd_packed(ng, t)) {
+    return ng_struct_raw_size(ng, t);
+    }
     int32_t sz = ng_find_struct_size(ng, t);
     if (__OC_SEQ(sz, >, ((int32_t)8))) {
     return sz;
@@ -15779,6 +15813,10 @@ void ng_emit_memcpy_from_rax(CodeBuffer* code, int32_t disp, int32_t size_bytes,
 }
 
 void ng_emit_store_value(NativeGen* ng, CodeBuffer* code, oc_string t, int32_t disp, bool at_rsp) {
+    if (ng_struct_odd_packed(ng, t)) {
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value into an array; assign its fields through a pointer"), .len = sizeof("native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value into an array; assign its fields through a pointer") - 1 });
+    return;
+    }
     int32_t stride = ng_stride(ng, t);
     if (__OC_SEQ(stride, >, ((int32_t)32))) {
     ng_emit_memcpy_from_rax(code, disp, stride, at_rsp);
@@ -16412,17 +16450,20 @@ int32_t ng_value_words(NativeGen* ng, oc_string t) {
 }
 
 bool ng_emit_load_struct_at_rax(NativeGen* ng, CodeBuffer* code, oc_string s_name) {
+    if (ng_struct_odd_packed(ng, s_name)) {
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it"), .len = sizeof("native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it") - 1 });
+    return false;
+    }
+    return ng_emit_load_struct_words(ng, code, s_name);
+}
+
+bool ng_emit_load_struct_words(NativeGen* ng, CodeBuffer* code, oc_string s_name) {
     int32_t size = ng_find_struct_size(ng, s_name);
     if (__OC_SEQ(size, <=, ((int32_t)8))) {
     return false;
     }
     if (__OC_SEQ(size, >, ((int32_t)32))) {
     ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: a struct larger than 32 bytes cannot be read by value; use a pointer to it"), .len = sizeof("native codegen error: a struct larger than 32 bytes cannot be read by value; use a pointer to it") - 1 });
-    }
-    else {
-    if (__OC_SEQ(size, !=, ng_struct_raw_size(ng, s_name))) {
-    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it"), .len = sizeof("native codegen error: a packed struct whose size is not a multiple of 8 cannot be read by value; use a pointer to it") - 1 });
-    }
     }
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)139));
@@ -16843,8 +16884,19 @@ void ng_emit_array_init_at(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, in
     if (__OC_SEQ(k, >=, alen)) {
     break;
     }
+    bool in_place = false;
+    if (__OC_SEQ(((__oc_notnull(el))->tag), ==, NODE_STRUCT_INIT)) {
+    if ((!at_rsp)) {
+    in_place = ng_struct_odd_packed(ng, elem_t);
+    }
+    }
+    if (in_place) {
+    ng_emit_struct_init_at(ng, code, data, __OC_ADD(off, __OC_MUL(k, stride)), elem_t, el);
+    }
+    else {
     ng_emit_expr_as(ng, code, data, el, elem_t);
     ng_emit_store_value(ng, code, elem_t, __OC_ADD(off, __OC_MUL(k, stride)), at_rsp);
+    }
     k = __OC_ADD(k, ((int32_t)1));
     el = ((__oc_notnull(el))->next);
     }
@@ -16852,6 +16904,9 @@ void ng_emit_array_init_at(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, in
 
 void ng_emit_struct_init_at(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, int32_t base_off, oc_string t_name, AstNode* init) {
     int32_t struct_sz = ng_find_struct_size(ng, t_name);
+    if (ng_struct_odd_packed(ng, t_name)) {
+    struct_sz = ng_struct_raw_size(ng, t_name);
+    }
     ng_emit_zero_fill(code, base_off, struct_sz, false);
     AstNode* f = ((__oc_notnull(init))->left);
     while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
@@ -17398,7 +17453,7 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)0));
     }
     else {
-    if ((!ng_emit_load_struct_at_rax(ng, code, ft))) {
+    if ((!ng_emit_load_field_struct(ng, code, bt, ft))) {
     ng_emit_load_at_rax(code, ft, ng_field_width(ng, bt, ((((__oc_notnull(expr))->tok)).slice)));
     }
     }
@@ -17418,7 +17473,7 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)0));
     return;
     }
-    if (ng_emit_load_struct_at_rax(ng, code, ft)) {
+    if (ng_emit_load_field_struct(ng, code, bt, ft)) {
     return;
     }
     ng_emit_load_at_rax(code, ft, ng_field_width(ng, bt, ((((__oc_notnull(expr))->tok)).slice)));
@@ -17680,8 +17735,10 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)0));
     return;
     }
+    if ((!ng_struct_odd_packed(ng, elem_t))) {
     if (__OC_SEQ(ng_find_struct_size(ng, elem_t), >, ((int32_t)32))) {
     return;
+    }
     }
     if (ng_emit_load_struct_at_rax(ng, code, elem_t)) {
     return;
@@ -17701,8 +17758,10 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)15));
     buf_append_u8(code, ((uint8_t)132));
     elf_append_u32(code, ((uint32_t)0));
+    if ((!ng_struct_odd_packed(ng, elem_t))) {
     if (__OC_SEQ(ng_find_struct_size(ng, elem_t), >, ((int32_t)32))) {
     return;
+    }
     }
     if (ng_emit_load_struct_at_rax(ng, code, elem_t)) {
     return;
@@ -19080,6 +19139,10 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     return;
     }
     oc_string lhs_t = ng_expr_type(ng, ((__oc_notnull(stmt))->left));
+    if (ng_struct_odd_packed(ng, lhs_t)) {
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value through a pointer, index or field; assign its fields"), .len = sizeof("native codegen error: a packed struct whose size is not a multiple of 8 cannot be stored by value through a pointer, index or field; assign its fields") - 1 });
+    return;
+    }
     ng_emit_expr_as(ng, code, data, ((__oc_notnull(stmt))->right), lhs_t);
     int32_t lhs_sz = ng_find_struct_size(ng, lhs_t);
     if (__OC_SEQ(lhs_sz, >, ((int32_t)32))) {
@@ -20021,7 +20084,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     CodeBuffer* code = (&(code_buf));
     CodeBuffer* data = (&(data_buf));
     Arena ng_arena = arena_init(((size_t)16777216));
-    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_count = ((size_t)0), .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_packed = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
+    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_count = ((size_t)0), .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_packed = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_packed = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
     NativeGen* ng = (&(ng_state));
     bool is_win = __OC_SEQ(target, ==, OC_TARGET_WINDOWS_X86_64);
     AstNode* scan = ((__oc_notnull(root))->left);
@@ -20084,6 +20147,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     if (__OC_SEQ(((__oc_notnull(ng))->struct_count), <, NG_STRUCT_CAP)) {
     __OC_AT((((__oc_notnull(ng))->struct_names)), (((__oc_notnull(ng))->struct_count))) = s_name;
     __OC_AT((((__oc_notnull(ng))->struct_sizes)), (((__oc_notnull(ng))->struct_count))) = f_off;
+    __OC_AT((((__oc_notnull(ng))->struct_packed)), (((__oc_notnull(ng))->struct_count))) = is_packed;
     ((__oc_notnull(ng))->struct_count) = __OC_ADD(((__oc_notnull(ng))->struct_count), ((size_t)1));
     }
     else {
