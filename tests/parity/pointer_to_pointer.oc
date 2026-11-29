@@ -1,0 +1,15 @@
+// Issue #88: pointer-to-pointer types and fields reached through them, on both backends.
+struct S { a: i32 }
+fn set(o: *mut *u8) { *o = "hi".ptr; }
+fn bump(pp: *mut *mut S) { (*pp).a = (*pp).a + 1; }
+fn main() {
+    let mut p: *u8 = "no".ptr;
+    set(&mut p);
+    print(p[0]);
+    let q: *mut *u8 = &mut p;
+    print((*q)[1]);
+    let mut s: S = S { a: 4 };
+    let mut sp: *mut S = &mut s;
+    bump(&mut sp);
+    print(s.a);
+}
