@@ -1,0 +1,10 @@
+// Issue #94: a later local with the name of a function a pending defer calls.
+fn h() { print(1); }
+fn main() {
+    defer h();
+    {
+        let h: i32 = 2;
+        print(h);
+        return;
+    }
+}
