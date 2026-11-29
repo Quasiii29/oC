@@ -1204,6 +1204,7 @@ for i in 0..10 {
         <h3>Lexical Cleanup: <code>defer</code></h3>
         <p>
           <code>defer expr;</code> and <code>defer { ... }</code> schedule cleanup statements to run in reverse (LIFO) declaration order when leaving the enclosing block via normal fallthrough, <code>return</code>, <code>try</code> error propagation, <code>break</code>, or <code>continue</code>. Jumping out of a <code>defer</code> body (with <code>return</code>, <code>break</code>, or <code>continue</code>) is rejected at compile time.
+          The deferred code always uses the variables visible where it is written: declaring a variable with the same name as one it uses, while the <code>defer</code> is pending and in a scope it runs in, is rejected (rename one of them).
         </p>
 
         <!-- Example Card 8 -->
@@ -1248,6 +1249,16 @@ cleanup</code></pre>
 
 fn main() {
     let _ = bad_defer();
+}</code></pre>
+
+        <pre data-occ-rejects="'x' shadows a variable used by a pending defer"><code>fn shadowed() {
+    let x: i32 = 1;
+    defer print(x);
+    let x: bool = true;
+}
+
+fn main() {
+    shadowed();
 }</code></pre>
       </section>
 
