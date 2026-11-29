@@ -20,7 +20,22 @@ fn via_field() {
     print(s.n);
 }
 
+// Issue #93: the same, when the copy is made by assignment.
+fn via_assign() {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let mut g: i32 = 0;
+    g = fd;
+    print(sys_close(g));
+    let fd2: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd2 < 0 { return; }
+    let mut s: S = S { fd: 0, n: 2 };
+    s.fd = fd2;
+    print(sys_close(s.fd));
+}
+
 fn main() {
     via_copy();
     via_field();
+    via_assign();
 }

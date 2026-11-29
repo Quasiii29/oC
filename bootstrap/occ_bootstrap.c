@@ -1090,6 +1090,7 @@ void vsnap_join(Validator* v, VSnap* s);
 bool vsnap_changed(Validator* v, VSnap* s, size_t n);
 bool block_always_returns(AstNode* block);
 int32_t fd_owner_idx(Validator* v, AstNode* expr);
+size_t fd_link_of(Validator* v, AstNode* rhs, oc_string* field);
 bool expr_is_fd_acq(FnEffects* fx, AstNode* expr);
 oc_string expr_err_union_value_base(AstNode* expr);
 oc_string expr_fd_ident(AstNode* expr);
@@ -8489,6 +8490,52 @@ int32_t fd_owner_idx(Validator* v, AstNode* expr) {
     return ((int32_t)(-(int64_t)1));
 }
 
+size_t fd_link_of(Validator* v, AstNode* rhs, oc_string* field) {
+    __OC_AT((field), (0)) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if (__OC_SEQ(rhs, ==, ((AstNode*)(0)))) {
+    return ((size_t)0);
+    }
+    if (__OC_SEQ(((__oc_notnull(rhs))->tag), ==, NODE_STRUCT_INIT)) {
+    if (starts_with(((((__oc_notnull(rhs))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__ErrorUnion"), .len = sizeof("__ErrorUnion") - 1 })) {
+    return ((size_t)0);
+    }
+    size_t owner = ((size_t)0);
+    size_t held = ((size_t)0);
+    AstNode* f = ((__oc_notnull(rhs))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    int32_t o = fd_owner_idx(v, ((__oc_notnull(f))->left));
+    if (__OC_SEQ(o, >=, ((int32_t)0))) {
+    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_source)) {
+    held = __OC_ADD(held, ((size_t)1));
+    owner = __OC_ADD(({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1));
+    __OC_AT((field), (0)) = ((((__oc_notnull(f))->tok)).slice);
+    }
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    if (__OC_SEQ(held, !=, ((size_t)1))) {
+    __OC_AT((field), (0)) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    return ((size_t)0);
+    }
+    return owner;
+    }
+    int32_t o = fd_owner_idx(v, rhs);
+    if (__OC_SEQ(o, <, ((int32_t)0))) {
+    return ((size_t)0);
+    }
+    VarInfo ov = __OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })));
+    if (((ov).fd_source)) {
+    return __OC_ADD(({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1));
+    }
+    if (__OC_SEQ(((ov).fd_owner), >, ((size_t)0))) {
+    if (__OC_SEQ(((__oc_notnull(rhs))->tag), ==, NODE_IDENT)) {
+    __OC_AT((field), (0)) = ((ov).fd_field);
+    return ((ov).fd_owner);
+    }
+    }
+    return ((size_t)0);
+}
+
 bool expr_is_fd_acq(FnEffects* fx, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return false;
@@ -9049,46 +9096,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     size_t let_fd_owner = ((size_t)0);
     oc_string let_fd_field = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     if ((!let_fd_open)) {
-    if (__OC_SEQ(((__oc_notnull(stmt))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_STRUCT_INIT)) {
-    if ((!starts_with(((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__ErrorUnion"), .len = sizeof("__ErrorUnion") - 1 }))) {
-    size_t held = ((size_t)0);
-    AstNode* f = ((__oc_notnull(((__oc_notnull(stmt))->left)))->left);
-    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
-    int32_t o = fd_owner_idx(v, ((__oc_notnull(f))->left));
-    if (__OC_SEQ(o, >=, ((int32_t)0))) {
-    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_source)) {
-    held = __OC_ADD(held, ((size_t)1));
-    let_fd_owner = __OC_ADD(({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1));
-    let_fd_field = ((((__oc_notnull(f))->tok)).slice);
-    }
-    }
-    f = ((__oc_notnull(f))->next);
-    }
-    if (__OC_SEQ(held, !=, ((size_t)1))) {
-    let_fd_owner = ((size_t)0);
-    let_fd_field = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-    }
-    }
-    }
-    else {
-    int32_t o = fd_owner_idx(v, ((__oc_notnull(stmt))->left));
-    if (__OC_SEQ(o, >=, ((int32_t)0))) {
-    VarInfo ov = __OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })));
-    if (((ov).fd_source)) {
-    let_fd_owner = __OC_ADD(({ __auto_type _v = (o); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1));
-    }
-    else {
-    if (__OC_SEQ(((ov).fd_owner), >, ((size_t)0))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_IDENT)) {
-    let_fd_owner = ((ov).fd_owner);
-    let_fd_field = ((ov).fd_field);
-    }
-    }
-    }
-    }
-    }
-    }
+    let_fd_owner = fd_link_of(v, ((__oc_notnull(stmt))->left), (&(let_fd_field)));
     }
     uint32_t let_cmd_taint = expr_taint(v, ((__oc_notnull(stmt))->left), true);
     uint32_t let_path_taint = expr_taint(v, ((__oc_notnull(stmt))->left), false);
@@ -9214,6 +9222,34 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if ((!is_direct_ident)) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_FIELD_ACCESS)) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->left), !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(((__oc_notnull(stmt))->left)))->left)))->tag), ==, NODE_IDENT)) {
+    int32_t h_idx = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(((__oc_notnull(stmt))->left)))->left)))->tok)).slice));
+    if (__OC_SEQ(h_idx, >=, ((int32_t)0))) {
+    size_t hi = ({ __auto_type _v = (h_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; });
+    oc_string sub = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    size_t o = fd_link_of(v, ((__oc_notnull(stmt))->right), (&(sub)));
+    if (__OC_SEQ(o, >, ((size_t)0))) {
+    if (__OC_SEQ(((sub).len), ==, ((size_t)0))) {
+    if (__OC_SEQ(o, !=, __OC_ADD(hi, ((size_t)1)))) {
+    ((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_owner) = o;
+    ((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_field) = ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice);
+    }
+    }
+    }
+    else {
+    if (__OC_SEQ(((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_owner), >, ((size_t)0))) {
+    if (str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_field), ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice))) {
+    ((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_owner) = ((size_t)0);
+    ((__OC_AT((((__oc_notnull(v))->vars)), (hi))).fd_field) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    }
+    }
+    }
+    }
+    }
+    }
     int32_t st_idx = validator_find_var(v, fx_root_name(((__oc_notnull(stmt))->left)));
     if (__OC_SEQ(st_idx, >=, ((int32_t)0))) {
     size_t si = ({ __auto_type _v = (st_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; });
@@ -9262,6 +9298,16 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_open) = new_fd_open;
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_closed) = false;
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_source) = new_fd_src;
+    oc_string new_fd_field = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    size_t new_fd_owner = ((size_t)0);
+    if ((!new_fd_open)) {
+    new_fd_owner = fd_link_of(v, ((__oc_notnull(stmt))->right), (&(new_fd_field)));
+    }
+    if (__OC_SEQ(new_fd_owner, ==, __OC_ADD(({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1)))) {
+    new_fd_owner = ((size_t)0);
+    }
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_owner) = new_fd_owner;
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).fd_field) = new_fd_field;
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).cmd_taint) = expr_taint(v, ((__oc_notnull(stmt))->right), true);
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).path_taint) = expr_taint(v, ((__oc_notnull(stmt))->right), false);
     oc_string new_var_borrow = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
