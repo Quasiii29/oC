@@ -1,0 +1,9 @@
+// Issue #87: a bare return in main exits with status 0 on both backends.
+fn main() {
+    let a: i32 = 7;
+    print(a);
+    if a == 7 {
+        return;
+    }
+    print(0);
+}

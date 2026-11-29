@@ -34,6 +34,7 @@ struct CodeBuffer {
     srcmap: *SourceMap, // source locations for --fp-trap panics (null: line:col only)
     program: *mut AstNode, // for struct field types
     lit64: bool, // inside arithmetic on untyped literals only: they are i64
+    in_main: bool, // emitting main, which is `int main` in C: a bare `return;` exits with 0
     overflow: bool,
 }
 
@@ -68,6 +69,7 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         srcmap: (0).as(*SourceMap),
         program: (0).as(*mut AstNode),
         lit64: false,
+        in_main: false,
         overflow: false,
     };
 }
@@ -1394,6 +1396,8 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
         if stmt.left != (0).as(*mut AstNode) {
             buf_append(out, " ");
             codegen_expr(stmt.left, out);
+        } else if out.in_main {
+            buf_append(out, " 0");
         }
         buf_append(out, ";\n");
         return;
@@ -1989,11 +1993,13 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
 
                 let body_block: *mut AstNode = decl.right;
                 if body_block != (0).as(*mut AstNode) {
+                    out.in_main = true;
                     let mut stmt: *mut AstNode = body_block.left;
                     while stmt != (0).as(*mut AstNode) {
                         codegen_stmt(stmt, out);
                         stmt = stmt.next;
                     }
+                    out.in_main = false;
                 }
                 buf_append(out, "    return 0;\n");
                 buf_append(out, "}\n\n");
