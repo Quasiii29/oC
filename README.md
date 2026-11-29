@@ -39,11 +39,11 @@ fn main() -> i32 {
 
 ## Design and Safety Model
 
-- **Regional Arenas:** Dynamic allocations are performed against explicit arenas. There are no inline chunk headers, metadata footers, or global heap freelists.
-- **Compile-Time Lifetime & Escape Checks:** An AST-level validator checks that references do not outlive their targets, stack addresses cannot be returned or leaked into outer scopes, and pointers into arenas cannot be accessed after the arena is reset or deinitialized.
-- **Checked Arithmetic and Slices:** Integer overflow (`+`, `-`, `*`), division by zero, narrowing casts (`.as(T)`), and slice indexing (`s[i]`) are explicitly checked. In the C backend, these map to overflow intrinsics; in the native backend, they lower to hardware condition checks and trap instructions. Code that needs modular arithmetic (hashes, PRNGs) opts in explicitly with `wrapping_add`, `wrapping_sub` and `wrapping_mul`.
+- **Regional Arenas & Explicit Lifetime Control:** Dynamic allocations are performed against explicit arenas (`sys_mmap` / `VirtualAlloc`) with `defer` lexical cleanup hooks for leak-free scoping. There are no inline chunk headers, metadata footers, or global heap freelists.
+- **Compile-Time Safety (Layers 1–3):** An AST-level validator enforces stack/arena lifetime & borrow rules (CWE-416/562), **linear file descriptor & socket lifecycle tracking** (rejecting leaks and double/use-after-close at compile time), and **static taint tracking** (blocking untrusted CLI/env/stdin/network inputs at `system()` and raw syscall path sinks until sanitized).
+- **Checked Arithmetic and Slices:** Integer overflow (`+`, `-`, `*`), division by zero, narrowing casts (`.as(T)`), and slice indexing (`s[i]`) are explicitly checked. In the C backend, these map to overflow intrinsics; in the native backend, they lower to hardware condition checks and trap instructions. Code that needs modular arithmetic (hashes, CSPRNG) opts in explicitly with `wrapping_add`, `wrapping_sub` and `wrapping_mul`.
 - **Floating Point:** `f32` and `f64` follow IEEE 754, so their arithmetic is the one place that does not trap (`--fp-trap` makes NaN and infinity results panic). They cannot break memory safety: a float becomes an integer only through `.as(T)`, which panics for NaN, infinity and out-of-range values, and exact `==` on floats is a compile error. Conversions that can round (`i64` to `f64`, `f64` to `f32`) must be written `.as(T)` too.
-- **Zero Required Runtime:** Programs compiled with `--backend native` have no dependency on libc or an external runtime library.
+- **Zero Required Runtime & Native Self-Hosting:** Programs compiled with `--backend native` have no dependency on libc or an external runtime library, and `occ` itself self-hosts directly to bit-identical Static PIE ELF64 (Linux) and PE32+ (Windows) binaries with no C compiler.
 
 ---
 
@@ -136,7 +136,18 @@ To verify that the self-hosted compiler produces a bit-for-bit identical binary 
 ./showcase.sh
 ```
 
-The compiler is self-hosted through the C backend: `occ` translates its own source to C and the host C compiler builds it, so `bin/occ` links the C library. "Zero libc" applies to programs built with `--backend native`; the native backend cannot compile `occ` itself yet (see the native backend limits in [`docs/man-occ.html`](docs/man-occ.html#native-limits)).
+`occ` is **self-hosted on both backends**:
+- **C Backend:** `occ` translates its own source to C (`bootstrap/occ_bootstrap.c`) and the host C compiler produces bit-identical bootstrap stages.
+- **Native Backend (Zero C Compiler):** `occ build compiler/main.oc -o build/occ_native --backend native` compiles `occ` directly into standalone W^X Static PIE ELF64 (Linux `x86_64`) or PE32+ (Windows `x86_64`) executables (`>32B` structs via `__sret`/pointer pass and pure-integer 0-ULP IEEE-754 float parsing via `std/sys/float_bits.oc`), reaching bit-identical fixed points without `cc`/`gcc`/`clang`:
+```bash
+# C-backend bootstrap fixed point + probes
+./showcase.sh
+
+# Pure native zero-C self-hosting fixed point (Linux Static PIE ELF64)
+./bin/occ build compiler/main.oc -o build/occ_lin_s1 --backend native
+./build/occ_lin_s1 build compiler/main.oc -o build/occ_lin_s2 --backend native
+cmp build/occ_lin_s1 build/occ_lin_s2
+```
 
 This runs:
 1. Stage 2 and Stage 3 self-compilation and asserts binary equality (`cmp Stage 2 == Stage 3`).
@@ -198,7 +209,7 @@ Timings depend on the machine and the compiler version: run `./benchmarks/run_be
 ## Repository Structure
 
 - `compiler/` - Compiler source code (lexer, parser, escape validator, C codegen, ELF/PE emitter, CLI driver).
-- `std/` - Standard library modules (`mem.oc`, `fs.oc`, `io.oc`, `net.oc`, `math.oc`, `os.oc`, `fmt.oc`, `str.oc`).
+- `std/` - Standard library modules (`mem.oc`, `fs.oc`, `io.oc`, `net.oc`, `math.oc`, `os.oc`, `rand.oc`, `fmt.oc`, `str.oc`, and native runtimes in `std/sys/`).
 - `examples/` - Example programs demonstrating arenas, slices, network sockets, and file I/O.
 - `tests/` - Probe test suite, exploit rejection cases and fuzzer regressions.
 - `tools/fuzz/` - Program generators and the fuzzer driver (`make fuzz`).

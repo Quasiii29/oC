@@ -40,12 +40,13 @@
         <a href="#synopsis" class="sidebar-link">SYNOPSIS</a>
         <a href="#syscalls" class="sidebar-link">OC-SYSCALLS(2) ABI</a>
         <a href="#syscalls-table" class="sidebar-link">11 Linux Intrinsics</a>
-        <a href="#std-os" class="sidebar-link">OC-OS(3) Targets &amp; Portability</a>
-        <a href="#std-mem" class="sidebar-link">OC-MEM(3) Arena Alloc</a>
+        <a href="#std-os" class="sidebar-link">OC-OS(3) Targets &amp; Process</a>
+        <a href="#std-mem" class="sidebar-link">OC-MEM(3) Arena &amp; MutBytes</a>
         <a href="#std-fs" class="sidebar-link">OC-FS(3) Hardened I/O</a>
         <a href="#std-str" class="sidebar-link">OC-STR(3) Strings</a>
         <a href="#std-io" class="sidebar-link">OC-IO(3) Standard I/O</a>
-        <a href="#std-net" class="sidebar-link">OC-NET(3) Sockets</a>
+        <a href="#std-rand" class="sidebar-link">OC-RAND(3) CSPRNG &amp; SipHash</a>
+        <a href="#std-net" class="sidebar-link">OC-NET(3) TCP &amp; Wire Codecs</a>
         <a href="#std-math" class="sidebar-link">OC-MATH(3) Checked Math</a>
         <a href="#see-also" class="sidebar-link">SEE ALSO</a>
       </div>
@@ -79,13 +80,14 @@
       <section id="synopsis">
         <h2>SYNOPSIS</h2>
         <pre><code>// Importing modules into oC source units
-import "std/mem.oc"   // OC-MEM(3):   Arena, arena_init, arena_alloc, arena_reset, arena_deinit
-import "std/fs.oc"    // OC-FS(3):    cstr_path, file_read, file_write, chmod_exec, unlink_file (read_file, write_file: deprecated)
-import "std/str.oc"   // OC-STR(3):   trim, find, str_split, str_lines, str_cmp, pad_left, utf8_len, str_concat, str_join, StrBuf, str_to_i64
-import "std/io.oc"    // OC-IO(3):    stdin_line, stdin_all, stdin_i64, sys_read (read_line, read_all, read_i64, read_int: deprecated)
-import "std/net.oc"   // OC-NET(3):   sockaddr_in, htons, probe_port
+import "std/mem.oc"   // OC-MEM(3):   Arena, arena_init/alloc/reset/deinit, MutBytes, arena_bytes
+import "std/fs.oc"    // OC-FS(3):    FsError, sanitize_path, file_read_bytes, file_read_arena, file_read, file_write
+import "std/str.oc"   // OC-STR(3):   trim, find, str_split, str_lines, str_cmp, pad_left, utf8_len, StrBuf, str_to_i64
+import "std/io.oc"    // OC-IO(3):    stdin_line, stdin_all, stdin_i64, StreamError, stdin_bytes, stdout_write, stderr_write
+import "std/rand.oc"  // OC-RAND(3):  RandError, fill_random, random_u64, random_range, siphash24
+import "std/net.oc"   // OC-NET(3):   NetError, tcp_listen/accept/connect, net_recv/exact/send_all, read/write_u*_be
 import "std/math.oc"  // OC-MATH(3):  min/max/clamp, gcd, pow, isqrt, bit ops, saturating and Q15 math, CRCs
-import "std/os.oc"    // OC-OS(3):    OC_PROT_*, OC_MAP_*, OC_O_*, OC_MODE_*, OC_AF_*, OC_SOCK_*, OC_TARGET_*, sys_host_target
+import "std/os.oc"    // OC-OS(3):    OC_PROT_*, OC_TARGET_*, arg_count, arg_at, args_slice, env_get, sys_host_target
 
 // Direct x86_64 Linux kernel intrinsics (extern declarations bound to direct syscall instructions)
 extern fn sys_read(fd: i32, buf: *mut u8, count: usize) -&gt; i64;
@@ -352,8 +354,16 @@ fn main() -> i32 {
             </tr>
           </tbody>
         </table>
+        <div class="fn-box">
+          <h3>CLI Arguments &amp; Environment: arg_count, arg_at, args_slice, env_get</h3>
+          <div class="fn-sig">fn arg_count() usize &nbsp; fn arg_at(idx: usize) string &nbsp; fn args_slice(arena: *mut Arena) []string!MemError &nbsp; fn env_get(arena: *mut Arena, key: string) string</div>
+          <p>
+            Reads process arguments and environment variables uniformly on both backends (populated from the Linux stack or Win32 <code>GetCommandLineA</code>/<code>GetEnvironmentVariableA</code> in zero-libc native images via W^X <code>.bss</code>). Strings returned from <code>arg_at</code>, <code>args_slice</code>, and <code>env_get</code> are marked as untrusted taint sources by the compiler until validated.
+          </p>
+        </div>
+
         <div class="note-box">
-          <strong>Windows native runtime:</strong> Windows has no stable syscall ABI, so for <code>--backend native --target windows-x86_64</code> the <code>sys_*</code> intrinsics are ordinary oC functions defined in <code>std/sys/windows.oc</code>, which the compiler appends to every such build. They call <code>KERNEL32.dll</code> through <code>win32_&lt;Name&gt;(...)</code>, a call form the PE emitter lowers to an import using the Win64 calling convention. File descriptors 0, 1 and 2 are the standard streams; any other descriptor is the Win32 handle itself. <code>O_APPEND</code> and sockets are not supported there.
+          <strong>Windows native runtime:</strong> Windows has no stable syscall ABI, so for <code>--backend native --target windows-x86_64</code> the <code>sys_*</code> intrinsics are ordinary oC functions defined in <code>std/sys/windows.oc</code>, calling <code>KERNEL32.dll</code>, <code>advapi32.dll</code> (CSPRNG), and <code>ws2_32.dll</code> (Winsock TCP networking) over the Win64 ABI.
         </div>
       </section>
 
@@ -397,10 +407,11 @@ fn main() -> i32 {
         </div>
 
         <div class="fn-box">
-          <h3>arena_deinit</h3>
-          <div class="fn-sig">fn arena_deinit(arena: *mut Arena) void</div>
+        <div class="fn-box">
+          <h3>arena_deinit &amp; MutBytes</h3>
+          <div class="fn-sig">fn arena_deinit(arena: *mut Arena) void<br>struct MutBytes { ptr: *mut u8, len: usize }<br>fn arena_bytes(arena: *mut Arena, len: usize) MutBytes &nbsp; fn bytes_from_array&lt;const N: usize&gt;(arr: *mut [N]u8) MutBytes<br>fn bytes_view(b: MutBytes) string &nbsp; fn bytes_sub(b: MutBytes, lo: usize, hi: usize) MutBytes &nbsp; fn bytes_get/bytes_set &nbsp; fn bytes_copy(dst: MutBytes, src: string) usize!MemError</div>
           <p>
-            Performs CWE-14 zero-scrubbing across <code>[0..arena.offset]</code>, unmaps the backing virtual memory pages via <code>sys_munmap(arena.buffer, arena.capacity)</code>, and resets all struct fields to <code>0</code>. Compile-time <code>EscapeValidator</code> treats attempts to read pointers allocated from this arena after deinit as fatal (CWE-416 Use-After-Free).
+            <code>arena_deinit</code> performs CWE-14 zero-scrubbing across <code>[0..arena.offset]</code> and unmaps pages via <code>sys_munmap</code>. <code>MutBytes</code> provides a bounds-checked mutable slice counterpart to read-only <code>string</code>, usable with arena buffers or stack arrays via <code>bytes_from_array</code> while still tracked by <code>EscapeValidator</code>.
           </p>
         </div>
 
@@ -470,10 +481,10 @@ fn main() {
         </div>
 
         <div class="fn-box">
-          <h3>file_read</h3>
-          <div class="fn-sig">fn file_read(path: string, out_buf: *mut u8, max_len: usize) -&gt; usize!FsError<br>enum FsError { OpenFailed, ReadFailed, WriteFailed }</div>
+          <h3>file_read, sanitize_path, file_read_bytes, file_read_arena</h3>
+          <div class="fn-sig">fn sanitize_path(arena: *mut Arena, path: string) -&gt; *u8!FsError<br>fn file_read_bytes(path: string, dst: MutBytes) -&gt; usize!FsError &nbsp; fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -&gt; string!FsError<br>fn file_read(path: string, out_buf: *mut u8, max_len: usize) -&gt; usize!FsError<br>enum FsError { OpenFailed, ReadFailed, WriteFailed, TooLarge }</div>
           <p>
-            Opens file at <code>path</code> with flags <code>0 | 655360</code> (<code>O_RDONLY | O_NOFOLLOW | O_CLOEXEC</code>). <code>O_NOFOLLOW</code> guarantees symlinks are rejected to prevent redirection attacks. <code>O_CLOEXEC</code> guarantees the descriptor is closed if <code>execve</code> is called. Reads up to <code>max_len</code> bytes into <code>out_buf</code>, closes the descriptor, and returns <code>Ok(bytes read)</code>; <code>Err(FsError.OpenFailed)</code> if the file cannot be opened (missing, not allowed, or a symlink) and <code>Err(FsError.ReadFailed)</code> if reading fails. It returns an <a href="syntax.html#errors">error union</a>, so the caller must handle the failure.
+            Opens file at <code>path</code> with <code>O_RDONLY | O_NOFOLLOW | O_CLOEXEC</code> so symlinks and child-process FD inheritance are blocked. <code>sanitize_path</code> validates length (<code>1..4095</code>), forbids embedded NULs, leading <code>-</code>, and <code>..</code> path components, returning a NUL-terminated buffer that clears static path taint. <code>file_read_bytes</code> and <code>file_read_arena</code> fail closed with <code>FsError.TooLarge</code> if the file exceeds the caller cap.
           </p>
         </div>
 
@@ -562,7 +573,8 @@ fn main() {
             </div>
           </div>
           <div class="explanation-box">
-            <strong>Linear Resource Analysis (planned, not implemented):</strong> the compiler does not track file descriptor lifecycles yet. Closing a descriptor twice (CWE-415 / CWE-675) or returning without closing it (CWE-404 / CWE-775) is not diagnosed; close every descriptor you open.
+            <strong>Linear Resource &amp; Cleanup Enforcement:</strong> <code>EscapeValidator</code> tracks raw descriptors returned by <code>sys_open</code>, <code>sys_socket</code>, and <code>tcp_*</code> linearly: leaked descriptors, double closes (CWE-415 / CWE-675), and use-after-close are rejected at compile time. Lexical <code>defer { let _ = sys_close(fd); }</code> ensures leak-free cleanup across every return or <code>try</code> error path.
+          </div>
           </div>
         </div>
       </section>
@@ -649,7 +661,7 @@ fn main() {
       <section id="std-io">
         <h2>OC-IO(3) &mdash; `std/io.oc` Standard Input &amp; Output</h2>
         <p>
-          The <code>std/io.oc</code> module handles standard streams without format string vulnerabilities (CWE-134). Input is returned as plain values: the compiler does not track untrusted (tainted) data, so validate it before using it as a path, length or index.
+          The <code>std/io.oc</code> module handles standard streams without format string vulnerabilities (CWE-134). Input returned by <code>stdin_line</code>, <code>stdin_all</code>, and <code>stdin_bytes</code> is tracked as tainted by <code>EscapeValidator</code> so unvalidated user input cannot reach <code>system()</code> or raw filesystem paths without passing through <code>is_safe_path</code> / <code>sanitize_path</code>. Includes <code>enum StreamError { ReadFailed, WriteFailed, BufferFull }</code> and slice stream helpers <code>stdin_bytes</code>, <code>stdout_write</code>, and <code>stderr_write</code>.
         </p>
 
         <div class="fn-box">
@@ -734,23 +746,46 @@ fn main() {
             </div>
           </div>
           <div class="explanation-box">
-            <strong>Dataflow Taint Tracking (planned, not implemented):</strong> values read via <code>sys_read</code>, <code>stdin_line</code> or <code>stdin_i64</code> are ordinary values. The compiler does not yet stop them from reaching file paths or slice indices unvalidated; bounds and overflow checks still apply at run time.
+            <strong>Static Taint Protection:</strong> Values returned by <code>stdin_line</code>, <code>stdin_all</code>, and <code>stdin_bytes</code> are tainted at compile time until sanitized, blocking command and path injection while slice bounds and integer overflow checks protect length/index parsing at run time.
           </div>
+        </div>
+      </section>
+
+      <!-- SECTION: STD/RAND -->
+      <section id="std-rand">
+        <h2>OC-RAND(3) &mdash; `std/rand.oc` OS CSPRNG &amp; SipHash-2-4</h2>
+        <p>
+          Provides OS-backed cryptographic randomness (Linux <code>getrandom(2)</code>, Windows <code>SystemFunction036</code>, BSD/macOS <code>/dev/urandom</code>) and the Aumasson-Bernstein keyed SipHash-2-4 PRF.
+        </p>
+        <div class="fn-box">
+          <h3>fill_random, random_u64, random_range, siphash24</h3>
+          <div class="fn-sig">enum RandError { EntropyFailed }<br>fn fill_random(dst: MutBytes) -&gt; usize!RandError &nbsp; fn random_u64() -&gt; u64!RandError &nbsp; fn random_range(bound: u64) -&gt; u64!RandError &nbsp; fn siphash24(key0: u64, key1: u64, data: string) -&gt; u64</div>
+          <pre><code>import "std/rand.oc";
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let buf: MutBytes = arena_bytes(&amp;mut a, 16);
+    let _n: usize = fill_random(buf) catch 0;
+    let mac: u64 = siphash24(0x0706050403020100, 0x0f0e0d0c0b0a0908, bytes_view(buf));
+    print(mac);
+    arena_deinit(&amp;mut a);
+}</code></pre>
         </div>
       </section>
 
       <!-- SECTION: STD/NET -->
       <section id="std-net">
-        <h2>OC-NET(3) &mdash; `std/net.oc` Raw Socket &amp; Wire Primitives</h2>
+        <h2>OC-NET(3) &mdash; `std/net.oc` TCP Sockets &amp; Wire Codecs</h2>
         <p>
-          The <code>std/net.oc</code> module exposes raw Linux socket syscalls and byte-order serialization utilities for network protocol implementations and security probes.
+          Full IPv4 TCP client/listener primitives (Linux syscalls, POSIX BSD sockets, and Win64 Winsock), timeouts, strict dotted-decimal IPv4 validation (<code>parse_ipv4</code>), and endian-safe binary wire codecs (<code>read_u{16,32,64}_{be,le}</code> / <code>write_u{16,32,64}_{be,le}</code>). Descriptors returned by <code>tcp_listen</code>, <code>tcp_accept</code>, and <code>tcp_connect</code> are linearly tracked until closed with <code>net_close</code>, and data from <code>net_recv</code> / <code>net_recv_exact</code> carries network taint.
         </p>
 
         <div class="fn-box">
-          <h3>packed struct sockaddr_in</h3>
-          <div class="fn-sig">packed struct sockaddr_in { sin_family: u16, sin_port: u16, sin_addr: u32, sin_zero: [8]u8 }</div>
+          <h3>packed struct sockaddr_in &amp; TCP API</h3>
+          <div class="fn-sig">enum NetError { InvalidAddress, SocketFailed, BindFailed, ListenFailed, AcceptFailed, ConnectFailed, TimeoutFailed, IoFailed, UnexpectedEof }<br>fn parse_ipv4(s: string) -&gt; u32!NetError &nbsp; fn ipv4_addr(a: u8, b: u8, c: u8, d: u8) u32<br>fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -&gt; i32!NetError &nbsp; fn tcp_accept(listener_fd: i32) -&gt; i32!NetError &nbsp; fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -&gt; i32!NetError<br>fn net_recv(fd: i32, dst: MutBytes) -&gt; usize!NetError &nbsp; fn net_recv_exact(fd: i32, dst: MutBytes) -&gt; usize!NetError &nbsp; fn net_send_all(fd: i32, data: string) -&gt; usize!NetError &nbsp; fn net_close(fd: i32)</div>
           <p>
-            16-byte packed structure matching the Linux kernel <code>struct sockaddr_in</code> memory layout. The <code>packed</code> keyword prevents the compiler from inserting alignment padding bytes, preventing uninitialized memory disclosures (CWE-200) across socket boundaries.
+            <code>sockaddr_in</code> is <code>packed</code> to eliminate padding leaks (CWE-200). <code>tcp_listen</code>, <code>tcp_accept</code>, and <code>tcp_connect</code> work identically across Linux ELF64, Windows PE32+, and C backends.
           </p>
         </div>
 

@@ -82,7 +82,7 @@
       <!-- SECTION: NAME -->
       <section id="name">
         <h2>NAME</h2>
-        <p><code>oc-security</code> &mdash; Active-defense systems architecture, lexical hygiene, compile-time escape validator, and x86_64 hardware exception trapping. Static taint tracking and linear file-descriptor analysis are planned and are marked as such below.</p>
+        <p><code>oc-security</code> &mdash; Active-defense systems architecture, lexical hygiene, compile-time escape validator, linear file-descriptor tracking, static taint analysis, and x86_64 hardware exception trapping.</p>
       </section>
 
       <!-- SECTION: SYNOPSIS -->
@@ -137,22 +137,22 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
             <li><strong>Regional Arena Lifetime Tracking (CWE-416):</strong> Pointers allocated via <code>arena_alloc(&amp;mut arena, size)</code> are bound to that specific arena's lifetime. When <code>arena_deinit</code> or <code>arena_reset</code> is encountered in the AST, all associated pointers are permanently invalidated in the validator's symbol table. Any subsequent dereference or store produces a compile-time Use-After-Free rejection. The check follows paths: each branch of an <code>if</code> starts from the state before it, and afterwards a pointer is stale if it is stale on <em>either</em> path (reassigning it in only one branch does not make it valid again); a loop body is checked as if it ran zero, one or two times. A local array or struct borrows from every arena whose pointers it holds and is tracked as a whole, so after one of those arenas is reset none of its elements can be read (conservative: writing a fresh pointer into an element is allowed, reading any element is not). A call's result borrows what its arguments' memory belongs to when the function returns a view of them (<code>trim(s)</code>, <code>substr</code>, or any function that returns part of a parameter), and an out parameter that receives views (<code>split_once(line, "=", &amp;mut kv)</code>) borrows them too; a copy into another arena does not. These rules are tested by a fuzzer (<code>tools/fuzz</code>) that runs every accepted program with <code>--arena-poison</code>.</li>
             <li><strong>Cross-Arena Escape Prevention:</strong> Writing a pointer allocated from a short-lived local arena into a longer-lived container arena or parent structure is blocked at compile time.</li>
             <li><strong>Collection Mutation Invalidation:</strong> Borrowing an element from an array or vector (<code>&amp;vec.data[0]</code>) creates an active borrow lock; invoking a mutating method (such as <code>append(&amp;mut vec, val)</code>) statically invalidates the previous borrow.</li>
-            <li><strong>Linear File Descriptor Tracking (CWE-404 / CWE-775 / CWE-415):</strong> <em>Planned, not implemented:</em> the validator does not track file descriptors today; a double <code>sys_close</code> or a leaked descriptor compiles without a diagnostic.</li>
+            <li><strong>Linear File Descriptor &amp; Socket Tracking (CWE-404 / CWE-775 / CWE-415 / CWE-675):</strong> Implemented in <code>EscapeValidator</code>: descriptors and sockets returned by <code>sys_open</code>, <code>sys_socket</code>, <code>sys_accept</code>, <code>tcp_listen</code>, <code>tcp_accept</code>, and <code>tcp_connect</code> are tracked linearly across scopes, calls, <code>if</code>/<code>else</code> branches, and <code>defer</code> cleanups. Leaving a scope or returning without closing an open descriptor rejects compilation as a leak, and reusing or closing a closed descriptor is rejected at compile time.</li>
           </ul>
         </div>
 
         <!-- Layer 3 -->
         <div class="defense-card" id="layer3">
           
-          <h3>3. Static Taint Tracking (planned)</h3>
+          <h3>3. Static Taint Tracking</h3>
           <p>
-            <strong>This layer is not implemented in the current compiler.</strong> Nothing in <code>compiler/</code> tracks tainted data yet; the first three items describe the intended design. Only the last item exists today, and it protects <code>occ</code>'s own command lines, not user programs:
+            Implemented in <code>EscapeValidator</code> (<code>compiler/parser.oc</code>) with zero runtime overhead:
           </p>
           <ul>
-            <li><strong>Tainted Input Sources (CWE-20):</strong> Data originating from external interfaces (<code>sys_read(0, ...)</code>, socket connections, network frames) is stamped with <code>TAINTED_BIT</code> in the compiler's intermediate representation.</li>
-            <li><strong>Transitive Flow Propagation:</strong> Taint spreads transitively across assignments, string slices, binary arithmetic expressions, and struct fields.</li>
-            <li><strong>Enforced Sanitization Barriers:</strong> The compiler strictly forbids passing tainted values directly into privileged syscall sinks (such as path arguments to <code>sys_open</code>, <code>sys_unlink</code>, <code>sys_chmod</code>, or process execution routines). Tainted values must first pass through bounded validation routines (e.g. <code>cstr_path</code>, strict length checks, or character whitelisting).</li>
-            <li><strong>Command Injection Elimination (CWE-78):</strong> The <code>is_safe_path</code> verification pass rejects shell metacharacters (<code>;</code>, <code>|</code>, <code>&amp;</code>, <code>$</code>, <code>`</code>) in paths.</li>
+            <li><strong>Tainted Input Sources (CWE-20):</strong> Values originating from untrusted external interfaces (<code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and helpers returning them) carry a static taint bit.</li>
+            <li><strong>Transitive Flow Propagation:</strong> Taint propagates across variable bindings, assignments, views (<code>trim</code>, slicing), and function call summaries.</li>
+            <li><strong>Enforced Sanitization Barriers:</strong> Tainted strings and pointers cannot be passed directly to privileged sinks (<code>system</code>, <code>sys_open</code>, <code>sys_unlink</code>, <code>sys_chmod</code>) until validated via <code>is_safe_path</code> or <code>sanitize_path</code>.</li>
+            <li><strong>Command Injection Elimination (CWE-78):</strong> Passing tainted data to <code>system()</code> or unsanitized path syscalls halts compilation immediately with a static taint error.</li>
           </ul>
         </div>
 
@@ -198,10 +198,10 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
               <td class="tag-blocked">None (compile time)</td>
             </tr>
             <tr>
-              <td><code>CWE-415</code></td>
-              <td>Double Free</td>
-              <td>Layer 2 (Escape)</td>
-              <td>Elimination of individual <code>free()</code>; arena lifetimes tracked by the validator (file descriptors are not tracked)</td>
+              <td><code>CWE-415 / 775</code></td>
+              <td>Double Close &amp; Descriptor Leak</td>
+              <td>Layer 2 (Linear FD)</td>
+              <td><code>EscapeValidator</code> tracks open file/socket descriptors; rejects leaks on scope exit/return and rejects double-close or use-after-close</td>
               <td class="tag-blocked">None (compile time)</td>
             </tr>
             <tr>
@@ -306,7 +306,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
               <td><code>CWE-134 / 20</code></td>
               <td>Format String Injection / Untrusted Input</td>
               <td>Layer 1 &amp; 3</td>
-              <td>Format-string-free printer (no <code>%s</code>/<code>%n</code>). Tracking of untrusted input (CWE-20) is planned, not implemented</td>
+              <td>Format-string-free printer (no <code>%s</code>/<code>%n</code>). Static taint tracking blocks untrusted CLI/env/stdin/network inputs at <code>system()</code> and syscall path sinks</td>
               <td class="tag-blocked">None (compile time)</td>
             </tr>
           </tbody>
@@ -811,14 +811,10 @@ fn main() {
         <div class="example-card" id="poc-13">
           <div class="example-header">
             <span class="example-title">#13 vec_invalidation.oc &bull; Stale Reference Read After Vector Mutation</span>
-            
           </div>
           <div class="example-grid">
             <div class="code-pane">
-              <div class="pane-label">
-                <span>EXPLOIT POC: examples/exploits/vec_invalidation.oc</span>
-                
-              </div>
+              <div class="pane-label"><span>EXPLOIT POC: examples/exploits/vec_invalidation.oc</span></div>
               <pre data-occ-rejects="reference &#x27;elem_ref&#x27; invalidated by mutable operation on &#x27;vec&#x27;"><code>struct Vector {
     data: [4]i32,
     len: usize,
@@ -831,11 +827,9 @@ fn append(vec: &amp;mut Vector, val: i32) {
 
 fn test_invalidation() {
     let mut vec: Vector = Vector { data: [1, 2, 3, 4], len: 1 };
-    let elem_ref: &amp;i32 = &amp;vec.data[0]; // Immutable borrow of vec element
-    
-    append(&amp;mut vec, 20); // Exclusive mutable borrow: invalidates elem_ref!
-    
-    print(*elem_ref); // Compile-time rejection: stale reference read!
+    let elem_ref: &amp;i32 = &amp;vec.data[0];
+    append(&amp;mut vec, 20);
+    print(*elem_ref);
 }
 
 fn main() {
@@ -843,16 +837,45 @@ fn main() {
 }</code></pre>
             </div>
             <div class="output-pane">
-              <div class="pane-label">
-                <span>occ COMPILER REJECTION</span>
-                
-              </div>
+              <div class="pane-label"><span>occ COMPILER REJECTION</span></div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/vec_invalidation.oc</span>
 <span class="term-trap">error: reference 'elem_ref' invalidated by mutable operation on 'vec'</span></code></pre>
             </div>
           </div>
-          <div class="explanation-box">
-            <strong>Active Defense Analysis:</strong> When <code>elem_ref</code> is borrowed from <code>vec.data[0]</code>, an active shared borrow lock is registered on <code>vec</code>. Invoking <code>append(&amp;mut vec, 20)</code> requires an exclusive mutable borrow of <code>vec</code>, which invalidates all prior shared borrows. The subsequent read of <code>*elem_ref</code> is flagged as an invalid access to stale data.
+        </div>
+
+        <div class="example-card" id="poc-14">
+          <div class="example-header">
+            <span class="example-title">#14 Linear Descriptor Leak &amp; Taint Rejection</span>
+          </div>
+          <div class="example-grid">
+            <div class="code-pane">
+              <div class="pane-label"><span>LINEAR FD LEAK REJECTION</span></div>
+              <pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked before return"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+
+fn bad_open(p: *u8) -&gt; i32 {
+    let fd: i32 = sys_open(p, 0, 0);
+    return 0;
+}
+
+fn main() {
+    let _ = bad_open("/dev/null".ptr);
+}</code></pre>
+            </div>
+            <div class="code-pane">
+              <div class="pane-label"><span>STATIC TAINT SINK REJECTION</span></div>
+              <pre data-occ-rejects="tainted external input passed to command sink &#x27;system&#x27;"><code>import "std/os.oc";
+import "std/mem.oc";
+
+extern fn system(cmd: *u8) -&gt; i32;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let user: string = env_get(&amp;mut a, "USER_CMD");
+    let _ = system(user.ptr);
+    arena_deinit(&amp;mut a);
+}</code></pre>
+            </div>
           </div>
         </div>
       </section>
