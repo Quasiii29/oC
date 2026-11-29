@@ -3263,6 +3263,9 @@ Token lexer_next(Lexer* lex) {
     if (__OC_SEQ(__oc_index_str(((__oc_notnull(lex))->source), ((__oc_notnull(lex))->index)), ==, ((uint8_t)10))) {
     break;
     }
+    if (__OC_SEQ(__oc_index_str(((__oc_notnull(lex))->source), ((__oc_notnull(lex))->index)), ==, ((uint8_t)0))) {
+    break;
+    }
     ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)1));
     ((__oc_notnull(lex))->col) = __OC_ADD(((__oc_notnull(lex))->col), ((uint32_t)1));
     }
@@ -3282,7 +3285,11 @@ Token lexer_next(Lexer* lex) {
     }
     }
     }
-    if (__OC_SEQ(((__oc_notnull(lex))->index), >=, ((((__oc_notnull(lex))->source)).len))) {
+    bool at_end = __OC_SEQ(((__oc_notnull(lex))->index), >=, ((((__oc_notnull(lex))->source)).len));
+    if ((!at_end)) {
+    at_end = __OC_SEQ(__oc_index_str(((__oc_notnull(lex))->source), ((__oc_notnull(lex))->index)), ==, ((uint8_t)0));
+    }
+    if (at_end) {
     return (Token){ .tag = TOK_EOF, .slice = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .line = ((__oc_notnull(lex))->line), .col = ((__oc_notnull(lex))->col) };
     }
     size_t start_idx = ((__oc_notnull(lex))->index);
@@ -3449,12 +3456,20 @@ Token lexer_next(Lexer* lex) {
     bool closed = false;
     while (__OC_SEQ(((__oc_notnull(lex))->index), <, ((((__oc_notnull(lex))->source)).len))) {
     uint8_t sc = __oc_index_str(((__oc_notnull(lex))->source), ((__oc_notnull(lex))->index));
+    if (__OC_SEQ(sc, ==, ((uint8_t)0))) {
+    break;
+    }
+    else {
     if (__OC_SEQ(sc, ==, ((uint8_t)92))) {
     bool escaped_newline = false;
+    size_t step = ((size_t)2);
     if (__OC_SEQ(__OC_ADD(((__oc_notnull(lex))->index), ((size_t)1)), <, ((((__oc_notnull(lex))->source)).len))) {
     escaped_newline = __OC_SEQ(__oc_index_str(((__oc_notnull(lex))->source), __OC_ADD(((__oc_notnull(lex))->index), ((size_t)1))), ==, ((uint8_t)10));
+    if (__OC_SEQ(__oc_index_str(((__oc_notnull(lex))->source), __OC_ADD(((__oc_notnull(lex))->index), ((size_t)1))), ==, ((uint8_t)0))) {
+    step = ((size_t)1);
     }
-    ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)2));
+    }
+    ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), step);
     if (escaped_newline) {
     ((__oc_notnull(lex))->line) = __OC_ADD(((__oc_notnull(lex))->line), ((uint32_t)1));
     ((__oc_notnull(lex))->col) = ((uint32_t)1);
@@ -3482,6 +3497,7 @@ Token lexer_next(Lexer* lex) {
     ((__oc_notnull(lex))->col) = __OC_ADD(((__oc_notnull(lex))->col), ((uint32_t)1));
     }
     ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)1));
+    }
     }
     }
     }
@@ -9357,7 +9373,15 @@ AstNode* parse_program(Parser* p) {
     AstNode* prog_node = ast_alloc_node(((__oc_notnull(p))->arena), NODE_PROGRAM, ((__oc_notnull(p))->current));
     AstNode* first_decl = ((AstNode*)(0));
     AstNode* last_decl = ((AstNode*)(0));
-    while (__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_EOF)) {
+    while (true) {
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_EOF)) {
+    if (__OC_SEQ(((((__oc_notnull(p))->lex)).index), <, ((((((__oc_notnull(p))->lex)).source)).len))) {
+    ((((__oc_notnull(p))->lex)).index) = __OC_ADD(((((__oc_notnull(p))->lex)).index), ((size_t)1));
+    parser_advance(p);
+    continue;
+    }
+    break;
+    }
     uint32_t prev_tag = ((((__oc_notnull(p))->current)).tag);
     size_t prev_idx = ((((__oc_notnull(p))->lex)).index);
     AstNode* decl = ((AstNode*)(0));
@@ -20691,10 +20715,16 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     if (__OC_SEQ(__oc_index_str(src, nl), ==, ((uint8_t)10))) {
     ((__oc_notnull(loader))->lines) = __OC_ADD(((__oc_notnull(loader))->lines), ((uint32_t)1));
     }
+    if (__OC_SEQ(__oc_index_str(src, nl), ==, ((uint8_t)0))) {
+    fwrite("error: source file contains a NUL byte:", 1, sizeof("error: source file contains a NUL byte:") - 1, stdout); fputc('\n', stdout);
+    __oc_print(shown_path);
+    return false;
+    }
     nl = __OC_ADD(nl, ((size_t)1));
     }
     ((__oc_notnull(loader))->lines) = __OC_ADD(((__oc_notnull(loader))->lines), ((uint32_t)1));
     buf_append(out, src);
+    buf_append_u8(out, ((uint8_t)0));
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
     return true;
 }
