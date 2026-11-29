@@ -12704,7 +12704,7 @@ void emit_c_type(oc_string type_name, CodeBuffer* out) {
     return;
     }
     }
-    buf_append_c_type(out, base);
+    emit_c_type(base, out);
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 });
     return;
     }
@@ -12754,6 +12754,20 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST)) {
     return ((__oc_notnull(expr))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) {
+    oc_string pt = cg_expr_type(((__oc_notnull(expr))->left), out);
+    if (__OC_SEQ(((pt).len), >, ((size_t)5))) {
+    if (str_eq(__oc_slice_str(pt, 0, 5), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
+    return __oc_slice_str(pt, 5, ((pt).len));
+    }
+    }
+    if (__OC_SEQ(((pt).len), >, ((size_t)1))) {
+    if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)42))) {
+    return __oc_slice_str(pt, 1, ((pt).len));
+    }
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     AstNode* d = ((AstNode*)(0));
     if (__OC_SEQ(((__oc_notnull(out))->program), !=, ((AstNode*)(0)))) {
@@ -12868,7 +12882,7 @@ bool is_expr_pointer(AstNode* expr, CodeBuffer* out) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) {
-    return false;
+    return is_type_ptr(cg_expr_type(expr, out));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST)) {
     return is_type_ptr(((__oc_notnull(expr))->type_name));
