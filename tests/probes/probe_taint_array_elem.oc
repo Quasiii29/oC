@@ -1,0 +1,8 @@
+// Issue #84: storing input into an array element taints the array.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+fn main() {
+    let mut a: [1]*u8 = ["ls".ptr];
+    a[0] = sys_argv(1);
+    system(a[0]);
+}

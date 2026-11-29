@@ -1,0 +1,5 @@
+// Issue #84: a function that passes its parameter to system() is a command sink for its callers.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+fn run(c: *u8) { system(c); }
+fn main() { run(sys_argv(1)); }

@@ -1,0 +1,6 @@
+// Issue #84: a wrapper around sys_unlink is a path sink for its callers.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+extern fn sys_unlink(p: *u8) -> i32;
+fn rm(p: *u8) -> i32 { return sys_unlink(p); }
+fn main() { let _ = rm(sys_argv(1)); }

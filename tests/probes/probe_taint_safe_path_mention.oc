@@ -1,0 +1,9 @@
+// Issue #84: calling is_safe_path on another string does not sanitize what a function returns.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+fn is_safe_path(p: *u8) -> bool { return true; }
+fn get() -> *u8 {
+    let _ = is_safe_path("x".ptr);
+    return sys_argv(1);
+}
+fn main() { system(get()); }
