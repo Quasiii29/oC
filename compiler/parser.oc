@@ -4545,7 +4545,17 @@ fn parse_program(p: *mut Parser) -> *mut AstNode {
     let mut first_decl: *mut AstNode = (0).as(*mut AstNode);
     let mut last_decl: *mut AstNode = (0).as(*mut AstNode);
 
-    while p.current.tag != TOK_EOF {
+    while true {
+        if p.current.tag == TOK_EOF {
+            // End of one module: step over its NUL boundary only here, at top level, so an
+            // unclosed construct is reported at the end of the file that opened it.
+            if p.lex.index < p.lex.source.len {
+                p.lex.index = p.lex.index + 1;
+                parser_advance(p);
+                continue;
+            }
+            break;
+        }
         let prev_tag: u32 = p.current.tag;
         let prev_idx: usize = p.lex.index;
         let mut decl: *mut AstNode = (0).as(*mut AstNode);

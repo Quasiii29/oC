@@ -122,6 +122,7 @@ fn lexer_next(lex: *mut Lexer) -> Token {
                             if lex.source[lex.index] == 10 {
                                 break;
                             }
+                            if lex.source[lex.index] == 0 { break; } // module boundary
                             lex.index = lex.index + 1;
                             lex.col = lex.col + 1;
                         }
@@ -137,7 +138,11 @@ fn lexer_next(lex: *mut Lexer) -> Token {
         }
     }
 
-    if lex.index >= lex.source.len {
+    // A NUL byte ends each module in the combined source (load_module_recursive): it reads
+    // as end of input, so no token, string, comment or block can run into the next file.
+    let mut at_end: bool = lex.index >= lex.source.len;
+    if !at_end { at_end = lex.source[lex.index] == 0; }
+    if at_end {
         return Token {
             tag: TOK_EOF,
             slice: "",
@@ -310,12 +315,16 @@ fn lexer_next(lex: *mut Lexer) -> Token {
         let mut closed: bool = false;
         while lex.index < lex.source.len {
             let sc: u8 = lex.source[lex.index];
-            if sc == 92 {
+            if sc == 0 {
+                break; // module boundary: unterminated
+            } else if sc == 92 {
                 let mut escaped_newline: bool = false;
+                let mut step: usize = 2;
                 if lex.index + 1 < lex.source.len {
                     escaped_newline = lex.source[lex.index + 1] == 10;
+                    if lex.source[lex.index + 1] == 0 { step = 1; } // never escape the boundary
                 }
-                lex.index = lex.index + 2;
+                lex.index = lex.index + step;
                 if escaped_newline {
                     lex.line = lex.line + 1;
                     lex.col = 1;
