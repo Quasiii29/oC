@@ -1,0 +1,16 @@
+// Issue #92: float elements reached through a struct field or a pointer print as floats.
+struct S { f: [2]f64, g: f32 }
+struct H { s: S }
+fn main() {
+    let s: S = S { f: [1.5, -2.25], g: 0.5 };
+    print(s.f[0]);
+    print(s.f[1]);
+    let h: H = H { s: s };
+    print(h.s.f[1] * 2.0);
+    let ps: *S = &s;
+    print(ps.f[0] + 1.0);
+    let a: [2]f32 = [0.25, 4.0];
+    print(a[1]);
+    let pa: *f32 = (&a).as(*f32);
+    print(*pa);
+}

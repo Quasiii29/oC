@@ -541,27 +541,6 @@ fn cg_flt_lookup(out: *mut CodeBuffer, name: string) -> string {
     return "";
 }
 
-// Element type of "[N]T", pointee of "*T" / "*mut T"; "" otherwise.
-fn cg_elem_type(t: string) -> string {
-    if t.len < 2 { return ""; }
-    if t[0] == 91 {
-        let mut close: usize = 1;
-        while close < t.len {
-            if t[close] == 93 { break; }
-            close = close + 1;
-        }
-        if close + 1 >= t.len { return ""; }
-        return t[close + 1..t.len];
-    }
-    if t[0] == 42 {
-        if t.len > 5 {
-            if str_eq(t[0..5], "*mut ") { return t[5..t.len]; }
-        }
-        return t[1..t.len];
-    }
-    return "";
-}
-
 // "f64" or "f32" if `expr` is a floating-point value, "" if it is not. Floats take plain C
 // arithmetic (IEEE 754: no overflow trap), so the checked integer macros must not see them.
 fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
@@ -614,13 +593,9 @@ fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     }
     let mut via_elem: bool = expr.tag == NODE_INDEX;
     if expr.tag == NODE_DEREF { via_elem = true; }
-    if via_elem {
-        if expr.left != (0).as(*mut AstNode) {
-            if expr.left.tag == NODE_IDENT {
-                let et: string = cg_elem_type(cg_var_type(out, expr.left.tok.slice));
-                if is_float_type(et) { return et; }
-            }
-        }
+    if via_elem { // a[i], s.f[i], *p, ps[i].f...: the element type of whatever is indexed
+        let et: string = cg_expr_type(expr, out);
+        if is_float_type(et) { return et; }
         return "";
     }
     return "";

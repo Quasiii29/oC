@@ -1233,7 +1233,6 @@ bool is_expr_pointer(AstNode* expr, CodeBuffer* out);
 bool is_float_type(oc_string t);
 void cg_flt_add(CodeBuffer* out, oc_string name, oc_string t);
 oc_string cg_flt_lookup(CodeBuffer* out, oc_string name);
-oc_string cg_elem_type(oc_string t);
 oc_string cg_float_type(AstNode* expr, CodeBuffer* out);
 oc_string float_cast_lo(oc_string t);
 oc_string float_cast_hi(oc_string t);
@@ -13436,34 +13435,6 @@ oc_string cg_flt_lookup(CodeBuffer* out, oc_string name) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
-oc_string cg_elem_type(oc_string t) {
-    if (__OC_SEQ(((t).len), <, ((size_t)2))) {
-    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-    }
-    if (__OC_SEQ(__oc_index_str(t, 0), ==, ((uint8_t)91))) {
-    size_t close = ((size_t)1);
-    while (__OC_SEQ(close, <, ((t).len))) {
-    if (__OC_SEQ(__oc_index_str(t, close), ==, ((uint8_t)93))) {
-    break;
-    }
-    close = __OC_ADD(close, ((size_t)1));
-    }
-    if (__OC_SEQ(__OC_ADD(close, ((size_t)1)), >=, ((t).len))) {
-    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-    }
-    return __oc_slice_str(t, __OC_ADD(close, ((size_t)1)), ((t).len));
-    }
-    if (__OC_SEQ(__oc_index_str(t, 0), ==, ((uint8_t)42))) {
-    if (__OC_SEQ(((t).len), >, ((size_t)5))) {
-    if (str_eq(__oc_slice_str(t, 0, 5), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
-    return __oc_slice_str(t, 5, ((t).len));
-    }
-    }
-    return __oc_slice_str(t, 1, ((t).len));
-    }
-    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-}
-
 oc_string cg_float_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
@@ -13549,13 +13520,9 @@ oc_string cg_float_type(AstNode* expr, CodeBuffer* out) {
     via_elem = true;
     }
     if (via_elem) {
-    if (__OC_SEQ(((__oc_notnull(expr))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(expr))->left)))->tag), ==, NODE_IDENT)) {
-    oc_string et = cg_elem_type(cg_var_type(out, ((((__oc_notnull(((__oc_notnull(expr))->left)))->tok)).slice)));
+    oc_string et = cg_expr_type(expr, out);
     if (is_float_type(et)) {
     return et;
-    }
-    }
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
