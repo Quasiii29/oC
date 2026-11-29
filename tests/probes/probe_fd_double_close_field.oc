@@ -1,0 +1,11 @@
+// Issue #86: closing the struct field an fd was stored in after closing the fd is a double close.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct S { fd: i32, n: i32 }
+fn main() {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let s: S = S { fd: fd, n: 1 };
+    sys_close(fd);
+    print(sys_close(s.fd));
+}

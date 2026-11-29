@@ -1119,6 +1119,10 @@ struct VarInfo {
     fd_source: bool,
     cmd_tainted: bool,
     path_tainted: bool,
+    // A copy of a file descriptor (`let g = fd`, or the field fd_field of `S { fd: fd }`):
+    // 1 + index of the variable that owns it, whose state closing either name changes. 0: none.
+    fd_owner: usize,
+    fd_field: string,
 }
 
 // Call summaries: effect of each function on the arena behind its pointer parameters
@@ -3054,7 +3058,11 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         }
         if idx >= 0 {
             let i: usize = idx.as(usize);
-            if v.vars[i].fd_closed {
+            let mut closed: bool = v.vars[i].fd_closed;
+            if v.vars[i].fd_owner > 0 {
+                if v.vars[i].fd_field.len == 0 { closed = v.vars[v.vars[i].fd_owner - 1].fd_closed; }
+            }
+            if closed {
                 print_src_loc(v.srcmap, expr.tok);
                 print_str_raw("security error: file descriptor '");
                 print_str_raw(expr.tok.slice);
@@ -3088,17 +3096,15 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         let mut ci: usize = 0;
         while close_arg != (0).as(*mut AstNode) {
             if fx_fd_closes(v.fx, expr.tok.slice, ci) {
-                if close_arg.tag == NODE_IDENT {
-                    let cidx: i32 = validator_find_var(v, close_arg.tok.slice);
-                    if cidx >= 0 {
-                        if v.vars[cidx.as(usize)].fd_closed {
-                            print_src_loc(v.srcmap, expr.tok);
-                            print_str_raw("security error: double close of file descriptor '");
-                            print_str_raw(close_arg.tok.slice);
-                            print_str_raw("' (CWE-415)\n");
-                            v.has_error = true;
-                            return false;
-                        }
+                let cidx: i32 = fd_owner_idx(v, close_arg);
+                if cidx >= 0 {
+                    if v.vars[cidx.as(usize)].fd_closed {
+                        print_src_loc(v.srcmap, expr.tok);
+                        print_str_raw("security error: double close of file descriptor '");
+                        print_str_raw(close_arg.tok.slice);
+                        print_str_raw("' (CWE-415)\n");
+                        v.has_error = true;
+                        return false;
                     }
                 }
             }
@@ -3302,12 +3308,10 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         ci = 0;
         while close_arg != (0).as(*mut AstNode) {
             if fx_fd_closes(v.fx, expr.tok.slice, ci) {
-                if close_arg.tag == NODE_IDENT {
-                    let cidx: i32 = validator_find_var(v, close_arg.tok.slice);
-                    if cidx >= 0 {
-                        v.vars[cidx.as(usize)].fd_open = false;
-                        v.vars[cidx.as(usize)].fd_closed = true;
-                    }
+                let cidx: i32 = fd_owner_idx(v, close_arg);
+                if cidx >= 0 {
+                    v.vars[cidx.as(usize)].fd_open = false;
+                    v.vars[cidx.as(usize)].fd_closed = true;
                 }
             }
             close_arg = close_arg.next;
@@ -3577,6 +3581,40 @@ fn block_always_returns(block: *mut AstNode) -> bool {
         return block_always_returns(block.right.next);
     }
     return false;
+}
+
+// Index of the variable that owns the file descriptor `expr` names: the variable itself or,
+// for a copy of one or the struct field it was stored in, the original. -1 if none.
+fn fd_owner_idx(v: *mut Validator, expr: *mut AstNode) -> i32 {
+    let mut e: *mut AstNode = expr;
+    while e != (0).as(*mut AstNode) {
+        if e.tag != NODE_CAST { break; }
+        e = e.left;
+    }
+    if e == (0).as(*mut AstNode) { return -1; }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i < 0 { return -1; }
+        let vi: VarInfo = v.vars[i.as(usize)];
+        if vi.fd_owner > 0 {
+            if vi.fd_field.len == 0 { return (vi.fd_owner - 1).as(i32); }
+        }
+        return i;
+    }
+    if e.tag == NODE_FIELD_ACCESS {
+        if e.left != (0).as(*mut AstNode) {
+            if e.left.tag == NODE_IDENT {
+                let i: i32 = validator_find_var(v, e.left.tok.slice);
+                if i >= 0 {
+                    let vi: VarInfo = v.vars[i.as(usize)];
+                    if vi.fd_owner > 0 {
+                        if str_eq(vi.fd_field, e.tok.slice) { return (vi.fd_owner - 1).as(i32); }
+                    }
+                }
+            }
+        }
+    }
+    return -1;
 }
 
 fn expr_is_fd_acq(fx: *mut FnEffects, expr: *mut AstNode) -> bool {
@@ -3914,6 +3952,48 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         }
+        // A copy of a tracked descriptor shares its owner's state (linear tracking, #86).
+        let mut let_fd_owner: usize = 0;
+        let mut let_fd_field: string = "";
+        if !let_fd_open {
+            if stmt.left != (0).as(*mut AstNode) {
+                if stmt.left.tag == NODE_STRUCT_INIT {
+                    if !starts_with(stmt.left.tok.slice, "__ErrorUnion") {
+                        let mut held: usize = 0;
+                        let mut f: *mut AstNode = stmt.left.left;
+                        while f != (0).as(*mut AstNode) {
+                            let o: i32 = fd_owner_idx(v, f.left);
+                            if o >= 0 {
+                                if v.vars[o.as(usize)].fd_source {
+                                    held = held + 1;
+                                    let_fd_owner = o.as(usize) + 1;
+                                    let_fd_field = f.tok.slice;
+                                }
+                            }
+                            f = f.next;
+                        }
+                        // shortcut: a struct holding two descriptors is not linked, track per field if needed.
+                        if held != 1 {
+                            let_fd_owner = 0;
+                            let_fd_field = "";
+                        }
+                    }
+                } else {
+                    let o: i32 = fd_owner_idx(v, stmt.left);
+                    if o >= 0 {
+                        let ov: VarInfo = v.vars[o.as(usize)];
+                        if ov.fd_source {
+                            let_fd_owner = o.as(usize) + 1;
+                        } else if ov.fd_owner > 0 {
+                            if stmt.left.tag == NODE_IDENT { // a copy of a struct that holds one
+                                let_fd_owner = ov.fd_owner;
+                                let_fd_field = ov.fd_field;
+                            }
+                        }
+                    }
+                }
+            }
+        }
         let let_cmd_taint: bool = expr_is_tainted(v, stmt.left, true);
         let let_path_taint: bool = expr_is_tainted(v, stmt.left, false);
         v.vars[v.vars_count] = VarInfo {
@@ -3931,6 +4011,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             fd_source: let_fd_src,
             cmd_tainted: let_cmd_taint,
             path_tainted: let_path_taint,
+            fd_owner: let_fd_owner,
+            fd_field: let_fd_field,
         };
         v.vars_count = v.vars_count + 1;
         return true;
@@ -4223,7 +4305,13 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             }
             let ret_fd_name: string = expr_fd_ident(stmt.left);
             if ret_fd_name.len > 0 {
-                let r_idx: i32 = validator_find_var(v, ret_fd_name);
+                let mut r_idx: i32 = validator_find_var(v, ret_fd_name);
+                if r_idx >= 0 {
+                    let rv: VarInfo = v.vars[r_idx.as(usize)];
+                    if rv.fd_owner > 0 {
+                        if rv.fd_field.len == 0 { r_idx = (rv.fd_owner - 1).as(i32); }
+                    }
+                }
                 if r_idx >= 0 {
                     if v.vars[r_idx.as(usize)].fd_open {
                         v.vars[r_idx.as(usize)].fd_open = false;
