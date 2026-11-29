@@ -1,0 +1,10 @@
+// Issue #83: the deferred print(x) must not pick up the inner bool x at the return.
+fn g() {
+    let x: i32 = 1;
+    defer print(x + 1);
+    {
+        let x: bool = true;
+        return;
+    }
+}
+fn main() { g(); }
