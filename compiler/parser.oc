@@ -1186,6 +1186,10 @@ struct Validator {
     fn_slot: i32, // FnEffects slot of the function being checked, -1 if none
     param_count: usize, // its parameters are vars[0 .. param_count]
     std_fn: bool,       // defined in std/: its file functions are the sanctioned path API
+    // Snapshots of the enclosing ifs and loops, taken and released in stack order. They live
+    // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
+    // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
+    snaps: *mut Arena,
 }
 
 fn validator_find_var(v: *mut Validator, name: string) -> i32 {
@@ -3979,6 +3983,86 @@ fn taint_record_exit(v: *mut Validator) {
     }
 }
 
+extern fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool;
+
+// An `if` (its snapshots live in this frame only, not in every nested validate_stmt).
+fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
+    if !check_expr_use(v, stmt.left) { return false; }
+    // Each branch starts from the state before the `if`; afterwards the paths that fall
+    // out of a branch are joined. A branch that always returns adds no path.
+    let mark: usize = v.snaps.offset;
+    let before: *mut VSnap = vsnap_alloc(v);
+    let after_then: *mut VSnap = vsnap_alloc(v);
+    if after_then.as(usize) == 0 { return false; }
+    vsnap_take(v, before);
+    let prev_san: string = v.sanitized_arr;
+    let then_san: string = apply_if_refinement(v, stmt.left, true);
+    if then_san.len > 0 { v.sanitized_arr = then_san; }
+    let ok_then: bool = validate_stmt(v, stmt.right);
+    v.sanitized_arr = prev_san;
+    if !ok_then { return false; }
+    let then_returns: bool = block_always_returns(stmt.right);
+    vsnap_take(v, after_then);
+    vsnap_restore(v, before);
+    let else_san: string = apply_if_refinement(v, stmt.left, false);
+    let mut else_returns: bool = false;
+    if stmt.right != (0).as(*mut AstNode) {
+        if stmt.right.next != (0).as(*mut AstNode) {
+            if else_san.len > 0 { v.sanitized_arr = else_san; }
+            let ok_else: bool = validate_stmt(v, stmt.right.next);
+            v.sanitized_arr = prev_san;
+            if !ok_else { return false; }
+            else_returns = block_always_returns(stmt.right.next);
+        }
+    }
+    if else_returns {
+        if !then_returns { vsnap_restore(v, after_then); }
+    } else if !then_returns {
+        vsnap_join(v, after_then);
+    }
+    v.snaps.offset = mark;
+    return true;
+}
+
+// Room for one snapshot in v.snaps; null (with an error) when nesting exhausts it.
+fn vsnap_alloc(v: *mut Validator) -> *mut VSnap {
+    let size: usize = ((64).as(*VSnap) + 1).as(usize) - 64;
+    let p: *mut VSnap = arena_alloc(v.snaps, size).as(*mut VSnap);
+    if p.as(usize) == 0 {
+        print("security error: validator capacity exceeded: statements nested too deeply");
+        v.has_error = true;
+    }
+    return p;
+}
+
+fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
+    // Iterate until the join at the loop head reaches a fixed point.
+    let pre_vars_len: usize = v.vars_count;
+    if v.loop_depth < 32 {
+        v.loop_var_marks[v.loop_depth] = pre_vars_len;
+        v.loop_depth = v.loop_depth + 1;
+    }
+    let mark: usize = v.snaps.offset;
+    let head: *mut VSnap = vsnap_alloc(v);
+    if head.as(usize) == 0 { return false; }
+    let mut running: bool = true;
+    while running {
+        vsnap_take(v, head);
+        if !check_expr_use(v, stmt.left) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
+        if !validate_stmt(v, stmt.right) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
+        v.vars_count = pre_vars_len;
+        if block_always_returns(stmt.right) {
+            vsnap_restore(v, head);
+            break;
+        }
+        vsnap_join(v, head);
+        running = vsnap_changed(v, head, pre_vars_len);
+    }
+    if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; }
+    v.snaps.offset = mark;
+    return true;
+}
+
 fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if stmt == (0).as(*mut AstNode) { return true; }
 
@@ -4542,65 +4626,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         return true;
     }
 
-    if stmt.tag == NODE_IF {
-        if !check_expr_use(v, stmt.left) { return false; }
-        // Each branch starts from the state before the `if`; afterwards the paths that fall
-        // out of a branch are joined. A branch that always returns adds no path.
-        let mut before: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
-        let mut after_then: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
-        vsnap_take(v, &mut before);
-        let prev_san: string = v.sanitized_arr;
-        let then_san: string = apply_if_refinement(v, stmt.left, true);
-        if then_san.len > 0 { v.sanitized_arr = then_san; }
-        let ok_then: bool = validate_stmt(v, stmt.right);
-        v.sanitized_arr = prev_san;
-        if !ok_then { return false; }
-        let then_returns: bool = block_always_returns(stmt.right);
-        vsnap_take(v, &mut after_then);
-        vsnap_restore(v, &before);
-        let else_san: string = apply_if_refinement(v, stmt.left, false);
-        let mut else_returns: bool = false;
-        if stmt.right != (0).as(*mut AstNode) {
-            if stmt.right.next != (0).as(*mut AstNode) {
-                if else_san.len > 0 { v.sanitized_arr = else_san; }
-                let ok_else: bool = validate_stmt(v, stmt.right.next);
-                v.sanitized_arr = prev_san;
-                if !ok_else { return false; }
-                else_returns = block_always_returns(stmt.right.next);
-            }
-        }
-        if else_returns {
-            if !then_returns { vsnap_restore(v, &after_then); }
-        } else if !then_returns {
-            vsnap_join(v, &after_then);
-        }
-        return true;
-    }
-
-    if stmt.tag == NODE_WHILE {
-        // Iterate until the join at the loop head reaches a fixed point.
-        let pre_vars_len: usize = v.vars_count;
-        if v.loop_depth < 32 {
-            v.loop_var_marks[v.loop_depth] = pre_vars_len;
-            v.loop_depth = v.loop_depth + 1;
-        }
-        let mut head: VSnap = VSnap { inv: [false], arenas: [""], vars: [""], fd_open: [false], fd_closed: [false], fd_source: [false], cmd_taint: [0], path_taint: [0], deinit: [""], deinit_count: 0 };
-        let mut running: bool = true;
-        while running {
-            vsnap_take(v, &mut head);
-            if !check_expr_use(v, stmt.left) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
-            if !validate_stmt(v, stmt.right) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
-            v.vars_count = pre_vars_len;
-            if block_always_returns(stmt.right) {
-                vsnap_restore(v, &head);
-                break;
-            }
-            vsnap_join(v, &head);
-            running = vsnap_changed(v, &head, pre_vars_len);
-        }
-        if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; }
-        return true;
-    }
+    if stmt.tag == NODE_IF { return validate_if(v, stmt); }
+    if stmt.tag == NODE_WHILE { return validate_while(v, stmt); }
 
     if stmt.tag == NODE_PRINT {
         return check_expr_use(v, stmt.left);
@@ -4610,7 +4637,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return check_expr_use(v, stmt);
 }
 
-fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
+fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, m: *SourceMap, g: *Generics, snaps: *mut Arena) -> bool {
     if f.right == (0).as(*mut AstNode) { return true; } // extern/prototype
 
     let mut v: Validator = Validator {
@@ -4647,6 +4674,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         fn_slot: fx_lookup(fx, f.tok.slice),
         param_count: 0,
         std_fn: in_std_module(m, f.tok),
+        snaps: snaps,
     };
 
     let mut p: *mut AstNode = f.left;
@@ -4740,7 +4768,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         if top.tag == NODE_LET { bind_to_target(top.type_name, top.left); } // let K: f32 = 0.1;
         top = top.next;
     }
-    let mut fx_arena: Arena = arena_init(1048576);
+    let mut fx_arena: Arena = arena_init(33554432); // summaries, then if/loop snapshots (v.snaps)
     let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 524288);
     if fx_raw.as(usize) == 0 {
         arena_deinit(&mut fx_arena);
@@ -4845,7 +4873,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
             if decl.right == (0).as(*mut AstNode) {
-                if !validate_function(decl, fx, root, m, g) { // a prototype: nothing to check
+                if !validate_function(decl, fx, root, m, g, &mut fx_arena) { // a prototype: nothing to check
                     arena_deinit(&mut fx_arena);
                     return false;
                 }
@@ -4866,7 +4894,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     }
     let mut oi: usize = 0;
     while oi < order_n {
-        if !validate_function(by_slot[order[oi]], fx, root, m, g) {
+        if !validate_function(by_slot[order[oi]], fx, root, m, g, &mut fx_arena) {
             arena_deinit(&mut fx_arena);
             return false;
         }
@@ -5708,6 +5736,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         fn_slot: -1,
         param_count: 0,
         std_fn: false,
+        snaps: (0).as(*mut Arena),
     };
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;
