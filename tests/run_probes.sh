@@ -96,6 +96,7 @@ COMPILE_REJECT=(
   "probe_defer_return_reject.oc|cannot jump out of a defer block"
   "probe_defer_uaf_return.oc|use-after-free: variable"
   "probe_defer_block_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
+  "probe_defer_shadow.oc|probe_defer_shadow.oc:6:13: error: 'x' shadows a variable used by a pending defer"
   "probe_for_slice_uaf.oc|use-after-free: variable 'parts' used after arena 'a' was reset"
   "probe_fd_leak_return.oc|file descriptor 'fd' leaked before return"
   "probe_fd_leak_scope.oc|file descriptor 'fd' leaked at end of scope"

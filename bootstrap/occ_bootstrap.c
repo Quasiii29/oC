@@ -655,7 +655,10 @@ struct DfRename {
 struct DeferCtx {
     Errs* e;
     AstNode* defers[128];
+    size_t defer_mark[128];
     size_t count;
+    Token names[256];
+    size_t name_count;
     size_t loop_base[32];
     size_t loop_depth;
     uint32_t clone_id;
@@ -1145,6 +1148,7 @@ AstNode* df_clone_node(Arena* arena, AstNode* n, DfRename* r);
 AstNode* df_emit_range(DeferCtx* ctx, size_t hi, size_t lo);
 bool df_always_exits(AstNode* s);
 void df_expand_block(DeferCtx* ctx, AstNode* blk);
+bool df_uses_name(AstNode* n, oc_string name);
 void df_expand_if(DeferCtx* ctx, AstNode* if_node);
 void df_expand_block(DeferCtx* ctx, AstNode* blk);
 void df_expand_fn(Errs* e, AstNode* f);
@@ -11338,6 +11342,17 @@ AstNode* df_emit_range(DeferCtx* ctx, size_t hi, size_t lo) {
     }
     DfRename rn = (DfRename){ .old_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .new_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .count = ((size_t)0), .tag = gx_done(sb) };
     AstNode* orig = __OC_AT((((__oc_notnull(ctx))->defers)), (k));
+    size_t j = __OC_AT((((__oc_notnull(ctx))->defer_mark)), (k));
+    while (__OC_SEQ(j, <, ((__oc_notnull(ctx))->name_count))) {
+    Token nt = __OC_AT((((__oc_notnull(ctx))->names)), (j));
+    if (__OC_SEQ(((((nt).slice)).len), >, ((size_t)0))) {
+    if (df_uses_name(orig, ((nt).slice))) {
+    dz_err(((__oc_notnull(ctx))->e), nt, (oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 }, ((nt).slice), (oc_string){ .ptr = (const uint8_t*)("' shadows a variable used by a pending defer, which runs where this declaration is visible; rename it"), .len = sizeof("' shadows a variable used by a pending defer, which runs where this declaration is visible; rename it") - 1 });
+    ((__OC_AT((((__oc_notnull(ctx))->names)), (j))).slice) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    }
+    j = __OC_ADD(j, ((size_t)1));
+    }
     AstNode* cloned = ((AstNode*)(0));
     if (__OC_SEQ(orig, !=, ((AstNode*)(0)))) {
     cloned = dz_block(((__oc_notnull(ctx))->e), df_clone_node(((__oc_notnull(((__oc_notnull(ctx))->e)))->arena), ((__oc_notnull(orig))->left), (&(rn))), ((__oc_notnull(orig))->tok));
@@ -11397,6 +11412,25 @@ bool df_always_exits(AstNode* s) {
     return false;
 }
 
+bool df_uses_name(AstNode* n, oc_string name) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_IDENT)) {
+    if (str_eq(((((__oc_notnull(cur))->tok)).slice), name)) {
+    return true;
+    }
+    }
+    if (df_uses_name(((__oc_notnull(cur))->left), name)) {
+    return true;
+    }
+    if (df_uses_name(((__oc_notnull(cur))->right), name)) {
+    return true;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return false;
+}
+
 void df_expand_if(DeferCtx* ctx, AstNode* if_node) {
     if (__OC_SEQ(if_node, ==, ((AstNode*)(0)))) {
     return;
@@ -11422,6 +11456,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     return;
     }
     size_t base = ((__oc_notnull(ctx))->count);
+    size_t name_base = ((__oc_notnull(ctx))->name_count);
     AstNode* out_head = ((AstNode*)(0));
     AstNode* s = ((__oc_notnull(blk))->left);
     while (__OC_SEQ(s, !=, ((AstNode*)(0)))) {
@@ -11432,6 +11467,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     df_expand_block(ctx, ((__oc_notnull(s))->left));
     if (__OC_SEQ(((__oc_notnull(ctx))->count), <, ((size_t)128))) {
     __OC_AT((((__oc_notnull(ctx))->defers)), (((__oc_notnull(ctx))->count))) = ((__oc_notnull(s))->left);
+    __OC_AT((((__oc_notnull(ctx))->defer_mark)), (((__oc_notnull(ctx))->count))) = ((__oc_notnull(ctx))->name_count);
     ((__oc_notnull(ctx))->count) = __OC_ADD(((__oc_notnull(ctx))->count), ((size_t)1));
     }
     else {
@@ -11442,6 +11478,16 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
     df_expand_block(ctx, s);
+    out_head = dz_append(out_head, s);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_LET)) {
+    if (__OC_SEQ(((__oc_notnull(ctx))->count), >, ((size_t)0))) {
+    if (__OC_SEQ(((__oc_notnull(ctx))->name_count), <, ((size_t)256))) {
+    __OC_AT((((__oc_notnull(ctx))->names)), (((__oc_notnull(ctx))->name_count))) = ((__oc_notnull(s))->tok);
+    ((__oc_notnull(ctx))->name_count) = __OC_ADD(((__oc_notnull(ctx))->name_count), ((size_t)1));
+    }
+    }
     out_head = dz_append(out_head, s);
     }
     else {
@@ -11532,6 +11578,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     }
     }
     }
+    }
     s = nxt;
     }
     if (__OC_SEQ(((__oc_notnull(ctx))->count), >, base)) {
@@ -11549,6 +11596,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     }
     }
     ((__oc_notnull(ctx))->count) = base;
+    ((__oc_notnull(ctx))->name_count) = name_base;
     ((__oc_notnull(blk))->left) = out_head;
 }
 
@@ -11556,7 +11604,7 @@ void df_expand_fn(Errs* e, AstNode* f) {
     if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
     return;
     }
-    DeferCtx ctx = (DeferCtx){ .e = e, .defers = { ((AstNode*)(0)) }, .count = ((size_t)0), .loop_base = { ((size_t)0) }, .loop_depth = ((size_t)0), .clone_id = ((uint32_t)0) };
+    DeferCtx ctx = (DeferCtx){ .e = e, .defers = { ((AstNode*)(0)) }, .defer_mark = { ((size_t)0) }, .count = ((size_t)0), .names = { (Token){ .tag = ((uint32_t)0), .slice = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .line = ((uint32_t)0), .col = ((uint32_t)0) } }, .name_count = ((size_t)0), .loop_base = { ((size_t)0) }, .loop_depth = ((size_t)0), .clone_id = ((uint32_t)0) };
     df_expand_block((&(ctx)), ((__oc_notnull(f))->right));
 }
 

@@ -6270,7 +6270,10 @@ fn df_clone_node(arena: *mut Arena, n: *mut AstNode, r: *mut DfRename) -> *mut A
 struct DeferCtx {
     e: *mut Errs,
     defers: [128]*mut AstNode,
+    defer_mark: [128]usize, // names count when each defer was written
     count: usize,
+    names: [256]Token,      // variables declared by let, innermost last, while in scope
+    name_count: usize,
     loop_base: [32]usize,
     loop_depth: usize,
     clone_id: u32,
@@ -6299,6 +6302,19 @@ fn df_emit_range(ctx: *mut DeferCtx, hi: usize, lo: usize) -> *mut AstNode {
         }
         let mut rn: DfRename = DfRename { old_names: [""], new_names: [""], count: 0, tag: gx_done(sb) };
         let orig: *mut AstNode = ctx.defers[k];
+        // The copy resolves names here, not where the defer was written: a declaration made
+        // since then and still in scope would silently change what the deferred code uses.
+        let mut j: usize = ctx.defer_mark[k];
+        while j < ctx.name_count {
+            let nt: Token = ctx.names[j];
+            if nt.slice.len > 0 {
+                if df_uses_name(orig, nt.slice) {
+                    dz_err(ctx.e, nt, "'", nt.slice, "' shadows a variable used by a pending defer, which runs where this declaration is visible; rename it");
+                    ctx.names[j].slice = ""; // report it once, not at every exit
+                }
+            }
+            j = j + 1;
+        }
         let mut cloned: *mut AstNode = (0).as(*mut AstNode);
         if orig != (0).as(*mut AstNode) {
             cloned = dz_block(ctx.e, df_clone_node(ctx.e.arena, orig.left, &mut rn), orig.tok);
@@ -6338,6 +6354,19 @@ fn df_always_exits(s: *mut AstNode) -> bool {
 
 extern fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode);
 
+fn df_uses_name(n: *mut AstNode, name: string) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_IDENT {
+            if str_eq(cur.tok.slice, name) { return true; }
+        }
+        if df_uses_name(cur.left, name) { return true; }
+        if df_uses_name(cur.right, name) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
 fn df_expand_if(ctx: *mut DeferCtx, if_node: *mut AstNode) {
     if if_node == (0).as(*mut AstNode) { return; }
     df_expand_block(ctx, if_node.right);
@@ -6353,6 +6382,7 @@ fn df_expand_if(ctx: *mut DeferCtx, if_node: *mut AstNode) {
 fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
     if blk == (0).as(*mut AstNode) { return; }
     let base: usize = ctx.count;
+    let name_base: usize = ctx.name_count;
     let mut out_head: *mut AstNode = (0).as(*mut AstNode);
     let mut s: *mut AstNode = blk.left;
     while s != (0).as(*mut AstNode) {
@@ -6363,6 +6393,7 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
                 df_expand_block(ctx, s.left);
                 if ctx.count < 128 {
                     ctx.defers[ctx.count] = s.left;
+                    ctx.defer_mark[ctx.count] = ctx.name_count;
                     ctx.count = ctx.count + 1;
                 } else {
                     dz_err(ctx.e, s.tok, "too many active defer statements in one function (128)", "", "");
@@ -6370,6 +6401,16 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
             }
         } else if s.tag == NODE_BLOCK {
             df_expand_block(ctx, s);
+            out_head = dz_append(out_head, s);
+        } else if s.tag == NODE_LET {
+            // Only declarations made while a defer is pending can shadow its names.
+            // shortcut: past 256 such names in scope the check stops, raise the cap if a real function hits it.
+            if ctx.count > 0 {
+                if ctx.name_count < 256 {
+                    ctx.names[ctx.name_count] = s.tok;
+                    ctx.name_count = ctx.name_count + 1;
+                }
+            }
             out_head = dz_append(out_head, s);
         } else if s.tag == NODE_IF {
             df_expand_if(ctx, s);
@@ -6446,6 +6487,7 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
         }
     }
     ctx.count = base;
+    ctx.name_count = name_base;
     blk.left = out_head;
 }
 
@@ -6454,7 +6496,10 @@ fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
     let mut ctx: DeferCtx = DeferCtx {
         e: e,
         defers: [(0).as(*mut AstNode)],
+        defer_mark: [0],
         count: 0,
+        names: [Token { tag: 0, slice: "", line: 0, col: 0 }],
+        name_count: 0,
         loop_base: [0],
         loop_depth: 0,
         clone_id: 0,
