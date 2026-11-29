@@ -3787,6 +3787,48 @@ fn fd_owner_idx(v: *mut Validator, expr: *mut AstNode) -> i32 {
     return -1;
 }
 
+// The descriptor a variable set from `rhs` names: 1 + index of the owning variable, 0 if none.
+// `field` is set when it is held in that field of a struct (`S { fd: fd }`, or a copy of such
+// a struct); otherwise the variable is a copy of the descriptor itself.
+fn fd_link_of(v: *mut Validator, rhs: *mut AstNode, field: *mut string) -> usize {
+    field[0] = "";
+    if rhs == (0).as(*mut AstNode) { return 0; }
+    if rhs.tag == NODE_STRUCT_INIT {
+        if starts_with(rhs.tok.slice, "__ErrorUnion") { return 0; }
+        let mut owner: usize = 0;
+        let mut held: usize = 0;
+        let mut f: *mut AstNode = rhs.left;
+        while f != (0).as(*mut AstNode) {
+            let o: i32 = fd_owner_idx(v, f.left);
+            if o >= 0 {
+                if v.vars[o.as(usize)].fd_source {
+                    held = held + 1;
+                    owner = o.as(usize) + 1;
+                    field[0] = f.tok.slice;
+                }
+            }
+            f = f.next;
+        }
+        // shortcut: a struct holding two descriptors is not linked, track per field if needed.
+        if held != 1 {
+            field[0] = "";
+            return 0;
+        }
+        return owner;
+    }
+    let o: i32 = fd_owner_idx(v, rhs);
+    if o < 0 { return 0; }
+    let ov: VarInfo = v.vars[o.as(usize)];
+    if ov.fd_source { return o.as(usize) + 1; }
+    if ov.fd_owner > 0 {
+        if rhs.tag == NODE_IDENT { // a copy of a struct that holds one
+            field[0] = ov.fd_field;
+            return ov.fd_owner;
+        }
+    }
+    return 0;
+}
+
 fn expr_is_fd_acq(fx: *mut FnEffects, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_CALL { return fx_fd_returns(fx, expr.tok.slice); }
@@ -4220,45 +4262,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         // A copy of a tracked descriptor shares its owner's state (linear tracking, #86).
         let mut let_fd_owner: usize = 0;
         let mut let_fd_field: string = "";
-        if !let_fd_open {
-            if stmt.left != (0).as(*mut AstNode) {
-                if stmt.left.tag == NODE_STRUCT_INIT {
-                    if !starts_with(stmt.left.tok.slice, "__ErrorUnion") {
-                        let mut held: usize = 0;
-                        let mut f: *mut AstNode = stmt.left.left;
-                        while f != (0).as(*mut AstNode) {
-                            let o: i32 = fd_owner_idx(v, f.left);
-                            if o >= 0 {
-                                if v.vars[o.as(usize)].fd_source {
-                                    held = held + 1;
-                                    let_fd_owner = o.as(usize) + 1;
-                                    let_fd_field = f.tok.slice;
-                                }
-                            }
-                            f = f.next;
-                        }
-                        // shortcut: a struct holding two descriptors is not linked, track per field if needed.
-                        if held != 1 {
-                            let_fd_owner = 0;
-                            let_fd_field = "";
-                        }
-                    }
-                } else {
-                    let o: i32 = fd_owner_idx(v, stmt.left);
-                    if o >= 0 {
-                        let ov: VarInfo = v.vars[o.as(usize)];
-                        if ov.fd_source {
-                            let_fd_owner = o.as(usize) + 1;
-                        } else if ov.fd_owner > 0 {
-                            if stmt.left.tag == NODE_IDENT { // a copy of a struct that holds one
-                                let_fd_owner = ov.fd_owner;
-                                let_fd_field = ov.fd_field;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        if !let_fd_open { let_fd_owner = fd_link_of(v, stmt.left, &mut let_fd_field); }
         let let_cmd_taint: u32 = expr_taint(v, stmt.left, true);
         let let_path_taint: u32 = expr_taint(v, stmt.left, false);
         v.vars[v.vars_count] = VarInfo {
@@ -4385,6 +4389,32 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
 
         if !is_direct_ident {
+            // s.f = fd: s holds the descriptor in field f, as after `S { f: fd }`.
+            if stmt.left.tag == NODE_FIELD_ACCESS {
+                if stmt.left.left != (0).as(*mut AstNode) {
+                    if stmt.left.left.tag == NODE_IDENT {
+                        let h_idx: i32 = validator_find_var(v, stmt.left.left.tok.slice);
+                        if h_idx >= 0 {
+                            let hi: usize = h_idx.as(usize);
+                            let mut sub: string = "";
+                            let o: usize = fd_link_of(v, stmt.right, &mut sub);
+                            if o > 0 {
+                                if sub.len == 0 { // the value is the descriptor itself
+                                    if o != hi + 1 {
+                                        v.vars[hi].fd_owner = o;
+                                        v.vars[hi].fd_field = stmt.left.tok.slice;
+                                    }
+                                }
+                            } else if v.vars[hi].fd_owner > 0 {
+                                if str_eq(v.vars[hi].fd_field, stmt.left.tok.slice) { // overwritten
+                                    v.vars[hi].fd_owner = 0;
+                                    v.vars[hi].fd_field = "";
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             // a[i] = x, s.f = x, *p = x: the variable at the root holds x as well as what it held.
             let st_idx: i32 = validator_find_var(v, fx_root_name(stmt.left));
             if st_idx >= 0 {
@@ -4439,6 +4469,12 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 v.vars[lhs_idx.as(usize)].fd_open = new_fd_open;
                 v.vars[lhs_idx.as(usize)].fd_closed = false;
                 v.vars[lhs_idx.as(usize)].fd_source = new_fd_src;
+                let mut new_fd_field: string = "";
+                let mut new_fd_owner: usize = 0;
+                if !new_fd_open { new_fd_owner = fd_link_of(v, stmt.right, &mut new_fd_field); }
+                if new_fd_owner == lhs_idx.as(usize) + 1 { new_fd_owner = 0; } // fd = fd
+                v.vars[lhs_idx.as(usize)].fd_owner = new_fd_owner;
+                v.vars[lhs_idx.as(usize)].fd_field = new_fd_field;
                 v.vars[lhs_idx.as(usize)].cmd_taint = expr_taint(v, stmt.right, true);
                 v.vars[lhs_idx.as(usize)].path_taint = expr_taint(v, stmt.right, false);
                 let mut new_var_borrow: string = "";
