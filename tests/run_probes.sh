@@ -290,11 +290,8 @@ cp "$ROOT/tests/probes/probe_native_big_struct_return.oc" "$ROOT/tests/probes/pr
 { echo 'fn main() {'; for b in 0 1 2 3 4; do echo '    {'; s=$((b*420)); e=$((s+419)); for i in $(seq $s $e); do echo "        let v$i: i64 = $i;"; done; if [ "$b" = "4" ]; then echo '        print(v2048);'; fi; echo '    }'; done; echo '}'; } > "$WORK/vars.oc"
 { for i in $(seq 0 2055); do echo "let C$i: i64 = $i;"; done; echo 'fn main() { print(C2048); }'; } > "$WORK/consts.oc"
 { for i in $(seq 0 512); do echo "struct S$i { x: i64 }"; done; echo 'fn main() { let s: S512 = S512 { x: 512 }; print(s.x); }'; } > "$WORK/structs.oc"
-# A 5-byte packed record in an array (#89): word-sized loads and stores would run into the next one.
-printf 'packed struct Q { a: u8, b: u32 }\nfn main() {\n    let mut buf: [16]u8 = [0];\n    let qs: *mut Q = (&mut buf).as(*mut Q);\n    qs[1] = Q { a: 1, b: 2 };\n    let r: Q = qs[1];\n    print(r.b);\n}\n' > "$WORK/packed_value.oc"
 for entry in "vars.oc|2048|too many variables in one function (2048)" "consts.oc|2048|too many top-level constants (2048)" \
-             "structs.oc|512|too many structs in the program (512)" \
-             "packed_value.oc|2|a packed struct whose size is not a multiple of 8 cannot be stored by value"; do
+             "structs.oc|512|too many structs in the program (512)"; do
   IFS='|' read -r f want_c want_err <<<"$entry"
   TOTAL=$((TOTAL + 1))
   got_c="$("$OCC" run "$WORK/$f" --backend c 2>&1)"

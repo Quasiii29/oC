@@ -1,0 +1,85 @@
+// Both backends lay data out like C: fields at their natural alignment, struct sizes a
+// multiple of the largest alignment, number elements at their own width, packed structs with
+// no padding. Overlays on bytes, pointer steps and arena slices therefore agree.
+import "std/mem.oc";
+
+struct P { a: u8, b: u8, c: u8 }          // 3
+packed struct Q { a: u8, b: u32 }        // 5
+struct R { a: u8, b: u32 }               // 8: b at offset 4
+struct T { x: i32, y: i32, z: i32 }      // 12
+struct U { s: string, k: u16, f: f32, p: *u8 } // 32
+struct V { t: T, c: u8 }                 // 16: c at offset 12
+struct W { q: Q, n: u64 }                // 16: n at offset 8
+
+fn mk(i: i32) -> T { return T { x: i, y: i * 2, z: i * 3 }; }
+fn sum(t: T) -> i32 { return t.x + t.y + t.z; }
+
+fn main() {
+    // Sizes, as pointer steps.
+    print(((64).as(*P) + 1).as(usize) - 64);    // 3
+    print(((64).as(*Q) + 1).as(usize) - 64);    // 5
+    print(((64).as(*R) + 1).as(usize) - 64);    // 8
+    print(((64).as(*i32) + 1).as(usize) - 64);  // 4
+    print(((64).as(*u16) + 1).as(usize) - 64);  // 2
+    print(((64).as(*T) + 1).as(usize) - 64);    // 12
+    print(((64).as(*U) + 1).as(usize) - 64);    // 32
+    print(((64).as(*V) + 1).as(usize) - 64);    // 16
+    print(((64).as(*W) + 1).as(usize) - 64);    // 16
+
+    // Number arrays and padded structs over bytes.
+    let a: [4]i32 = [1, 2, 3, -4];
+    let pa: *u8 = (&a).as(*u8);
+    print(pa[4]);   // 2
+    print(pa[12]);  // 252
+    let r: R = R { a: 1, b: 2 };
+    let pr: *u8 = (&r).as(*u8);
+    print(pr[4]);   // 2
+
+    // 12-byte structs by value in an array: no store runs into the next element.
+    let mut ts: [3]T = [mk(1), mk(2), mk(3)];
+    ts[1] = mk(7);
+    print(ts[0].z);      // 3
+    print(ts[1].y);      // 14
+    print(ts[2].x);      // 3
+    print(sum(ts[2]));   // 18
+    let t2: T = ts[2];
+    print(t2.z);         // 9
+
+    // A 4-byte store through a pointer into a local.
+    let mut x: i32 = 5;
+    let px: *mut i32 = &mut x;
+    *px = -9;
+    print(x);            // -9
+
+    // Nested struct fields next to small ones.
+    let v: V = V { t: mk(4), c: 77 };
+    let mut vs: [2]V = [v, V { t: mk(5), c: 88 }];
+    vs[0].t = mk(6);
+    print(vs[0].t.y);    // 12
+    print(vs[0].c);      // 77
+    print(vs[1].c);      // 88
+
+    // Packed records copied whole, by value.
+    let mut buf: [16]u8 = [0];
+    let qs: *mut Q = (&mut buf).as(*mut Q);
+    qs[1] = Q { a: 1, b: 2 };
+    let q: Q = qs[1];
+    print(q.b);          // 2
+    print(buf[5]);       // 1
+    print((*qs).a);      // 0
+    let w: W = W { q: Q { a: 7, b: 9 }, n: 3 };
+    let c: Q = w.q;
+    print(c.b);          // 9
+
+    let u: U = U { s: "hey", k: 65535, f: 1.5, p: "q".ptr };
+    print(u.s);          // hey
+    print(u.k);          // 65535
+    print(u.p[0]);       // 113
+
+    // Arena slices take exactly n elements.
+    let mut ar: Arena = arena_init(4096);
+    let s: []T = arena_slice<T>(&mut ar, 3);
+    print(s.len);        // 3
+    print(ar.offset);    // 36, rounded up to the arena's 8-byte alignment: 40
+    arena_deinit(&mut ar);
+}
