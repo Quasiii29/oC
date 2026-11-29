@@ -161,7 +161,7 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
 
         <h3>Reserved Keywords Table</h3>
         <p>
-          The <code>oC</code> language defines exactly <strong>21 reserved keywords</strong>. They cannot be used as identifier names:
+          The <code>oC</code> language defines <strong>25 reserved keywords</strong>. They cannot be used as identifier names:
         </p>
         <table>
           <thead>
@@ -250,12 +250,22 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
             <tr>
               <td><span class="keyword-pill">break</span></td>
               <td>Control Flow</td>
-              <td>Leaves the innermost <code>while</code> loop. <code>if done { break; }</code></td>
+              <td>Leaves the innermost <code>while</code> or <code>for</code> loop. <code>if done { break; }</code></td>
             </tr>
             <tr>
               <td><span class="keyword-pill">continue</span></td>
               <td>Control Flow</td>
-              <td>Jumps to the next test of the innermost <code>while</code> loop. <code>if skip { continue; }</code></td>
+              <td>Jumps to the next test or iteration step of the innermost <code>while</code> or <code>for</code> loop. <code>if skip { continue; }</code></td>
+            </tr>
+            <tr>
+              <td><span class="keyword-pill">for</span> / <span class="keyword-pill">in</span></td>
+              <td>Control Flow</td>
+              <td>Bounded range or collection loop (<code>for i in 0..n { ... }</code>, <code>for x in arr { ... }</code>).</td>
+            </tr>
+            <tr>
+              <td><span class="keyword-pill">defer</span></td>
+              <td>Resource Cleanup</td>
+              <td>Lexical LIFO cleanup executed on block exit, <code>return</code>, <code>try</code>, <code>break</code>, or <code>continue</code>. <code>defer sys_close(fd);</code></td>
             </tr>
             <tr>
               <td><span class="keyword-pill">enum</span></td>
@@ -1178,20 +1188,28 @@ Squared: 49 | 5! = 120</code></pre>
     grade = 3;
 }</code></pre>
 
-        <h3>Loops: <code>while</code></h3>
+        <h3>Loops: <code>while</code> and <code>for</code></h3>
         <p>
-          The <code>while</code> statement executes repeatedly as long as the condition evaluates to <code>true</code>. There is no <code>for</code> loop construct in <code>oC</code>; all iteration is expressed through explicit <code>while</code> loops to preserve syntactic minimalism:
+          <code>while</code> executes repeatedly while its condition is <code>true</code>. Bounded iteration uses <code>for</code> with half-open integer ranges (<code>for i in lo..hi</code>) or arrays/slices (<code>for x in slice_or_array</code>), with full <code>break</code>/<code>continue</code> support:
         </p>
         <pre><code>let mut idx: usize = 0;
 while idx &lt; 10 {
-    // Process element
     idx = idx + 1;
+}
+
+for i in 0..10 {
+    // iterates i = 0 .. 9
 }</code></pre>
+
+        <h3>Lexical Cleanup: <code>defer</code></h3>
+        <p>
+          <code>defer expr;</code> and <code>defer { ... }</code> schedule cleanup statements to run in reverse (LIFO) declaration order when leaving the enclosing block via normal fallthrough, <code>return</code>, <code>try</code> error propagation, <code>break</code>, or <code>continue</code>. Jumping out of a <code>defer</code> body (with <code>return</code>, <code>break</code>, or <code>continue</code>) is rejected at compile time.
+        </p>
 
         <!-- Example Card 8 -->
         <div class="example-card">
           <div class="example-header">
-            <span class="example-title">Example 8: Deterministic Loop Execution</span>
+            <span class="example-title">Example 8: Deterministic Loops &amp; Lexical Defer</span>
             <button class="copy-btn" onclick="copyCode(this)">Copy</button>
           </div>
           <div class="example-grid">
@@ -1199,29 +1217,38 @@ while idx &lt; 10 {
               <div class="pane-label"><span>SOURCE</span></div>
               <pre><code>import "std/io.oc";
 
-fn main() -> i32 {
-    let mut sum: i64 = 0;
-    let mut n: i64 = 1;
+fn main() -&gt; i32 {
+    defer print("cleanup");
 
-    while n &lt;= 100 {
+    let mut sum: i64 = 0;
+    for n in 1..101 {
         sum = sum + n;
-        n = n + 1;
     }
 
     print("Sum of 1..100: ");
     print(sum);
-    print("\n");
     return 0;
 }</code></pre>
             </div>
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ occ run sum_demo.oc
-Sum of 1..100: 5050</code></pre>
+Sum of 1..100:
+5050
+cleanup</code></pre>
             </div>
           </div>
-          <div class="explanation-box"><strong>Control Guarantee:</strong> Loop conditions are checked at the start of each iteration. Loop variables are mutated explicitly without hidden loop index side effects.</div>
+          <div class="explanation-box"><strong>Control &amp; Cleanup Guarantee:</strong> <code>EscapeValidator</code> checks every lowered <code>defer</code> path, preventing dangling reads when an arena or file descriptor is closed before a deferred statement uses it.</div>
         </div>
+
+        <pre data-occ-rejects="cannot jump out of a defer block"><code>fn bad_defer() -&gt; i32 {
+    defer { return 1; }
+    return 0;
+}
+
+fn main() {
+    let _ = bad_defer();
+}</code></pre>
       </section>
 
       <!-- Section 10: Module System & Imports -->

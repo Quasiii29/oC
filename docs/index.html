@@ -117,7 +117,7 @@
                   <span>OC-STD(3) &amp; Syscalls</span>
                   <span>→</span>
                 </a>
-                <p>Pure zero-libc standard library: regional memory arenas (<code>std/mem.oc</code>), file I/O (<code>std/fs.oc</code>), and raw Linux <code>x86_64</code> syscalls.</p>
+                <p>Pure zero-libc standard library: regional arenas &amp; <code>MutBytes</code> (<code>std/mem.oc</code>), file I/O (<code>std/fs.oc</code>), CSPRNG &amp; SipHash (<code>std/rand.oc</code>), TCP/wire codecs (<code>std/net.oc</code>), CLI/env (<code>std/os.oc</code>), and native OS runtimes.</p>
               </div>
               <div class="card-footer">Kernel ABI • Zero Libc</div>
             </div>
@@ -170,9 +170,9 @@
           </p>
           <ul>
             <li><strong>Zero General-Purpose Heap:</strong> All dynamic memory allocations are serviced by explicit kernel-backed regional bump arenas (<code>sys_mmap</code>). Zero inline chunk headers exist to be corrupted.</li>
-            <li><strong>Compile-Time EscapeValidator:</strong> Temporal memory safety (UAF, double-free, dangling stack pointers) is validated statically at compile time, so it adds no runtime checks.</li>
+            <li><strong>Compile-Time Safety Validation (Layers 1–3):</strong> Temporal memory safety (UAF, double-free, dangling stack pointers), <code>defer</code>/<code>for</code> scope lifetimes, linear file-descriptor/socket tracking, and static command/path taint analysis are all verified statically at compile time with zero runtime checks.</li>
             <li><strong>Hardware &amp; Runtime Trap Enforcement:</strong> Both backends enforce arithmetic overflow/underflow checks, division-by-zero checks, signed/unsigned narrowing cast range checks, null-pointer dereference traps, and spatial slice/array bounds verification.</li>
-            <li><strong>Dual Codegen Backends:</strong> The default backend (<code>--backend c</code>) emits C11 IR with <code>__builtin_*_overflow</code> / trap checks and invokes system <code>cc</code>/<code>gcc</code> for <code>-O1/-O2/-O3</code> vectorization; <code>--backend native</code> emits standalone static Linux <code>x86_64</code> ELF64 binaries (&lt;5.0 KB) with strict W^X segment permissions (<code>PF_R</code> <code>.rodata</code>, <code>PF_R|PF_X</code> <code>.text</code>, <code>PF_R|PF_W</code> <code>PT_GNU_STACK</code>) and zero external toolchain or <code>libc</code> dependencies.</li>
+            <li><strong>Dual Self-Hosting Backends:</strong> The default backend (<code>--backend c</code>) emits C11 IR with <code>__builtin_*_overflow</code> / trap checks and invokes system <code>cc</code>/<code>gcc</code> for <code>-O1/-O2/-O3</code> vectorization; <code>--backend native</code> emits standalone W^X Static PIE Linux <code>x86_64</code> ELF64 and Windows <code>x86_64</code> PE32+ executables with zero external toolchain or <code>libc</code> dependencies — and self-hosts <code>occ</code> itself bit-for-bit on both targets.</li>
           </ul>
         </div>
       </section>
@@ -351,7 +351,7 @@
 <span class="kw">/tmp/native_fib</span></code></pre>
 
           <div class="note-box">
-            <strong>Self-Hosting Guarantee:</strong> The oC compiler (<code>bin/occ</code>) compiles its own source code (<code>compiler/main.oc</code>) to produce Stage 2, which then compiles itself to produce Stage 3. Bit-for-bit identity (<code>cmp stage2 stage3</code>) is enforced before any release.
+            <strong>Self-Hosting Guarantee:</strong> The oC compiler compiles its own source code (<code>compiler/main.oc</code>) to a bit-for-bit deterministic fixed point on both the C backend (<code>occ_s1 == occ_s2</code>) and the zero-C native backend on Linux Static PIE ELF64 (<code>occ_lin_s1 == occ_lin_s2</code>) and Windows PE32+ (<code>occ_win_s1 == occ_win_s2</code>).
           </div>
         </div>
       </section>
