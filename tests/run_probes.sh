@@ -99,6 +99,8 @@ COMPILE_REJECT=(
   "probe_defer_shadow.oc|probe_defer_shadow.oc:6:13: error: 'x' shadows a name used by a pending defer"
   "probe_defer_shadow_call.oc|probe_defer_shadow_call.oc:6:13: error: 'h' shadows a name used by a pending defer"
   "probe_call_hidden_by_local.oc|probe_call_hidden_by_local.oc:5:5: error: 'h' is a variable here, not a function"
+  "probe_call_hidden_generic.oc|probe_call_hidden_generic.oc:5:5: error: 'h' is a variable here, not a function"
+  "probe_call_hidden_own_init.oc|probe_call_hidden_own_init.oc:4:18: error: 'h' is a variable here, not a function"
   "probe_for_slice_uaf.oc|use-after-free: variable 'parts' used after arena 'a' was reset"
   "probe_fd_leak_return.oc|file descriptor 'fd' leaked before return"
   "probe_fd_leak_scope.oc|file descriptor 'fd' leaked at end of scope"
