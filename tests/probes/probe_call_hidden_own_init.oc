@@ -1,0 +1,6 @@
+// Issue #98: the variable being declared hides the function in its own initializer.
+fn h() -> i32 { return 7; }
+fn main() {
+    let h: i32 = h();
+    print(h);
+}

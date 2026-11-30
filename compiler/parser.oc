@@ -3201,10 +3201,23 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
 
     if expr.tag == NODE_CALL {
         // `let h = 2; h();`: the local hides fn h (C rejects the call, native would call fn h).
-        if validator_find_var(v, expr.tok.slice) >= 0 {
+        // So does the variable being declared, in its own initializer: `let h = h();` (in C
+        // the new name is in scope there). A generic call is named by its instance: h__i32.
+        let mut called: string = expr.tok.slice;
+        let mut gi: usize = 0;
+        while gi < v.gen.inst_count {
+            if str_eq(v.gen.inst_name[gi], called) {
+                called = v.gen.inst_tmpl[gi];
+                break;
+            }
+            gi = gi + 1;
+        }
+        let mut hidden: bool = validator_find_var(v, called) >= 0;
+        if str_eq(called, v.initializing_var) { hidden = true; }
+        if hidden {
             print_src_loc(v.srcmap, expr.tok);
             print_str_raw("error: '");
-            print_str_raw(expr.tok.slice);
+            print_str_raw(called);
             print_str_raw("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\n");
             v.has_error = true;
             return false;

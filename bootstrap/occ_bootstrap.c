@@ -7780,10 +7780,23 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CALL)) {
-    if (__OC_SEQ(validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice)), >=, ((int32_t)0))) {
+    oc_string called = ((((__oc_notnull(expr))->tok)).slice);
+    size_t gi = ((size_t)0);
+    while (__OC_SEQ(gi, <, ((__oc_notnull(((__oc_notnull(v))->gen)))->inst_count))) {
+    if (str_eq(__OC_AT((((__oc_notnull(((__oc_notnull(v))->gen)))->inst_name)), (gi)), called)) {
+    called = __OC_AT((((__oc_notnull(((__oc_notnull(v))->gen)))->inst_tmpl)), (gi));
+    break;
+    }
+    gi = __OC_ADD(gi, ((size_t)1));
+    }
+    bool hidden = __OC_SEQ(validator_find_var(v, called), >=, ((int32_t)0));
+    if (str_eq(called, ((__oc_notnull(v))->initializing_var))) {
+    hidden = true;
+    }
+    if (hidden) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
-    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw(called);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\012"), .len = sizeof("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;

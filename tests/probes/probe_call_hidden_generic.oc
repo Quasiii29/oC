@@ -1,0 +1,6 @@
+// Issue #98: a local hides a generic function too.
+fn h<T>(v: T) { print(v); }
+fn main() {
+    let h: i32 = 2;
+    h(3);
+}
