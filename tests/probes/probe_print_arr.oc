@@ -1,0 +1,5 @@
+// Issue #106: print shows numbers, bools, strings and [N]u8 text only (arr).
+fn main() {
+    let a: [2]i64 = [10, 20];
+    print(a);
+}

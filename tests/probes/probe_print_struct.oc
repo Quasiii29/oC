@@ -1,0 +1,6 @@
+// Issue #106: print shows numbers, bools, strings and [N]u8 text only (struct).
+struct S { a: i64, b: i64 }
+fn main() {
+    let s: S = S { a: 5, b: 6 };
+    print(s);
+}

@@ -1,0 +1,2 @@
+// Issue #106: print shows numbers, bools, strings and [N]u8 text only (ptr).
+fn main() { let p: *u8 = "hey".ptr; print(p); }
