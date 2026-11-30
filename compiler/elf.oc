@@ -1390,24 +1390,6 @@ fn ng_fn_param_type(ng: *mut NativeGen, fn_name: string, idx: usize) -> string {
     return "";
 }
 
-// True when `e` names memory (a variable, an element, a field of one, or a dereference),
-// false for a struct value that only exists in registers, such as a call's result.
-fn ng_is_place(ng: *mut NativeGen, e: *mut AstNode) -> bool {
-    if e == (0).as(*mut AstNode) { return false; }
-    if e.tag == NODE_IDENT { return true; }
-    if e.tag == NODE_DEREF { return true; }
-    if e.tag == NODE_INDEX { return true; }
-    if e.tag == NODE_FIELD_ACCESS {
-        let t: string = ng_expr_type(ng, e.left);
-        if t.len > 0 {
-            if t[0] == 42 { return true; }
-            if t[0] == 38 { return true; }
-        }
-        return ng_is_place(ng, e.left);
-    }
-    return false;
-}
-
 extern fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode);
 
 // Evaluates `expr` and converts it to `to_t` when that is a float type (see ng_emit_convert).
@@ -1532,6 +1514,22 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
         buf_append_u8(code, 200); // add %rcx, %rax
         return;
     }
+    // A value with no address (a struct a call returned, `mk().f[1]`): copy it into a slot of
+    // this frame and use that. One larger than 32 bytes already is the address of a frame copy.
+    let t: string = ng_expr_type(ng, expr);
+    ng_emit_expr(ng, code, data, expr);
+    let sz: i32 = ng_find_struct_size(ng, t);
+    if sz > 32 { return; }
+    let mut slot: i32 = sz;
+    if str_eq(t, "string") { slot = 16; }
+    if slot == 0 { slot = 8; } // a scalar
+    ng.curr_off = ng.curr_off - slot;
+    let off: i32 = ng.curr_off;
+    ng_emit_disp_store_rax(code, off);
+    if slot >= 16 { ng_emit_disp_store_rdx(code, off + 8); }
+    if slot >= 24 { ng_emit_disp_store_rcx(code, off + 16); }
+    if slot >= 32 { ng_emit_disp_store_r8(code, off + 24); }
+    ng_emit_disp_lea_rax(code, off);
 }
 
 fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
@@ -1723,63 +1721,11 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         let raw_bt: string = ng_expr_type(ng, expr.left);
         let bt: string = ng_strip_ptr_type(raw_bt);
         let ft: string = ng_find_field_type(ng, bt, expr.tok.slice);
-        let mut by_ptr: bool = false;
-        if raw_bt.len > 0 {
-            if raw_bt[0] == 42 { by_ptr = true; }
-            if raw_bt[0] == 38 { by_ptr = true; }
-        }
-        let mut spilled: bool = false;
-        let mut rval_big: bool = false;
-        if !by_ptr {
-            if !ng_is_place(ng, expr.left) {
-                if ng_find_struct_size(ng, bt) > 32 {
-                    // >32B rvalue structs already evaluate to a frame pointer in %rax.
-                    ng_emit_expr(ng, code, data, expr.left);
-                    let f_off: i32 = ng_find_field_offset(ng, bt, expr.tok.slice);
-                    if f_off != 0 {
-                        buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 192);
-                        elf_append_i32(code, f_off);
-                    }
-                    rval_big = true;
-                } else {
-                    // A struct value with no address (`make().x`): it is in rax, rdx, rcx, r8;
-                    // put it on the stack in that order and read the field there.
-                    ng_emit_expr(ng, code, data, expr.left);
-                    buf_append_u8(code, 65); buf_append_u8(code, 80); // push %r8 (+24)
-                    buf_append_u8(code, 81); // push %rcx (+16)
-                    buf_append_u8(code, 82); // push %rdx (+8)
-                    buf_append_u8(code, 80); // push %rax (+0)
-                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 224); // mov %rsp, %rax
-                    let f_off: i32 = ng_find_field_offset(ng, bt, expr.tok.slice);
-                    if f_off != 0 {
-                        buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 192); // add $f_off, %rax
-                        elf_append_i32(code, f_off);
-                    }
-                    spilled = true;
-                }
-            }
-        }
-        if !spilled {
-            if !rval_big { ng_emit_lvalue_addr(ng, code, data, expr); }
-        }
-        if ng_find_struct_size(ng, ft) > 32 {
-            return;
-        }
-        if !spilled {
-            if ft.len > 0 {
-                if ft[0] == 91 { return; }
-            }
-        }
-        if spilled {
-            // Load the field, then drop the 32 spilled bytes (add does not touch the result).
-            if str_eq(ft, "string") {
-                buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 80); buf_append_u8(code, 8);
-                buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
-            } else if !ng_emit_load_struct_at_rax(ng, code, ft) {
-                ng_emit_load_at_rax(code, ft, ng_field_width(ng, bt, expr.tok.slice));
-            }
-            buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 196); buf_append_u8(code, 32); // add $32, %rsp
-            return;
+        // The field's address; a base that is a value (`make().x`) is first given a frame slot.
+        ng_emit_lvalue_addr(ng, code, data, expr);
+        if ng_find_struct_size(ng, ft) > 32 { return; }
+        if ft.len > 0 {
+            if ft[0] == 91 { return; } // an array field is its address
         }
         if str_eq(ft, "string") {
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 80); buf_append_u8(code, 8);
