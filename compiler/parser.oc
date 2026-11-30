@@ -1979,6 +1979,29 @@ fn get_expr_arena_borrow(v: *mut Validator, expr: *mut AstNode) -> string {
 // `buf[a..b]` on a local fixed-size array borrows the stack frame, like `&buf`. Returns the
 // array's name, or "" when `expr` is not such a slice.
 // Declared type of field `f_name` of struct `s_name` ("" if unknown).
+// False (after reporting at `at`) when struct or string `s_name` has no field `f_name`; true for
+// a base whose type is not known here.
+fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: Token) -> bool {
+    let mut checked: bool = str_eq(s_name, "string");
+    if validator_is_struct_type(v, s_name) { checked = true; }
+    if !checked { return true; }
+    if validator_field_type(v, s_name, f_name).len > 0 { return true; }
+    print_src_loc(v.srcmap, at);
+    print_str_raw("error: ");
+    print_str_raw(s_name);
+    print_str_raw(" has no field '");
+    print_str_raw(f_name);
+    print_str_raw("'\n");
+    v.has_error = true;
+    return false;
+}
+
+// `x.f`, `p.f`, `a[i].f`, ...: the field must exist (native would otherwise pick another one).
+fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
+    let base: string = strip_ptr_type(validator_expr_type(v, expr.left));
+    return validator_has_field(v, base, expr.tok.slice, expr.tok);
+}
+
 fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> string {
     if str_eq(s_name, "string") { // the built-in fat slice
         if str_eq(f_name, "len") { return "usize"; }
@@ -2211,6 +2234,131 @@ fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
         d = d.next;
     }
     return ok;
+}
+
+// Whether `t` names a type: a built-in, a struct or enum of the program, or a pointer, array
+// or slice of one.
+fn is_known_type(program: *mut AstNode, t: string) -> bool {
+    let mut base: string = t;
+    let mut peeling: bool = true;
+    while peeling {
+        peeling = false;
+        if starts_with(base, "*mut ") { base = base[5..base.len]; peeling = true; }
+        else if starts_with(base, "&mut ") { base = base[5..base.len]; peeling = true; }
+        else if starts_with(base, "*") { base = base[1..base.len]; peeling = true; }
+        else if starts_with(base, "&") { base = base[1..base.len]; peeling = true; }
+        else if starts_with(base, "[") {
+            let close: i64 = find(base, "]");
+            if close < 0 { return false; }
+            base = base[close.as(usize) + 1..base.len];
+            peeling = true;
+        }
+        base = trim(base);
+    }
+    if base.len == 0 { return false; }
+    if is_scalar_value_type(base) { return true; }
+    if str_eq(base, "f32") { return true; }
+    if str_eq(base, "f64") { return true; }
+    if str_eq(base, "string") { return true; }
+    if str_eq(base, "void") { return true; }
+    let mut d: *mut AstNode = program.left;
+    while d != (0).as(*mut AstNode) {
+        let mut is_type: bool = d.tag == NODE_STRUCT_DECL;
+        if d.tag == NODE_ENUM { is_type = true; }
+        if is_type {
+            if str_eq(d.tok.slice, base) { return true; }
+        }
+        d = d.next;
+    }
+    return false;
+}
+
+// `inst` >= 0: the type is in that generic instantiation, reported where it was requested.
+fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: string) {
+    if inst >= 0 {
+        let i: usize = inst.as(usize);
+        print_src_loc(m, g.inst_site[i]);
+        print_str_raw("error: unknown type '");
+        print_str_raw(t);
+        print_str_raw("' (in ");
+        print_str_raw(g.inst_tmpl[i]);
+        print_str_raw("<");
+        print_str_raw(g.inst_args[i]);
+        print_str_raw(">)\n");
+        return;
+    }
+    print_src_loc(m, tok);
+    print_str_raw("error: unknown type '");
+    print_str_raw(t);
+    print_str_raw("'\n");
+}
+
+// Every type written in the program (struct fields, parameters, results, `let`, `.as(T)`,
+// struct literals) must exist: the C compiler would reject it, and native would guess.
+fn check_program_types(program: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
+    let mut ok: bool = true;
+    let mut d: *mut AstNode = program.left;
+    while d != (0).as(*mut AstNode) {
+        let mut inst: i32 = -1;
+        let mut gi: usize = 0;
+        while gi < g.inst_count {
+            if str_eq(g.inst_name[gi], d.tok.slice) { inst = gi.as(i32); break; }
+            gi = gi + 1;
+        }
+        if !check_node_types(program, m, g, inst, d) { ok = false; }
+        d = d.next;
+    }
+    return ok;
+}
+
+fn check_type_names(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i32, node: *mut AstNode) -> bool {
+    let mut ok: bool = true;
+    let mut n: *mut AstNode = node;
+    while n != (0).as(*mut AstNode) {
+        if !check_node_types(program, m, g, inst, n) {
+            if inst >= 0 { return false; } // once per instantiation
+            ok = false;
+        }
+        n = n.next;
+    }
+    return ok;
+}
+
+// One node and everything under it (not the nodes after it).
+fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i32, n: *mut AstNode) -> bool {
+    let mut t: string = "";
+    if n.tag == NODE_LET { t = n.type_name; }
+    if n.tag == NODE_CAST { t = n.type_name; }
+    if n.tag == NODE_PARAM { t = n.type_name; }
+    if n.tag == NODE_FN { t = n.type_name; }
+    if n.tag == NODE_STRUCT_INIT { t = n.tok.slice; }
+    if t.len > 0 {
+        if !is_known_type(program, t) {
+            report_unknown_type(m, g, inst, n.tok, t);
+            return false;
+        }
+    }
+    if n.tag == NODE_STRUCT_DECL { // fields: name tokens with their types
+        let mut ok: bool = true;
+        let mut f: *mut AstNode = n.left;
+        while f != (0).as(*mut AstNode) {
+            if !is_known_type(program, f.type_name) {
+                report_unknown_type(m, g, inst, f.tok, f.type_name);
+                if inst >= 0 { return false; }
+                ok = false;
+            }
+            f = f.next;
+        }
+        return ok;
+    }
+    if n.tag == NODE_ENUM { return true; }
+    let left_ok: bool = check_type_names(program, m, g, inst, n.left);
+    if !left_ok {
+        if inst >= 0 { return false; }
+    }
+    let right_ok: bool = check_type_names(program, m, g, inst, n.right);
+    if !left_ok { return false; }
+    return right_ok;
 }
 
 // Every call must name a function declared in the program (`fn` or `extern fn`) or a
@@ -3515,7 +3663,10 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         return true;
     }
 
-    if expr.tag == NODE_FIELD_ACCESS { return check_expr_use(v, expr.left); }
+    if expr.tag == NODE_FIELD_ACCESS {
+        if !validator_check_field(v, expr) { return false; }
+        return check_expr_use(v, expr.left);
+    }
     if expr.tag == NODE_SLICE {
         if expr.left != (0).as(*mut AstNode) {
             if expr.left.tag == NODE_IDENT {
@@ -3670,6 +3821,7 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_STRUCT_INIT {
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
+            if !validator_has_field(v, expr.tok.slice, f.tok.slice, f.tok) { return false; }
             if !check_expr_use(v, f.left) { return false; }
             let f_type: string = validator_field_type(v, expr.tok.slice, f.tok.slice);
             if !validator_check_conversion(v, f_type, f.left, "a struct field") { return false; }
@@ -4393,6 +4545,9 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     if place.tag == NODE_INDEX {
                         if !check_expr_use(v, place.right) { return false; }
                     }
+                    if place.tag == NODE_FIELD_ACCESS {
+                        if !validator_check_field(v, place) { return false; }
+                    }
                     if place.tag == NODE_IDENT { break; }
                     place = place.left;
                 }
@@ -4884,6 +5039,7 @@ fn bind_free_ints(v: *mut Validator, n: *mut AstNode) -> bool {
 
 fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
+    if !check_program_types(root, m, g) { return false; }
     if !check_calls_resolved(root, m, root.left) { return false; }
     if !check_string_escapes(m, root.left) { return false; }
     let mut top: *mut AstNode = root.left;

@@ -1,0 +1,7 @@
+// Issue #104: unknown type and field names are oC errors on both backends (write).
+struct S { a: i64, b: i64 }
+fn main() {
+    let mut s: S = S { a: 1, b: 2 };
+    s.zz = 99;
+    print(s.a);
+}

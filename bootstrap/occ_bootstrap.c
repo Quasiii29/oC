@@ -1032,6 +1032,8 @@ oc_string get_arena_arg_name(AstNode* arg);
 bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool allow_ret_taint, AstNode* n);
 oc_string get_arena_source(Validator* v, AstNode* expr);
 oc_string get_expr_arena_borrow(Validator* v, AstNode* expr);
+bool validator_has_field(Validator* v, oc_string s_name, oc_string f_name, Token at);
+bool validator_check_field(Validator* v, AstNode* expr);
 oc_string validator_field_type(Validator* v, oc_string s_name, oc_string f_name);
 oc_string validator_stack_place_type(Validator* v, AstNode* expr);
 bool is_float_type_name(oc_string t);
@@ -1044,6 +1046,11 @@ bool is_builtin_fn(oc_string name);
 bool is_hex_char(uint8_t c);
 bool check_string_escapes(SourceMap* m, AstNode* node);
 bool check_unique_names(AstNode* root, SourceMap* m);
+bool is_known_type(AstNode* program, oc_string t);
+void report_unknown_type(SourceMap* m, Generics* g, int32_t inst, Token tok, oc_string t);
+bool check_program_types(AstNode* program, SourceMap* m, Generics* g);
+bool check_type_names(AstNode* program, SourceMap* m, Generics* g, int32_t inst, AstNode* node);
+bool check_node_types(AstNode* program, SourceMap* m, Generics* g, int32_t inst, AstNode* n);
 bool check_calls_resolved(AstNode* program, SourceMap* m, AstNode* node);
 oc_string validator_expr_type(Validator* v, AstNode* expr);
 bool is_int_literal(AstNode* expr);
@@ -6009,6 +6016,32 @@ oc_string get_expr_arena_borrow(Validator* v, AstNode* expr) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
+bool validator_has_field(Validator* v, oc_string s_name, oc_string f_name, Token at) {
+    bool checked = str_eq(s_name, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
+    if (validator_is_struct_type(v, s_name)) {
+    checked = true;
+    }
+    if ((!checked)) {
+    return true;
+    }
+    if (__OC_SEQ(((validator_field_type(v, s_name, f_name)).len), >, ((size_t)0))) {
+    return true;
+    }
+    print_src_loc(((__oc_notnull(v))->srcmap), at);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: "), .len = sizeof("error: ") - 1 });
+    print_str_raw(s_name);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" has no field '"), .len = sizeof(" has no field '") - 1 });
+    print_str_raw(f_name);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("'\012"), .len = sizeof("'\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+}
+
+bool validator_check_field(Validator* v, AstNode* expr) {
+    oc_string base = strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left)));
+    return validator_has_field(v, base, ((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(expr))->tok));
+}
+
 oc_string validator_field_type(Validator* v, oc_string s_name, oc_string f_name) {
     if (str_eq(s_name, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     if (str_eq(f_name, (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
@@ -6323,6 +6356,188 @@ bool check_unique_names(AstNode* root, SourceMap* m) {
     d = ((__oc_notnull(d))->next);
     }
     return ok;
+}
+
+bool is_known_type(AstNode* program, oc_string t) {
+    oc_string base = t;
+    bool peeling = true;
+    while (peeling) {
+    peeling = false;
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
+    base = __oc_slice_str(base, 5, ((base).len));
+    peeling = true;
+    }
+    else {
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("&mut "), .len = sizeof("&mut ") - 1 })) {
+    base = __oc_slice_str(base, 5, ((base).len));
+    peeling = true;
+    }
+    else {
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) {
+    base = __oc_slice_str(base, 1, ((base).len));
+    peeling = true;
+    }
+    else {
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 })) {
+    base = __oc_slice_str(base, 1, ((base).len));
+    peeling = true;
+    }
+    else {
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
+    int64_t close = find(base, (oc_string){ .ptr = (const uint8_t*)("]"), .len = sizeof("]") - 1 });
+    if (__OC_SEQ(close, <, ((int64_t)0))) {
+    return false;
+    }
+    base = __oc_slice_str(base, __OC_ADD(({ __auto_type _v = (close); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; }), ((size_t)1)), ((base).len));
+    peeling = true;
+    }
+    }
+    }
+    }
+    }
+    base = trim(base);
+    }
+    if (__OC_SEQ(((base).len), ==, ((size_t)0))) {
+    return false;
+    }
+    if (is_scalar_value_type(base)) {
+    return true;
+    }
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("f32"), .len = sizeof("f32") - 1 })) {
+    return true;
+    }
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 })) {
+    return true;
+    }
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    return true;
+    }
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("void"), .len = sizeof("void") - 1 })) {
+    return true;
+    }
+    AstNode* d = ((__oc_notnull(program))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    bool is_type = __OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL);
+    if (__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_ENUM)) {
+    is_type = true;
+    }
+    if (is_type) {
+    if (str_eq(((((__oc_notnull(d))->tok)).slice), base)) {
+    return true;
+    }
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+    return false;
+}
+
+void report_unknown_type(SourceMap* m, Generics* g, int32_t inst, Token tok, oc_string t) {
+    if (__OC_SEQ(inst, >=, ((int32_t)0))) {
+    size_t i = ({ __auto_type _v = (inst); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; });
+    print_src_loc(m, __OC_AT((((__oc_notnull(g))->inst_site)), (i)));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: unknown type '"), .len = sizeof("error: unknown type '") - 1 });
+    print_str_raw(t);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' (in "), .len = sizeof("' (in ") - 1 });
+    print_str_raw(__OC_AT((((__oc_notnull(g))->inst_tmpl)), (i)));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 });
+    print_str_raw(__OC_AT((((__oc_notnull(g))->inst_args)), (i)));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(">)\012"), .len = sizeof(">)\012") - 1 });
+    return;
+    }
+    print_src_loc(m, tok);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: unknown type '"), .len = sizeof("error: unknown type '") - 1 });
+    print_str_raw(t);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("'\012"), .len = sizeof("'\012") - 1 });
+}
+
+bool check_program_types(AstNode* program, SourceMap* m, Generics* g) {
+    bool ok = true;
+    AstNode* d = ((__oc_notnull(program))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    int32_t inst = ((int32_t)(-(int64_t)1));
+    size_t gi = ((size_t)0);
+    while (__OC_SEQ(gi, <, ((__oc_notnull(g))->inst_count))) {
+    if (str_eq(__OC_AT((((__oc_notnull(g))->inst_name)), (gi)), ((((__oc_notnull(d))->tok)).slice))) {
+    inst = ({ __auto_type _v = (gi); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; });
+    break;
+    }
+    gi = __OC_ADD(gi, ((size_t)1));
+    }
+    if ((!check_node_types(program, m, g, inst, d))) {
+    ok = false;
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+    return ok;
+}
+
+bool check_type_names(AstNode* program, SourceMap* m, Generics* g, int32_t inst, AstNode* node) {
+    bool ok = true;
+    AstNode* n = node;
+    while (__OC_SEQ(n, !=, ((AstNode*)(0)))) {
+    if ((!check_node_types(program, m, g, inst, n))) {
+    if (__OC_SEQ(inst, >=, ((int32_t)0))) {
+    return false;
+    }
+    ok = false;
+    }
+    n = ((__oc_notnull(n))->next);
+    }
+    return ok;
+}
+
+bool check_node_types(AstNode* program, SourceMap* m, Generics* g, int32_t inst, AstNode* n) {
+    oc_string t = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_LET)) {
+    t = ((__oc_notnull(n))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_CAST)) {
+    t = ((__oc_notnull(n))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_PARAM)) {
+    t = ((__oc_notnull(n))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_FN)) {
+    t = ((__oc_notnull(n))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_STRUCT_INIT)) {
+    t = ((((__oc_notnull(n))->tok)).slice);
+    }
+    if (__OC_SEQ(((t).len), >, ((size_t)0))) {
+    if ((!is_known_type(program, t))) {
+    report_unknown_type(m, g, inst, ((__oc_notnull(n))->tok), t);
+    return false;
+    }
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_STRUCT_DECL)) {
+    bool ok = true;
+    AstNode* f = ((__oc_notnull(n))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if ((!is_known_type(program, ((__oc_notnull(f))->type_name)))) {
+    report_unknown_type(m, g, inst, ((__oc_notnull(f))->tok), ((__oc_notnull(f))->type_name));
+    if (__OC_SEQ(inst, >=, ((int32_t)0))) {
+    return false;
+    }
+    ok = false;
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    return ok;
+    }
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_ENUM)) {
+    return true;
+    }
+    bool left_ok = check_type_names(program, m, g, inst, ((__oc_notnull(n))->left));
+    if ((!left_ok)) {
+    if (__OC_SEQ(inst, >=, ((int32_t)0))) {
+    return false;
+    }
+    }
+    bool right_ok = check_type_names(program, m, g, inst, ((__oc_notnull(n))->right));
+    if ((!left_ok)) {
+    return false;
+    }
+    return right_ok;
 }
 
 bool check_calls_resolved(AstNode* program, SourceMap* m, AstNode* node) {
@@ -8157,6 +8372,9 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS)) {
+    if ((!validator_check_field(v, expr))) {
+    return false;
+    }
     return check_expr_use(v, ((__oc_notnull(expr))->left));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_SLICE)) {
@@ -8377,6 +8595,9 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_STRUCT_INIT)) {
     AstNode* f = ((__oc_notnull(expr))->left);
     while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if ((!validator_has_field(v, ((((__oc_notnull(expr))->tok)).slice), ((((__oc_notnull(f))->tok)).slice), ((__oc_notnull(f))->tok)))) {
+    return false;
+    }
     if ((!check_expr_use(v, ((__oc_notnull(f))->left)))) {
     return false;
     }
@@ -9261,6 +9482,11 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     return false;
     }
     }
+    if (__OC_SEQ(((__oc_notnull(place))->tag), ==, NODE_FIELD_ACCESS)) {
+    if ((!validator_check_field(v, place))) {
+    return false;
+    }
+    }
     if (__OC_SEQ(((__oc_notnull(place))->tag), ==, NODE_IDENT)) {
     break;
     }
@@ -9772,6 +9998,9 @@ bool bind_free_ints(Validator* v, AstNode* n) {
 
 bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     if ((!check_unique_names(root, m))) {
+    return false;
+    }
+    if ((!check_program_types(root, m, g))) {
     return false;
     }
     if ((!check_calls_resolved(root, m, ((__oc_notnull(root))->left)))) {
