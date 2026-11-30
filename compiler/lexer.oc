@@ -12,6 +12,8 @@ let TOK_FATARROW: u32 = 90; // =>
 let TOK_DEFER: u32 = 91;
 let TOK_FOR: u32 = 92;
 let TOK_IN: u32 = 93;
+let TOK_ANDAND: u32 = 94; // &&
+let TOK_OROR: u32 = 95;  // ||
 let TOK_ERROR: u32 = 99;
 
 struct Lexer {
@@ -412,6 +414,30 @@ fn lexer_next(lex: *mut Lexer) -> Token {
                 lex.col = lex.col + 2;
                 return Token {
                     tag: TOK_DOTDOT,
+                    slice: lex.source[start_idx..lex.index],
+                    line: tok_line,
+                    col: tok_col,
+                };
+            }
+        }
+        if c == 38 {
+            if next_c == 38 {
+                lex.index = lex.index + 2;
+                lex.col = lex.col + 2;
+                return Token {
+                    tag: TOK_ANDAND,
+                    slice: lex.source[start_idx..lex.index],
+                    line: tok_line,
+                    col: tok_col,
+                };
+            }
+        }
+        if c == 124 {
+            if next_c == 124 {
+                lex.index = lex.index + 2;
+                lex.col = lex.col + 2;
+                return Token {
+                    tag: TOK_OROR,
                     slice: lex.source[start_idx..lex.index],
                     line: tok_line,
                     col: tok_col,

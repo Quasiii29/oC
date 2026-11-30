@@ -1,0 +1,5 @@
+// Issue #99: try on the right of && (it would run before the left side decides).
+enum E { X }
+fn g() -> bool!E { return Ok(true); }
+fn h() -> bool!E { let x: i32 = 1; if x > 0 && try g() { return Ok(true); } return Ok(false); }
+fn main() { let _ = h() catch false; }

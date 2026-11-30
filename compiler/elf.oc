@@ -748,7 +748,7 @@ fn ng_expr_type(ng: *mut NativeGen, expr: *mut AstNode) -> string {
         return ng_expr_type(ng, expr.left);
     }
     if expr.tag == NODE_BINARY {
-        if is_comparison_tok(expr.tok.tag) { return "bool"; }
+        if is_bool_op_tok(expr.tok.tag) { return "bool"; }
         let lt: string = ng_expr_type(ng, expr.left);
         let rt: string = ng_expr_type(ng, expr.right);
         let float_t: string = ng_float_result_type(lt, rt);
@@ -781,7 +781,7 @@ fn ng_is_unsigned_expr(ng: *mut NativeGen, expr: *mut AstNode) -> bool {
         if expr.tok.tag == TOK_MINUS { return false; }
     }
     if expr.tag == NODE_BINARY {
-        if is_comparison_tok(expr.tok.tag) { return false; }
+        if is_bool_op_tok(expr.tok.tag) { return false; }
         let mut is_shift: bool = expr.tok.tag == TOK_SHL;
         if expr.tok.tag == TOK_SHR { is_shift = true; }
         if is_shift { return ng_is_unsigned_expr(ng, expr.left); }
@@ -2053,6 +2053,31 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if expr.tag == NODE_BINARY {
+        if is_logical_tok(expr.tok.tag) {
+            // a && b: b only when a is true; a || b: b only when a is false. %rax = 0 or 1.
+            let is_and: bool = expr.tok.tag == TOK_ANDAND;
+            ng_emit_expr(ng, code, data, expr.left);
+            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+            buf_append_u8(code, 15);
+            if is_and { buf_append_u8(code, 132); } else { buf_append_u8(code, 133); } // je / jne decided
+            let decided_patch: usize = code.len;
+            elf_append_u32(code, 0);
+            ng_emit_expr(ng, code, data, expr.right);
+            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+            buf_append_u8(code, 15); buf_append_u8(code, 149); buf_append_u8(code, 192); // setne %al
+            buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+            buf_append_u8(code, 233); // jmp end
+            let end_patch: usize = code.len;
+            elf_append_u32(code, 0);
+            elf_patch_i32(code, decided_patch, (code.len - (decided_patch + 4)).as(i32));
+            if is_and {
+                buf_append_u8(code, 49); buf_append_u8(code, 192); // decided: xor %eax, %eax (false)
+            } else {
+                buf_append_u8(code, 184); elf_append_u32(code, 1); // decided: mov $1, %eax (true)
+            }
+            elf_patch_i32(code, end_patch, (code.len - (end_patch + 4)).as(i32));
+            return;
+        }
         let float_t: string = ng_float_result_type(ng_expr_type(ng, expr.left), ng_expr_type(ng, expr.right));
         if float_t.len > 0 {
             let wide: bool = str_eq(float_t, "f64");

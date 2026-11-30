@@ -1,0 +1,2 @@
+// Issue #99: & on bool operands (a condition wants &&).
+fn main() { let a: bool = true; if a & a { print(1); } }

@@ -391,7 +391,7 @@
             oC features structured control flow constructs: <code>if</code>, <code>else</code>, and <code>while</code> loops.
           </p>
           <p>
-            <strong>CWE-783 Defense (Short-Circuit Side-Effect Prevention):</strong> In many C codebases, developers place complex mutating expressions inside short-circuiting logical operators (<code>if (read_data() &amp;&amp; process())</code>). If the first operand evaluates to false, subsequent mutations are skipped unpredictably. oC requires pure conditions and clean control flow structures to ensure zero side-effect confusion.
+            <strong>Logical operators:</strong> <code>&amp;&amp;</code> and <code>||</code> take <code>bool</code> operands and short-circuit: the right side runs only when the left one does not already decide the result, so a guard such as <code>p.as(usize) != 0 &amp;&amp; *p == 1</code> is safe. Unlike C, an integer is not a condition (<code>x &amp;&amp; y</code> with <code>x: i32</code> is a compile error; write <code>x != 0</code>), and <code>&amp;</code>, <code>|</code> and <code>^</code> take integers only, so a mistyped <code>&amp;</code> cannot quietly become a bitwise operation on a condition (CWE-480).
           </p>
 
           <div class="example-card">

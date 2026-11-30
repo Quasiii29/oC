@@ -1079,6 +1079,16 @@ fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
     }
 
     if expr.tag == NODE_BINARY {
+        if is_logical_tok(expr.tok.tag) {
+            buf_append(out, "(");
+            codegen_expr(expr.left, out);
+            buf_append(out, " ");
+            buf_append(out, expr.tok.slice);
+            buf_append(out, " ");
+            codegen_expr(expr.right, out);
+            buf_append(out, ")");
+            return;
+        }
         let mut float_op: bool = cg_float_type(expr.left, out).len > 0;
         if cg_float_type(expr.right, out).len > 0 { float_op = true; }
         if float_op {
@@ -1187,6 +1197,18 @@ fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
     }
 }
 
+// && and ||: bool operands, a bool result, and the right side runs only when it decides it.
+fn is_logical_tok(tag: u32) -> bool {
+    if tag == TOK_ANDAND { return true; }
+    return tag == TOK_OROR;
+}
+
+// Operators whose result is a bool: comparisons and && / ||.
+fn is_bool_op_tok(tag: u32) -> bool {
+    if is_logical_tok(tag) { return true; }
+    return is_comparison_tok(tag);
+}
+
 fn is_comparison_tok(tag: u32) -> bool {
     if tag == TOK_EQEQ { return true; }
     if tag == TOK_NEQ { return true; }
@@ -1202,7 +1224,7 @@ fn is_bool_expr(expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_BOOL { return true; }
     if expr.tag == NODE_UNARY { return expr.tok.tag == TOK_BANG; }
-    if expr.tag == NODE_BINARY { return is_comparison_tok(expr.tok.tag); }
+    if expr.tag == NODE_BINARY { return is_bool_op_tok(expr.tok.tag); }
     return false;
 }
 

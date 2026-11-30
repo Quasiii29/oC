@@ -1,0 +1,2 @@
+// Issue #99: && on an integer operand.
+fn main() { let a: i32 = 3; if a && true { print(1); } }
