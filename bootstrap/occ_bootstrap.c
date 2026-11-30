@@ -8718,6 +8718,20 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if ((!validator_has_field(v, ((((__oc_notnull(expr))->tok)).slice), ((((__oc_notnull(f))->tok)).slice), ((__oc_notnull(f))->tok)))) {
     return false;
     }
+    AstNode* earlier = ((__oc_notnull(expr))->left);
+    while (__OC_SEQ(earlier, !=, f)) {
+    if (str_eq(((((__oc_notnull(earlier))->tok)).slice), ((((__oc_notnull(f))->tok)).slice))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(f))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: field '"), .len = sizeof("error: field '") - 1 });
+    print_str_raw(((((__oc_notnull(f))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is given twice in this "), .len = sizeof("' is given twice in this ") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" literal\012"), .len = sizeof(" literal\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    earlier = ((__oc_notnull(earlier))->next);
+    }
     if ((!check_expr_use(v, ((__oc_notnull(f))->left)))) {
     return false;
     }

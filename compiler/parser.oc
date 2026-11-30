@@ -3928,6 +3928,20 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
             if !validator_has_field(v, expr.tok.slice, f.tok.slice, f.tok) { return false; }
+            let mut earlier: *mut AstNode = expr.left;
+            while earlier != f { // S { a: 1, a: 2 }: the second would silently replace the first
+                if str_eq(earlier.tok.slice, f.tok.slice) {
+                    print_src_loc(v.srcmap, f.tok);
+                    print_str_raw("error: field '");
+                    print_str_raw(f.tok.slice);
+                    print_str_raw("' is given twice in this ");
+                    print_str_raw(expr.tok.slice);
+                    print_str_raw(" literal\n");
+                    v.has_error = true;
+                    return false;
+                }
+                earlier = earlier.next;
+            }
             if !check_expr_use(v, f.left) { return false; }
             let f_type: string = validator_field_type(v, expr.tok.slice, f.tok.slice);
             if !validator_check_conversion(v, f_type, f.left, "a struct field") { return false; }
