@@ -1,0 +1,7 @@
+// Issue #109: the error type after ! must be one of the program's enums.
+fn f() -> i64!Nope {
+    return Ok(1);
+}
+fn main() {
+    print(f() catch 0);
+}

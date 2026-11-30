@@ -7691,6 +7691,16 @@ fn dz_types(e: *mut Errs, n: *mut AstNode) {
             if cur.tag == NODE_FLOAT { is_type = false; }
             if cur.tag == NODE_STRUCT_DECL { is_type = false; } // "packed"
             if is_type {
+                let mut written: bool = true; // not a temporary that try / catch introduced
+                if cur.tag == NODE_LET { written = !starts_with(cur.tok.slice, "__"); }
+                if written {
+                    if dz_bang(cur.type_name) >= 0 { // T!E: E is one of the program's enums
+                        let err_name: string = dz_err_type(cur.type_name);
+                        if dz_enum(e, err_name) == (0).as(*mut AstNode) {
+                            dz_err(e, cur.tok, "unknown error type '", err_name, "': the type after ! must be an enum");
+                        }
+                    }
+                }
                 if dz_has_nested_array(cur.type_name) {
                     // shortcut: neither backend lays out [N][M]T yet; reject instead of miscompiling.
                     dz_err(e, cur.tok, "arrays of arrays (", cur.type_name, ") are not supported yet; use a struct holding the inner array, or one array of N * M elements");
