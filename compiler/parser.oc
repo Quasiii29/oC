@@ -3723,7 +3723,17 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
                 side = expr.right;
             }
             if !check_expr_use(v, expr.left) { return false; }
-            return check_expr_use(v, expr.right);
+            if v.snaps == (0).as(*mut Arena) { return check_expr_use(v, expr.right); }
+            // The right side may not run: afterwards, join the states with and without it,
+            // as for an `if` without `else` (a sys_close there may not have happened).
+            let mark: usize = v.snaps.offset;
+            let skipped: *mut VSnap = vsnap_alloc(v);
+            if skipped.as(usize) == 0 { return false; }
+            vsnap_take(v, skipped);
+            if !check_expr_use(v, expr.right) { return false; }
+            vsnap_join(v, skipped);
+            v.snaps.offset = mark;
+            return true;
         }
         let mut bitwise: bool = expr.tok.tag == TOK_AMP;
         if expr.tok.tag == TOK_PIPE { bitwise = true; }
