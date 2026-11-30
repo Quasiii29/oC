@@ -360,6 +360,8 @@ static const uint32_t TOK_FATARROW = 90;
 static const uint32_t TOK_DEFER = 91;
 static const uint32_t TOK_FOR = 92;
 static const uint32_t TOK_IN = 93;
+static const uint32_t TOK_ANDAND = 94;
+static const uint32_t TOK_OROR = 95;
 static const uint32_t TOK_ERROR = 99;
 static const uint32_t NODE_PROGRAM = 1;
 static const uint32_t NODE_FN = 2;
@@ -1241,6 +1243,8 @@ oc_string wrapping_op(oc_string fn_name);
 bool cg_int_literal_too_big(oc_string text);
 oc_string cg_int_c_type(AstNode* expr);
 void codegen_expr(AstNode* expr, CodeBuffer* out);
+bool is_logical_tok(uint32_t tag);
+bool is_bool_op_tok(uint32_t tag);
 bool is_comparison_tok(uint32_t tag);
 bool is_bool_expr(AstNode* expr);
 oc_string cg_var_type(CodeBuffer* out, oc_string name);
@@ -3550,6 +3554,20 @@ Token lexer_next(Lexer* lex) {
     return (Token){ .tag = TOK_DOTDOT, .slice = __oc_slice_str(((__oc_notnull(lex))->source), start_idx, ((__oc_notnull(lex))->index)), .line = tok_line, .col = tok_col };
     }
     }
+    if (__OC_SEQ(c, ==, ((uint8_t)38))) {
+    if (__OC_SEQ(next_c, ==, ((uint8_t)38))) {
+    ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)2));
+    ((__oc_notnull(lex))->col) = __OC_ADD(((__oc_notnull(lex))->col), ((uint32_t)2));
+    return (Token){ .tag = TOK_ANDAND, .slice = __oc_slice_str(((__oc_notnull(lex))->source), start_idx, ((__oc_notnull(lex))->index)), .line = tok_line, .col = tok_col };
+    }
+    }
+    if (__OC_SEQ(c, ==, ((uint8_t)124))) {
+    if (__OC_SEQ(next_c, ==, ((uint8_t)124))) {
+    ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)2));
+    ((__oc_notnull(lex))->col) = __OC_ADD(((__oc_notnull(lex))->col), ((uint32_t)2));
+    return (Token){ .tag = TOK_OROR, .slice = __oc_slice_str(((__oc_notnull(lex))->source), start_idx, ((__oc_notnull(lex))->index)), .line = tok_line, .col = tok_col };
+    }
+    }
     if (__OC_SEQ(c, ==, ((uint8_t)60))) {
     if (__OC_SEQ(next_c, ==, ((uint8_t)60))) {
     ((__oc_notnull(lex))->index) = __OC_ADD(((__oc_notnull(lex))->index), ((size_t)2));
@@ -3791,53 +3809,59 @@ Token parser_expect(Parser* p, uint32_t expected_tag) {
 }
 
 uint32_t get_precedence(uint32_t tag) {
-    if (__OC_SEQ(tag, ==, TOK_PIPE)) {
+    if (__OC_SEQ(tag, ==, TOK_OROR)) {
     return ((uint32_t)1);
     }
-    if (__OC_SEQ(tag, ==, TOK_CARET)) {
+    if (__OC_SEQ(tag, ==, TOK_ANDAND)) {
     return ((uint32_t)2);
     }
-    if (__OC_SEQ(tag, ==, TOK_AMP)) {
+    if (__OC_SEQ(tag, ==, TOK_PIPE)) {
     return ((uint32_t)3);
     }
-    if (__OC_SEQ(tag, ==, TOK_EQEQ)) {
+    if (__OC_SEQ(tag, ==, TOK_CARET)) {
     return ((uint32_t)4);
+    }
+    if (__OC_SEQ(tag, ==, TOK_AMP)) {
+    return ((uint32_t)5);
+    }
+    if (__OC_SEQ(tag, ==, TOK_EQEQ)) {
+    return ((uint32_t)6);
     }
     if (__OC_SEQ(tag, ==, TOK_NEQ)) {
-    return ((uint32_t)4);
+    return ((uint32_t)6);
     }
     if (__OC_SEQ(tag, ==, TOK_LT)) {
-    return ((uint32_t)5);
+    return ((uint32_t)7);
     }
     if (__OC_SEQ(tag, ==, TOK_LTE)) {
-    return ((uint32_t)5);
+    return ((uint32_t)7);
     }
     if (__OC_SEQ(tag, ==, TOK_GT)) {
-    return ((uint32_t)5);
+    return ((uint32_t)7);
     }
     if (__OC_SEQ(tag, ==, TOK_GTE)) {
-    return ((uint32_t)5);
+    return ((uint32_t)7);
     }
     if (__OC_SEQ(tag, ==, TOK_SHL)) {
-    return ((uint32_t)6);
+    return ((uint32_t)8);
     }
     if (__OC_SEQ(tag, ==, TOK_SHR)) {
-    return ((uint32_t)6);
+    return ((uint32_t)8);
     }
     if (__OC_SEQ(tag, ==, TOK_PLUS)) {
-    return ((uint32_t)7);
+    return ((uint32_t)9);
     }
     if (__OC_SEQ(tag, ==, TOK_MINUS)) {
-    return ((uint32_t)7);
+    return ((uint32_t)9);
     }
     if (__OC_SEQ(tag, ==, TOK_STAR)) {
-    return ((uint32_t)8);
+    return ((uint32_t)10);
     }
     if (__OC_SEQ(tag, ==, TOK_SLASH)) {
-    return ((uint32_t)8);
+    return ((uint32_t)10);
     }
     if (__OC_SEQ(tag, ==, TOK_PERCENT)) {
-    return ((uint32_t)8);
+    return ((uint32_t)10);
     }
     return ((uint32_t)0);
 }
@@ -5597,7 +5621,7 @@ bool fx_view_of(FnEffects* fx, AstNode* expr, oc_string* names, size_t count) {
     return fx_view_of(fx, ((__oc_notnull(expr))->left), names, count);
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    if (is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag))) {
     return false;
     }
     if (fx_view_of(fx, ((__oc_notnull(expr))->left), names, count)) {
@@ -6446,6 +6470,9 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     is_cmp = true;
     }
     if (__OC_SEQ(op, ==, TOK_GTE)) {
+    is_cmp = true;
+    }
+    if (is_logical_tok(op)) {
     is_cmp = true;
     }
     if (is_cmp) {
@@ -8178,6 +8205,77 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if ((!validator_check_operands(v, expr))) {
     return false;
     }
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    AstNode* side = ((__oc_notnull(expr))->left);
+    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
+    oc_string st = validator_expr_type(v, side);
+    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
+    if ((!str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 }))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' needs bool operands, not "), .len = sizeof("' needs bool operands, not ") - 1 });
+    print_str_raw(st);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (compare it, e.g. x != 0)\012"), .len = sizeof(" (compare it, e.g. x != 0)\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
+    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
+    break;
+    }
+    side = ((__oc_notnull(expr))->right);
+    }
+    if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
+    return false;
+    }
+    return check_expr_use(v, ((__oc_notnull(expr))->right));
+    }
+    bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
+    bitwise = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
+    bitwise = true;
+    }
+    if (bitwise) {
+    AstNode* side = ((__oc_notnull(expr))->left);
+    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
+    oc_string st = validator_expr_type(v, side);
+    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
+    st = (oc_string){ .ptr = (const uint8_t*)("a pointer"), .len = sizeof("a pointer") - 1 };
+    }
+    bool non_int = str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 });
+    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
+    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)42))) {
+    non_int = true;
+    }
+    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)38))) {
+    non_int = true;
+    }
+    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
+    non_int = true;
+    }
+    }
+    if (non_int) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for integers only, not for "), .len = sizeof("' is defined for integers only, not for ") - 1 });
+    print_str_raw(st);
+    if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (for conditions use && or ||)"), .len = sizeof(" (for conditions use && or ||)") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
+    break;
+    }
+    side = ((__oc_notnull(expr))->right);
+    }
+    }
     if ((!validator_type_int_operands(v, expr))) {
     return false;
     }
@@ -8644,6 +8742,23 @@ bool is_neg_one_node(AstNode* n) {
 oc_string apply_if_refinement(Validator* v, AstNode* cond, bool is_then) {
     if (__OC_SEQ(cond, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (__OC_SEQ(((__oc_notnull(cond))->tag), ==, NODE_BINARY)) {
+    if (is_logical_tok(((((__oc_notnull(cond))->tok)).tag))) {
+    bool both = is_then;
+    if (__OC_SEQ(((((__oc_notnull(cond))->tok)).tag), ==, TOK_OROR)) {
+    both = (!is_then);
+    }
+    if ((!both)) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    oc_string a = apply_if_refinement(v, ((__oc_notnull(cond))->left), is_then);
+    oc_string b = apply_if_refinement(v, ((__oc_notnull(cond))->right), is_then);
+    if (__OC_SEQ(((a).len), >, ((size_t)0))) {
+    return a;
+    }
+    return b;
+    }
     }
     if (__OC_SEQ(((__oc_notnull(cond))->tag), ==, NODE_UNARY)) {
     if (__OC_SEQ(((((__oc_notnull(cond))->tok)).tag), ==, TOK_BANG)) {
@@ -11182,6 +11297,19 @@ void dz_expect(Errs* e, AstNode* x, oc_string expected) {
 void dz_expr(Errs* e, AstNode* x) {
     if (__OC_SEQ(x, ==, ((AstNode*)(0)))) {
     return;
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_BINARY)) {
+    if (is_logical_tok(((((__oc_notnull(x))->tok)).tag))) {
+    dz_expr(e, ((__oc_notnull(x))->left));
+    AstNode* held = ((__oc_notnull(e))->pre);
+    ((__oc_notnull(e))->pre) = ((AstNode*)(0));
+    dz_expr(e, ((__oc_notnull(x))->right));
+    if (__OC_SEQ(((__oc_notnull(e))->pre), !=, ((AstNode*)(0)))) {
+    dz_err(e, ((__oc_notnull(x))->tok), (oc_string){ .ptr = (const uint8_t*)("try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call (they would run even when the left side decides the result): compute the value first"), .len = sizeof("try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call (they would run even when the left side decides the result): compute the value first") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
+    ((__oc_notnull(e))->pre) = held;
+    return;
+    }
     }
     if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_TRY)) {
     dz_try(e, x);
@@ -14170,6 +14298,16 @@ void codegen_expr(AstNode* expr, CodeBuffer* out) {
     return;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
     bool float_op = __OC_SEQ(((cg_float_type(((__oc_notnull(expr))->left), out)).len), >, ((size_t)0));
     if (__OC_SEQ(((cg_float_type(((__oc_notnull(expr))->right), out)).len), >, ((size_t)0))) {
     float_op = true;
@@ -14292,6 +14430,20 @@ void codegen_expr(AstNode* expr, CodeBuffer* out) {
     }
 }
 
+bool is_logical_tok(uint32_t tag) {
+    if (__OC_SEQ(tag, ==, TOK_ANDAND)) {
+    return true;
+    }
+    return __OC_SEQ(tag, ==, TOK_OROR);
+}
+
+bool is_bool_op_tok(uint32_t tag) {
+    if (is_logical_tok(tag)) {
+    return true;
+    }
+    return is_comparison_tok(tag);
+}
+
 bool is_comparison_tok(uint32_t tag) {
     if (__OC_SEQ(tag, ==, TOK_EQEQ)) {
     return true;
@@ -14325,7 +14477,7 @@ bool is_bool_expr(AstNode* expr) {
     return __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_BANG);
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    return is_comparison_tok(((((__oc_notnull(expr))->tok)).tag));
+    return is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag));
     }
     return false;
 }
@@ -16146,7 +16298,7 @@ oc_string ng_expr_type(NativeGen* ng, AstNode* expr) {
     return ng_expr_type(ng, ((__oc_notnull(expr))->left));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    if (is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag))) {
     return (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 };
     }
     oc_string lt = ng_expr_type(ng, ((__oc_notnull(expr))->left));
@@ -16198,7 +16350,7 @@ bool ng_is_unsigned_expr(NativeGen* ng, AstNode* expr) {
     }
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    if (is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag))) {
     return false;
     }
     bool is_shift = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL);
@@ -17834,6 +17986,46 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     return;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    bool is_and = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_ANDAND);
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_and) {
+    buf_append_u8(code, ((uint8_t)132));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)133));
+    }
+    size_t decided_patch = ((__oc_notnull(code))->len);
+    elf_append_u32(code, ((uint32_t)0));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)149));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)233));
+    size_t end_patch = ((__oc_notnull(code))->len);
+    elf_append_u32(code, ((uint32_t)0));
+    elf_patch_i32(code, decided_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(decided_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
+    if (is_and) {
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)192));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u32(code, ((uint32_t)1));
+    }
+    elf_patch_i32(code, end_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(end_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
+    return;
+    }
     oc_string float_t = ng_float_result_type(ng_expr_type(ng, ((__oc_notnull(expr))->left)), ng_expr_type(ng, ((__oc_notnull(expr))->right)));
     if (__OC_SEQ(((float_t).len), >, ((size_t)0))) {
     bool wide = str_eq(float_t, (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 });

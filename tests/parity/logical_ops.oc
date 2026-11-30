@@ -1,0 +1,19 @@
+// Issue #99: && and || short-circuit, with C precedence (&& binds tighter), on both backends.
+fn t(n: i32) -> bool { print(n); return true; }
+fn f(n: i32) -> bool { print(n); return false; }
+fn main() {
+    let x: i32 = 5;
+    if x > 0 && x < 10 { print(1); } else { print(0); }
+    if true && false { print(1); } else { print(0); }
+    if f(1) && t(2) { print(3); }
+    if t(4) || f(5) { print(6); }
+    if f(7) || t(8) && f(9) { print(10); } else { print(11); }
+    let mut i: i32 = 0;
+    while i < 3 && x != 0 { i = i + 1; }
+    print(i);
+    let b: bool = x == 5 || x == 6;
+    print(b);
+    let p: *i32 = (0).as(*i32);
+    if p.as(usize) != 0 && *p == 1 { print(99); } else { print(12); }
+    print(!(x > 1 && x < 3));
+}

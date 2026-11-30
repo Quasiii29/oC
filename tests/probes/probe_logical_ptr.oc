@@ -1,0 +1,2 @@
+// Issue #99: a pointer operand of & would expose an address.
+fn main() { let n: i64 = 5; let r: u64 = 18446744073709551615 & &n; print(r); }
