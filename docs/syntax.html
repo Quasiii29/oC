@@ -748,7 +748,7 @@ fn main() -> i32 {
       <section id="operators">
         <h2>5. Complete Operator Precedence &amp; Hardware Traps</h2>
         <p>
-          The <code>oC</code> expression parser implements Pratt / Precedence-Climbing parsing across 10 distinct precedence tiers (defined in <code>compiler/parser.oc:get_precedence()</code>):
+          The <code>oC</code> expression parser implements Pratt / Precedence-Climbing parsing across 10 distinct precedence tiers (defined in <code>compiler/parser.oc:get_precedence()</code>). An expression may nest at most 1000 levels deep (for example a chain of 1000 operands, or 1000 nested parentheses); split a longer one into statements with intermediate variables.
         </p>
 
         <table>
