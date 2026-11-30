@@ -1,0 +1,36 @@
+// Issue #96: fields, array fields and nested fields of a struct that a call returns, read
+// directly (`mk().f[1]`) without a variable in between.
+struct S { f: [2]i64 }
+struct I { f: [2]f64, g: [2]f32 }
+struct J { i: I, a: [2]I }
+struct P { x: i32, y: i32 }
+struct N { name: string, p: P, k: u8 }
+struct Big { a: [6]i64, n: N }
+
+fn mk() -> S { return S { f: [15, -25] }; }
+fn mkj() -> J { let i: I = I { f: [1.5, -2.5], g: [0.5, -0.25] }; return J { i: i, a: [i, i] }; }
+fn mkp() -> P { return P { x: 3, y: -4 }; }
+fn mkn() -> N { return N { name: "nn", p: mkp(), k: 9 }; }
+fn mkb() -> Big { return Big { a: [1, 2, 3, 4, 5, -6], n: mkn() }; }
+fn twice(p: P) -> i32 { return p.x * 2; }
+
+fn main() {
+    let x: i64 = mk().f[1];
+    print(x);                // -25
+    print(mkj().i.f[1]);     // -2.500000
+    print(mkj().a[1].g[1]);  // -0.250000
+    print(mkp().y);          // -4
+    print(mkn().name);       // nn
+    print(mkn().p.y);        // -4
+    print(mkn().k);          // 9
+    print(twice(mkn().p));   // 6
+    print(mkb().a[5]);       // -6
+    print(mkb().n.p.x);      // 3
+    let mut i: usize = 0;
+    let mut sum: i64 = 0;
+    while i < 6 {
+        sum = sum + mkb().a[i];
+        i = i + 1;
+    }
+    print(sum);              // 9
+}
