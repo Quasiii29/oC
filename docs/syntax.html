@@ -748,7 +748,7 @@ fn main() -> i32 {
       <section id="operators">
         <h2>5. Complete Operator Precedence &amp; Hardware Traps</h2>
         <p>
-          The <code>oC</code> expression parser implements Pratt / Precedence-Climbing parsing across 8 distinct precedence tiers (defined in <code>compiler/parser.oc:get_precedence()</code>):
+          The <code>oC</code> expression parser implements Pratt / Precedence-Climbing parsing across 10 distinct precedence tiers (defined in <code>compiler/parser.oc:get_precedence()</code>):
         </p>
 
         <table>
@@ -763,7 +763,7 @@ fn main() -> i32 {
           </thead>
           <tbody>
             <tr>
-              <td><strong>Level 8</strong><br>(Highest Binary)</td>
+              <td><strong>Level 10</strong><br>(Highest Binary)</td>
               <td><code>*</code>, <code>/</code>, <code>%</code></td>
               <td>Multiplicative: Multiplication, Division, Modulo</td>
               <td>Left-to-right</td>
@@ -773,7 +773,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 7</strong></td>
+              <td><strong>Level 9</strong></td>
               <td><code>+</code>, <code>-</code></td>
               <td>Additive: Addition, Subtraction</td>
               <td>Left-to-right</td>
@@ -782,7 +782,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 6</strong></td>
+              <td><strong>Level 8</strong></td>
               <td><code>&lt;&lt;</code>, <code>&gt;&gt;</code></td>
               <td>Bitwise Shifts: Shift-Left, Shift-Right</td>
               <td>Left-to-right</td>
@@ -791,7 +791,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 5</strong></td>
+              <td><strong>Level 7</strong></td>
               <td><code>&lt;</code>, <code>&lt;=</code>, <code>&gt;</code>, <code>&gt;=</code></td>
               <td>Relational Comparisons</td>
               <td>Left-to-right</td>
@@ -800,7 +800,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 4</strong></td>
+              <td><strong>Level 6</strong></td>
               <td><code>==</code>, <code>!=</code></td>
               <td>Equality &amp; Inequality</td>
               <td>Left-to-right</td>
@@ -809,7 +809,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 3</strong></td>
+              <td><strong>Level 5</strong></td>
               <td><code>&amp;</code></td>
               <td>Bitwise AND</td>
               <td>Left-to-right</td>
@@ -818,7 +818,7 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 2</strong></td>
+              <td><strong>Level 4</strong></td>
               <td><code>^</code></td>
               <td>Bitwise XOR</td>
               <td>Left-to-right</td>
@@ -827,12 +827,30 @@ fn main() -> i32 {
               </td>
             </tr>
             <tr>
-              <td><strong>Level 1</strong><br>(Lowest Binary)</td>
+              <td><strong>Level 3</strong></td>
               <td><code>|</code></td>
               <td>Bitwise OR</td>
               <td>Left-to-right</td>
               <td>
-                Bitwise operation.
+                Bitwise operation. <code>&amp;</code>, <code>^</code> and <code>|</code> take integers only: a <code>bool</code> or a pointer operand is a compile error.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Level 2</strong></td>
+              <td><code>&amp;&amp;</code></td>
+              <td>Logical AND</td>
+              <td>Left-to-right</td>
+              <td>
+                <code>bool</code> operands. The right side is evaluated only when the left one is <code>true</code>, so <code>p.as(usize) != 0 &amp;&amp; *p == 1</code> never dereferences a null <code>p</code>.
+              </td>
+            </tr>
+            <tr>
+              <td><strong>Level 1</strong><br>(Lowest Binary)</td>
+              <td><code>||</code></td>
+              <td>Logical OR</td>
+              <td>Left-to-right</td>
+              <td>
+                <code>bool</code> operands. The right side is evaluated only when the left one is <code>false</code>. <code>try</code> and <code>catch</code> cannot appear on the right of <code>&amp;&amp;</code> or <code>||</code>.
               </td>
             </tr>
             <tr>
