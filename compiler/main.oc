@@ -925,6 +925,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         // -fno-math-errno lets __builtin_sqrt become the square-root instruction alone, so
         // generated programs never need libm.
         buf_append(&mut cmd_buf, " -ffp-contract=off -fno-math-errno");
+        // Each nested checked operation is a few brackets in C, and clang stops at 256 by
+        // default: allow what oC accepts (1000 levels). cc is Apple clang on macOS.
+        if is_macos_target(host) { buf_append(&mut cmd_buf, " -fbracket-depth=4096"); }
         if out_target == OC_TARGET_WINDOWS_X86_64 {
             // MinGW ld stamps the link time into the PE header; without it identical input
             // gives a byte-identical .exe (reproducible builds, stage2 == stage3 by plain hash).

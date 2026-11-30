@@ -1532,9 +1532,416 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
     ng_emit_disp_lea_rax(code, off);
 }
 
+// A small dispatcher (see check_expr_use): binary operators in ng_emit_binary, the rest in
+// ng_emit_expr_node.
 fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr == (0).as(*mut AstNode) { return; }
 
+    if expr.tag == NODE_BINARY { // own frame: a long a + b + c ... recurses through here
+        ng_emit_binary(ng, code, data, expr);
+        return;
+    }
+    ng_emit_expr_node(ng, code, data, expr);
+}
+
+fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
+    if is_logical_tok(expr.tok.tag) {
+        // a && b: b only when a is true; a || b: b only when a is false. %rax = 0 or 1.
+        let is_and: bool = expr.tok.tag == TOK_ANDAND;
+        ng_emit_expr(ng, code, data, expr.left);
+        buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+        buf_append_u8(code, 15);
+        if is_and { buf_append_u8(code, 132); } else { buf_append_u8(code, 133); } // je / jne decided
+        let decided_patch: usize = code.len;
+        elf_append_u32(code, 0);
+        ng_emit_expr(ng, code, data, expr.right);
+        buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+        buf_append_u8(code, 15); buf_append_u8(code, 149); buf_append_u8(code, 192); // setne %al
+        buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+        buf_append_u8(code, 233); // jmp end
+        let end_patch: usize = code.len;
+        elf_append_u32(code, 0);
+        elf_patch_i32(code, decided_patch, (code.len - (decided_patch + 4)).as(i32));
+        if is_and {
+            buf_append_u8(code, 49); buf_append_u8(code, 192); // decided: xor %eax, %eax (false)
+        } else {
+            buf_append_u8(code, 184); elf_append_u32(code, 1); // decided: mov $1, %eax (true)
+        }
+        elf_patch_i32(code, end_patch, (code.len - (end_patch + 4)).as(i32));
+        return;
+    }
+    let float_t: string = ng_float_result_type(ng_expr_type(ng, expr.left), ng_expr_type(ng, expr.right));
+    if float_t.len > 0 {
+        let wide: bool = str_eq(float_t, "f64");
+        ng_emit_expr_as(ng, code, data, expr.left, float_t);
+        buf_append_u8(code, 80); // push %rax
+        ng_emit_expr_as(ng, code, data, expr.right, float_t);
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
+        buf_append_u8(code, 88); // pop %rax
+        ng_emit_rax_to_xmm0(code, wide);
+        ng_emit_rbx_to_xmm1(code, wide);
+        let op: u32 = expr.tok.tag;
+        let mut arith: u8 = 0;
+        if op == TOK_PLUS { arith = 88; }   // addsd / addss
+        if op == TOK_MINUS { arith = 92; }  // subsd / subss
+        if op == TOK_STAR { arith = 89; }   // mulsd / mulss
+        if op == TOK_SLASH { arith = 94; }  // divsd / divss
+        if arith != 0 {
+            // No overflow or division trap: IEEE 754 defines inf and NaN results.
+            buf_append_u8(code, ng_sse_prefix(wide)); buf_append_u8(code, 15); buf_append_u8(code, arith); buf_append_u8(code, 193); // op %xmm1, %xmm0
+            ng_emit_xmm0_to_rax(code, wide);
+            ng_emit_fp_check(ng, code, data, wide, expr.tok);
+            return;
+        }
+        // Ordered comparisons; anything compared with NaN is false. a < b is tested as b > a.
+        let mut swapped: bool = op == TOK_LT;
+        if op == TOK_LTE { swapped = true; }
+        let mut strict: bool = op == TOK_LT;
+        if op == TOK_GT { strict = true; }
+        let mut is_cmp: bool = swapped;
+        if op == TOK_GT { is_cmp = true; }
+        if op == TOK_GTE { is_cmp = true; }
+        if !is_cmp {
+            ng_fail(ng, "native codegen error: operator is not defined for floats (use + - * / and < <= > >=)");
+            return;
+        }
+        if wide { buf_append_u8(code, 102); }
+        buf_append_u8(code, 15); buf_append_u8(code, 46); // ucomisd / ucomiss
+        if swapped {
+            buf_append_u8(code, 200); // %xmm0, %xmm1: flags for b ? a
+        } else {
+            buf_append_u8(code, 193); // %xmm1, %xmm0: flags for a ? b
+        }
+        buf_append_u8(code, 15);
+        if strict {
+            buf_append_u8(code, 151); // seta
+        } else {
+            buf_append_u8(code, 147); // setae
+        }
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+        return;
+    }
+    let mut is_uns: bool = ng_binary_unsigned(ng, expr.left, expr.right);
+    if expr.tok.tag == TOK_SHR {
+        // A right shift is arithmetic or logical by its left operand alone.
+        is_uns = is_unsigned_type_name(ng_expr_type(ng, expr.left));
+    }
+    let res_type: string = ng_expr_type(ng, expr);
+    let lt: string = ng_expr_type(ng, expr.left);
+    let mut is_ptr_arith: bool = false;
+    if lt.len > 0 {
+        if lt[0] == 42 { is_ptr_arith = true; }
+        if lt[0] == 38 { is_ptr_arith = true; }
+    }
+
+    ng_emit_expr(ng, code, data, expr.left);
+    buf_append_u8(code, 80); // push %rax
+    ng_emit_expr(ng, code, data, expr.right);
+    buf_append_u8(code, 72);
+    buf_append_u8(code, 137);
+    buf_append_u8(code, 195); // mov %rax, %rbx
+    buf_append_u8(code, 88); // pop %rax
+
+    // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
+    // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
+    // be the true value: overflow = CF xor sign(signed operand), and for signed - unsigned
+    // CF or sign(left).
+    let mut mixed: bool = false;
+    let mut left_signed: bool = false;
+    if !is_ptr_arith {
+        if is_uns {
+            if ng_scalar_width(res_type) == 8 {
+                let rt0: string = ng_expr_type(ng, expr.right);
+                if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
+                if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
+            }
+        }
+    }
+    let mut is_addsub: bool = expr.tok.tag == TOK_PLUS;
+    if expr.tok.tag == TOK_MINUS { is_addsub = true; }
+    if mixed {
+        if is_addsub {
+            // %rdx = sign bit of the signed operand (before %rax is overwritten)
+            if left_signed {
+                buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 194); // mov %rax, %rdx
+            } else {
+                buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 218); // mov %rbx, %rdx
+            }
+            buf_append_u8(code, 72); buf_append_u8(code, 193); buf_append_u8(code, 234); buf_append_u8(code, 63); // shr $63, %rdx
+            if expr.tok.tag == TOK_PLUS {
+                buf_append_u8(code, 72); buf_append_u8(code, 1); buf_append_u8(code, 216); // add %rbx, %rax
+            } else {
+                buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 216); // sub %rbx, %rax
+            }
+            buf_append_u8(code, 15); buf_append_u8(code, 146); buf_append_u8(code, 193); // setc %cl
+            let mut or_sign: bool = false;
+            if expr.tok.tag == TOK_MINUS { or_sign = left_signed; }
+            if or_sign {
+                buf_append_u8(code, 8); buf_append_u8(code, 209); // or %dl, %cl
+            } else {
+                buf_append_u8(code, 48); buf_append_u8(code, 209); // xor %dl, %cl
+            }
+            ng_add_fixup(ng, code.len, "__trap_overflow", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 133); // jnz
+            elf_append_u32(code, 0);
+            return;
+        }
+    }
+
+    if is_ptr_arith {
+        // p + k and p - k move by k elements, as in C (not by k bytes).
+        let rt1: string = ng_expr_type(ng, expr.right);
+        let mut int_rhs: bool = true;
+        if rt1.len > 0 {
+            if rt1[0] == 42 { int_rhs = false; }
+            if rt1[0] == 38 { int_rhs = false; }
+        }
+        let stride: i32 = ng_stride(ng, ng_strip_ptr_type(lt));
+        if int_rhs {
+            if stride > 1 {
+                buf_append_u8(code, 72); buf_append_u8(code, 105); buf_append_u8(code, 219); // imul $stride, %rbx, %rbx
+                elf_append_i32(code, stride);
+            }
+        }
+    }
+    if expr.tok.tag == TOK_PLUS {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 1);
+        buf_append_u8(code, 216); // add %rbx, %rax
+        if !is_ptr_arith {
+            ng_add_fixup(ng, code.len, "__trap_overflow", true);
+            buf_append_u8(code, 15);
+            if is_uns {
+                buf_append_u8(code, 130); // jc
+            } else {
+                buf_append_u8(code, 128); // jo
+            }
+            elf_append_u32(code, 0);
+            ng_emit_range_check(ng, code, res_type, "__trap_overflow");
+        }
+        return;
+    }
+    if expr.tok.tag == TOK_MINUS {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 41);
+        buf_append_u8(code, 216); // sub %rbx, %rax
+        if !is_ptr_arith {
+            ng_add_fixup(ng, code.len, "__trap_overflow", true);
+            buf_append_u8(code, 15);
+            if is_uns {
+                buf_append_u8(code, 130); // jc
+            } else {
+                buf_append_u8(code, 128); // jo
+            }
+            elf_append_u32(code, 0);
+            ng_emit_range_check(ng, code, res_type, "__trap_overflow");
+        }
+        return;
+    }
+    if expr.tok.tag == TOK_STAR {
+        if is_uns {
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 247);
+            buf_append_u8(code, 227); // mul %rbx (OF = CF = high half non-zero)
+        } else {
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 15);
+            buf_append_u8(code, 175);
+            buf_append_u8(code, 195); // imul %rbx, %rax
+        }
+        ng_add_fixup(ng, code.len, "__trap_overflow", true);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 128); // jo
+        elf_append_u32(code, 0);
+        ng_emit_range_check(ng, code, res_type, "__trap_overflow");
+        return;
+    }
+    if expr.tok.tag == TOK_LT {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        if is_uns {
+            buf_append_u8(code, 146); // setb
+        } else {
+            buf_append_u8(code, 156); // setl
+        }
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_LTE {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        if is_uns {
+            buf_append_u8(code, 150); // setbe
+        } else {
+            buf_append_u8(code, 158); // setle
+        }
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_GT {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        if is_uns {
+            buf_append_u8(code, 151); // seta
+        } else {
+            buf_append_u8(code, 159); // setg
+        }
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_GTE {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        if is_uns {
+            buf_append_u8(code, 147); // setae
+        } else {
+            buf_append_u8(code, 157); // setge
+        }
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_EQEQ {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 148);
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_NEQ {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 57);
+        buf_append_u8(code, 216);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 149);
+        buf_append_u8(code, 192);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 182);
+        buf_append_u8(code, 192);
+        return;
+    }
+    if expr.tok.tag == TOK_SLASH {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 133);
+        buf_append_u8(code, 219);
+        ng_add_fixup(ng, code.len, "__trap_div_zero", true);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 132);
+        elf_append_u32(code, 0);
+        if is_uns {
+            buf_append_u8(code, 49);
+            buf_append_u8(code, 210); // xor %edx, %edx
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 247);
+            buf_append_u8(code, 243); // div %rbx
+        } else {
+            ng_emit_signed_div(ng, code, res_type, false);
+        }
+        ng_emit_range_check(ng, code, res_type, "__trap_overflow"); // i8 / u8 must fit u8
+        return;
+    }
+    if expr.tok.tag == TOK_PERCENT {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 133);
+        buf_append_u8(code, 219);
+        ng_add_fixup(ng, code.len, "__trap_div_zero", true);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 132);
+        elf_append_u32(code, 0);
+        if is_uns {
+            buf_append_u8(code, 49);
+            buf_append_u8(code, 210); // xor %edx, %edx
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 247);
+            buf_append_u8(code, 243); // div %rbx
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 137);
+            buf_append_u8(code, 208); // mov %rdx, %rax
+        } else {
+            ng_emit_signed_div(ng, code, res_type, true);
+        }
+        ng_emit_range_check(ng, code, res_type, "__trap_overflow");
+        return;
+    }
+    if expr.tok.tag == TOK_AMP {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 33);
+        buf_append_u8(code, 216);
+        return;
+    }
+    if expr.tok.tag == TOK_PIPE {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 9);
+        buf_append_u8(code, 216);
+        return;
+    }
+    if expr.tok.tag == TOK_CARET {
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 49);
+        buf_append_u8(code, 216);
+        return;
+    }
+    let mut is_shift: bool = expr.tok.tag == TOK_SHL;
+    if expr.tok.tag == TOK_SHR { is_shift = true; }
+    if is_shift {
+        // A count of the type's width or more (or negative) panics, as on the C backend.
+        let mut width: i32 = 64;
+        if is_int_type_name(res_type) { width = int_type_bits(res_type); }
+        buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 251); buf_append_u8(code, width.as(u8)); // cmp $width, %rbx
+        ng_add_fixup(ng, code.len, "__trap_shift", true);
+        buf_append_u8(code, 15); buf_append_u8(code, 131); // jae (unsigned: also a negative count)
+        elf_append_u32(code, 0);
+    }
+    if expr.tok.tag == TOK_SHL {
+        buf_append_u8(code, 136);
+        buf_append_u8(code, 217);
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 211);
+        buf_append_u8(code, 224);
+        ng_emit_truncate(code, res_type); // bits shifted out of a narrow type are dropped
+        return;
+    }
+    if expr.tok.tag == TOK_SHR {
+        buf_append_u8(code, 136);
+        buf_append_u8(code, 217);
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 211);
+        if is_uns {
+            buf_append_u8(code, 232); // shr %cl, %rax
+        } else {
+            buf_append_u8(code, 248); // sar %cl, %rax
+        }
+        return;
+    }
+    return;
+}
+
+fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr.tag == NODE_INT {
         let val: u64 = parse_literal_u64(expr.tok.slice);
         buf_append_u8(code, 72);
@@ -2052,402 +2459,6 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         return;
     }
 
-    if expr.tag == NODE_BINARY {
-        if is_logical_tok(expr.tok.tag) {
-            // a && b: b only when a is true; a || b: b only when a is false. %rax = 0 or 1.
-            let is_and: bool = expr.tok.tag == TOK_ANDAND;
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
-            buf_append_u8(code, 15);
-            if is_and { buf_append_u8(code, 132); } else { buf_append_u8(code, 133); } // je / jne decided
-            let decided_patch: usize = code.len;
-            elf_append_u32(code, 0);
-            ng_emit_expr(ng, code, data, expr.right);
-            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
-            buf_append_u8(code, 15); buf_append_u8(code, 149); buf_append_u8(code, 192); // setne %al
-            buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
-            buf_append_u8(code, 233); // jmp end
-            let end_patch: usize = code.len;
-            elf_append_u32(code, 0);
-            elf_patch_i32(code, decided_patch, (code.len - (decided_patch + 4)).as(i32));
-            if is_and {
-                buf_append_u8(code, 49); buf_append_u8(code, 192); // decided: xor %eax, %eax (false)
-            } else {
-                buf_append_u8(code, 184); elf_append_u32(code, 1); // decided: mov $1, %eax (true)
-            }
-            elf_patch_i32(code, end_patch, (code.len - (end_patch + 4)).as(i32));
-            return;
-        }
-        let float_t: string = ng_float_result_type(ng_expr_type(ng, expr.left), ng_expr_type(ng, expr.right));
-        if float_t.len > 0 {
-            let wide: bool = str_eq(float_t, "f64");
-            ng_emit_expr_as(ng, code, data, expr.left, float_t);
-            buf_append_u8(code, 80); // push %rax
-            ng_emit_expr_as(ng, code, data, expr.right, float_t);
-            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
-            buf_append_u8(code, 88); // pop %rax
-            ng_emit_rax_to_xmm0(code, wide);
-            ng_emit_rbx_to_xmm1(code, wide);
-            let op: u32 = expr.tok.tag;
-            let mut arith: u8 = 0;
-            if op == TOK_PLUS { arith = 88; }   // addsd / addss
-            if op == TOK_MINUS { arith = 92; }  // subsd / subss
-            if op == TOK_STAR { arith = 89; }   // mulsd / mulss
-            if op == TOK_SLASH { arith = 94; }  // divsd / divss
-            if arith != 0 {
-                // No overflow or division trap: IEEE 754 defines inf and NaN results.
-                buf_append_u8(code, ng_sse_prefix(wide)); buf_append_u8(code, 15); buf_append_u8(code, arith); buf_append_u8(code, 193); // op %xmm1, %xmm0
-                ng_emit_xmm0_to_rax(code, wide);
-                ng_emit_fp_check(ng, code, data, wide, expr.tok);
-                return;
-            }
-            // Ordered comparisons; anything compared with NaN is false. a < b is tested as b > a.
-            let mut swapped: bool = op == TOK_LT;
-            if op == TOK_LTE { swapped = true; }
-            let mut strict: bool = op == TOK_LT;
-            if op == TOK_GT { strict = true; }
-            let mut is_cmp: bool = swapped;
-            if op == TOK_GT { is_cmp = true; }
-            if op == TOK_GTE { is_cmp = true; }
-            if !is_cmp {
-                ng_fail(ng, "native codegen error: operator is not defined for floats (use + - * / and < <= > >=)");
-                return;
-            }
-            if wide { buf_append_u8(code, 102); }
-            buf_append_u8(code, 15); buf_append_u8(code, 46); // ucomisd / ucomiss
-            if swapped {
-                buf_append_u8(code, 200); // %xmm0, %xmm1: flags for b ? a
-            } else {
-                buf_append_u8(code, 193); // %xmm1, %xmm0: flags for a ? b
-            }
-            buf_append_u8(code, 15);
-            if strict {
-                buf_append_u8(code, 151); // seta
-            } else {
-                buf_append_u8(code, 147); // setae
-            }
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
-            return;
-        }
-        let mut is_uns: bool = ng_binary_unsigned(ng, expr.left, expr.right);
-        if expr.tok.tag == TOK_SHR {
-            // A right shift is arithmetic or logical by its left operand alone.
-            is_uns = is_unsigned_type_name(ng_expr_type(ng, expr.left));
-        }
-        let res_type: string = ng_expr_type(ng, expr);
-        let lt: string = ng_expr_type(ng, expr.left);
-        let mut is_ptr_arith: bool = false;
-        if lt.len > 0 {
-            if lt[0] == 42 { is_ptr_arith = true; }
-            if lt[0] == 38 { is_ptr_arith = true; }
-        }
-
-        ng_emit_expr(ng, code, data, expr.left);
-        buf_append_u8(code, 80); // push %rax
-        ng_emit_expr(ng, code, data, expr.right);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 137);
-        buf_append_u8(code, 195); // mov %rax, %rbx
-        buf_append_u8(code, 88); // pop %rax
-
-        // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
-        // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
-        // be the true value: overflow = CF xor sign(signed operand), and for signed - unsigned
-        // CF or sign(left).
-        let mut mixed: bool = false;
-        let mut left_signed: bool = false;
-        if !is_ptr_arith {
-            if is_uns {
-                if ng_scalar_width(res_type) == 8 {
-                    let rt0: string = ng_expr_type(ng, expr.right);
-                    if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
-                    if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
-                }
-            }
-        }
-        let mut is_addsub: bool = expr.tok.tag == TOK_PLUS;
-        if expr.tok.tag == TOK_MINUS { is_addsub = true; }
-        if mixed {
-            if is_addsub {
-                // %rdx = sign bit of the signed operand (before %rax is overwritten)
-                if left_signed {
-                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 194); // mov %rax, %rdx
-                } else {
-                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 218); // mov %rbx, %rdx
-                }
-                buf_append_u8(code, 72); buf_append_u8(code, 193); buf_append_u8(code, 234); buf_append_u8(code, 63); // shr $63, %rdx
-                if expr.tok.tag == TOK_PLUS {
-                    buf_append_u8(code, 72); buf_append_u8(code, 1); buf_append_u8(code, 216); // add %rbx, %rax
-                } else {
-                    buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 216); // sub %rbx, %rax
-                }
-                buf_append_u8(code, 15); buf_append_u8(code, 146); buf_append_u8(code, 193); // setc %cl
-                let mut or_sign: bool = false;
-                if expr.tok.tag == TOK_MINUS { or_sign = left_signed; }
-                if or_sign {
-                    buf_append_u8(code, 8); buf_append_u8(code, 209); // or %dl, %cl
-                } else {
-                    buf_append_u8(code, 48); buf_append_u8(code, 209); // xor %dl, %cl
-                }
-                ng_add_fixup(ng, code.len, "__trap_overflow", true);
-                buf_append_u8(code, 15); buf_append_u8(code, 133); // jnz
-                elf_append_u32(code, 0);
-                return;
-            }
-        }
-
-        if is_ptr_arith {
-            // p + k and p - k move by k elements, as in C (not by k bytes).
-            let rt1: string = ng_expr_type(ng, expr.right);
-            let mut int_rhs: bool = true;
-            if rt1.len > 0 {
-                if rt1[0] == 42 { int_rhs = false; }
-                if rt1[0] == 38 { int_rhs = false; }
-            }
-            let stride: i32 = ng_stride(ng, ng_strip_ptr_type(lt));
-            if int_rhs {
-                if stride > 1 {
-                    buf_append_u8(code, 72); buf_append_u8(code, 105); buf_append_u8(code, 219); // imul $stride, %rbx, %rbx
-                    elf_append_i32(code, stride);
-                }
-            }
-        }
-        if expr.tok.tag == TOK_PLUS {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 1);
-            buf_append_u8(code, 216); // add %rbx, %rax
-            if !is_ptr_arith {
-                ng_add_fixup(ng, code.len, "__trap_overflow", true);
-                buf_append_u8(code, 15);
-                if is_uns {
-                    buf_append_u8(code, 130); // jc
-                } else {
-                    buf_append_u8(code, 128); // jo
-                }
-                elf_append_u32(code, 0);
-                ng_emit_range_check(ng, code, res_type, "__trap_overflow");
-            }
-            return;
-        }
-        if expr.tok.tag == TOK_MINUS {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 41);
-            buf_append_u8(code, 216); // sub %rbx, %rax
-            if !is_ptr_arith {
-                ng_add_fixup(ng, code.len, "__trap_overflow", true);
-                buf_append_u8(code, 15);
-                if is_uns {
-                    buf_append_u8(code, 130); // jc
-                } else {
-                    buf_append_u8(code, 128); // jo
-                }
-                elf_append_u32(code, 0);
-                ng_emit_range_check(ng, code, res_type, "__trap_overflow");
-            }
-            return;
-        }
-        if expr.tok.tag == TOK_STAR {
-            if is_uns {
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 247);
-                buf_append_u8(code, 227); // mul %rbx (OF = CF = high half non-zero)
-            } else {
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 15);
-                buf_append_u8(code, 175);
-                buf_append_u8(code, 195); // imul %rbx, %rax
-            }
-            ng_add_fixup(ng, code.len, "__trap_overflow", true);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 128); // jo
-            elf_append_u32(code, 0);
-            ng_emit_range_check(ng, code, res_type, "__trap_overflow");
-            return;
-        }
-        if expr.tok.tag == TOK_LT {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            if is_uns {
-                buf_append_u8(code, 146); // setb
-            } else {
-                buf_append_u8(code, 156); // setl
-            }
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_LTE {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            if is_uns {
-                buf_append_u8(code, 150); // setbe
-            } else {
-                buf_append_u8(code, 158); // setle
-            }
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_GT {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            if is_uns {
-                buf_append_u8(code, 151); // seta
-            } else {
-                buf_append_u8(code, 159); // setg
-            }
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_GTE {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            if is_uns {
-                buf_append_u8(code, 147); // setae
-            } else {
-                buf_append_u8(code, 157); // setge
-            }
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_EQEQ {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 148);
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_NEQ {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 57);
-            buf_append_u8(code, 216);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 149);
-            buf_append_u8(code, 192);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 182);
-            buf_append_u8(code, 192);
-            return;
-        }
-        if expr.tok.tag == TOK_SLASH {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 133);
-            buf_append_u8(code, 219);
-            ng_add_fixup(ng, code.len, "__trap_div_zero", true);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 132);
-            elf_append_u32(code, 0);
-            if is_uns {
-                buf_append_u8(code, 49);
-                buf_append_u8(code, 210); // xor %edx, %edx
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 247);
-                buf_append_u8(code, 243); // div %rbx
-            } else {
-                ng_emit_signed_div(ng, code, res_type, false);
-            }
-            ng_emit_range_check(ng, code, res_type, "__trap_overflow"); // i8 / u8 must fit u8
-            return;
-        }
-        if expr.tok.tag == TOK_PERCENT {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 133);
-            buf_append_u8(code, 219);
-            ng_add_fixup(ng, code.len, "__trap_div_zero", true);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 132);
-            elf_append_u32(code, 0);
-            if is_uns {
-                buf_append_u8(code, 49);
-                buf_append_u8(code, 210); // xor %edx, %edx
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 247);
-                buf_append_u8(code, 243); // div %rbx
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 137);
-                buf_append_u8(code, 208); // mov %rdx, %rax
-            } else {
-                ng_emit_signed_div(ng, code, res_type, true);
-            }
-            ng_emit_range_check(ng, code, res_type, "__trap_overflow");
-            return;
-        }
-        if expr.tok.tag == TOK_AMP {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 33);
-            buf_append_u8(code, 216);
-            return;
-        }
-        if expr.tok.tag == TOK_PIPE {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 9);
-            buf_append_u8(code, 216);
-            return;
-        }
-        if expr.tok.tag == TOK_CARET {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 49);
-            buf_append_u8(code, 216);
-            return;
-        }
-        let mut is_shift: bool = expr.tok.tag == TOK_SHL;
-        if expr.tok.tag == TOK_SHR { is_shift = true; }
-        if is_shift {
-            // A count of the type's width or more (or negative) panics, as on the C backend.
-            let mut width: i32 = 64;
-            if is_int_type_name(res_type) { width = int_type_bits(res_type); }
-            buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 251); buf_append_u8(code, width.as(u8)); // cmp $width, %rbx
-            ng_add_fixup(ng, code.len, "__trap_shift", true);
-            buf_append_u8(code, 15); buf_append_u8(code, 131); // jae (unsigned: also a negative count)
-            elf_append_u32(code, 0);
-        }
-        if expr.tok.tag == TOK_SHL {
-            buf_append_u8(code, 136);
-            buf_append_u8(code, 217);
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 211);
-            buf_append_u8(code, 224);
-            ng_emit_truncate(code, res_type); // bits shifted out of a narrow type are dropped
-            return;
-        }
-        if expr.tok.tag == TOK_SHR {
-            buf_append_u8(code, 136);
-            buf_append_u8(code, 217);
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 211);
-            if is_uns {
-                buf_append_u8(code, 232); // shr %cl, %rax
-            } else {
-                buf_append_u8(code, 248); // sar %cl, %rax
-            }
-            return;
-        }
-        return;
-    }
 
     if expr.tag == NODE_CALL {
         if str_eq(expr.tok.slice, "f64_to_bits") {

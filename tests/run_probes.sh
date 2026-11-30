@@ -107,6 +107,7 @@ COMPILE_REJECT=(
   "probe_logical_tryright.oc|probe_logical_tryright.oc:4:45: error: try and catch cannot be used on the right of && or ||"
   "probe_bool_arith_add.oc|probe_bool_arith_add.oc:4:13: error: '+' is defined for numbers only, not for bool"
   "probe_bool_arith_neg.oc|probe_bool_arith_neg.oc:2:39: error: '-' is defined for numbers only, not for bool (use ! to negate a condition)"
+  "probe_expr_too_deep.oc|probe_expr_too_deep.oc:4:4018: error: expression nested more than 1000 levels deep"
   "probe_unknown_type1.oc|probe_unknown_type1.oc:3:9: error: unknown type 'bo'"
   "probe_unknown_type2.oc|probe_unknown_type2.oc:2:4: error: unknown type 'u3'"
   "probe_unknown_read.oc|probe_unknown_read.oc:5:13: error: S has no field 'a0'"
