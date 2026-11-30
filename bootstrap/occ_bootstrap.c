@@ -13059,6 +13059,18 @@ void dz_types(Errs* e, AstNode* n) {
     is_type = false;
     }
     if (is_type) {
+    bool written = true;
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_LET)) {
+    written = (!starts_with(((((__oc_notnull(cur))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__"), .len = sizeof("__") - 1 }));
+    }
+    if (written) {
+    if (__OC_SEQ(dz_bang(((__oc_notnull(cur))->type_name)), >=, ((int64_t)0))) {
+    oc_string err_name = dz_err_type(((__oc_notnull(cur))->type_name));
+    if (__OC_SEQ(dz_enum(e, err_name), ==, ((AstNode*)(0)))) {
+    dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("unknown error type '"), .len = sizeof("unknown error type '") - 1 }, err_name, (oc_string){ .ptr = (const uint8_t*)("': the type after ! must be an enum"), .len = sizeof("': the type after ! must be an enum") - 1 });
+    }
+    }
+    }
     if (dz_has_nested_array(((__oc_notnull(cur))->type_name))) {
     dz_err(e, ((__oc_notnull(cur))->tok), (oc_string){ .ptr = (const uint8_t*)("arrays of arrays ("), .len = sizeof("arrays of arrays (") - 1 }, ((__oc_notnull(cur))->type_name), (oc_string){ .ptr = (const uint8_t*)(") are not supported yet; use a struct holding the inner array, or one array of N * M elements"), .len = sizeof(") are not supported yet; use a struct holding the inner array, or one array of N * M elements") - 1 });
     }
