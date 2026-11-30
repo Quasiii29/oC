@@ -1,0 +1,10 @@
+// Issue #101: a sys_close on the right of && / || may not run, so the descriptor may leak.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+fn f(c: bool) {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return; }
+    let r: bool = c || sys_close(fd) == 0;
+    print(r);
+}
+fn main() { f(false); }
