@@ -8447,7 +8447,21 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
     return false;
     }
+    if (__OC_SEQ(((__oc_notnull(v))->snaps), ==, ((Arena*)(0)))) {
     return check_expr_use(v, ((__oc_notnull(expr))->right));
+    }
+    size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
+    VSnap* skipped = vsnap_alloc(v);
+    if (__OC_SEQ(((size_t)(skipped)), ==, ((size_t)0))) {
+    return false;
+    }
+    vsnap_take(v, skipped);
+    if ((!check_expr_use(v, ((__oc_notnull(expr))->right)))) {
+    return false;
+    }
+    vsnap_join(v, skipped);
+    ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset) = mark;
+    return true;
     }
     bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
     if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
