@@ -1,0 +1,2 @@
+// Issue #102: arithmetic on bool is a type error on both backends (neg).
+fn main() { let a: bool = true; print(-a); }
