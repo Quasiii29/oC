@@ -1,0 +1,3 @@
+// Issue #104: unknown type and field names are oC errors on both backends (ptrparam).
+fn g(p: *Nope) {}
+fn main() { }

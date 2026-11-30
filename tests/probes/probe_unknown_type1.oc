@@ -1,0 +1,5 @@
+// Issue #104: unknown type and field names are oC errors on both backends (type1).
+fn main() {
+    let x: bo = true;
+    print(x);
+}

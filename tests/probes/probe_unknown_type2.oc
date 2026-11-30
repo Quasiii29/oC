@@ -1,0 +1,5 @@
+// Issue #104: unknown type and field names are oC errors on both backends (type2).
+fn f(v: u3) -> u3 { return v; }
+fn main() {
+    print(f(300));
+}
