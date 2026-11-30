@@ -376,6 +376,17 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_IDENT { return cg_var_type(out, expr.tok.slice); }
     if expr.tag == NODE_CAST { return expr.type_name; }
+    if expr.tag == NODE_BINARY { // p + n, p - n: still a pointer of p's type
+        let mut step: bool = expr.tok.tag == TOK_PLUS;
+        if expr.tok.tag == TOK_MINUS { step = true; }
+        if step {
+            let lt: string = cg_expr_type(expr.left, out);
+            if is_type_ptr(lt) {
+                if !is_type_ptr(cg_expr_type(expr.right, out)) { return lt; } // p - q is a count
+            }
+        }
+        return "";
+    }
     let mut elem_of: bool = expr.tag == NODE_DEREF;
     if expr.tag == NODE_INDEX { elem_of = true; }
     if elem_of { // *p, p[i], a[i]: the element type, which may be a pointer (*mut *S, [4]*S)
