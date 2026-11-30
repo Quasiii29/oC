@@ -1,0 +1,7 @@
+// Issue #110: a struct literal may give each field once.
+struct S { a: i64, b: i64 }
+fn main() {
+    let s: S = S { a: 1, a: 2 };
+    print(s.a);
+    print(s.b);
+}
