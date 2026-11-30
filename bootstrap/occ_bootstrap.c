@@ -13267,6 +13267,21 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST)) {
     return ((__oc_notnull(expr))->type_name);
     }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    bool step = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    step = true;
+    }
+    if (step) {
+    oc_string lt = cg_expr_type(((__oc_notnull(expr))->left), out);
+    if (is_type_ptr(lt)) {
+    if ((!is_type_ptr(cg_expr_type(((__oc_notnull(expr))->right), out)))) {
+    return lt;
+    }
+    }
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
     bool elem_of = __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF);
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
     elem_of = true;
