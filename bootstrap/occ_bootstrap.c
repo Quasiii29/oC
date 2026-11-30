@@ -4298,6 +4298,8 @@ AstNode* parse_postfix(Parser* p) {
     }
     }
     else {
+    parser_error(p, ((__oc_notnull(p))->current), (oc_string){ .ptr = (const uint8_t*)("parse error: a field name must follow '.', not"), .len = sizeof("parse error: a field name must follow '.', not") - 1 });
+    ((__oc_notnull(p))->has_error) = true;
     running = false;
     }
     }

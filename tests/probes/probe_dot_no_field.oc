@@ -1,0 +1,7 @@
+// Issue #107: '.' must be followed by a field name.
+struct S { a: i64, b: i64 }
+fn main() {
+    let s: S = S { a: 5, b: 6 };
+    let x: i64 = s.;
+    print(x);
+}
