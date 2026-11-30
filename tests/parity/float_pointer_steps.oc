@@ -1,0 +1,18 @@
+// Issue #97: floats reached through pointer arithmetic print and compute as floats on both backends.
+struct S { a: [2]f64 }
+fn main() {
+    let mut a: [2]f64 = [1.5, -2.5];
+    let p: *mut f64 = (&a).as(*mut f64);
+    print(*(p + 1));
+    print((p + 1)[0]);
+    let mut ss: [2]S = [S { a: [1.5, -2.5] }, S { a: [1.5, -2.5] }];
+    let ps: *mut S = (&mut ss).as(*mut S);
+    print((ps + 1).a[1]);
+    print(*(p + 1) + *p);
+    let b: [2]f32 = [0.25, -0.75];
+    let q: *f32 = (&b).as(*f32);
+    print(*(q + 1) * *q);
+    let mut x: f64 = *(p + 1);
+    x = x - *(p + 1);
+    print(x);
+}
