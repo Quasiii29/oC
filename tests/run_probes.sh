@@ -117,6 +117,7 @@ COMPILE_REJECT=(
   "probe_print_ptr.oc|probe_print_ptr.oc:2:37: error: print cannot show a value of type *u8"
   "probe_dot_no_field.oc|probe_dot_no_field.oc:5:20: parse error: a field name must follow '.', not ';'"
   "probe_literal_dup_field.oc|probe_literal_dup_field.oc:4:26: error: field 'a' is given twice in this S literal"
+  "probe_union_unknown_error.oc|probe_union_unknown_error.oc:2:4: error: unknown error type 'Nope': the type after ! must be an enum"
   "probe_unknown_type1.oc|probe_unknown_type1.oc:3:9: error: unknown type 'bo'"
   "probe_unknown_type2.oc|probe_unknown_type2.oc:2:4: error: unknown type 'u3'"
   "probe_unknown_read.oc|probe_unknown_read.oc:5:13: error: S has no field 'a0'"
