@@ -400,6 +400,7 @@ static const uint32_t NODE_DEFER = 36;
 static const uint32_t NODE_FOR = 37;
 static const uint32_t NODE_BREAK = 27;
 static const uint32_t NODE_CONTINUE = 28;
+static const uint32_t PARSE_MAX_DEPTH = 1000;
 static const size_t NG_FN_CAP = 4096;
 static const size_t NG_FIXUP_CAP = 65536;
 static const size_t NG_RELOC_CAP = 32768;
@@ -538,6 +539,8 @@ struct Parser {
     bool has_error;
     int32_t loop_depth;
     SourceMap* srcmap;
+    uint32_t depth;
+    bool too_deep;
 };
 
 struct VarInfo {
@@ -953,6 +956,7 @@ AstNode* ast_alloc_node(Arena* arena, uint32_t tag, Token tok);
 void parser_report_lex_error(Parser* p, Token tok);
 void parser_error(Parser* p, Token tok, oc_string msg);
 Parser parser_init(oc_string source, Arena* arena);
+bool parse_deeper(Parser* p);
 void parser_advance(Parser* p);
 Token parser_expect(Parser* p, uint32_t expected_tag);
 uint32_t get_precedence(uint32_t tag);
@@ -963,6 +967,7 @@ oc_string parser_try_type_args(Parser* p);
 AstNode* parse_primary(Parser* p);
 AstNode* parse_postfix(Parser* p);
 AstNode* parse_unary(Parser* p);
+AstNode* parse_unary_node(Parser* p);
 AstNode* parse_expr(Parser* p, uint32_t min_prec);
 AstNode* parse_stmt(Parser* p);
 AstNode* parse_enum_decl(Parser* p);
@@ -1092,6 +1097,8 @@ uint32_t expr_taint(Validator* v, AstNode* expr, bool for_cmd_sink);
 uint32_t call_args_taint(Validator* v, AstNode* args, bool for_cmd_sink, uint32_t params);
 bool is_bytes_view_call(AstNode* e);
 bool check_expr_use(Validator* v, AstNode* expr);
+bool check_binary_use(Validator* v, AstNode* expr);
+bool check_expr_use_node(Validator* v, AstNode* expr);
 bool validator_type_int_operands(Validator* v, AstNode* expr);
 void vsnap_take(Validator* v, VSnap* s);
 void vsnap_restore(Validator* v, VSnap* s);
@@ -1250,6 +1257,8 @@ oc_string wrapping_op(oc_string fn_name);
 bool cg_int_literal_too_big(oc_string text);
 oc_string cg_int_c_type(AstNode* expr);
 void codegen_expr(AstNode* expr, CodeBuffer* out);
+void codegen_binary(AstNode* expr, CodeBuffer* out);
+void codegen_expr_node(AstNode* expr, CodeBuffer* out);
 bool is_logical_tok(uint32_t tag);
 bool is_bool_op_tok(uint32_t tag);
 bool is_comparison_tok(uint32_t tag);
@@ -1344,6 +1353,8 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
 void ng_emit_expr_as(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr, oc_string to_t);
 void ng_emit_lvalue_addr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr);
 void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr);
+void ng_emit_binary(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr);
+void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr);
 void ng_emit_print_lit(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_string raw);
 void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* stmt);
 int32_t calc_locals_bytes_stmt(NativeGen* ng, AstNode* stmt);
@@ -3768,6 +3779,9 @@ void parser_error(Parser* p, Token tok, oc_string msg) {
     if (__OC_SEQ(((tok).tag), ==, TOK_ERROR)) {
     return;
     }
+    if (((__oc_notnull(p))->too_deep)) {
+    return;
+    }
     if (__OC_SEQ(((tok).tag), ==, TOK_EOF)) {
     if (((__oc_notnull(p))->has_error)) {
     return;
@@ -3792,7 +3806,21 @@ Parser parser_init(oc_string source, Arena* arena) {
     if (__OC_SEQ(((cur).tag), ==, TOK_ERROR)) {
     err = true;
     }
-    return (Parser){ .lex = lex, .current = cur, .arena = arena, .allow_struct_init = true, .has_error = err, .loop_depth = ((int32_t)0), .srcmap = ((SourceMap*)(0)) };
+    return (Parser){ .lex = lex, .current = cur, .arena = arena, .allow_struct_init = true, .has_error = err, .loop_depth = ((int32_t)0), .srcmap = ((SourceMap*)(0)), .depth = ((uint32_t)0), .too_deep = false };
+}
+
+bool parse_deeper(Parser* p) {
+    ((__oc_notnull(p))->depth) = __OC_ADD(((__oc_notnull(p))->depth), ((uint32_t)1));
+    if (__OC_SEQ(((__oc_notnull(p))->depth), <=, PARSE_MAX_DEPTH)) {
+    return true;
+    }
+    if ((!((__oc_notnull(p))->too_deep))) {
+    print_src_loc(((__oc_notnull(p))->srcmap), ((__oc_notnull(p))->current));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: expression nested more than 1000 levels deep; split it into several statements with intermediate variables\012"), .len = sizeof("error: expression nested more than 1000 levels deep; split it into several statements with intermediate variables\012") - 1 });
+    ((__oc_notnull(p))->too_deep) = true;
+    }
+    ((__oc_notnull(p))->has_error) = true;
+    return false;
 }
 
 void parser_advance(Parser* p) {
@@ -4342,6 +4370,20 @@ AstNode* parse_postfix(Parser* p) {
 }
 
 AstNode* parse_unary(Parser* p) {
+    uint32_t saved = ((__oc_notnull(p))->depth);
+    if ((!parse_deeper(p))) {
+    AstNode* stub = ast_alloc_node(((__oc_notnull(p))->arena), NODE_INT, ((__oc_notnull(p))->current));
+    ((((__oc_notnull(stub))->tok)).slice) = (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 };
+    parser_advance(p);
+    ((__oc_notnull(p))->depth) = saved;
+    return stub;
+    }
+    AstNode* n = parse_unary_node(p);
+    ((__oc_notnull(p))->depth) = saved;
+    return n;
+}
+
+AstNode* parse_unary_node(Parser* p) {
     Token tok = ((__oc_notnull(p))->current);
     if (__OC_SEQ(((tok).tag), ==, TOK_TRY)) {
     parser_advance(p);
@@ -4396,6 +4438,7 @@ AstNode* parse_unary(Parser* p) {
 }
 
 AstNode* parse_expr(Parser* p, uint32_t min_prec) {
+    uint32_t saved = ((__oc_notnull(p))->depth);
     AstNode* left = parse_unary(p);
     bool running = true;
     while (running) {
@@ -4410,6 +4453,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
+    __auto_type _ = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -4418,6 +4462,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     }
     }
     }
+    ((__oc_notnull(p))->depth) = saved;
     if (__OC_SEQ(min_prec, ==, ((uint32_t)0))) {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_CATCH)) {
     AstNode* c = ast_alloc_node(((__oc_notnull(p))->arena), NODE_CATCH, ((__oc_notnull(p))->current));
@@ -6775,14 +6820,14 @@ bool is_untyped_float(AstNode* expr) {
     if ((!arith)) {
     return false;
     }
-    if (is_untyped_float(((__oc_notnull(expr))->left))) {
     if (is_untyped_float(((__oc_notnull(expr))->right))) {
+    if (is_untyped_float(((__oc_notnull(expr))->left))) {
     return true;
     }
-    return is_int_literal(((__oc_notnull(expr))->right));
-    }
-    if (is_untyped_float(((__oc_notnull(expr))->right))) {
     return is_int_literal(((__oc_notnull(expr))->left));
+    }
+    if (is_int_literal(((__oc_notnull(expr))->right))) {
+    return is_untyped_float(((__oc_notnull(expr))->left));
     }
     return false;
 }
@@ -7511,13 +7556,13 @@ bool is_untyped_int(AstNode* expr) {
     if (__OC_SEQ(((((__oc_notnull(expr))->type_name)).len), >, ((size_t)0))) {
     return false;
     }
-    if ((!is_untyped_int(((__oc_notnull(expr))->left)))) {
+    if (is_shift_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    return is_untyped_int(((__oc_notnull(expr))->left));
+    }
+    if ((!is_untyped_int(((__oc_notnull(expr))->right)))) {
     return false;
     }
-    if (is_shift_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    return true;
-    }
-    return is_untyped_int(((__oc_notnull(expr))->right));
+    return is_untyped_int(((__oc_notnull(expr))->left));
 }
 
 oc_string get_local_array_slice_source(Validator* v, AstNode* expr) {
@@ -7967,6 +8012,187 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return true;
     }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    return check_binary_use(v, expr);
+    }
+    return check_expr_use_node(v, expr);
+}
+
+bool check_binary_use(Validator* v, AstNode* expr) {
+    if ((!validator_check_operands(v, expr))) {
+    return false;
+    }
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    AstNode* side = ((__oc_notnull(expr))->left);
+    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
+    oc_string st = validator_expr_type(v, side);
+    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
+    if ((!str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 }))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' needs bool operands, not "), .len = sizeof("' needs bool operands, not ") - 1 });
+    print_str_raw(st);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (compare it, e.g. x != 0)\012"), .len = sizeof(" (compare it, e.g. x != 0)\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
+    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
+    break;
+    }
+    side = ((__oc_notnull(expr))->right);
+    }
+    if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(v))->snaps), ==, ((Arena*)(0)))) {
+    return check_expr_use(v, ((__oc_notnull(expr))->right));
+    }
+    size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
+    VSnap* skipped = vsnap_alloc(v);
+    if (__OC_SEQ(((size_t)(skipped)), ==, ((size_t)0))) {
+    return false;
+    }
+    vsnap_take(v, skipped);
+    if ((!check_expr_use(v, ((__oc_notnull(expr))->right)))) {
+    return false;
+    }
+    vsnap_join(v, skipped);
+    ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset) = mark;
+    return true;
+    }
+    bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
+    bitwise = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
+    bitwise = true;
+    }
+    bool numeric = bitwise;
+    if ((!is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag)))) {
+    numeric = true;
+    }
+    if (numeric) {
+    AstNode* side = ((__oc_notnull(expr))->left);
+    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
+    oc_string st = validator_expr_type(v, side);
+    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
+    st = (oc_string){ .ptr = (const uint8_t*)("a pointer"), .len = sizeof("a pointer") - 1 };
+    }
+    bool non_int = str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 });
+    if (bitwise) {
+    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
+    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)42))) {
+    non_int = true;
+    }
+    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)38))) {
+    non_int = true;
+    }
+    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
+    non_int = true;
+    }
+    }
+    }
+    if (non_int) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    if (bitwise) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for integers only, not for "), .len = sizeof("' is defined for integers only, not for ") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for numbers only, not for "), .len = sizeof("' is defined for numbers only, not for ") - 1 });
+    }
+    print_str_raw(st);
+    if (bitwise) {
+    if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (for conditions use && or ||)"), .len = sizeof(" (for conditions use && or ||)") - 1 });
+    }
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
+    break;
+    }
+    side = ((__oc_notnull(expr))->right);
+    }
+    }
+    if ((!validator_type_int_operands(v, expr))) {
+    return false;
+    }
+    bool float_operand = validator_is_float(v, ((__oc_notnull(expr))->left));
+    if (validator_is_float(v, ((__oc_notnull(expr))->right))) {
+    float_operand = true;
+    }
+    if (float_operand) {
+    bool is_equality = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_EQEQ);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_NEQ)) {
+    is_equality = true;
+    }
+    if (is_equality) {
+    fwrite("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN", 1, sizeof("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN") - 1, stdout); fputc('\n', stdout);
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    bool int_only = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP)) {
+    int_only = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
+    int_only = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
+    int_only = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
+    int_only = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
+    int_only = true;
+    }
+    if (int_only) {
+    fwrite("error: the operators % & | ^ << >> are defined for integers only, not for floats", 1, sizeof("error: the operators % & | ^ << >> are defined for integers only, not for floats") - 1, stdout); fputc('\n', stdout);
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    if (is_untyped_float(((__oc_notnull(expr))->right))) {
+    if ((!is_untyped_float(((__oc_notnull(expr))->left)))) {
+    bind_to_target(validator_expr_type(v, ((__oc_notnull(expr))->left)), ((__oc_notnull(expr))->right));
+    }
+    }
+    if (is_untyped_float(((__oc_notnull(expr))->left))) {
+    if ((!is_untyped_float(((__oc_notnull(expr))->right)))) {
+    bind_to_target(validator_expr_type(v, ((__oc_notnull(expr))->right)), ((__oc_notnull(expr))->left));
+    }
+    }
+    oc_string lt = validator_expr_type(v, ((__oc_notnull(expr))->left));
+    oc_string rt = validator_expr_type(v, ((__oc_notnull(expr))->right));
+    if (is_float_type_name(lt)) {
+    if ((!is_float_type_name(rt))) {
+    if ((!validator_check_lossless_to_float(v, lt, ((__oc_notnull(expr))->right), (oc_string){ .ptr = (const uint8_t*)("a float operation"), .len = sizeof("a float operation") - 1 }))) {
+    return false;
+    }
+    }
+    }
+    if (is_float_type_name(rt)) {
+    if ((!is_float_type_name(lt))) {
+    if ((!validator_check_lossless_to_float(v, rt, ((__oc_notnull(expr))->left), (oc_string){ .ptr = (const uint8_t*)("a float operation"), .len = sizeof("a float operation") - 1 }))) {
+    return false;
+    }
+    }
+    }
+    }
+    if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
+    return false;
+    }
+    return check_expr_use(v, ((__oc_notnull(expr))->right));
+    return true;
+}
+
+bool check_expr_use_node(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     if (__OC_SEQ(((((__oc_notnull(v))->initializing_var)).len), >, ((size_t)0))) {
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(v))->initializing_var))) {
@@ -8415,178 +8641,6 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (validator_is_float(v, ((__oc_notnull(expr))->right))) {
     fwrite("error: an index must be an integer; convert the float with .as(usize)", 1, sizeof("error: an index must be an integer; convert the float with .as(usize)") - 1, stdout); fputc('\n', stdout);
     ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    return check_expr_use(v, ((__oc_notnull(expr))->right));
-    }
-    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if ((!validator_check_operands(v, expr))) {
-    return false;
-    }
-    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    AstNode* side = ((__oc_notnull(expr))->left);
-    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
-    oc_string st = validator_expr_type(v, side);
-    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
-    if ((!str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 }))) {
-    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
-    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' needs bool operands, not "), .len = sizeof("' needs bool operands, not ") - 1 });
-    print_str_raw(st);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (compare it, e.g. x != 0)\012"), .len = sizeof(" (compare it, e.g. x != 0)\012") - 1 });
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    }
-    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
-    break;
-    }
-    side = ((__oc_notnull(expr))->right);
-    }
-    if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
-    return false;
-    }
-    if (__OC_SEQ(((__oc_notnull(v))->snaps), ==, ((Arena*)(0)))) {
-    return check_expr_use(v, ((__oc_notnull(expr))->right));
-    }
-    size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
-    VSnap* skipped = vsnap_alloc(v);
-    if (__OC_SEQ(((size_t)(skipped)), ==, ((size_t)0))) {
-    return false;
-    }
-    vsnap_take(v, skipped);
-    if ((!check_expr_use(v, ((__oc_notnull(expr))->right)))) {
-    return false;
-    }
-    vsnap_join(v, skipped);
-    ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset) = mark;
-    return true;
-    }
-    bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
-    bitwise = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
-    bitwise = true;
-    }
-    bool numeric = bitwise;
-    if ((!is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag)))) {
-    numeric = true;
-    }
-    if (numeric) {
-    AstNode* side = ((__oc_notnull(expr))->left);
-    while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
-    oc_string st = validator_expr_type(v, side);
-    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
-    st = (oc_string){ .ptr = (const uint8_t*)("a pointer"), .len = sizeof("a pointer") - 1 };
-    }
-    bool non_int = str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 });
-    if (bitwise) {
-    if (__OC_SEQ(((st).len), >, ((size_t)0))) {
-    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)42))) {
-    non_int = true;
-    }
-    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)38))) {
-    non_int = true;
-    }
-    if (__OC_SEQ(((__oc_notnull(side))->tag), ==, NODE_ADDRESS_OF)) {
-    non_int = true;
-    }
-    }
-    }
-    if (non_int) {
-    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
-    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
-    if (bitwise) {
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for integers only, not for "), .len = sizeof("' is defined for integers only, not for ") - 1 });
-    }
-    else {
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for numbers only, not for "), .len = sizeof("' is defined for numbers only, not for ") - 1 });
-    }
-    print_str_raw(st);
-    if (bitwise) {
-    if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (for conditions use && or ||)"), .len = sizeof(" (for conditions use && or ||)") - 1 });
-    }
-    }
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    if (__OC_SEQ(side, ==, ((__oc_notnull(expr))->right))) {
-    break;
-    }
-    side = ((__oc_notnull(expr))->right);
-    }
-    }
-    if ((!validator_type_int_operands(v, expr))) {
-    return false;
-    }
-    bool float_operand = validator_is_float(v, ((__oc_notnull(expr))->left));
-    if (validator_is_float(v, ((__oc_notnull(expr))->right))) {
-    float_operand = true;
-    }
-    if (float_operand) {
-    bool is_equality = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_EQEQ);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_NEQ)) {
-    is_equality = true;
-    }
-    if (is_equality) {
-    fwrite("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN", 1, sizeof("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN") - 1, stdout); fputc('\n', stdout);
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    bool int_only = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP)) {
-    int_only = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
-    int_only = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
-    int_only = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
-    int_only = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
-    int_only = true;
-    }
-    if (int_only) {
-    fwrite("error: the operators % & | ^ << >> are defined for integers only, not for floats", 1, sizeof("error: the operators % & | ^ << >> are defined for integers only, not for floats") - 1, stdout); fputc('\n', stdout);
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    if (is_untyped_float(((__oc_notnull(expr))->right))) {
-    if ((!is_untyped_float(((__oc_notnull(expr))->left)))) {
-    bind_to_target(validator_expr_type(v, ((__oc_notnull(expr))->left)), ((__oc_notnull(expr))->right));
-    }
-    }
-    if (is_untyped_float(((__oc_notnull(expr))->left))) {
-    if ((!is_untyped_float(((__oc_notnull(expr))->right)))) {
-    bind_to_target(validator_expr_type(v, ((__oc_notnull(expr))->right)), ((__oc_notnull(expr))->left));
-    }
-    }
-    oc_string lt = validator_expr_type(v, ((__oc_notnull(expr))->left));
-    oc_string rt = validator_expr_type(v, ((__oc_notnull(expr))->right));
-    if (is_float_type_name(lt)) {
-    if ((!is_float_type_name(rt))) {
-    if ((!validator_check_lossless_to_float(v, lt, ((__oc_notnull(expr))->right), (oc_string){ .ptr = (const uint8_t*)("a float operation"), .len = sizeof("a float operation") - 1 }))) {
-    return false;
-    }
-    }
-    }
-    if (is_float_type_name(rt)) {
-    if ((!is_float_type_name(lt))) {
-    if ((!validator_check_lossless_to_float(v, rt, ((__oc_notnull(expr))->left), (oc_string){ .ptr = (const uint8_t*)("a float operation"), .len = sizeof("a float operation") - 1 }))) {
-    return false;
-    }
-    }
-    }
-    }
-    if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
     return false;
     }
     return check_expr_use(v, ((__oc_notnull(expr))->right));
@@ -14114,6 +14168,146 @@ void codegen_expr(AstNode* expr, CodeBuffer* out) {
     }
     }
     }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    codegen_binary(expr, out);
+    return;
+    }
+    codegen_expr_node(expr, out);
+}
+
+void codegen_binary(AstNode* expr, CodeBuffer* out) {
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    bool float_op = __OC_SEQ(((cg_float_type(((__oc_notnull(expr))->left), out)).len), >, ((size_t)0));
+    if (__OC_SEQ(((cg_float_type(((__oc_notnull(expr))->right), out)).len), >, ((size_t)0))) {
+    float_op = true;
+    }
+    if (float_op) {
+    bool checked = ((__oc_notnull(out))->fp_trap);
+    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    checked = false;
+    }
+    if (checked) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_FCHK("), .len = sizeof("__OC_FCHK(") - 1 });
+    }
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    if (checked) {
+    cg_fchk_close(out, ((__oc_notnull(expr))->tok));
+    }
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SLASH)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_DIV("), .len = sizeof("__OC_DIV(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_MOD("), .len = sizeof("__OC_MOD(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    if ((!is_expr_pointer(((__oc_notnull(expr))->left), out))) {
+    if ((!is_expr_pointer(((__oc_notnull(expr))->right), out))) {
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_ADD("), .len = sizeof("__OC_ADD(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SUB("), .len = sizeof("__OC_SUB(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_STAR)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_MUL("), .len = sizeof("__OC_MUL(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
+    bitwise = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
+    bitwise = true;
+    }
+    if (bitwise) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_BIT("), .len = sizeof("__OC_BIT(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    }
+    }
+    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SEQ("), .len = sizeof("__OC_SEQ(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    oc_string shift_t = cg_int_c_type(expr);
+    if (__OC_SEQ(((shift_t).len), >, ((size_t)0))) {
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SHL("), .len = sizeof("__OC_SHL(") - 1 });
+    }
+    else {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SHR("), .len = sizeof("__OC_SHR(") - 1 });
+    }
+    buf_append(out, shift_t);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+    }
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
+    codegen_expr(((__oc_notnull(expr))->left), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    codegen_expr(((__oc_notnull(expr))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    return;
+}
+
+void codegen_expr_node(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INT)) {
     oc_string lit_type = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     if (is_int_type_name(((__oc_notnull(expr))->type_name))) {
@@ -14564,137 +14758,6 @@ void codegen_expr(AstNode* expr, CodeBuffer* out) {
     }
     arg = ((__oc_notnull(arg))->next);
     }
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    bool float_op = __OC_SEQ(((cg_float_type(((__oc_notnull(expr))->left), out)).len), >, ((size_t)0));
-    if (__OC_SEQ(((cg_float_type(((__oc_notnull(expr))->right), out)).len), >, ((size_t)0))) {
-    float_op = true;
-    }
-    if (float_op) {
-    bool checked = ((__oc_notnull(out))->fp_trap);
-    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    checked = false;
-    }
-    if (checked) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_FCHK("), .len = sizeof("__OC_FCHK(") - 1 });
-    }
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    if (checked) {
-    cg_fchk_close(out, ((__oc_notnull(expr))->tok));
-    }
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SLASH)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_DIV("), .len = sizeof("__OC_DIV(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_MOD("), .len = sizeof("__OC_MOD(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    if ((!is_expr_pointer(((__oc_notnull(expr))->left), out))) {
-    if ((!is_expr_pointer(((__oc_notnull(expr))->right), out))) {
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_ADD("), .len = sizeof("__OC_ADD(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SUB("), .len = sizeof("__OC_SUB(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_STAR)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_MUL("), .len = sizeof("__OC_MUL(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    bool bitwise = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
-    bitwise = true;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
-    bitwise = true;
-    }
-    if (bitwise) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_BIT("), .len = sizeof("__OC_BIT(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    }
-    }
-    if (is_comparison_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SEQ("), .len = sizeof("__OC_SEQ(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    oc_string shift_t = cg_int_c_type(expr);
-    if (__OC_SEQ(((shift_t).len), >, ((size_t)0))) {
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SHL("), .len = sizeof("__OC_SHL(") - 1 });
-    }
-    else {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SHR("), .len = sizeof("__OC_SHR(") - 1 });
-    }
-    buf_append(out, shift_t);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
-    return;
-    }
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
-    codegen_expr(((__oc_notnull(expr))->left), out);
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    buf_append(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    codegen_expr(((__oc_notnull(expr))->right), out);
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
     return;
     }
@@ -17651,6 +17714,501 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return;
     }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
+    ng_emit_binary(ng, code, data, expr);
+    return;
+    }
+    ng_emit_expr_node(ng, code, data, expr);
+}
+
+void ng_emit_binary(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr) {
+    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
+    bool is_and = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_ANDAND);
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_and) {
+    buf_append_u8(code, ((uint8_t)132));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)133));
+    }
+    size_t decided_patch = ((__oc_notnull(code))->len);
+    elf_append_u32(code, ((uint32_t)0));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)149));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)233));
+    size_t end_patch = ((__oc_notnull(code))->len);
+    elf_append_u32(code, ((uint32_t)0));
+    elf_patch_i32(code, decided_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(decided_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
+    if (is_and) {
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)192));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u32(code, ((uint32_t)1));
+    }
+    elf_patch_i32(code, end_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(end_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
+    return;
+    }
+    oc_string float_t = ng_float_result_type(ng_expr_type(ng, ((__oc_notnull(expr))->left)), ng_expr_type(ng, ((__oc_notnull(expr))->right)));
+    if (__OC_SEQ(((float_t).len), >, ((size_t)0))) {
+    bool wide = str_eq(float_t, (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 });
+    ng_emit_expr_as(ng, code, data, ((__oc_notnull(expr))->left), float_t);
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr_as(ng, code, data, ((__oc_notnull(expr))->right), float_t);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)195));
+    buf_append_u8(code, ((uint8_t)88));
+    ng_emit_rax_to_xmm0(code, wide);
+    ng_emit_rbx_to_xmm1(code, wide);
+    uint32_t op = ((((__oc_notnull(expr))->tok)).tag);
+    uint8_t arith = ((uint8_t)0);
+    if (__OC_SEQ(op, ==, TOK_PLUS)) {
+    arith = ((uint8_t)88);
+    }
+    if (__OC_SEQ(op, ==, TOK_MINUS)) {
+    arith = ((uint8_t)92);
+    }
+    if (__OC_SEQ(op, ==, TOK_STAR)) {
+    arith = ((uint8_t)89);
+    }
+    if (__OC_SEQ(op, ==, TOK_SLASH)) {
+    arith = ((uint8_t)94);
+    }
+    if (__OC_SEQ(arith, !=, ((uint8_t)0))) {
+    buf_append_u8(code, ng_sse_prefix(wide));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, arith);
+    buf_append_u8(code, ((uint8_t)193));
+    ng_emit_xmm0_to_rax(code, wide);
+    ng_emit_fp_check(ng, code, data, wide, ((__oc_notnull(expr))->tok));
+    return;
+    }
+    bool swapped = __OC_SEQ(op, ==, TOK_LT);
+    if (__OC_SEQ(op, ==, TOK_LTE)) {
+    swapped = true;
+    }
+    bool strict = __OC_SEQ(op, ==, TOK_LT);
+    if (__OC_SEQ(op, ==, TOK_GT)) {
+    strict = true;
+    }
+    bool is_cmp = swapped;
+    if (__OC_SEQ(op, ==, TOK_GT)) {
+    is_cmp = true;
+    }
+    if (__OC_SEQ(op, ==, TOK_GTE)) {
+    is_cmp = true;
+    }
+    if ((!is_cmp)) {
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: operator is not defined for floats (use + - * / and < <= > >=)"), .len = sizeof("native codegen error: operator is not defined for floats (use + - * / and < <= > >=)") - 1 });
+    return;
+    }
+    if (wide) {
+    buf_append_u8(code, ((uint8_t)102));
+    }
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)46));
+    if (swapped) {
+    buf_append_u8(code, ((uint8_t)200));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)193));
+    }
+    buf_append_u8(code, ((uint8_t)15));
+    if (strict) {
+    buf_append_u8(code, ((uint8_t)151));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)147));
+    }
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    bool is_uns = ng_binary_unsigned(ng, ((__oc_notnull(expr))->left), ((__oc_notnull(expr))->right));
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
+    is_uns = is_unsigned_type_name(ng_expr_type(ng, ((__oc_notnull(expr))->left)));
+    }
+    oc_string res_type = ng_expr_type(ng, expr);
+    oc_string lt = ng_expr_type(ng, ((__oc_notnull(expr))->left));
+    bool is_ptr_arith = false;
+    if (__OC_SEQ(((lt).len), >, ((size_t)0))) {
+    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)42))) {
+    is_ptr_arith = true;
+    }
+    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)38))) {
+    is_ptr_arith = true;
+    }
+    }
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)195));
+    buf_append_u8(code, ((uint8_t)88));
+    bool mixed = false;
+    bool left_signed = false;
+    if ((!is_ptr_arith)) {
+    if (is_uns) {
+    if (__OC_SEQ(ng_scalar_width(res_type), ==, ((int32_t)8))) {
+    oc_string rt0 = ng_expr_type(ng, ((__oc_notnull(expr))->right));
+    if (is_int_type_name(lt)) {
+    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)105))) {
+    mixed = true;
+    left_signed = true;
+    }
+    }
+    if (is_int_type_name(rt0)) {
+    if (__OC_SEQ(__oc_index_str(rt0, 0), ==, ((uint8_t)105))) {
+    mixed = true;
+    }
+    }
+    }
+    }
+    }
+    bool is_addsub = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    is_addsub = true;
+    }
+    if (mixed) {
+    if (is_addsub) {
+    if (left_signed) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)194));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)218));
+    }
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)193));
+    buf_append_u8(code, ((uint8_t)234));
+    buf_append_u8(code, ((uint8_t)63));
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)1));
+    buf_append_u8(code, ((uint8_t)216));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)41));
+    buf_append_u8(code, ((uint8_t)216));
+    }
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)146));
+    buf_append_u8(code, ((uint8_t)193));
+    bool or_sign = false;
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    or_sign = left_signed;
+    }
+    if (or_sign) {
+    buf_append_u8(code, ((uint8_t)8));
+    buf_append_u8(code, ((uint8_t)209));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)48));
+    buf_append_u8(code, ((uint8_t)209));
+    }
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)133));
+    elf_append_u32(code, ((uint32_t)0));
+    return;
+    }
+    }
+    if (is_ptr_arith) {
+    oc_string rt1 = ng_expr_type(ng, ((__oc_notnull(expr))->right));
+    bool int_rhs = true;
+    if (__OC_SEQ(((rt1).len), >, ((size_t)0))) {
+    if (__OC_SEQ(__oc_index_str(rt1, 0), ==, ((uint8_t)42))) {
+    int_rhs = false;
+    }
+    if (__OC_SEQ(__oc_index_str(rt1, 0), ==, ((uint8_t)38))) {
+    int_rhs = false;
+    }
+    }
+    int32_t stride = ng_stride(ng, ng_strip_ptr_type(lt));
+    if (int_rhs) {
+    if (__OC_SEQ(stride, >, ((int32_t)1))) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)105));
+    buf_append_u8(code, ((uint8_t)219));
+    elf_append_i32(code, stride);
+    }
+    }
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)1));
+    buf_append_u8(code, ((uint8_t)216));
+    if ((!is_ptr_arith)) {
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)130));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)128));
+    }
+    elf_append_u32(code, ((uint32_t)0));
+    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
+    }
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)41));
+    buf_append_u8(code, ((uint8_t)216));
+    if ((!is_ptr_arith)) {
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)130));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)128));
+    }
+    elf_append_u32(code, ((uint32_t)0));
+    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
+    }
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_STAR)) {
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)247));
+    buf_append_u8(code, ((uint8_t)227));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)175));
+    buf_append_u8(code, ((uint8_t)195));
+    }
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)128));
+    elf_append_u32(code, ((uint32_t)0));
+    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_LT)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)146));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)156));
+    }
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_LTE)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)150));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)158));
+    }
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_GT)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)151));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)159));
+    }
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_GTE)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)147));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)157));
+    }
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_EQEQ)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)148));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_NEQ)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)149));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)192));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SLASH)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)219));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_div_zero"), .len = sizeof("__trap_div_zero") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)132));
+    elf_append_u32(code, ((uint32_t)0));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)210));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)247));
+    buf_append_u8(code, ((uint8_t)243));
+    }
+    else {
+    ng_emit_signed_div(ng, code, res_type, false);
+    }
+    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)219));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_div_zero"), .len = sizeof("__trap_div_zero") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)132));
+    elf_append_u32(code, ((uint32_t)0));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)210));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)247));
+    buf_append_u8(code, ((uint8_t)243));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)208));
+    }
+    else {
+    ng_emit_signed_div(ng, code, res_type, true);
+    }
+    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)33));
+    buf_append_u8(code, ((uint8_t)216));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)9));
+    buf_append_u8(code, ((uint8_t)216));
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)216));
+    return;
+    }
+    bool is_shift = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
+    is_shift = true;
+    }
+    if (is_shift) {
+    int32_t width = ((int32_t)64);
+    if (is_int_type_name(res_type)) {
+    width = int_type_bits(res_type);
+    }
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)131));
+    buf_append_u8(code, ((uint8_t)251));
+    buf_append_u8(code, ({ __auto_type _v = (width); if (_v < 0 || (uint64_t)_v > 255ULL) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint8_t)_v; }));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_shift"), .len = sizeof("__trap_shift") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)131));
+    elf_append_u32(code, ((uint32_t)0));
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
+    buf_append_u8(code, ((uint8_t)136));
+    buf_append_u8(code, ((uint8_t)217));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)211));
+    buf_append_u8(code, ((uint8_t)224));
+    ng_emit_truncate(code, res_type);
+    return;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
+    buf_append_u8(code, ((uint8_t)136));
+    buf_append_u8(code, ((uint8_t)217));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)211));
+    if (is_uns) {
+    buf_append_u8(code, ((uint8_t)232));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)248));
+    }
+    return;
+    }
+    return;
+}
+
+void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INT)) {
     uint64_t val = parse_literal_u64(((((__oc_notnull(expr))->tok)).slice));
     buf_append_u8(code, ((uint8_t)72));
@@ -18253,492 +18811,6 @@ void ng_emit_expr(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* ex
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)1));
     buf_append_u8(code, ((uint8_t)216));
-    return;
-    }
-    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
-    bool is_and = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_ANDAND);
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)133));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_and) {
-    buf_append_u8(code, ((uint8_t)132));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)133));
-    }
-    size_t decided_patch = ((__oc_notnull(code))->len);
-    elf_append_u32(code, ((uint32_t)0));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)133));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)149));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)233));
-    size_t end_patch = ((__oc_notnull(code))->len);
-    elf_append_u32(code, ((uint32_t)0));
-    elf_patch_i32(code, decided_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(decided_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
-    if (is_and) {
-    buf_append_u8(code, ((uint8_t)49));
-    buf_append_u8(code, ((uint8_t)192));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)184));
-    elf_append_u32(code, ((uint32_t)1));
-    }
-    elf_patch_i32(code, end_patch, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(end_patch, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { fprintf(stderr, "panic: invalid signed cast\n"); exit(1); } (int32_t)_v; }));
-    return;
-    }
-    oc_string float_t = ng_float_result_type(ng_expr_type(ng, ((__oc_notnull(expr))->left)), ng_expr_type(ng, ((__oc_notnull(expr))->right)));
-    if (__OC_SEQ(((float_t).len), >, ((size_t)0))) {
-    bool wide = str_eq(float_t, (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 });
-    ng_emit_expr_as(ng, code, data, ((__oc_notnull(expr))->left), float_t);
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr_as(ng, code, data, ((__oc_notnull(expr))->right), float_t);
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)195));
-    buf_append_u8(code, ((uint8_t)88));
-    ng_emit_rax_to_xmm0(code, wide);
-    ng_emit_rbx_to_xmm1(code, wide);
-    uint32_t op = ((((__oc_notnull(expr))->tok)).tag);
-    uint8_t arith = ((uint8_t)0);
-    if (__OC_SEQ(op, ==, TOK_PLUS)) {
-    arith = ((uint8_t)88);
-    }
-    if (__OC_SEQ(op, ==, TOK_MINUS)) {
-    arith = ((uint8_t)92);
-    }
-    if (__OC_SEQ(op, ==, TOK_STAR)) {
-    arith = ((uint8_t)89);
-    }
-    if (__OC_SEQ(op, ==, TOK_SLASH)) {
-    arith = ((uint8_t)94);
-    }
-    if (__OC_SEQ(arith, !=, ((uint8_t)0))) {
-    buf_append_u8(code, ng_sse_prefix(wide));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, arith);
-    buf_append_u8(code, ((uint8_t)193));
-    ng_emit_xmm0_to_rax(code, wide);
-    ng_emit_fp_check(ng, code, data, wide, ((__oc_notnull(expr))->tok));
-    return;
-    }
-    bool swapped = __OC_SEQ(op, ==, TOK_LT);
-    if (__OC_SEQ(op, ==, TOK_LTE)) {
-    swapped = true;
-    }
-    bool strict = __OC_SEQ(op, ==, TOK_LT);
-    if (__OC_SEQ(op, ==, TOK_GT)) {
-    strict = true;
-    }
-    bool is_cmp = swapped;
-    if (__OC_SEQ(op, ==, TOK_GT)) {
-    is_cmp = true;
-    }
-    if (__OC_SEQ(op, ==, TOK_GTE)) {
-    is_cmp = true;
-    }
-    if ((!is_cmp)) {
-    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: operator is not defined for floats (use + - * / and < <= > >=)"), .len = sizeof("native codegen error: operator is not defined for floats (use + - * / and < <= > >=)") - 1 });
-    return;
-    }
-    if (wide) {
-    buf_append_u8(code, ((uint8_t)102));
-    }
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)46));
-    if (swapped) {
-    buf_append_u8(code, ((uint8_t)200));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)193));
-    }
-    buf_append_u8(code, ((uint8_t)15));
-    if (strict) {
-    buf_append_u8(code, ((uint8_t)151));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)147));
-    }
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    bool is_uns = ng_binary_unsigned(ng, ((__oc_notnull(expr))->left), ((__oc_notnull(expr))->right));
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
-    is_uns = is_unsigned_type_name(ng_expr_type(ng, ((__oc_notnull(expr))->left)));
-    }
-    oc_string res_type = ng_expr_type(ng, expr);
-    oc_string lt = ng_expr_type(ng, ((__oc_notnull(expr))->left));
-    bool is_ptr_arith = false;
-    if (__OC_SEQ(((lt).len), >, ((size_t)0))) {
-    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)42))) {
-    is_ptr_arith = true;
-    }
-    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)38))) {
-    is_ptr_arith = true;
-    }
-    }
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)195));
-    buf_append_u8(code, ((uint8_t)88));
-    bool mixed = false;
-    bool left_signed = false;
-    if ((!is_ptr_arith)) {
-    if (is_uns) {
-    if (__OC_SEQ(ng_scalar_width(res_type), ==, ((int32_t)8))) {
-    oc_string rt0 = ng_expr_type(ng, ((__oc_notnull(expr))->right));
-    if (is_int_type_name(lt)) {
-    if (__OC_SEQ(__oc_index_str(lt, 0), ==, ((uint8_t)105))) {
-    mixed = true;
-    left_signed = true;
-    }
-    }
-    if (is_int_type_name(rt0)) {
-    if (__OC_SEQ(__oc_index_str(rt0, 0), ==, ((uint8_t)105))) {
-    mixed = true;
-    }
-    }
-    }
-    }
-    }
-    bool is_addsub = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
-    is_addsub = true;
-    }
-    if (mixed) {
-    if (is_addsub) {
-    if (left_signed) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)194));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)218));
-    }
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)193));
-    buf_append_u8(code, ((uint8_t)234));
-    buf_append_u8(code, ((uint8_t)63));
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)1));
-    buf_append_u8(code, ((uint8_t)216));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)41));
-    buf_append_u8(code, ((uint8_t)216));
-    }
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)146));
-    buf_append_u8(code, ((uint8_t)193));
-    bool or_sign = false;
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
-    or_sign = left_signed;
-    }
-    if (or_sign) {
-    buf_append_u8(code, ((uint8_t)8));
-    buf_append_u8(code, ((uint8_t)209));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)48));
-    buf_append_u8(code, ((uint8_t)209));
-    }
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)133));
-    elf_append_u32(code, ((uint32_t)0));
-    return;
-    }
-    }
-    if (is_ptr_arith) {
-    oc_string rt1 = ng_expr_type(ng, ((__oc_notnull(expr))->right));
-    bool int_rhs = true;
-    if (__OC_SEQ(((rt1).len), >, ((size_t)0))) {
-    if (__OC_SEQ(__oc_index_str(rt1, 0), ==, ((uint8_t)42))) {
-    int_rhs = false;
-    }
-    if (__OC_SEQ(__oc_index_str(rt1, 0), ==, ((uint8_t)38))) {
-    int_rhs = false;
-    }
-    }
-    int32_t stride = ng_stride(ng, ng_strip_ptr_type(lt));
-    if (int_rhs) {
-    if (__OC_SEQ(stride, >, ((int32_t)1))) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)105));
-    buf_append_u8(code, ((uint8_t)219));
-    elf_append_i32(code, stride);
-    }
-    }
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)1));
-    buf_append_u8(code, ((uint8_t)216));
-    if ((!is_ptr_arith)) {
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)130));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)128));
-    }
-    elf_append_u32(code, ((uint32_t)0));
-    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
-    }
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)41));
-    buf_append_u8(code, ((uint8_t)216));
-    if ((!is_ptr_arith)) {
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)130));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)128));
-    }
-    elf_append_u32(code, ((uint32_t)0));
-    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
-    }
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_STAR)) {
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)247));
-    buf_append_u8(code, ((uint8_t)227));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)175));
-    buf_append_u8(code, ((uint8_t)195));
-    }
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)128));
-    elf_append_u32(code, ((uint32_t)0));
-    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_LT)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)146));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)156));
-    }
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_LTE)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)150));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)158));
-    }
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_GT)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)151));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)159));
-    }
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_GTE)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)147));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)157));
-    }
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_EQEQ)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)148));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_NEQ)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)149));
-    buf_append_u8(code, ((uint8_t)192));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)182));
-    buf_append_u8(code, ((uint8_t)192));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SLASH)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)133));
-    buf_append_u8(code, ((uint8_t)219));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_div_zero"), .len = sizeof("__trap_div_zero") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)132));
-    elf_append_u32(code, ((uint32_t)0));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)49));
-    buf_append_u8(code, ((uint8_t)210));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)247));
-    buf_append_u8(code, ((uint8_t)243));
-    }
-    else {
-    ng_emit_signed_div(ng, code, res_type, false);
-    }
-    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PERCENT)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)133));
-    buf_append_u8(code, ((uint8_t)219));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_div_zero"), .len = sizeof("__trap_div_zero") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)132));
-    elf_append_u32(code, ((uint32_t)0));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)49));
-    buf_append_u8(code, ((uint8_t)210));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)247));
-    buf_append_u8(code, ((uint8_t)243));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)208));
-    }
-    else {
-    ng_emit_signed_div(ng, code, res_type, true);
-    }
-    ng_emit_range_check(ng, code, res_type, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_AMP)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)33));
-    buf_append_u8(code, ((uint8_t)216));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PIPE)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)9));
-    buf_append_u8(code, ((uint8_t)216));
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)49));
-    buf_append_u8(code, ((uint8_t)216));
-    return;
-    }
-    bool is_shift = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL);
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
-    is_shift = true;
-    }
-    if (is_shift) {
-    int32_t width = ((int32_t)64);
-    if (is_int_type_name(res_type)) {
-    width = int_type_bits(res_type);
-    }
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)131));
-    buf_append_u8(code, ((uint8_t)251));
-    buf_append_u8(code, ({ __auto_type _v = (width); if (_v < 0 || (uint64_t)_v > 255ULL) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (uint8_t)_v; }));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_shift"), .len = sizeof("__trap_shift") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)131));
-    elf_append_u32(code, ((uint32_t)0));
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHL)) {
-    buf_append_u8(code, ((uint8_t)136));
-    buf_append_u8(code, ((uint8_t)217));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)211));
-    buf_append_u8(code, ((uint8_t)224));
-    ng_emit_truncate(code, res_type);
-    return;
-    }
-    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_SHR)) {
-    buf_append_u8(code, ((uint8_t)136));
-    buf_append_u8(code, ((uint8_t)217));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)211));
-    if (is_uns) {
-    buf_append_u8(code, ((uint8_t)232));
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)248));
-    }
-    return;
-    }
     return;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CALL)) {
@@ -22314,6 +22386,9 @@ int main(int argc, char** argv) {
     buf_append((&(cmd_buf)), cc_cmd);
     buf_append((&(cmd_buf)), opt_flag);
     buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -ffp-contract=off -fno-math-errno"), .len = sizeof(" -ffp-contract=off -fno-math-errno") - 1 });
+    if (is_macos_target(host)) {
+    buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -fbracket-depth=4096"), .len = sizeof(" -fbracket-depth=4096") - 1 });
+    }
     if (__OC_SEQ(out_target, ==, OC_TARGET_WINDOWS_X86_64)) {
     buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -Wl,--no-insert-timestamp"), .len = sizeof(" -Wl,--no-insert-timestamp") - 1 });
     }

@@ -15,7 +15,14 @@ struct Parser {
     has_error: bool,
     loop_depth: i32,
     srcmap: *SourceMap, // set by the driver before parsing; null prints combined-source lines
+    depth: u32,          // nesting of the expression being parsed (see parse_deeper)
+    too_deep: bool,      // reported; later parse errors would only be its echoes
 }
+
+// The deepest expression accepted (a chain of 1000 operands). Every later pass walks
+// expressions recursively: the limit keeps them, and the C compiler on the C backend, well
+// within the 2 MB default stack of Windows (8 MB elsewhere).
+let PARSE_MAX_DEPTH: u32 = 1000;
 
 // A token the lexer could not form: an unterminated string or a stray character.
 fn parser_report_lex_error(p: *mut Parser, tok: Token) {
@@ -35,6 +42,7 @@ fn parser_report_lex_error(p: *mut Parser, tok: Token) {
 // was already reported, and what follows it is usually noise.
 fn parser_error(p: *mut Parser, tok: Token, msg: string) {
     if tok.tag == TOK_ERROR { return; }
+    if p.too_deep { return; }
     if tok.tag == TOK_EOF {
         if p.has_error { return; } // running off the end after an earlier error
     }
@@ -60,7 +68,22 @@ fn parser_init(source: string, arena: *mut Arena) -> Parser {
         has_error: err,
         loop_depth: 0,
         srcmap: (0).as(*SourceMap),
+        depth: 0,
+        too_deep: false,
     };
+}
+
+// One level deeper into an expression; false (reported once) past PARSE_MAX_DEPTH.
+fn parse_deeper(p: *mut Parser) -> bool {
+    p.depth = p.depth + 1;
+    if p.depth <= PARSE_MAX_DEPTH { return true; }
+    if !p.too_deep {
+        print_src_loc(p.srcmap, p.current);
+        print_str_raw("error: expression nested more than 1000 levels deep; split it into several statements with intermediate variables\n");
+        p.too_deep = true;
+    }
+    p.has_error = true;
+    return false;
 }
 
 fn parser_advance(p: *mut Parser) {
@@ -487,7 +510,22 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
     return expr;
 }
 
+// Prefix operators and parentheses nest through here: count them.
 fn parse_unary(p: *mut Parser) -> *mut AstNode {
+    let saved: u32 = p.depth;
+    if !parse_deeper(p) { // past the limit: no deeper recursion; skip a token so parsing advances
+        let stub: *mut AstNode = ast_alloc_node(p.arena, NODE_INT, p.current);
+        stub.tok.slice = "0";
+        parser_advance(p);
+        p.depth = saved;
+        return stub;
+    }
+    let n: *mut AstNode = parse_unary_node(p);
+    p.depth = saved;
+    return n;
+}
+
+fn parse_unary_node(p: *mut Parser) -> *mut AstNode {
     let tok: Token = p.current;
     if tok.tag == TOK_TRY {
         parser_advance(p);
@@ -542,6 +580,7 @@ fn parse_unary(p: *mut Parser) -> *mut AstNode {
 }
 
 fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
+    let saved: u32 = p.depth;
     let mut left: *mut AstNode = parse_unary(p);
 
     let mut running: bool = true;
@@ -554,6 +593,7 @@ fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
         } else {
             let op_tok: Token = p.current;
             parser_advance(p);
+            let _ = parse_deeper(p); // each operator of a chain is one more level (a + b + c ...)
             let right: *mut AstNode = parse_expr(p, prec + 1);
             let bin: *mut AstNode = ast_alloc_node(p.arena, NODE_BINARY, op_tok);
             bin.left = left;
@@ -561,6 +601,7 @@ fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
             left = bin;
         }
     }
+    p.depth = saved;
     if min_prec == 0 {
         if p.current.tag == TOK_CATCH { // expr catch default
             let c: *mut AstNode = ast_alloc_node(p.arena, NODE_CATCH, p.current);
@@ -2508,11 +2549,13 @@ fn is_untyped_float(expr: *mut AstNode) -> bool {
     if expr.tok.tag == TOK_STAR { arith = true; }
     if expr.tok.tag == TOK_SLASH { arith = true; }
     if !arith { return false; }
-    if is_untyped_float(expr.left) {
-        if is_untyped_float(expr.right) { return true; }
-        return is_int_literal(expr.right);
+    // The right side first: in a long left-leaning chain (a + b + c ...) it is a leaf, so a
+    // chain with any non-literal term is answered without walking the whole left spine.
+    if is_untyped_float(expr.right) {
+        if is_untyped_float(expr.left) { return true; }
+        return is_int_literal(expr.left);
     }
-    if is_untyped_float(expr.right) { return is_int_literal(expr.left); }
+    if is_int_literal(expr.right) { return is_untyped_float(expr.left); }
     return false;
 }
 
@@ -3028,9 +3071,9 @@ fn is_untyped_int(expr: *mut AstNode) -> bool {
     if expr.tag != NODE_BINARY { return false; }
     if is_comparison_tok(expr.tok.tag) { return false; }
     if expr.type_name.len > 0 { return false; }
-    if !is_untyped_int(expr.left) { return false; }
-    if is_shift_tok(expr.tok.tag) { return true; } // the count does not decide the type
-    return is_untyped_int(expr.right);
+    if is_shift_tok(expr.tok.tag) { return is_untyped_int(expr.left); } // the count does not decide the type
+    if !is_untyped_int(expr.right) { return false; } // right first: see is_untyped_float
+    return is_untyped_int(expr.left);
 }
 
 // `buf[a..b]` on a fixed-size array stored in a local variable (directly, or as a field or
@@ -3294,9 +3337,138 @@ fn is_bytes_view_call(e: *mut AstNode) -> bool {
     return false;
 }
 
+// check_expr_use is a small dispatcher, so that the frames of a deep expression (a long chain
+// of binary operators) stay small; the work is in check_binary_use and check_expr_use_node.
 fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return true; }
 
+    if expr.tag == NODE_BINARY { // own frame: a long a + b + c ... recurses through here
+        return check_binary_use(v, expr);
+    }
+    return check_expr_use_node(v, expr);
+}
+
+fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
+    if !validator_check_operands(v, expr) { return false; }
+    if is_logical_tok(expr.tok.tag) { // && / ||: conditions, not numbers
+        let mut side: *mut AstNode = expr.left;
+        while side != (0).as(*mut AstNode) {
+            let st: string = validator_expr_type(v, side);
+            if st.len > 0 {
+                if !str_eq(st, "bool") {
+                    print_src_loc(v.srcmap, expr.tok);
+                    print_str_raw("error: '");
+                    print_str_raw(expr.tok.slice);
+                    print_str_raw("' needs bool operands, not ");
+                    print_str_raw(st);
+                    print_str_raw(" (compare it, e.g. x != 0)\n");
+                    v.has_error = true;
+                    return false;
+                }
+            }
+            if side == expr.right { break; }
+            side = expr.right;
+        }
+        if !check_expr_use(v, expr.left) { return false; }
+        if v.snaps == (0).as(*mut Arena) { return check_expr_use(v, expr.right); }
+        // The right side may not run: afterwards, join the states with and without it,
+        // as for an `if` without `else` (a sys_close there may not have happened).
+        let mark: usize = v.snaps.offset;
+        let skipped: *mut VSnap = vsnap_alloc(v);
+        if skipped.as(usize) == 0 { return false; }
+        vsnap_take(v, skipped);
+        if !check_expr_use(v, expr.right) { return false; }
+        vsnap_join(v, skipped);
+        v.snaps.offset = mark;
+        return true;
+    }
+    let mut bitwise: bool = expr.tok.tag == TOK_AMP;
+    if expr.tok.tag == TOK_PIPE { bitwise = true; }
+    if expr.tok.tag == TOK_CARET { bitwise = true; }
+    // Arithmetic and shifts take numbers (and + / - a pointer step), never a bool: the
+    // backends would disagree on what `true + 1` is.
+    let mut numeric: bool = bitwise;
+    if !is_bool_op_tok(expr.tok.tag) { numeric = true; }
+    if numeric {
+        let mut side: *mut AstNode = expr.left;
+        while side != (0).as(*mut AstNode) {
+            let mut st: string = validator_expr_type(v, side);
+            if side.tag == NODE_ADDRESS_OF { st = "a pointer"; } // `x & &y`
+            let mut non_int: bool = str_eq(st, "bool");
+            if bitwise { // a pointer would expose an address
+                if st.len > 0 {
+                    if st[0] == 42 { non_int = true; }
+                    if st[0] == 38 { non_int = true; }
+                    if side.tag == NODE_ADDRESS_OF { non_int = true; }
+                }
+            }
+            if non_int {
+                print_src_loc(v.srcmap, expr.tok);
+                print_str_raw("error: '");
+                print_str_raw(expr.tok.slice);
+                if bitwise { print_str_raw("' is defined for integers only, not for "); }
+                else { print_str_raw("' is defined for numbers only, not for "); }
+                print_str_raw(st);
+                if bitwise {
+                    if str_eq(st, "bool") { print_str_raw(" (for conditions use && or ||)"); }
+                }
+                print_str_raw("\n");
+                v.has_error = true;
+                return false;
+            }
+            if side == expr.right { break; }
+            side = expr.right;
+        }
+    }
+    if !validator_type_int_operands(v, expr) { return false; }
+    let mut float_operand: bool = validator_is_float(v, expr.left);
+    if validator_is_float(v, expr.right) { float_operand = true; }
+    if float_operand {
+        let mut is_equality: bool = expr.tok.tag == TOK_EQEQ;
+        if expr.tok.tag == TOK_NEQ { is_equality = true; }
+        if is_equality {
+            print("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN");
+            v.has_error = true;
+            return false;
+        }
+        let mut int_only: bool = expr.tok.tag == TOK_PERCENT;
+        if expr.tok.tag == TOK_AMP { int_only = true; }
+        if expr.tok.tag == TOK_PIPE { int_only = true; }
+        if expr.tok.tag == TOK_CARET { int_only = true; }
+        if expr.tok.tag == TOK_SHL { int_only = true; }
+        if expr.tok.tag == TOK_SHR { int_only = true; }
+        if int_only {
+            print("error: the operators % & | ^ << >> are defined for integers only, not for floats");
+            v.has_error = true;
+            return false;
+        }
+        // A literal operand takes the type of a typed float operand (f32 * 0.5 is f32).
+        if is_untyped_float(expr.right) {
+            if !is_untyped_float(expr.left) { bind_to_target(validator_expr_type(v, expr.left), expr.right); }
+        }
+        if is_untyped_float(expr.left) {
+            if !is_untyped_float(expr.right) { bind_to_target(validator_expr_type(v, expr.right), expr.left); }
+        }
+        // The integer side of a mixed operation is converted to the float type.
+        let lt: string = validator_expr_type(v, expr.left);
+        let rt: string = validator_expr_type(v, expr.right);
+        if is_float_type_name(lt) {
+            if !is_float_type_name(rt) {
+                if !validator_check_lossless_to_float(v, lt, expr.right, "a float operation") { return false; }
+            }
+        }
+        if is_float_type_name(rt) {
+            if !is_float_type_name(lt) {
+                if !validator_check_lossless_to_float(v, rt, expr.left, "a float operation") { return false; }
+            }
+        }
+    }
+    if !check_expr_use(v, expr.left) { return false; }
+    return check_expr_use(v, expr.right);
+    return true;
+}
+
+fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_IDENT {
         if v.initializing_var.len > 0 {
             if str_eq(expr.tok.slice, v.initializing_var) {
@@ -3699,124 +3871,6 @@ fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
             v.has_error = true;
             return false;
         }
-        return check_expr_use(v, expr.right);
-    }
-    if expr.tag == NODE_BINARY {
-        if !validator_check_operands(v, expr) { return false; }
-        if is_logical_tok(expr.tok.tag) { // && / ||: conditions, not numbers
-            let mut side: *mut AstNode = expr.left;
-            while side != (0).as(*mut AstNode) {
-                let st: string = validator_expr_type(v, side);
-                if st.len > 0 {
-                    if !str_eq(st, "bool") {
-                        print_src_loc(v.srcmap, expr.tok);
-                        print_str_raw("error: '");
-                        print_str_raw(expr.tok.slice);
-                        print_str_raw("' needs bool operands, not ");
-                        print_str_raw(st);
-                        print_str_raw(" (compare it, e.g. x != 0)\n");
-                        v.has_error = true;
-                        return false;
-                    }
-                }
-                if side == expr.right { break; }
-                side = expr.right;
-            }
-            if !check_expr_use(v, expr.left) { return false; }
-            if v.snaps == (0).as(*mut Arena) { return check_expr_use(v, expr.right); }
-            // The right side may not run: afterwards, join the states with and without it,
-            // as for an `if` without `else` (a sys_close there may not have happened).
-            let mark: usize = v.snaps.offset;
-            let skipped: *mut VSnap = vsnap_alloc(v);
-            if skipped.as(usize) == 0 { return false; }
-            vsnap_take(v, skipped);
-            if !check_expr_use(v, expr.right) { return false; }
-            vsnap_join(v, skipped);
-            v.snaps.offset = mark;
-            return true;
-        }
-        let mut bitwise: bool = expr.tok.tag == TOK_AMP;
-        if expr.tok.tag == TOK_PIPE { bitwise = true; }
-        if expr.tok.tag == TOK_CARET { bitwise = true; }
-        // Arithmetic and shifts take numbers (and + / - a pointer step), never a bool: the
-        // backends would disagree on what `true + 1` is.
-        let mut numeric: bool = bitwise;
-        if !is_bool_op_tok(expr.tok.tag) { numeric = true; }
-        if numeric {
-            let mut side: *mut AstNode = expr.left;
-            while side != (0).as(*mut AstNode) {
-                let mut st: string = validator_expr_type(v, side);
-                if side.tag == NODE_ADDRESS_OF { st = "a pointer"; } // `x & &y`
-                let mut non_int: bool = str_eq(st, "bool");
-                if bitwise { // a pointer would expose an address
-                    if st.len > 0 {
-                        if st[0] == 42 { non_int = true; }
-                        if st[0] == 38 { non_int = true; }
-                        if side.tag == NODE_ADDRESS_OF { non_int = true; }
-                    }
-                }
-                if non_int {
-                    print_src_loc(v.srcmap, expr.tok);
-                    print_str_raw("error: '");
-                    print_str_raw(expr.tok.slice);
-                    if bitwise { print_str_raw("' is defined for integers only, not for "); }
-                    else { print_str_raw("' is defined for numbers only, not for "); }
-                    print_str_raw(st);
-                    if bitwise {
-                        if str_eq(st, "bool") { print_str_raw(" (for conditions use && or ||)"); }
-                    }
-                    print_str_raw("\n");
-                    v.has_error = true;
-                    return false;
-                }
-                if side == expr.right { break; }
-                side = expr.right;
-            }
-        }
-        if !validator_type_int_operands(v, expr) { return false; }
-        let mut float_operand: bool = validator_is_float(v, expr.left);
-        if validator_is_float(v, expr.right) { float_operand = true; }
-        if float_operand {
-            let mut is_equality: bool = expr.tok.tag == TOK_EQEQ;
-            if expr.tok.tag == TOK_NEQ { is_equality = true; }
-            if is_equality {
-                print("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN");
-                v.has_error = true;
-                return false;
-            }
-            let mut int_only: bool = expr.tok.tag == TOK_PERCENT;
-            if expr.tok.tag == TOK_AMP { int_only = true; }
-            if expr.tok.tag == TOK_PIPE { int_only = true; }
-            if expr.tok.tag == TOK_CARET { int_only = true; }
-            if expr.tok.tag == TOK_SHL { int_only = true; }
-            if expr.tok.tag == TOK_SHR { int_only = true; }
-            if int_only {
-                print("error: the operators % & | ^ << >> are defined for integers only, not for floats");
-                v.has_error = true;
-                return false;
-            }
-            // A literal operand takes the type of a typed float operand (f32 * 0.5 is f32).
-            if is_untyped_float(expr.right) {
-                if !is_untyped_float(expr.left) { bind_to_target(validator_expr_type(v, expr.left), expr.right); }
-            }
-            if is_untyped_float(expr.left) {
-                if !is_untyped_float(expr.right) { bind_to_target(validator_expr_type(v, expr.right), expr.left); }
-            }
-            // The integer side of a mixed operation is converted to the float type.
-            let lt: string = validator_expr_type(v, expr.left);
-            let rt: string = validator_expr_type(v, expr.right);
-            if is_float_type_name(lt) {
-                if !is_float_type_name(rt) {
-                    if !validator_check_lossless_to_float(v, lt, expr.right, "a float operation") { return false; }
-                }
-            }
-            if is_float_type_name(rt) {
-                if !is_float_type_name(lt) {
-                    if !validator_check_lossless_to_float(v, rt, expr.left, "a float operation") { return false; }
-                }
-            }
-        }
-        if !check_expr_use(v, expr.left) { return false; }
         return check_expr_use(v, expr.right);
     }
     if expr.tag == NODE_UNARY {

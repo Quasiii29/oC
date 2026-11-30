@@ -655,6 +655,8 @@ fn cg_int_c_type(expr: *mut AstNode) -> string {
     return to_c_type(expr.type_name);
 }
 
+// A small dispatcher (see check_expr_use): binary operators in codegen_binary, the rest in
+// codegen_expr_node.
 fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
     if expr == (0).as(*mut AstNode) {
         return;
@@ -688,6 +690,132 @@ fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
         }
     }
 
+    if expr.tag == NODE_BINARY { // own frame: a long a + b + c ... recurses through here
+        codegen_binary(expr, out);
+        return;
+    }
+    codegen_expr_node(expr, out);
+}
+
+fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
+    if is_logical_tok(expr.tok.tag) {
+        buf_append(out, "(");
+        codegen_expr(expr.left, out);
+        buf_append(out, " ");
+        buf_append(out, expr.tok.slice);
+        buf_append(out, " ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        return;
+    }
+    let mut float_op: bool = cg_float_type(expr.left, out).len > 0;
+    if cg_float_type(expr.right, out).len > 0 { float_op = true; }
+    if float_op {
+        let mut checked: bool = out.fp_trap;
+        if is_comparison_tok(expr.tok.tag) { checked = false; }
+        if checked { buf_append(out, "__OC_FCHK("); }
+        buf_append(out, "(");
+        codegen_expr(expr.left, out);
+        buf_append(out, " ");
+        buf_append(out, expr.tok.slice);
+        buf_append(out, " ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        if checked { cg_fchk_close(out, expr.tok); }
+        return;
+    }
+    if expr.tok.tag == TOK_SLASH {
+        buf_append(out, "__OC_DIV(");
+        codegen_expr(expr.left, out);
+        buf_append(out, ", ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        return;
+    }
+    if expr.tok.tag == TOK_PERCENT {
+        buf_append(out, "__OC_MOD(");
+        codegen_expr(expr.left, out);
+        buf_append(out, ", ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        return;
+    }
+    if !is_expr_pointer(expr.left, out) {
+        if !is_expr_pointer(expr.right, out) {
+            if expr.tok.tag == TOK_PLUS {
+                buf_append(out, "__OC_ADD(");
+                codegen_expr(expr.left, out);
+                buf_append(out, ", ");
+                codegen_expr(expr.right, out);
+                buf_append(out, ")");
+                return;
+            }
+            if expr.tok.tag == TOK_MINUS {
+                buf_append(out, "__OC_SUB(");
+                codegen_expr(expr.left, out);
+                buf_append(out, ", ");
+                codegen_expr(expr.right, out);
+                buf_append(out, ")");
+                return;
+            }
+            if expr.tok.tag == TOK_STAR {
+                buf_append(out, "__OC_MUL(");
+                codegen_expr(expr.left, out);
+                buf_append(out, ", ");
+                codegen_expr(expr.right, out);
+                buf_append(out, ")");
+                return;
+            }
+            let mut bitwise: bool = expr.tok.tag == TOK_AMP;
+            if expr.tok.tag == TOK_PIPE { bitwise = true; }
+            if expr.tok.tag == TOK_CARET { bitwise = true; }
+            if bitwise {
+                buf_append(out, "__OC_BIT(");
+                codegen_expr(expr.left, out);
+                buf_append(out, ", ");
+                buf_append(out, expr.tok.slice);
+                buf_append(out, ", ");
+                codegen_expr(expr.right, out);
+                buf_append(out, ")");
+                return;
+            }
+        }
+    }
+    if is_comparison_tok(expr.tok.tag) {
+        // Left operand first, as on the native backend (C leaves the order unspecified,
+        // which matters when both sides can panic).
+        buf_append(out, "__OC_SEQ(");
+        codegen_expr(expr.left, out);
+        buf_append(out, ", ");
+        buf_append(out, expr.tok.slice);
+        buf_append(out, ", ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        return;
+    }
+    let shift_t: string = cg_int_c_type(expr);
+    if shift_t.len > 0 {
+        // In the type of the left operand; a count of its width or more panics.
+        if expr.tok.tag == TOK_SHL { buf_append(out, "__OC_SHL("); } else { buf_append(out, "__OC_SHR("); }
+        buf_append(out, shift_t);
+        buf_append(out, ", ");
+        codegen_expr(expr.left, out);
+        buf_append(out, ", ");
+        codegen_expr(expr.right, out);
+        buf_append(out, ")");
+        return;
+    }
+    buf_append(out, "(");
+    codegen_expr(expr.left, out);
+    buf_append(out, " ");
+    buf_append(out, expr.tok.slice);
+    buf_append(out, " ");
+    codegen_expr(expr.right, out);
+    buf_append(out, ")");
+    return;
+}
+
+fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
     if expr.tag == NODE_INT {
         // A literal the validator gave a type (from its place or the other operand) is
         // computed in that type; C would give it int.
@@ -1078,123 +1206,6 @@ fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
         return;
     }
 
-    if expr.tag == NODE_BINARY {
-        if is_logical_tok(expr.tok.tag) {
-            buf_append(out, "(");
-            codegen_expr(expr.left, out);
-            buf_append(out, " ");
-            buf_append(out, expr.tok.slice);
-            buf_append(out, " ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            return;
-        }
-        let mut float_op: bool = cg_float_type(expr.left, out).len > 0;
-        if cg_float_type(expr.right, out).len > 0 { float_op = true; }
-        if float_op {
-            let mut checked: bool = out.fp_trap;
-            if is_comparison_tok(expr.tok.tag) { checked = false; }
-            if checked { buf_append(out, "__OC_FCHK("); }
-            buf_append(out, "(");
-            codegen_expr(expr.left, out);
-            buf_append(out, " ");
-            buf_append(out, expr.tok.slice);
-            buf_append(out, " ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            if checked { cg_fchk_close(out, expr.tok); }
-            return;
-        }
-        if expr.tok.tag == TOK_SLASH {
-            buf_append(out, "__OC_DIV(");
-            codegen_expr(expr.left, out);
-            buf_append(out, ", ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            return;
-        }
-        if expr.tok.tag == TOK_PERCENT {
-            buf_append(out, "__OC_MOD(");
-            codegen_expr(expr.left, out);
-            buf_append(out, ", ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            return;
-        }
-        if !is_expr_pointer(expr.left, out) {
-            if !is_expr_pointer(expr.right, out) {
-                if expr.tok.tag == TOK_PLUS {
-                    buf_append(out, "__OC_ADD(");
-                    codegen_expr(expr.left, out);
-                    buf_append(out, ", ");
-                    codegen_expr(expr.right, out);
-                    buf_append(out, ")");
-                    return;
-                }
-                if expr.tok.tag == TOK_MINUS {
-                    buf_append(out, "__OC_SUB(");
-                    codegen_expr(expr.left, out);
-                    buf_append(out, ", ");
-                    codegen_expr(expr.right, out);
-                    buf_append(out, ")");
-                    return;
-                }
-                if expr.tok.tag == TOK_STAR {
-                    buf_append(out, "__OC_MUL(");
-                    codegen_expr(expr.left, out);
-                    buf_append(out, ", ");
-                    codegen_expr(expr.right, out);
-                    buf_append(out, ")");
-                    return;
-                }
-                let mut bitwise: bool = expr.tok.tag == TOK_AMP;
-                if expr.tok.tag == TOK_PIPE { bitwise = true; }
-                if expr.tok.tag == TOK_CARET { bitwise = true; }
-                if bitwise {
-                    buf_append(out, "__OC_BIT(");
-                    codegen_expr(expr.left, out);
-                    buf_append(out, ", ");
-                    buf_append(out, expr.tok.slice);
-                    buf_append(out, ", ");
-                    codegen_expr(expr.right, out);
-                    buf_append(out, ")");
-                    return;
-                }
-            }
-        }
-        if is_comparison_tok(expr.tok.tag) {
-            // Left operand first, as on the native backend (C leaves the order unspecified,
-            // which matters when both sides can panic).
-            buf_append(out, "__OC_SEQ(");
-            codegen_expr(expr.left, out);
-            buf_append(out, ", ");
-            buf_append(out, expr.tok.slice);
-            buf_append(out, ", ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            return;
-        }
-        let shift_t: string = cg_int_c_type(expr);
-        if shift_t.len > 0 {
-            // In the type of the left operand; a count of its width or more panics.
-            if expr.tok.tag == TOK_SHL { buf_append(out, "__OC_SHL("); } else { buf_append(out, "__OC_SHR("); }
-            buf_append(out, shift_t);
-            buf_append(out, ", ");
-            codegen_expr(expr.left, out);
-            buf_append(out, ", ");
-            codegen_expr(expr.right, out);
-            buf_append(out, ")");
-            return;
-        }
-        buf_append(out, "(");
-        codegen_expr(expr.left, out);
-        buf_append(out, " ");
-        buf_append(out, expr.tok.slice);
-        buf_append(out, " ");
-        codegen_expr(expr.right, out);
-        buf_append(out, ")");
-        return;
-    }
 }
 
 // && and ||: bool operands, a bool result, and the right side runs only when it decides it.
