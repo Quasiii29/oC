@@ -8470,7 +8470,11 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_CARET)) {
     bitwise = true;
     }
-    if (bitwise) {
+    bool numeric = bitwise;
+    if ((!is_bool_op_tok(((((__oc_notnull(expr))->tok)).tag)))) {
+    numeric = true;
+    }
+    if (numeric) {
     AstNode* side = ((__oc_notnull(expr))->left);
     while (__OC_SEQ(side, !=, ((AstNode*)(0)))) {
     oc_string st = validator_expr_type(v, side);
@@ -8478,6 +8482,7 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     st = (oc_string){ .ptr = (const uint8_t*)("a pointer"), .len = sizeof("a pointer") - 1 };
     }
     bool non_int = str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 });
+    if (bitwise) {
     if (__OC_SEQ(((st).len), >, ((size_t)0))) {
     if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)42))) {
     non_int = true;
@@ -8489,14 +8494,22 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     non_int = true;
     }
     }
+    }
     if (non_int) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
     print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    if (bitwise) {
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for integers only, not for "), .len = sizeof("' is defined for integers only, not for ") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for numbers only, not for "), .len = sizeof("' is defined for numbers only, not for ") - 1 });
+    }
     print_str_raw(st);
+    if (bitwise) {
     if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (for conditions use && or ||)"), .len = sizeof(" (for conditions use && or ||)") - 1 });
+    }
     }
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
@@ -8581,6 +8594,20 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_UNARY)) {
     if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
     return false;
+    }
+    bool numeric_op = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_TILDE);
+    if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
+    numeric_op = true;
+    }
+    if (numeric_op) {
+    if (str_eq(validator_expr_type(v, ((__oc_notnull(expr))->left)), (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is defined for numbers only, not for bool (use ! to negate a condition)\012"), .len = sizeof("' is defined for numbers only, not for bool (use ! to negate a condition)\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     }
     bool typed_op = __OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_TILDE);
     if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
