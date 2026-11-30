@@ -449,7 +449,9 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
                     fa_node.left = expr;
                     expr = fa_node;
                 }
-            } else {
+            } else { // `s.` with no field name (it would silently mean `s`)
+                parser_error(p, p.current, "parse error: a field name must follow '.', not");
+                p.has_error = true;
                 running = false;
             }
         } else if p.current.tag == TOK_AS {
