@@ -1,0 +1,7 @@
+// Issue #108: field access on a value without fields is an oC error (int).
+fn main() {
+    let mut x: i64 = 41;
+    print(x.zz);
+    x.zz = 99;
+    print(x);
+}

@@ -1,0 +1,3 @@
+// Issue #108: field access on a value without fields is an oC error (enum).
+enum C { R, G }
+fn main() { let c: C = C.G; print(c.nope); }
