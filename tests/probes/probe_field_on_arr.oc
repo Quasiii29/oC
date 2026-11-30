@@ -1,0 +1,5 @@
+// Issue #108: field access on a value without fields is an oC error (arr).
+fn main() {
+    let a: [3]i64 = [10, 20, 30];
+    print(a.len);
+}

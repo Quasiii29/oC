@@ -6084,6 +6084,26 @@ bool validator_has_field(Validator* v, oc_string s_name, oc_string f_name, Token
 
 bool validator_check_field(Validator* v, AstNode* expr) {
     oc_string base = strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left)));
+    bool has_fields = str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
+    if (validator_is_struct_type(v, base)) {
+    has_fields = true;
+    }
+    if (__OC_SEQ(((base).len), >, ((size_t)0))) {
+    if ((!has_fields)) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '."), .len = sizeof("error: '.") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' on a value of type "), .len = sizeof("' on a value of type ") - 1 });
+    print_str_raw(base);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(", which has no fields"), .len = sizeof(", which has no fields") - 1 });
+    if (__OC_SEQ(__oc_index_str(base, 0), ==, ((uint8_t)91))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (the length of an array is part of its type)"), .len = sizeof(" (the length of an array is part of its type)") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
     return validator_has_field(v, base, ((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(expr))->tok));
 }
 
@@ -6696,6 +6716,12 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     return (oc_string){ .ptr = (const uint8_t*)("u8"), .len = sizeof("u8") - 1 };
     }
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) {
+    base = strip_ptr_type(base);
+    if ((!starts_with(base, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
+    return base;
+    }
+    }
     if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
     size_t close = ((size_t)1);
     while (__OC_SEQ(close, <, ((base).len))) {
@@ -6708,9 +6734,6 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     return __oc_slice_str(base, __OC_ADD(close, ((size_t)1)), ((base).len));
-    }
-    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) {
-    return strip_ptr_type(base);
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
