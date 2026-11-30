@@ -8663,8 +8663,24 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
     return false;
     }
-    if (validator_is_float(v, ((__oc_notnull(expr))->right))) {
-    fwrite("error: an index must be an integer; convert the float with .as(usize)", 1, sizeof("error: an index must be an integer; convert the float with .as(usize)") - 1, stdout); fputc('\n', stdout);
+    AstNode* idx = ((__oc_notnull(expr))->right);
+    if (__OC_SEQ(idx, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(idx))->tag), ==, NODE_CALL)) {
+    if (str_eq(((((__oc_notnull(idx))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_bound"), .len = sizeof("__oc_bound") - 1 })) {
+    idx = ((__oc_notnull(idx))->left);
+    }
+    }
+    }
+    oc_string it = validator_expr_type(v, idx);
+    bool not_int = is_float_type_name(it);
+    if (str_eq(it, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    not_int = true;
+    }
+    if (not_int) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: an index must be an integer, not "), .len = sizeof("error: an index must be an integer, not ") - 1 });
+    print_str_raw(it);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("; convert it with .as(usize)\012"), .len = sizeof("; convert it with .as(usize)\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
