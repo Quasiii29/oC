@@ -5012,6 +5012,29 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if stmt.tag == NODE_WHILE { return validate_while(v, stmt); }
 
     if stmt.tag == NODE_PRINT {
+        // print shows numbers, bools, strings and a [N]u8 as text. Anything else (an array,
+        // a struct, a pointer) would print an address on one backend at least.
+        let pt: string = validator_expr_type(v, stmt.left);
+        if pt.len > 0 {
+            let mut shown: bool = is_scalar_value_type(pt);
+            if is_float_type_name(pt) { shown = true; }
+            if str_eq(pt, "string") { shown = true; }
+            if starts_with(pt, "[") {
+                if ends_with(pt, "]u8") { shown = true; }
+            }
+            if !shown {
+                print_src_loc(v.srcmap, stmt.tok);
+                print_str_raw("error: print cannot show a value of type ");
+                print_str_raw(pt);
+                if starts_with(pt, "[") { print_str_raw(" (print its elements)"); }
+                else if pt[0] == 42 { print_str_raw(" (print p.as(usize) for the address, or cstr_to_string(p) for the text of a C string)"); }
+                else if pt[0] == 38 { print_str_raw(" (print p.as(usize) for the address)"); }
+                else { print_str_raw(" (print its fields)"); }
+                print_str_raw("\n");
+                v.has_error = true;
+                return false;
+            }
+        }
         return check_expr_use(v, stmt.left);
     }
 

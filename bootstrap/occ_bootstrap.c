@@ -10008,6 +10008,45 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     return validate_while(v, stmt);
     }
     if (__OC_SEQ(((__oc_notnull(stmt))->tag), ==, NODE_PRINT)) {
+    oc_string pt = validator_expr_type(v, ((__oc_notnull(stmt))->left));
+    if (__OC_SEQ(((pt).len), >, ((size_t)0))) {
+    bool shown = is_scalar_value_type(pt);
+    if (is_float_type_name(pt)) {
+    shown = true;
+    }
+    if (str_eq(pt, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    shown = true;
+    }
+    if (starts_with(pt, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
+    if (ends_with(pt, (oc_string){ .ptr = (const uint8_t*)("]u8"), .len = sizeof("]u8") - 1 })) {
+    shown = true;
+    }
+    }
+    if ((!shown)) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: print cannot show a value of type "), .len = sizeof("error: print cannot show a value of type ") - 1 });
+    print_str_raw(pt);
+    if (starts_with(pt, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (print its elements)"), .len = sizeof(" (print its elements)") - 1 });
+    }
+    else {
+    if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)42))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (print p.as(usize) for the address, or cstr_to_string(p) for the text of a C string)"), .len = sizeof(" (print p.as(usize) for the address, or cstr_to_string(p) for the text of a C string)") - 1 });
+    }
+    else {
+    if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)38))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (print p.as(usize) for the address)"), .len = sizeof(" (print p.as(usize) for the address)") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (print its fields)"), .len = sizeof(" (print its fields)") - 1 });
+    }
+    }
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
     return check_expr_use(v, ((__oc_notnull(stmt))->left));
     }
     return check_expr_use(v, stmt);
