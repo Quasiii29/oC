@@ -3139,6 +3139,10 @@ fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: st
         }
         return bind_int_literals(v, expr.left, t, place);
     }
+    if is_wrapping_call(expr) { // both arguments, so the operation is done in t
+        if !bind_int_literals(v, expr.left, t, place) { return false; }
+        return bind_int_literals(v, expr.left.next, t, place);
+    }
     if expr.tag == NODE_BINARY {
         if !bind_int_literals(v, expr.left, t, place) { return false; }
         if is_shift_tok(expr.tok.tag) {
@@ -3200,8 +3204,15 @@ fn int_literal_default_type(text: string) -> string {
 }
 
 // The type arithmetic on untyped literals has when no context types it.
+fn is_wrapping_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) || e.tag != NODE_CALL { return false; }
+    if wrapping_op(e.tok.slice).len == 0 { return false; }
+    return e.left != (0).as(*mut AstNode) && e.left.next != (0).as(*mut AstNode);
+}
+
 fn untyped_int_type(expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return "i64"; }
+    if is_wrapping_call(expr) { return int_rank_type(untyped_int_type(expr.left), untyped_int_type(expr.left.next)); }
     if expr.tag == NODE_INT { return int_literal_default_type(expr.tok.slice); }
     if expr.tag == NODE_UNARY {
         if expr.tok.tag == TOK_MINUS {
@@ -3225,6 +3236,10 @@ fn is_untyped_int(expr: *mut AstNode) -> bool {
     if expr.tag == NODE_UNARY {
         if expr.tok.tag == TOK_BANG { return false; }
         if expr.type_name.len > 0 { return false; } // already bound
+        return is_untyped_int(expr.left);
+    }
+    if is_wrapping_call(expr) { // wrapping_sub(1 >> 63, 1): only literals, like 0 - 1
+        if !is_untyped_int(expr.left.next) { return false; }
         return is_untyped_int(expr.left);
     }
     if expr.tag != NODE_BINARY { return false; }
@@ -5426,6 +5441,7 @@ fn bind_free_ints(v: *mut Validator, n: *mut AstNode) -> bool {
     while cur != (0).as(*mut AstNode) {
         let mut ops: bool = cur.tag == NODE_BINARY;
         if cur.tag == NODE_UNARY { ops = true; }
+        if is_wrapping_call(cur) { ops = true; }
         let mut free: bool = false;
         if ops { free = is_untyped_int(cur); }
         if free {
