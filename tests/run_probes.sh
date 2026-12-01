@@ -129,6 +129,7 @@ COMPILE_REJECT=(
   "probe_field_on_untyped_let.oc|probe_field_on_untyped_let.oc:3:13: error: '.zz' on a value of type i64, which has no fields"
   "probe_untyped_array_let.oc|probe_untyped_array_let.oc:2:9: error: an array literal needs a declared type, as in let a: [N]i64 = [...]"
   "probe_reserved_name.oc|probe_reserved_name.oc:2:9: error: names starting with __ are reserved for the compiler: '__x'"
+  "probe_const_array.oc|probe_const_array.oc:1:5: error: top-level constant 'TABLE' is an array; a constant must be a number, bool, string or enum literal"
   "probe_unknown_type1.oc|probe_unknown_type1.oc:3:9: error: unknown type 'bo'"
   "probe_unknown_type2.oc|probe_unknown_type2.oc:2:4: error: unknown type 'u3'"
   "probe_unknown_read.oc|probe_unknown_read.oc:5:13: error: S has no field 'a0'"

@@ -5422,6 +5422,40 @@ fn bind_free_ints(v: *mut Validator, n: *mut AstNode) -> bool {
     return true;
 }
 
+// A top-level constant is a number, bool, string or enum value written as a literal (or a cast
+// of one), of a type that is not an array or a struct (#119): both backends emit exactly these,
+// and nothing else is checked or computed at the top level.
+fn check_const_decl(root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool {
+    let t: string = k.type_name;
+    let mut what: string = "";
+    if starts_with(t, "[") { what = "an array"; }
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_STRUCT_DECL && str_eq(d.tok.slice, t) { what = "a struct"; }
+        d = d.next;
+    }
+    if what.len == 0 && !is_const_literal(k.left) { what = "a computed value"; }
+    if what.len == 0 { return true; }
+    print_src_loc(m, k.tok);
+    print_str_raw("error: top-level constant '");
+    print_str_raw(k.tok.slice);
+    print_str_raw("' is ");
+    print_str_raw(what);
+    print_str_raw("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\n");
+    return false;
+}
+
+fn is_const_literal(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_INT || e.tag == NODE_FLOAT || e.tag == NODE_BOOL || e.tag == NODE_STRING { return true; }
+    if e.tag == NODE_UNARY && e.tok.tag == TOK_MINUS {
+        if e.left == (0).as(*mut AstNode) { return false; }
+        return e.left.tag == NODE_INT || e.left.tag == NODE_FLOAT;
+    }
+    if e.tag == NODE_CAST { return is_const_literal(e.left); }
+    return false;
+}
+
 fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
     if !check_program_types(root, m, g) { return false; }
@@ -5429,7 +5463,10 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     if !check_string_escapes(m, root.left) { return false; }
     let mut top: *mut AstNode = root.left;
     while top != (0).as(*mut AstNode) {
-        if top.tag == NODE_LET { bind_to_target(top.type_name, top.left); } // let K: f32 = 0.1;
+        if top.tag == NODE_LET {
+            if !check_const_decl(root, m, top) { return false; }
+            bind_to_target(top.type_name, top.left); // let K: f32 = 0.1;
+        }
         top = top.next;
     }
     let mut fx_arena: Arena = arena_init(33554432); // summaries, then if/loop snapshots (v.snaps)

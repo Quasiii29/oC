@@ -1,0 +1,4 @@
+let TABLE: [2]i64 = [1, 2];
+fn main() {
+    print(TABLE[1]);
+}

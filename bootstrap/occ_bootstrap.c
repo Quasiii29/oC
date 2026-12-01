@@ -1135,6 +1135,8 @@ bool validate_while(Validator* v, AstNode* stmt);
 bool validate_stmt(Validator* v, AstNode* stmt);
 bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps);
 bool bind_free_ints(Validator* v, AstNode* n);
+bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k);
+bool is_const_literal(AstNode* e);
 bool validate_program(AstNode* root, SourceMap* m, Generics* g);
 void callee_first_order(FnEffects* fx, AstNode** by_slot, size_t s, bool* seen, size_t* order, size_t* order_n);
 void callee_first_calls(FnEffects* fx, AstNode** by_slot, AstNode* n, bool* seen, size_t* order, size_t* order_n);
@@ -10518,6 +10520,53 @@ bool bind_free_ints(Validator* v, AstNode* n) {
     return true;
 }
 
+bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k) {
+    oc_string t = ((__oc_notnull(k))->type_name);
+    oc_string what = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if (starts_with(t, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
+    what = (oc_string){ .ptr = (const uint8_t*)("an array"), .len = sizeof("an array") - 1 };
+    }
+    AstNode* d = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL) && str_eq(((((__oc_notnull(d))->tok)).slice), t))) {
+    what = (oc_string){ .ptr = (const uint8_t*)("a struct"), .len = sizeof("a struct") - 1 };
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+    if ((__OC_SEQ(((what).len), ==, ((size_t)0)) && (!is_const_literal(((__oc_notnull(k))->left))))) {
+    what = (oc_string){ .ptr = (const uint8_t*)("a computed value"), .len = sizeof("a computed value") - 1 };
+    }
+    if (__OC_SEQ(((what).len), ==, ((size_t)0))) {
+    return true;
+    }
+    print_src_loc(m, ((__oc_notnull(k))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: top-level constant '"), .len = sizeof("error: top-level constant '") - 1 });
+    print_str_raw(((((__oc_notnull(k))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is "), .len = sizeof("' is ") - 1 });
+    print_str_raw(what);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\012"), .len = sizeof("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\012") - 1 });
+    return false;
+}
+
+bool is_const_literal(AstNode* e) {
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if ((((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INT) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FLOAT)) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_BOOL)) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_STRING))) {
+    return true;
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_UNARY) && __OC_SEQ(((((__oc_notnull(e))->tok)).tag), ==, TOK_MINUS))) {
+    if (__OC_SEQ(((__oc_notnull(e))->left), ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    return (__OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_INT) || __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_FLOAT));
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
+    return is_const_literal(((__oc_notnull(e))->left));
+    }
+    return false;
+}
+
 bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     if ((!check_unique_names(root, m))) {
     return false;
@@ -10534,6 +10583,9 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     AstNode* top = ((__oc_notnull(root))->left);
     while (__OC_SEQ(top, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(top))->tag), ==, NODE_LET)) {
+    if ((!check_const_decl(root, m, top))) {
+    return false;
+    }
     bind_to_target(((__oc_notnull(top))->type_name), ((__oc_notnull(top))->left));
     }
     top = ((__oc_notnull(top))->next);
