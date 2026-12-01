@@ -1109,6 +1109,7 @@ bool is_shift_tok(uint32_t tag);
 oc_string int_rank_type(oc_string a, oc_string b);
 oc_string wrapping_result_type(oc_string lt, oc_string rt);
 oc_string int_literal_default_type(oc_string text);
+bool is_wrapping_call(AstNode* e);
 oc_string untyped_int_type(AstNode* expr);
 bool is_untyped_int(AstNode* expr);
 oc_string get_local_array_slice_source(Validator* v, AstNode* expr);
@@ -7660,6 +7661,12 @@ bool bind_int_literals(Validator* v, AstNode* expr, oc_string t, oc_string place
     }
     return bind_int_literals(v, ((__oc_notnull(expr))->left), t, place);
     }
+    if (is_wrapping_call(expr)) {
+    if ((!bind_int_literals(v, ((__oc_notnull(expr))->left), t, place))) {
+    return false;
+    }
+    return bind_int_literals(v, ((__oc_notnull(((__oc_notnull(expr))->left)))->next), t, place);
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
     if ((!bind_int_literals(v, ((__oc_notnull(expr))->left), t, place))) {
     return false;
@@ -7753,9 +7760,22 @@ oc_string int_literal_default_type(oc_string text) {
     return (oc_string){ .ptr = (const uint8_t*)("i64"), .len = sizeof("i64") - 1 };
 }
 
+bool is_wrapping_call(AstNode* e) {
+    if ((__OC_SEQ(e, ==, ((AstNode*)(0))) || __OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_CALL))) {
+    return false;
+    }
+    if (__OC_SEQ(((wrapping_op(((((__oc_notnull(e))->tok)).slice))).len), ==, ((size_t)0))) {
+    return false;
+    }
+    return (__OC_SEQ(((__oc_notnull(e))->left), !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->next), !=, ((AstNode*)(0))));
+}
+
 oc_string untyped_int_type(AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)("i64"), .len = sizeof("i64") - 1 };
+    }
+    if (is_wrapping_call(expr)) {
+    return int_rank_type(untyped_int_type(((__oc_notnull(expr))->left)), untyped_int_type(((__oc_notnull(((__oc_notnull(expr))->left)))->next)));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INT)) {
     return int_literal_default_type(((((__oc_notnull(expr))->tok)).slice));
@@ -7791,6 +7811,12 @@ bool is_untyped_int(AstNode* expr) {
     return false;
     }
     if (__OC_SEQ(((((__oc_notnull(expr))->type_name)).len), >, ((size_t)0))) {
+    return false;
+    }
+    return is_untyped_int(((__oc_notnull(expr))->left));
+    }
+    if (is_wrapping_call(expr)) {
+    if ((!is_untyped_int(((__oc_notnull(((__oc_notnull(expr))->left)))->next)))) {
     return false;
     }
     return is_untyped_int(((__oc_notnull(expr))->left));
@@ -10534,6 +10560,9 @@ bool bind_free_ints(Validator* v, AstNode* n) {
     while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
     bool ops = __OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_BINARY);
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_UNARY)) {
+    ops = true;
+    }
+    if (is_wrapping_call(cur)) {
     ops = true;
     }
     bool free = false;
