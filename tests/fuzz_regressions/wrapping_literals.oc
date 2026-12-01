@@ -1,0 +1,11 @@
+// expect: run
+// fuzz finding (arith backend-mismatch, seed 704205434): a wrapping_* call on literals alone
+// takes the type of its place, as arithmetic on literals does. Here that is u64, so the divisor
+// is wrapping_sub(0u64, 1u64) = 18446744073709551615 and the quotient 0; C used to compute the
+// call in i64 and report an overflow, while native printed 0.
+fn main() {
+    print(((11738270678461502467).as(u64) / wrapping_sub((1 >> 63), 1)));
+    print(wrapping_sub(1, 2));
+    let b: u64 = 7;
+    print(b * wrapping_mul(3, 3));
+}
