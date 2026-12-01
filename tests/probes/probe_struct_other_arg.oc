@@ -1,0 +1,7 @@
+struct S { a: i64 }
+struct T { a: i64 }
+fn f(s: S) { print(s.a); }
+fn main() {
+    let t: T = T { a: 5 };
+    f(t);
+}
