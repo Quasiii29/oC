@@ -1117,7 +1117,7 @@ IPv4 Header Initialized. TTL: 64</code></pre>
 
         <h3>Returning a Value on Every Path</h3>
         <p>
-          A function with a return type must return a value on every path; one that can reach its end without a <code>return</code> is a compile error (<code>missing return: f can reach its end without returning a value</code>). An <code>if</code> counts only with an <code>else</code> whose branches both return, a <code>match</code> when every arm returns, and <code>while true</code> when its body has no <code>break</code>.
+          A function with a return type must return a value on every path; one that can reach its end without a <code>return</code> is a compile error (<code>missing return: f can reach its end without returning a value</code>). An <code>if</code> counts only with an <code>else</code> whose branches both return, a <code>match</code> when every arm returns, and <code>while true</code> when its body has no <code>break</code>. A function without a return type returns no value: its call can only stand alone as a statement (<code>g();</code>), and using it as a value (<code>let x: i64 = g();</code>, <code>print(g())</code>, an argument or an operand) is a compile error.
         </p>
 
         <h3>Parameter Passing Semantics</h3>
