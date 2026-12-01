@@ -101,7 +101,7 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
 
         <h3>Identifiers</h3>
         <p>
-          Identifiers designate variable names, function names, parameter names, struct identifiers, and field names. An identifier begins with an ASCII letter (<code>a-z</code>, <code>A-Z</code>) or underscore (<code>_</code>), followed by zero or more ASCII letters, digits (<code>0-9</code>), or underscores.
+          Identifiers designate variable names, function names, parameter names, struct identifiers, and field names. An identifier begins with an ASCII letter (<code>a-z</code>, <code>A-Z</code>) or underscore (<code>_</code>), followed by zero or more ASCII letters, digits (<code>0-9</code>), or underscores. A variable name cannot start with <code>__</code>: those names are reserved for the compiler's own temporaries.
         </p>
 
         <h3>Integer Literals</h3>
@@ -703,6 +703,9 @@ fn main() {
         <pre><code>let x: i32 = 0;          // Valid: explicitly initialized
 let mut buf: [32]u8 = [0]; // Valid: zero-initialized fixed array
 // let uninit: i32;       // SYNTAX ERROR: variable must be initialized</code></pre>
+        <p>
+          Without a declared type, a variable takes the type of its initializer: <code>let y = 5;</code> is an <code>i64</code> (a <code>u64</code> above the <code>i64</code> maximum), <code>let r = &amp;x;</code> a pointer to <code>x</code>'s type, <code>let s = buf[0..4];</code> a slice. An array literal needs a declared type (<code>let a: [3]i64 = [1, 2, 3];</code>). Where the compiler cannot tell a value's type, it rejects what depends on it (printing it, reading a field) instead of guessing.
+        </p>
 
         <h3>Scope &amp; Shadowing Rules</h3>
         <p>

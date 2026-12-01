@@ -728,6 +728,10 @@ fn parse_let_stmt(p: *mut Parser) -> *mut AstNode {
         is_mut = true;
     }
     let mut name_tok: Token = parser_expect(p, TOK_IDENT);
+    if starts_with(name_tok.slice, "__") { // the compiler's own temporaries (try / catch) use them
+        parser_error(p, name_tok, "error: names starting with __ are reserved for the compiler:");
+        p.has_error = true;
+    }
     if is_mut {
         name_tok.tag = TOK_MUT;
     }
@@ -2140,7 +2144,15 @@ fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: To
 
 // `x.f`, `p.f`, `a[i].f`, ...: the field must exist (native would otherwise pick another one).
 fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
-    let base: string = strip_ptr_type(validator_expr_type(v, expr.left));
+    let base: string = strip_ptr_type(validator_value_type(v, expr.left));
+    if base.len == 0 { // fail closed: native would read whatever the value is
+        print_src_loc(v.srcmap, expr.tok);
+        print_str_raw("error: '.");
+        print_str_raw(expr.tok.slice);
+        print_str_raw("' on a value whose type is not known here; give it a declared type\n");
+        v.has_error = true;
+        return false;
+    }
     let mut has_fields: bool = str_eq(base, "string");
     if validator_is_struct_type(v, base) { has_fields = true; }
     if base.len > 0 {
@@ -2148,7 +2160,7 @@ fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
             print_src_loc(v.srcmap, expr.tok);
             print_str_raw("error: '.");
             print_str_raw(expr.tok.slice);
-            print_str_raw("' on a value of type ");
+            if str_eq(base, "an integer") { print_str_raw("' on "); } else { print_str_raw("' on a value of type "); }
             print_str_raw(base);
             print_str_raw(", which has no fields");
             if base[0] == 91 { print_str_raw(" (the length of an array is part of its type)"); }
@@ -2597,6 +2609,14 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
         return validator_expr_type(v, expr.left);
     }
     if expr.tag == NODE_DEREF { return strip_ptr_type(validator_expr_type(v, expr.left)); }
+    if expr.tag == NODE_SLICE { // s[a..b] is a string; a[a..b] of a [N]T (or *[N]T, []T) a []T
+        let base: string = strip_ptr_type(validator_expr_type(v, expr.left));
+        if str_eq(base, "string") { return base; }
+        let el: string = array_elem_type(base);
+        if el.len == 0 { return ""; }
+        if str_eq(el, "u8") { return "string"; } // []u8 is string
+        return str_concat(v.arena, "[]", el);
+    }
     if expr.tag == NODE_FIELD_ACCESS {
         return validator_field_type(v, strip_ptr_type(validator_expr_type(v, expr.left)), expr.tok.slice);
     }
@@ -4700,6 +4720,19 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 if validator_is_float(v, stmt.left) {
                     inferred_type = validator_expr_type(v, stmt.left); // `let x = 1.5` is an f64
                 }
+                if inferred_type.len == 0 {
+                    if stmt.left.tag == NODE_ARRAY_INIT { // neither backend can tell its element type
+                        print_src_loc(v.srcmap, stmt.tok);
+                        print_str_raw("error: an array literal needs a declared type, as in let ");
+                        print_str_raw(stmt.tok.slice);
+                        print_str_raw(": [N]i64 = [...]\n");
+                        v.has_error = true;
+                        return false;
+                    }
+                    // `let y = 5` is an i64 (u64 above the i64 maximum); `let r = &x` a *T, ...
+                    if is_untyped_int(stmt.left) { inferred_type = untyped_int_type(stmt.left); }
+                    else { inferred_type = validator_expr_type(v, stmt.left); }
+                }
             }
         }
         if !validator_check_conversion(v, inferred_type, stmt.left, "a variable initializer") { return false; }
@@ -5229,6 +5262,17 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         // print shows numbers, bools, strings and a [N]u8 as text. Anything else (an array,
         // a struct, a pointer) would print an address on one backend at least.
         let pt: string = validator_expr_type(v, stmt.left);
+        if pt.len == 0 && !is_untyped_int(stmt.left) {
+            if !check_expr_use(v, stmt.left) { return false; } // its own error first
+            print_src_loc(v.srcmap, stmt.tok);
+            if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_ARRAY_INIT {
+                print_str_raw("error: print cannot show an array (print its elements)\n");
+            } else {
+                print_str_raw("error: print cannot tell the type of this value; give it a declared type\n");
+            }
+            v.has_error = true;
+            return false;
+        }
         if pt.len > 0 {
             let mut shown: bool = is_scalar_value_type(pt);
             if is_float_type_name(pt) { shown = true; }
