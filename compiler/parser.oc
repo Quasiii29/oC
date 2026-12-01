@@ -1249,6 +1249,7 @@ struct Validator {
     // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
     // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
     snaps: *mut Arena,
+    stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
 }
 
 fn validator_find_var(v: *mut Validator, name: string) -> i32 {
@@ -3747,6 +3748,17 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     }
 
     if expr.tag == NODE_CALL {
+        if expr != v.stmt_expr { // anywhere else, the call's value is used
+            let f: *mut AstNode = validator_find_fn(v, expr.tok.slice);
+            if f != (0).as(*mut AstNode) && f.type_name.len == 0 {
+                print_src_loc(v.srcmap, expr.tok);
+                print_str_raw("error: '");
+                print_str_raw(expr.tok.slice);
+                print_str_raw("' returns no value, so its result cannot be used\n");
+                v.has_error = true;
+                return false;
+            }
+        }
         // `let h = 2; h();`: the local hides fn h (C rejects the call, native would call fn h).
         // So does the variable being declared, in its own initializer: `let h = h();` (in C
         // the new name is in scope there). A generic call is named by its instance: h__i32.
@@ -5300,6 +5312,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     }
 
     // Expression stmt (arena reset/deinit effects of calls are applied in check_expr_use)
+    v.stmt_expr = stmt;
     return check_expr_use(v, stmt);
 }
 
@@ -5341,6 +5354,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         param_count: 0,
         std_fn: in_std_module(m, f.tok),
         snaps: snaps,
+        stmt_expr: (0).as(*mut AstNode),
     };
 
     let mut p: *mut AstNode = f.left;
@@ -6451,6 +6465,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         param_count: 0,
         std_fn: false,
         snaps: (0).as(*mut Arena),
+        stmt_expr: (0).as(*mut AstNode),
     };
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;

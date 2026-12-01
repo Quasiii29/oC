@@ -1,0 +1,5 @@
+fn g() { }
+fn main() {
+    let x: i64 = g();
+    print(x);
+}

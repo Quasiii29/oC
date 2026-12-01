@@ -125,6 +125,8 @@ COMPILE_REJECT=(
   "probe_index_bool.oc|probe_index_bool.oc:5:15: error: an index must be an integer, not bool"
   "probe_index_bool_write.oc|probe_index_bool_write.oc:4:10: error: an index must be an integer, not bool"
   "probe_index_struct_write.oc|probe_index_struct_write.oc:5:10: error: an index must be an integer, not S"
+  "probe_void_value.oc|probe_void_value.oc:3:18: error: 'g' returns no value, so its result cannot be used"
+  "probe_void_print.oc|probe_void_print.oc:4:11: error: 'g' returns no value, so its result cannot be used"
   "probe_print_ptr_let.oc|probe_print_ptr_let.oc:4:5: error: print cannot show a value of type *i64"
   "probe_print_array_lit.oc|probe_print_array_lit.oc:2:5: error: print cannot show an array (print its elements)"
   "probe_field_on_int_lit.oc|probe_field_on_int_lit.oc:2:13: error: '.zz' on an integer, which has no fields"
