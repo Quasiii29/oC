@@ -22422,6 +22422,7 @@ void print_version(void) {
 
 void print_usage(void) {
     fwrite("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]", 1, sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]") - 1, stdout); fputc('\n', stdout);
+    fwrite("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program", 1, sizeof("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program") - 1, stdout); fputc('\n', stdout);
     fwrite("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", 1, sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1, stdout); fputc('\n', stdout);
     fwrite("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)", 1, sizeof("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)") - 1, stdout); fputc('\n', stdout);
     fwrite("       occ install | update | version | help   (also: --version, -v, --help, -h)", 1, sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1, stdout); fputc('\n', stdout);
@@ -22590,6 +22591,7 @@ int main(int argc, char** argv) {
     oc_string emit_c_str = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     oc_string opt_flag = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     bool is_run = false;
+    int32_t run_args_from = ((int32_t)0);
     bool is_native = false;
     bool fp_trap = false;
     bool arena_poison = false;
@@ -22644,6 +22646,10 @@ int main(int argc, char** argv) {
     }
     while (__OC_SEQ(i, <, argc)) {
     oc_string arg = cstr_to_string(__OC_AT((argv), (i)));
+    if ((is_run && str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("--"), .len = sizeof("--") - 1 }))) {
+    run_args_from = __OC_ADD(i, ((int32_t)1));
+    break;
+    }
     if (str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("-o"), .len = sizeof("-o") - 1 })) {
     if (__OC_SEQ(__OC_ADD(i, ((int32_t)1)), <, argc)) {
     out_file_str = cstr_to_string(__OC_AT((argv), (__OC_ADD(i, ((int32_t)1)))));
@@ -22781,6 +22787,16 @@ int main(int argc, char** argv) {
     if ((!is_safe_path(in_file_str, host_is_windows))) {
     fwrite("error: unsafe characters in file path", 1, sizeof("error: unsafe characters in file path") - 1, stdout); fputc('\n', stdout);
     return ((int32_t)1);
+    }
+    int32_t ra = run_args_from;
+    while ((__OC_SEQ(run_args_from, >, ((int32_t)0)) && __OC_SEQ(ra, <, argc))) {
+    oc_string a = cstr_to_string(__OC_AT((argv), (ra)));
+    if ((!is_safe_path(a, host_is_windows))) {
+    fwrite("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:", 1, sizeof("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:") - 1, stdout); fputc('\n', stdout);
+    __oc_print(a);
+    return ((int32_t)1);
+    }
+    ra = __OC_ADD(ra, ((int32_t)1));
     }
     bool is_temp_out = false;
     if (is_run) {
@@ -23023,6 +23039,15 @@ int main(int argc, char** argv) {
     buf_append((&(run_cmd)), (oc_string){ .ptr = (const uint8_t*)("./"), .len = sizeof("./") - 1 });
     }
     buf_append((&(run_cmd)), out_file_str);
+    }
+    int32_t ak = run_args_from;
+    while ((__OC_SEQ(run_args_from, >, ((int32_t)0)) && __OC_SEQ(ak, <, argc))) {
+    oc_string a = cstr_to_string(__OC_AT((argv), (ak)));
+    if (is_safe_path(a, host_is_windows)) {
+    buf_append_u8((&(run_cmd)), ((uint8_t)32));
+    buf_append((&(run_cmd)), a);
+    }
+    ak = __OC_ADD(ak, ((int32_t)1));
     }
     buf_append_u8((&(run_cmd)), ((uint8_t)0));
     int32_t raw_ret = system(((uint8_t*)(((run_cmd).buffer))));
