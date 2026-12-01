@@ -259,6 +259,14 @@ All 4 suites completed successfully.</code></pre>
               </td>
             </tr>
             <tr>
+              <td><code>--panic-loc</code></td>
+              <td><em>none</em></td>
+              <td><em>Disabled</em></td>
+              <td>
+                A runtime panic (bounds, overflow, division by zero, a bad cast, a null pointer, a shift, an enum value) also names the statement it happened in: <code>panic: slice index out of bounds at prog.oc:9:9</code>. A panic inside the standard library names the statement of your code that called it. Each statement records its location as it runs, which costs a store per statement and roughly doubles the size of a native binary, so it is off by default.
+              </td>
+            </tr>
+            <tr>
               <td><code>--arena-poison</code></td>
               <td><em>none</em></td>
               <td><em>Disabled</em></td>

@@ -339,6 +339,28 @@ for backend in c native; do
   fi
 done
 
+echo "=== --panic-loc: a panic names the statement it happened in, on request ==="
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  "$OCC" build "$ROOT/tests/probes/probe_panic_loc.oc" -o /tmp/oc_probe_bin --backend "$backend" >/dev/null
+  set +e
+  plain="$(/tmp/oc_probe_bin 2>&1 >/dev/null)"
+  set -e
+  "$OCC" build "$ROOT/tests/probes/probe_panic_loc.oc" -o /tmp/oc_probe_bin --backend "$backend" --panic-loc >/dev/null
+  set +e
+  located="$(/tmp/oc_probe_bin 2>&1 >/dev/null)"
+  RC=$?
+  set -e
+  rm -f /tmp/oc_probe_bin
+  if [ "$plain" = "panic: slice index out of bounds" ] && [ "$RC" -ne 0 ] && [ "$located" = "panic: slice index out of bounds at $ROOT/tests/probes/probe_panic_loc.oc:9:9" ]; then
+    echo "  [PASS] probe_panic_loc.oc (--backend $backend): plain panic by default, the statement with --panic-loc"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] probe_panic_loc.oc (--backend $backend): default printed '$plain'; --panic-loc exit $RC, printed '$located'"
+    exit 1
+  fi
+done
+
 echo "=== --arena-poison: memory given up by arena_reset faults when used ==="
 for backend in c native; do
   TOTAL=$((TOTAL + 1))

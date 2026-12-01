@@ -1,0 +1,11 @@
+// --panic-loc: a panic names the statement it happened in. After a call returns, the caller's
+// statement is current again; a panic inside std names the user statement that called it.
+fn one() -> usize { return 1; }
+
+fn main() {
+    let arr: [3]i64 = [1, 2, 3];
+    let i: usize = one() + 2;
+    print(arr[i - one()]);
+    let y: i64 = arr[one()] + arr[i];
+    print(y);
+}

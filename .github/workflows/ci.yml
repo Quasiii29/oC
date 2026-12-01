@@ -134,6 +134,13 @@ jobs:
           fi
           test "$(tr -d '\r' < build/fptrap.err)" = "panic: floating-point result is NaN or infinite at tests/probes/probe_fp_trap.oc:5:22"
           echo "probe_fp_trap.oc trapped at the division, location included"
+          ./bin/occ.exe build tests/probes/probe_panic_loc.oc -o build/panicloc --backend native --panic-loc
+          if ./build/panicloc.exe > /dev/null 2> build/panicloc.err; then
+            echo "probe_panic_loc.oc exited 0 without trapping"
+            exit 1
+          fi
+          test "$(tr -d '\r' < build/panicloc.err)" = "panic: slice index out of bounds at tests/probes/probe_panic_loc.oc:9:9"
+          echo "probe_panic_loc.oc --panic-loc named the statement"
 
       - name: occ.exe runs from another directory (std found via the real executable path)
         run: |

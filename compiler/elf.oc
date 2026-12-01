@@ -64,7 +64,7 @@ fn elf_patch_i32(buf: *mut CodeBuffer, offset: usize, v: i32) {
 
 let NG_FN_CAP: usize = 4096;
 let NG_FIXUP_CAP: usize = 65536;
-let NG_RELOC_CAP: usize = 32768;
+let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
 let NG_STRUCT_CAP: usize = 512;
@@ -113,6 +113,9 @@ struct NativeGen {
 
     root: *mut AstNode,
     fp_trap: bool,   // --fp-trap: trap when a float operation produces NaN or infinity
+    panic_loc: bool, // --panic-loc: a panic names the statement it happened in
+    loc_fn: bool,    // panic_loc, and the function being emitted is not in std/
+    loc_save_off: i32, // its frame slot holding the caller's location
     arena_poison: bool, // --arena-poison: sys_arena_poison() returns true
     srcmap: *SourceMap, // source locations for --fp-trap panics
     cur_ret: string, // return type of the function being emitted
@@ -195,7 +198,7 @@ fn ng_add_data_reloc(ng: *mut NativeGen, code_off: usize, data_off: usize) {
         ng.data_reloc_is_bss[ng.data_reloc_count] = false;
         ng.data_reloc_count = ng.data_reloc_count + 1;
     } else {
-        ng_fail(ng, "native codegen error: data relocation table full (32768)");
+        ng_fail(ng, "native codegen error: data relocation table full (262144)");
     }
 }
 
@@ -206,7 +209,7 @@ fn ng_add_bss_reloc(ng: *mut NativeGen, code_off: usize, bss_off: usize) {
         ng.data_reloc_is_bss[ng.data_reloc_count] = true;
         ng.data_reloc_count = ng.data_reloc_count + 1;
     } else {
-        ng_fail(ng, "native codegen error: data relocation table full (32768)");
+        ng_fail(ng, "native codegen error: data relocation table full (262144)");
     }
 }
 
@@ -1263,6 +1266,42 @@ fn ng_emit_float_to_int(ng: *mut NativeGen, code: *mut CodeBuffer, src: string, 
         buf_append_u8(code, 235); buf_append_u8(code, 5);                                                     // jmp done
     }
     buf_append_u8(code, 242); buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 44); buf_append_u8(code, 192); // small: cvttsd2si %xmm0, %rax
+}
+
+// --panic-loc: .bss[NG_LOC_SLOT] points at the location ([u64 len][text] in the data) of the
+// statement running in user code, for the trap stubs. A user function saves its caller's on
+// entry and puts it back before it returns; std code leaves it alone, so a trap inside std
+// names the user statement that called it. Only %rsi and %rdi are used: no return register.
+let NG_LOC_SLOT: usize = 4088; // the last word of the 4 KiB .bss (std/sys/windows.oc uses ..3688)
+
+fn ng_emit_loc_slot_rdi(ng: *mut NativeGen, code: *mut CodeBuffer) {
+    buf_append_u8(code, 72); buf_append_u8(code, 191); // movabs $slot, %rdi
+    let p: usize = code.len;
+    elf_append_u64(code, 0);
+    ng_add_bss_reloc(ng, p, NG_LOC_SLOT);
+}
+
+fn ng_emit_set_loc(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, tok: Token) {
+    if !ng.loc_fn { return; }
+    let loc_off: usize = data.len;
+    elf_append_u64(data, 0);
+    buf_append_src_loc(data, ng.srcmap, tok, false);
+    elf_patch_u32(data, loc_off, (data.len - loc_off - 8).as(u32));
+    buf_append_u8(code, 72); buf_append_u8(code, 190); // movabs $loc, %rsi
+    let p: usize = code.len;
+    elf_append_u64(code, 0);
+    ng_add_data_reloc(ng, p, loc_off);
+    ng_emit_loc_slot_rdi(ng, code);
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 55); // mov %rsi, (%rdi)
+}
+
+// Before each return of a user function: the caller's location again.
+fn ng_emit_loc_restore(ng: *mut NativeGen, code: *mut CodeBuffer) {
+    if !ng.loc_fn { return; }
+    ng_emit_loc_slot_rdi(ng, code);
+    buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 181); // mov off(%rbp), %rsi
+    elf_append_i32(code, ng.loc_save_off);
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 55); // mov %rsi, (%rdi)
 }
 
 // --fp-trap: traps if the float in %rax (f64 when `wide`) is NaN or infinite, i.e. its
@@ -2863,6 +2902,9 @@ fn ng_emit_print_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
 }
 
 fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
+    if stmt != (0).as(*mut AstNode) && stmt.tag != NODE_BLOCK && stmt.tag != NODE_WHILE {
+        ng_emit_set_loc(ng, code, data, stmt.tok); // a while sets it before each test instead
+    }
     if stmt == (0).as(*mut AstNode) { return; }
 
     if stmt.left == (0).as(*mut AstNode) {
@@ -3142,6 +3184,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             buf_append_u8(code, 49);
             buf_append_u8(code, 192);
         }
+        ng_emit_loc_restore(ng, code);
         buf_append_u8(code, 72);
         buf_append_u8(code, 137);
         buf_append_u8(code, 236);
@@ -3195,6 +3238,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng.loop_depth = ng.loop_depth + 1;
         let loop_start: usize = code.len;
         ng.loop_start = loop_start;
+        ng_emit_set_loc(ng, code, data, stmt.tok);
 
         ng_emit_expr(ng, code, data, stmt.left);
         buf_append_u8(code, 72);
@@ -3828,12 +3872,12 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     return ok;
 }
 
-fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_trap: bool, arena_poison: bool, m: *SourceMap) -> bool {
+fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
     let mut code_buf: CodeBuffer = buf_init(8388608);
     let mut data_buf: CodeBuffer = buf_init(2097152);
     let code: *mut CodeBuffer = &mut code_buf;
     let data: *mut CodeBuffer = &mut data_buf;
-    let mut ng_arena: Arena = arena_init(16777216);
+    let mut ng_arena: Arena = arena_init(33554432);
 
     let mut ng_state: NativeGen = NativeGen {
         fn_names: arena_alloc(&mut ng_arena, NG_FN_CAP * 16).as(*mut string),
@@ -3870,6 +3914,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         field_count: 0,
         root: root,
         fp_trap: fp_trap,
+        panic_loc: panic_loc,
+        loc_fn: false,
+        loc_save_off: 0,
         arena_poison: arena_poison,
         srcmap: m,
         cur_ret: "",
@@ -4189,6 +4236,15 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     p = p.next;
                 }
 
+                ng.loc_fn = ng.panic_loc && !in_std_module(ng.srcmap, decl.tok);
+                if ng.loc_fn { // keep the caller's location: mov (slot), %rsi; mov %rsi, off(%rbp)
+                    ng.curr_off = ng.curr_off - 8;
+                    ng.loc_save_off = ng.curr_off;
+                    ng_emit_loc_slot_rdi(ng, code);
+                    buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 55);
+                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 181);
+                    elf_append_i32(code, ng.loc_save_off);
+                }
                 if body_block != (0).as(*mut AstNode) {
                     let mut stmt: *mut AstNode = body_block.left;
                     while stmt != (0).as(*mut AstNode) {
@@ -4196,6 +4252,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         stmt = stmt.next;
                     }
                 }
+                ng_emit_loc_restore(ng, code);
+                ng.loc_fn = false;
 
                 // The pre-pass cannot infer every unannotated `let` (e.g. struct literals); grow the
                 // frame to what emission actually used so no local lives below %rsp.
@@ -4334,7 +4392,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     let mut ti: usize = 0;
     while ti < 9 {
         ng_define_helper(ng, has_offset, traps[ti], code.len);
-        let tmsg: string = trap_msgs[ti];
+        let stmt_loc: bool = ng.panic_loc && ti != 6; // --fp-trap names the operation itself
+        let mut tmsg: string = trap_msgs[ti];
+        if stmt_loc { tmsg = tmsg[0..tmsg.len - 1]; } // " at <location>" goes before the newline
         let t_data_off: usize = data.len;
         let mut tk: usize = 0;
         while tk < tmsg.len {
@@ -4356,6 +4416,32 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             buf_append_u8(code, 90); buf_append_u8(code, 94); // pop %rdx; pop %rsi
             ng_emit_stderr_write(ng, code, is_win);
             // Two pushes keep the stack alignment the Windows call relies on; %rsi points at "\n".
+            buf_append_u8(code, 106); buf_append_u8(code, 10); buf_append_u8(code, 106); buf_append_u8(code, 10); // push $10 (x2)
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 230); // mov %rsp, %rsi
+            buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 1); // mov $1, %rdx
+            ng_emit_stderr_write(ng, code, is_win);
+        }
+        if stmt_loc {
+            ng_emit_loc_slot_rdi(ng, code);
+            buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 55);  // mov (%rdi), %rsi
+            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 246); // test %rsi, %rsi
+            buf_append_u8(code, 15); buf_append_u8(code, 132);                           // jz no location
+            let jz_pos: usize = code.len;
+            elf_append_u32(code, 0);
+            buf_append_u8(code, 86); buf_append_u8(code, 86); // push %rsi (x2: the stack alignment)
+            let at_off: usize = data.len;
+            buf_append(data, " at ");
+            buf_append_u8(code, 72); buf_append_u8(code, 190); // movabs $" at ", %rsi
+            let at_patch: usize = code.len;
+            elf_append_u64(code, 0);
+            ng_add_data_reloc(ng, at_patch, at_off);
+            buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 4); // mov $4, %rdx
+            ng_emit_stderr_write(ng, code, is_win);
+            buf_append_u8(code, 94); buf_append_u8(code, 94); // pop %rsi (x2)
+            buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 22);  // mov (%rsi), %rdx: the length
+            buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 198); buf_append_u8(code, 8); // add $8, %rsi
+            ng_emit_stderr_write(ng, code, is_win);
+            elf_patch_i32(code, jz_pos, (code.len - (jz_pos + 4)).as(i32));
             buf_append_u8(code, 106); buf_append_u8(code, 10); buf_append_u8(code, 106); buf_append_u8(code, 10); // push $10 (x2)
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 230); // mov %rsp, %rsi
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 1); // mov $1, %rdx
@@ -4451,12 +4537,12 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     return true;
 }
 
-fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, m: *SourceMap) -> bool {
-    return emit_native_image(root, out_file_str, OC_TARGET_LINUX_X86_64, fp_trap, arena_poison, m);
+fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
+    return emit_native_image(root, out_file_str, OC_TARGET_LINUX_X86_64, fp_trap, arena_poison, panic_loc, m);
 }
 
-fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, m: *SourceMap) -> bool {
-    return emit_native_image(root, out_file_str, OC_TARGET_WINDOWS_X86_64, fp_trap, arena_poison, m);
+fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
+    return emit_native_image(root, out_file_str, OC_TARGET_WINDOWS_X86_64, fp_trap, arena_poison, panic_loc, m);
 }
 
 fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, out_file_str: string) -> bool {
