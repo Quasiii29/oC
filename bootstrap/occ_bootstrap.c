@@ -1136,6 +1136,7 @@ bool validate_stmt(Validator* v, AstNode* stmt);
 bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps);
 bool bind_free_ints(Validator* v, AstNode* n);
 bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k);
+oc_string const_literal_type(AstNode* e);
 bool is_const_literal(AstNode* e);
 bool validate_program(AstNode* root, SourceMap* m, Generics* g);
 void callee_first_order(FnEffects* fx, AstNode** by_slot, size_t s, bool* seen, size_t* order, size_t* order_n);
@@ -10548,6 +10549,22 @@ bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k) {
     return false;
 }
 
+oc_string const_literal_type(AstNode* e) {
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
+    return ((__oc_notnull(e))->type_name);
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_BOOL)) {
+    return (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 };
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_STRING)) {
+    return (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 };
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FLOAT) || (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_UNARY) && __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_FLOAT)))) {
+    return (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 };
+    }
+    return untyped_int_type(e);
+}
+
 bool is_const_literal(AstNode* e) {
     if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
     return false;
@@ -10585,6 +10602,9 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     if (__OC_SEQ(((__oc_notnull(top))->tag), ==, NODE_LET)) {
     if ((!check_const_decl(root, m, top))) {
     return false;
+    }
+    if (__OC_SEQ(((((__oc_notnull(top))->type_name)).len), ==, ((size_t)0))) {
+    ((__oc_notnull(top))->type_name) = const_literal_type(((__oc_notnull(top))->left));
     }
     bind_to_target(((__oc_notnull(top))->type_name), ((__oc_notnull(top))->left));
     }
