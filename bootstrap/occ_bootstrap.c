@@ -18633,7 +18633,7 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     }
     if (__OC_AT((((__oc_notnull(ng))->var_is_slice)), (u_idx))) {
     ng_emit_disp_load_rax(code, off);
-    ng_emit_disp_load_rdx(code, __OC_SUB(off, ((int32_t)8)));
+    ng_emit_disp_load_rdx(code, __OC_ADD(off, ((int32_t)8)));
     return;
     }
     int32_t w = ng_scalar_width(vt);
@@ -18758,6 +18758,21 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     }
     oc_string raw_bt = ng_expr_type(ng, ((__oc_notnull(expr))->left));
     oc_string bt = ng_strip_ptr_type(raw_bt);
+    if ((str_eq(bt, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 }) && (!str_eq(raw_bt, bt)))) {
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)139));
+    buf_append_u8(code, ((uint8_t)64));
+    buf_append_u8(code, ((uint8_t)8));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)139));
+    buf_append_u8(code, ((uint8_t)0));
+    }
+    return;
+    }
     oc_string ft = ng_find_field_type(ng, bt, ((((__oc_notnull(expr))->tok)).slice));
     ng_emit_lvalue_addr(ng, code, data, expr);
     if (__OC_SEQ(ng_find_struct_size(ng, ft), >, ((int32_t)32))) {
@@ -19925,10 +19940,10 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     ng_emit_expr_as(ng, code, data, ((__oc_notnull(stmt))->left), t_name);
     ng_emit_range_check(ng, code, t_name, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
     ((__oc_notnull(ng))->curr_off) = __OC_SUB(((__oc_notnull(ng))->curr_off), ((int32_t)8));
-    int32_t off = ((__oc_notnull(ng))->curr_off);
     if (is_slice) {
     ((__oc_notnull(ng))->curr_off) = __OC_SUB(((__oc_notnull(ng))->curr_off), ((int32_t)8));
     }
+    int32_t off = ((__oc_notnull(ng))->curr_off);
     if (__OC_SEQ(((__oc_notnull(ng))->var_count), <, NG_VAR_CAP)) {
     __OC_AT((((__oc_notnull(ng))->var_names)), (((__oc_notnull(ng))->var_count))) = ((((__oc_notnull(stmt))->tok)).slice);
     __OC_AT((((__oc_notnull(ng))->var_offsets)), (((__oc_notnull(ng))->var_count))) = off;
@@ -19944,7 +19959,7 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     }
     ng_emit_disp_store_rax(code, off);
     if (is_slice) {
-    ng_emit_disp_store_rdx(code, __OC_SUB(off, ((int32_t)8)));
+    ng_emit_disp_store_rdx(code, __OC_ADD(off, ((int32_t)8)));
     }
     return;
     }
@@ -19975,7 +19990,7 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     ng_emit_range_check(ng, code, vt, (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 });
     ng_emit_disp_store_rax(code, off);
     if (ng_is_var_slice(ng, ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice))) {
-    ng_emit_disp_store_rdx(code, __OC_SUB(off, ((int32_t)8)));
+    ng_emit_disp_store_rdx(code, __OC_ADD(off, ((int32_t)8)));
     }
     return;
     }
@@ -21174,6 +21189,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     if (is_slice) {
     ((__oc_notnull(ng))->curr_off) = __OC_SUB(((__oc_notnull(ng))->curr_off), ((int32_t)8));
     param_bytes = __OC_ADD(param_bytes, ((int32_t)8));
+    __OC_AT((((__oc_notnull(ng))->var_offsets)), (__OC_SUB(((__oc_notnull(ng))->var_count), ((size_t)1)))) = ((__oc_notnull(ng))->curr_off);
     }
     int32_t p_sz = ng_find_struct_size(ng, ((__oc_notnull(p))->type_name));
     if (__OC_SEQ(p_sz, >, ((int32_t)8))) {
@@ -21248,7 +21264,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     ng_emit_store_param(code, reg_idx, total_words, off);
     reg_idx = __OC_ADD(reg_idx, ((size_t)1));
     if (__OC_AT((((__oc_notnull(ng))->var_is_slice)), (p_var_idx))) {
-    ng_emit_store_param(code, reg_idx, total_words, __OC_SUB(off, ((int32_t)8)));
+    ng_emit_store_param(code, reg_idx, total_words, __OC_ADD(off, ((int32_t)8)));
     reg_idx = __OC_ADD(reg_idx, ((size_t)1));
     }
     int32_t p_word = ((int32_t)8);
