@@ -7,6 +7,10 @@ let HALF = 2.5;
 let SMALL: u8 = 200;
 let MODE: Mode = Mode.On;
 let NIL: *u8 = (0).as(*u8);
+let ON = true;
+let OFF: bool = false;
+let NAME: string = "constant";
+let EMPTY = "";
 
 fn main() {
     print(BIG + 1);
@@ -15,4 +19,14 @@ fn main() {
     print(SMALL);
     print(MODE.as(u32));
     print(NIL.as(usize));
+    print(ON);
+    print(OFF);
+    if ON && !OFF { print(1); }
+    print(NAME);
+    print(NAME.len);
+    print(NAME[1]);
+    print(NAME[2..5]);
+    print(EMPTY.len);
+    let copy: string = NAME;
+    print(copy);
 }

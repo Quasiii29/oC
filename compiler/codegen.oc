@@ -1240,6 +1240,26 @@ fn is_bool_expr(expr: *mut AstNode) -> bool {
 }
 
 // Declared type of the innermost visible local or parameter named `name` ("" if unknown).
+// Records a name visible in the function being emitted, with its type.
+fn cg_note_var(out: *mut CodeBuffer, name: string, t: string) {
+    if out.var_types_len < 512 {
+        out.var_names[out.var_types_len] = name;
+        out.var_types[out.var_types_len] = t;
+        out.var_types_len = out.var_types_len + 1;
+    }
+    if is_type_ptr(t) {
+        if out.ptr_vars_count < 512 {
+            out.ptr_vars[out.ptr_vars_count] = name;
+            out.ptr_vars_count = out.ptr_vars_count + 1;
+        }
+    } else if is_type_str(t) {
+        if out.str_vars_count < 512 {
+            out.str_vars[out.str_vars_count] = name;
+            out.str_vars_count = out.str_vars_count + 1;
+        }
+    }
+}
+
 fn cg_var_type(out: *mut CodeBuffer, name: string) -> string {
     let mut i: usize = out.var_types_len;
     while i > 0 {
@@ -2002,24 +2022,16 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 out.ptr_vars_count = 0;
                 out.str_vars_count = 0;
                 out.var_types_len = 0;
+                // String constants, so s[i] and s[a..b] on one are string operations (C knows the
+                // types of the others); then the parameters.
+                let mut g_scan: *mut AstNode = root.left;
+                while g_scan != (0).as(*mut AstNode) {
+                    if g_scan.tag == NODE_LET && is_type_str(g_scan.type_name) { cg_note_var(out, g_scan.tok.slice, g_scan.type_name); }
+                    g_scan = g_scan.next;
+                }
                 let mut p_scan: *mut AstNode = decl.left;
                 while p_scan != (0).as(*mut AstNode) {
-                    if out.var_types_len < 512 {
-                        out.var_names[out.var_types_len] = p_scan.tok.slice;
-                        out.var_types[out.var_types_len] = p_scan.type_name;
-                        out.var_types_len = out.var_types_len + 1;
-                    }
-                    if is_type_ptr(p_scan.type_name) {
-                        if out.ptr_vars_count < 512 {
-                            out.ptr_vars[out.ptr_vars_count] = p_scan.tok.slice;
-                            out.ptr_vars_count = out.ptr_vars_count + 1;
-                        }
-                    } else if is_type_str(p_scan.type_name) {
-                        if out.str_vars_count < 512 {
-                            out.str_vars[out.str_vars_count] = p_scan.tok.slice;
-                            out.str_vars_count = out.str_vars_count + 1;
-                        }
-                    }
+                    cg_note_var(out, p_scan.tok.slice, p_scan.type_name);
                     p_scan = p_scan.next;
                 }
             let is_main: bool = str_eq(fn_name, "main");
