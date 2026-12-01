@@ -6801,6 +6801,16 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_STRUCT_INIT)) {
     return ((((__oc_notnull(expr))->tok)).slice);
     }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_ADDRESS_OF)) {
+    oc_string inner = validator_expr_type(v, ((__oc_notnull(expr))->left));
+    if (__OC_SEQ(((inner).len), ==, ((size_t)0))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (str_eq(((__oc_notnull(expr))->type_name), (oc_string){ .ptr = (const uint8_t*)("mut"), .len = sizeof("mut") - 1 })) {
+    return str_concat(((__oc_notnull(v))->arena), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 }, inner);
+    }
+    return str_concat(((__oc_notnull(v))->arena), (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }, inner);
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     int32_t idx = validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice));
     if (__OC_SEQ(idx, >=, ((int32_t)0))) {
@@ -7360,13 +7370,31 @@ bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_str
     return true;
     }
     oc_string tk = type_kind(target);
-    if (__OC_SEQ(((tk).len), ==, ((size_t)0))) {
-    return true;
-    }
     oc_string vt = validator_value_type(v, value);
     oc_string vk = type_kind(vt);
     if (str_eq(vt, (oc_string){ .ptr = (const uint8_t*)("an integer"), .len = sizeof("an integer") - 1 })) {
     vk = (oc_string){ .ptr = (const uint8_t*)("int"), .len = sizeof("int") - 1 };
+    }
+    bool t_struct = validator_is_struct_type(v, target);
+    bool v_struct = validator_is_struct_type(v, vt);
+    if (t_struct) {
+    tk = (oc_string){ .ptr = (const uint8_t*)("struct"), .len = sizeof("struct") - 1 };
+    }
+    if (v_struct) {
+    vk = (oc_string){ .ptr = (const uint8_t*)("struct"), .len = sizeof("struct") - 1 };
+    }
+    if (((t_struct && v_struct) && (!str_eq(target, vt)))) {
+    vk = (oc_string){ .ptr = (const uint8_t*)("other"), .len = sizeof("other") - 1 };
+    }
+    if ((str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }) && str_eq(vk, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }))) {
+    oc_string tp = strip_ptr_type(target);
+    oc_string vp = strip_ptr_type(vt);
+    if (((validator_is_struct_type(v, tp) && validator_is_struct_type(v, vp)) && (!str_eq(tp, vp)))) {
+    vk = (oc_string){ .ptr = (const uint8_t*)("other"), .len = sizeof("other") - 1 };
+    }
+    }
+    if (__OC_SEQ(((tk).len), ==, ((size_t)0))) {
+    return true;
     }
     if (__OC_SEQ(((vk).len), ==, ((size_t)0))) {
     return true;
