@@ -1,0 +1,11 @@
+struct Box { v: []u8 }
+fn keep(b: *mut Box, v: []u8) { b.v = v; }
+fn main() {
+    let mut g: [1]u8 = [7];
+    let mut b: Box = Box { v: g[..] };
+    {
+        let mut buf: [8]u8 = [42,42,42,42,42,42,42,42];
+        keep(&mut b, buf[..]);
+    }
+    print(b.v[0]);
+}
