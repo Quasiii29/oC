@@ -5445,6 +5445,14 @@ fn check_const_decl(root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool 
     return false;
 }
 
+fn const_literal_type(e: *mut AstNode) -> string {
+    if e.tag == NODE_CAST { return e.type_name; }
+    if e.tag == NODE_BOOL { return "bool"; }
+    if e.tag == NODE_STRING { return "string"; }
+    if e.tag == NODE_FLOAT || (e.tag == NODE_UNARY && e.left.tag == NODE_FLOAT) { return "f64"; }
+    return untyped_int_type(e);
+}
+
 fn is_const_literal(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) { return false; }
     if e.tag == NODE_INT || e.tag == NODE_FLOAT || e.tag == NODE_BOOL || e.tag == NODE_STRING { return true; }
@@ -5465,6 +5473,8 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     while top != (0).as(*mut AstNode) {
         if top.tag == NODE_LET {
             if !check_const_decl(root, m, top) { return false; }
+            // `let K = 9` is an i64, as a local would be; both backends declare it with this type.
+            if top.type_name.len == 0 { top.type_name = const_literal_type(top.left); }
             bind_to_target(top.type_name, top.left); // let K: f32 = 0.1;
         }
         top = top.next;
