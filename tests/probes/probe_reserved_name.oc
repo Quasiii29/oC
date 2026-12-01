@@ -1,0 +1,4 @@
+fn main() {
+    let __x: i64!Nope = Ok(1);
+    print(__x catch 0);
+}

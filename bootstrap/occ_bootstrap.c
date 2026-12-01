@@ -4621,6 +4621,10 @@ AstNode* parse_let_stmt(Parser* p) {
     is_mut = true;
     }
     Token name_tok = parser_expect(p, TOK_IDENT);
+    if (starts_with(((name_tok).slice), (oc_string){ .ptr = (const uint8_t*)("__"), .len = sizeof("__") - 1 })) {
+    parser_error(p, name_tok, (oc_string){ .ptr = (const uint8_t*)("error: names starting with __ are reserved for the compiler:"), .len = sizeof("error: names starting with __ are reserved for the compiler:") - 1 });
+    ((__oc_notnull(p))->has_error) = true;
+    }
     if (is_mut) {
     ((name_tok).tag) = TOK_MUT;
     }
@@ -6228,7 +6232,15 @@ bool validator_has_field(Validator* v, oc_string s_name, oc_string f_name, Token
 }
 
 bool validator_check_field(Validator* v, AstNode* expr) {
-    oc_string base = strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left)));
+    oc_string base = strip_ptr_type(validator_value_type(v, ((__oc_notnull(expr))->left)));
+    if (__OC_SEQ(((base).len), ==, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '."), .len = sizeof("error: '.") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' on a value whose type is not known here; give it a declared type\012"), .len = sizeof("' on a value whose type is not known here; give it a declared type\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     bool has_fields = str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
     if (validator_is_struct_type(v, base)) {
     has_fields = true;
@@ -6238,7 +6250,12 @@ bool validator_check_field(Validator* v, AstNode* expr) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '."), .len = sizeof("error: '.") - 1 });
     print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("an integer"), .len = sizeof("an integer") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' on "), .len = sizeof("' on ") - 1 });
+    }
+    else {
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("' on a value of type "), .len = sizeof("' on a value of type ") - 1 });
+    }
     print_str_raw(base);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(", which has no fields"), .len = sizeof(", which has no fields") - 1 });
     if (__OC_SEQ(__oc_index_str(base, 0), ==, ((uint8_t)91))) {
@@ -6862,6 +6879,20 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) {
     return strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left)));
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_SLICE)) {
+    oc_string base = strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left)));
+    if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    return base;
+    }
+    oc_string el = array_elem_type(base);
+    if (__OC_SEQ(((el).len), ==, ((size_t)0))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (str_eq(el, (oc_string){ .ptr = (const uint8_t*)("u8"), .len = sizeof("u8") - 1 })) {
+    return (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 };
+    }
+    return str_concat(((__oc_notnull(v))->arena), (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }, el);
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS)) {
     return validator_field_type(v, strip_ptr_type(validator_expr_type(v, ((__oc_notnull(expr))->left))), ((((__oc_notnull(expr))->tok)).slice));
@@ -9749,6 +9780,22 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     if (validator_is_float(v, ((__oc_notnull(stmt))->left))) {
     inferred_type = validator_expr_type(v, ((__oc_notnull(stmt))->left));
     }
+    if (__OC_SEQ(((inferred_type).len), ==, ((size_t)0))) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_ARRAY_INIT)) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: an array literal needs a declared type, as in let "), .len = sizeof("error: an array literal needs a declared type, as in let ") - 1 });
+    print_str_raw(((((__oc_notnull(stmt))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(": [N]i64 = [...]\012"), .len = sizeof(": [N]i64 = [...]\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    if (is_untyped_int(((__oc_notnull(stmt))->left))) {
+    inferred_type = untyped_int_type(((__oc_notnull(stmt))->left));
+    }
+    else {
+    inferred_type = validator_expr_type(v, ((__oc_notnull(stmt))->left));
+    }
+    }
     }
     }
     if ((!validator_check_conversion(v, inferred_type, ((__oc_notnull(stmt))->left), (oc_string){ .ptr = (const uint8_t*)("a variable initializer"), .len = sizeof("a variable initializer") - 1 }))) {
@@ -10313,6 +10360,20 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (__OC_SEQ(((__oc_notnull(stmt))->tag), ==, NODE_PRINT)) {
     oc_string pt = validator_expr_type(v, ((__oc_notnull(stmt))->left));
+    if ((__OC_SEQ(((pt).len), ==, ((size_t)0)) && (!is_untyped_int(((__oc_notnull(stmt))->left))))) {
+    if ((!check_expr_use(v, ((__oc_notnull(stmt))->left)))) {
+    return false;
+    }
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
+    if ((__OC_SEQ(((__oc_notnull(stmt))->left), !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_ARRAY_INIT))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: print cannot show an array (print its elements)\012"), .len = sizeof("error: print cannot show an array (print its elements)\012") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: print cannot tell the type of this value; give it a declared type\012"), .len = sizeof("error: print cannot tell the type of this value; give it a declared type\012") - 1 });
+    }
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     if (__OC_SEQ(((pt).len), >, ((size_t)0))) {
     bool shown = is_scalar_value_type(pt);
     if (is_float_type_name(pt)) {
