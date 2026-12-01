@@ -1103,6 +1103,7 @@ bool is_untyped_int(AstNode* expr);
 oc_string get_local_array_slice_source(Validator* v, AstNode* expr);
 int64_t store_target_depth(Validator* v, AstNode* arg);
 bool is_stack_address(Validator* v, AstNode* arg);
+bool check_index_type(Validator* v, AstNode* expr);
 oc_string contains_stack_ref(Validator* v, AstNode* expr);
 bool is_taint_combinator(oc_string fn_name);
 bool expr_is_tainted(Validator* v, AstNode* expr, bool for_cmd_sink);
@@ -7876,6 +7877,28 @@ bool is_stack_address(Validator* v, AstNode* arg) {
     return ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { fprintf(stderr, "panic: invalid unsigned cast\n"); exit(1); } (size_t)_v; })))).is_stack_local);
 }
 
+bool check_index_type(Validator* v, AstNode* expr) {
+    AstNode* idx = ((__oc_notnull(expr))->right);
+    if ((__OC_SEQ(idx, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(idx))->tag), ==, NODE_CALL))) {
+    if (str_eq(((((__oc_notnull(idx))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_bound"), .len = sizeof("__oc_bound") - 1 })) {
+    idx = ((__oc_notnull(idx))->left);
+    }
+    }
+    oc_string it = validator_expr_type(v, idx);
+    if ((__OC_SEQ(((it).len), ==, ((size_t)0)) || is_int_type_name(it))) {
+    return true;
+    }
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: an index must be an integer, not "), .len = sizeof("error: an index must be an integer, not ") - 1 });
+    print_str_raw(it);
+    if ((is_float_type_name(it) || str_eq(it, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 }))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("; convert it with .as(usize)"), .len = sizeof("; convert it with .as(usize)") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+}
+
 oc_string contains_stack_ref(Validator* v, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
@@ -8968,25 +8991,7 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if ((!check_expr_use(v, ((__oc_notnull(expr))->left)))) {
     return false;
     }
-    AstNode* idx = ((__oc_notnull(expr))->right);
-    if (__OC_SEQ(idx, !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(idx))->tag), ==, NODE_CALL)) {
-    if (str_eq(((((__oc_notnull(idx))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_bound"), .len = sizeof("__oc_bound") - 1 })) {
-    idx = ((__oc_notnull(idx))->left);
-    }
-    }
-    }
-    oc_string it = validator_expr_type(v, idx);
-    bool not_int = is_float_type_name(it);
-    if (str_eq(it, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
-    not_int = true;
-    }
-    if (not_int) {
-    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: an index must be an integer, not "), .len = sizeof("error: an index must be an integer, not ") - 1 });
-    print_str_raw(it);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("; convert it with .as(usize)\012"), .len = sizeof("; convert it with .as(usize)\012") - 1 });
-    ((__oc_notnull(v))->has_error) = true;
+    if ((!check_index_type(v, expr))) {
     return false;
     }
     return check_expr_use(v, ((__oc_notnull(expr))->right));
@@ -9949,6 +9954,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     AstNode* place = ((__oc_notnull(stmt))->left);
     while (__OC_SEQ(place, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(place))->tag), ==, NODE_INDEX)) {
+    if ((!check_index_type(v, place))) {
+    return false;
+    }
     if ((!check_expr_use(v, ((__oc_notnull(place))->right)))) {
     return false;
     }

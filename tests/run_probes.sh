@@ -123,6 +123,8 @@ COMPILE_REJECT=(
   "probe_literal_dup_field.oc|probe_literal_dup_field.oc:4:26: error: field 'a' is given twice in this S literal"
   "probe_union_unknown_error.oc|probe_union_unknown_error.oc:2:4: error: unknown error type 'Nope': the type after ! must be an enum"
   "probe_index_bool.oc|probe_index_bool.oc:5:15: error: an index must be an integer, not bool"
+  "probe_index_bool_write.oc|probe_index_bool_write.oc:4:10: error: an index must be an integer, not bool"
+  "probe_index_struct_write.oc|probe_index_struct_write.oc:5:10: error: an index must be an integer, not S"
   "probe_print_ptr_let.oc|probe_print_ptr_let.oc:4:5: error: print cannot show a value of type *i64"
   "probe_print_array_lit.oc|probe_print_array_lit.oc:2:5: error: print cannot show an array (print its elements)"
   "probe_field_on_int_lit.oc|probe_field_on_int_lit.oc:2:13: error: '.zz' on an integer, which has no fields"

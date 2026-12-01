@@ -1,0 +1,6 @@
+fn main() {
+    let mut a: [3]i64 = [1, 2, 3];
+    let c: bool = true;
+    a[c] = 9;
+    print(a[1]);
+}
