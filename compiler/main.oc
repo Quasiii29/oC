@@ -390,6 +390,14 @@ fn source_uses_floats(src: string) -> bool {
     return false;
 }
 
+// The release this compiler is. CI checks it against the tag when a v* tag is pushed.
+let OC_VERSION: string = "1.0.5";
+
+fn print_version() {
+    print_str_raw("oC ");
+    print(OC_VERSION);
+}
+
 fn print_usage() {
     print("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]");
     print("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)");
@@ -567,13 +575,13 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if i < argc {
         let first: string = cstr_to_string(argv[i]);
         if str_eq(first, "version") {
-            print("oC 1.0.3");
+            print_version();
             return 0;
         } else if str_eq(first, "--version") {
-            print("oC 1.0.3");
+            print_version();
             return 0;
         } else if str_eq(first, "-v") {
-            print("oC 1.0.3");
+            print_version();
             return 0;
         } else if str_eq(first, "help") {
             print_usage();
