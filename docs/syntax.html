@@ -962,7 +962,7 @@ fn main() {
 
         <h3>Index Bounds Verification</h3>
         <p>
-          Reading or writing an array or slice element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the slice length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write):
+          The index <code>i</code> of <code>s[i]</code> must be an integer, when reading and when writing; a <code>bool</code>, float, struct, string, array or pointer is a compile error. Reading or writing an array or slice element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the slice length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write):
         </p>
 
         <h3>Sub-slicing Syntax: <code>s[start..end]</code></h3>

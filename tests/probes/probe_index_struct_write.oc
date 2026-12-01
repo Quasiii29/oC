@@ -1,0 +1,7 @@
+struct S { a: i64 }
+fn main() {
+    let mut a: [3]i64 = [1, 2, 3];
+    let s: S = S { a: 1 };
+    a[s] = 9;
+    print(a[1]);
+}
