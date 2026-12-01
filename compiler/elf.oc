@@ -119,6 +119,7 @@ struct NativeGen {
     const_types: *mut string,
     const_names: *mut string,
     const_vals: *mut u64,
+    const_inits: *mut *mut AstNode, // the literal, for a string constant
     const_count: usize,
 
     loop_start: usize,
@@ -808,8 +809,10 @@ fn ng_is_expr_slice(ng: *mut NativeGen, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_STRING { return true; }
     if expr.tag == NODE_SLICE { return true; }
-    if expr.tag == NODE_IDENT { return ng_is_var_slice(ng, expr.tok.slice); }
-    let t: string = ng_expr_type(ng, expr);
+    if expr.tag == NODE_IDENT {
+        if ng_find_var_idx(ng, expr.tok.slice) >= 0 { return ng_is_var_slice(ng, expr.tok.slice); }
+    }
+    let t: string = ng_expr_type(ng, expr); // a string constant
     return str_eq(t, "string");
 }
 
@@ -2031,6 +2034,10 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         let mut ci: usize = 0;
         while ci < ng.const_count {
             if str_eq(ng.const_names[ci], expr.tok.slice) {
+                if str_eq(ng.const_types[ci], "string") { // { ptr, len } of its literal
+                    ng_emit_expr(ng, code, data, ng.const_inits[ci]);
+                    return;
+                }
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 184);
                 elf_append_u64(code, ng.const_vals[ci]);
@@ -3869,6 +3876,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         const_types: arena_alloc(&mut ng_arena, NG_CONST_CAP * 16).as(*mut string),
         const_names: arena_alloc(&mut ng_arena, NG_CONST_CAP * 16).as(*mut string),
         const_vals: arena_alloc(&mut ng_arena, NG_CONST_CAP * 8).as(*mut u64),
+        const_inits: arena_alloc(&mut ng_arena, NG_CONST_CAP * 8).as(*mut *mut AstNode),
         const_count: 0,
         loop_start: 0,
         loop_depth: 0,
@@ -3947,10 +3955,13 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     } else if str_eq(c_type, "f32") {
                         c_val = ng_literal_bits(ng, lit.tok.slice, true);
                         if negative { c_val = c_val ^ 0x80000000; }
+                    } else if lit.tag == NODE_BOOL {
+                        if str_eq(lit.tok.slice, "true") { c_val = 1; }
                     } else {
                         c_val = parse_literal_u64(lit.tok.slice);
                         if negative { c_val = wrapping_sub(0, c_val); }
                     }
+                    ng.const_inits[ng.const_count] = scan.left;
                     ng.const_names[ng.const_count] = scan.tok.slice;
                     ng.const_types[ng.const_count] = c_type;
                     ng.const_vals[ng.const_count] = c_val;
