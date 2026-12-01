@@ -1,0 +1,11 @@
+// `occ run run_args.oc -- a b`: prints the argument count, then each argument (#122).
+import "std/os.oc";
+
+fn main() {
+    print(arg_count());
+    let mut i: usize = 1;
+    while i < arg_count() {
+        print(arg_at(i));
+        i = i + 1;
+    }
+}

@@ -400,6 +400,7 @@ fn print_version() {
 
 fn print_usage() {
     print("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]");
+    print("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program");
     print("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)");
     print("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)");
     print("       occ install | update | version | help   (also: --version, -v, --help, -h)");
@@ -565,6 +566,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     let mut emit_c_str: string = "";
     let mut opt_flag: string = "";
     let mut is_run: bool = false;
+    let mut run_args_from: i32 = 0; // `occ run f.oc -- a b`: index of a in argv, 0 if none
     let mut is_native: bool = false;
     let mut fp_trap: bool = false;
     let mut arena_poison: bool = false;
@@ -600,6 +602,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
 
     while i < argc {
         let arg: string = cstr_to_string(argv[i]);
+        if is_run && str_eq(arg, "--") { // the rest is the program's
+            run_args_from = i + 1;
+            break;
+        }
         if str_eq(arg, "-o") {
             if i + 1 < argc {
                 out_file_str = cstr_to_string(argv[i + 1]);
@@ -711,6 +717,18 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if !is_safe_path(in_file_str, host_is_windows) {
         print("error: unsafe characters in file path");
         return 1;
+    }
+    // The program runs through the shell (system), so each argument must be a plain word.
+    // shortcut: no quoting; start the program without a shell if arguments with spaces are needed.
+    let mut ra: i32 = run_args_from;
+    while run_args_from > 0 && ra < argc {
+        let a: string = cstr_to_string(argv[ra]);
+        if !is_safe_path(a, host_is_windows) {
+            print("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:");
+            print(a);
+            return 1;
+        }
+        ra = ra + 1;
     }
 
     // `occ run` without -o executes a throwaway binary placed in the private temp directory.
@@ -994,6 +1012,15 @@ fn main(argc: i32, argv: **u8) -> i32 {
                 buf_append(&mut run_cmd, "./");
             }
             buf_append(&mut run_cmd, out_file_str);
+        }
+        let mut ak: i32 = run_args_from;
+        while run_args_from > 0 && ak < argc {
+            let a: string = cstr_to_string(argv[ak]);
+            if is_safe_path(a, host_is_windows) { // checked above; the shell barrier for this value
+                buf_append_u8(&mut run_cmd, 32);
+                buf_append(&mut run_cmd, a);
+            }
+            ak = ak + 1;
         }
         buf_append_u8(&mut run_cmd, 0);
         let raw_ret: i32 = system(run_cmd.buffer.as(*u8));

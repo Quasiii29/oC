@@ -239,6 +239,27 @@ else
   PASS=$((PASS + 1))
 fi
 
+echo "=== CLI: occ run forwards the arguments after -- to the program ==="
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$("$OCC" run "$ROOT/tests/cli/run_args.oc" --backend "$backend" -- 2 x --flag=y | tr '\n' ' ')"
+  if [ "$got" = "4 2 x --flag=y " ]; then
+    echo "  [PASS] occ run ($backend) -- 2 x --flag=y"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] occ run ($backend) -- 2 x --flag=y printed: $got"
+    exit 1
+  fi
+done
+TOTAL=$((TOTAL + 1))
+if "$OCC" run "$ROOT/tests/cli/run_args.oc" -- 'a;b' >/dev/null 2>&1; then
+  echo "  [FAIL] occ run passed an argument with a shell character"
+  exit 1
+else
+  echo "  [PASS] occ run refuses an argument with a shell character"
+  PASS=$((PASS + 1))
+fi
+
 echo "=== Install layout: occ by name, through a symlink, from another directory ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

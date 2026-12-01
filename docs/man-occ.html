@@ -76,7 +76,8 @@
       <!-- Section 2: SYNOPSIS -->
       <section id="synopsis">
         <h2>SYNOPSIS</h2>
-        <pre><code><strong>occ</strong> &lt;<strong>build</strong>|<strong>run</strong>&gt; <em>input.oc</em> [<strong>-o</strong> <em>output</em>] [<strong>-O1</strong>|<strong>-O2</strong>|<strong>-O3</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>] [<strong>--emit-c</strong> <em>file.c</em>]</code></pre>
+        <pre><code><strong>occ</strong> &lt;<strong>build</strong>|<strong>run</strong>&gt; <em>input.oc</em> [<strong>-o</strong> <em>output</em>] [<strong>-O1</strong>|<strong>-O2</strong>|<strong>-O3</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>] [<strong>--emit-c</strong> <em>file.c</em>]
+<strong>occ</strong> <strong>run</strong> <em>input.oc</em> [<em>options</em>] <strong>--</strong> <em>args...</em></code></pre>
       </section>
 
       <!-- Section 3: DESCRIPTION -->
@@ -171,6 +172,9 @@
         <h3><code>run &lt;input.oc&gt;</code></h3>
         <p>
           Compiles the source file to a temporary location (a private directory created with <code>mkdtemp</code> under <code>$TMPDIR</code>, default <code>/tmp</code>), executes the binary immediately, automatically removes the temporary binary upon termination, and propagates the child program's exact exit status code back to the caller. On Windows hosts the binary is launched through <code>cmd.exe</code> as <code>.\name.exe</code>. <code>run</code> refuses an explicit <code>--target</code> for another platform; use <code>build</code> to cross-compile.
+        </p>
+        <p>
+          Everything after <code>--</code> is passed to the program as its arguments (<code>arg_count()</code>, <code>arg_at(i)</code>): <code>occ run prog.oc -- 2 input.txt --verbose</code>. The program is started through the shell, so each argument must be a non-empty word without spaces, quotes or shell characters (the check used for file paths); <code>occ</code> refuses anything else before compiling. To pass such an argument, <code>build</code> the program and run it directly.
         </p>
         <div class="example-card">
           <div class="example-header">
