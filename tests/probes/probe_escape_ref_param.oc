@@ -1,0 +1,7 @@
+struct R { p: &i64 }
+fn keepr(b: *mut R, p: &i64) { b.p = p; }
+fn fill(b: *mut R) {
+    let x: i64 = 5;
+    keepr(b, &x);
+}
+fn main() { let y: i64 = 1; let mut r: R = R { p: &y }; fill(&mut r); print(*r.p); }
