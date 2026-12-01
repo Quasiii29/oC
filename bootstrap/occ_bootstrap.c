@@ -414,6 +414,7 @@ static const size_t NG_IMP_EXIT_PROCESS = 0;
 static const size_t NG_IMP_GET_STD_HANDLE = 1;
 static const size_t NG_IMP_WRITE_FILE = 2;
 static const size_t NG_IMP_COUNT = 14;
+static const oc_string OC_VERSION = (oc_string){ .ptr = (const uint8_t*)("1.0.5"), .len = sizeof("1.0.5") - 1 };
 
 typedef struct Arena Arena;
 typedef struct MutBytes MutBytes;
@@ -1407,6 +1408,7 @@ oc_string env_str(oc_string name);
 oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash);
 void remove_private_tmp_dir(Arena* arena, oc_string dir);
 bool source_uses_floats(oc_string src);
+void print_version(void);
 void print_usage(void);
 int32_t run_sys_cmd(oc_string cmd);
 oc_string exe_path(Arena* arena, oc_string argv0);
@@ -22413,6 +22415,11 @@ bool source_uses_floats(oc_string src) {
     return false;
 }
 
+void print_version(void) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("oC "), .len = sizeof("oC ") - 1 });
+    __oc_print(OC_VERSION);
+}
+
 void print_usage(void) {
     fwrite("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]", 1, sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison]") - 1, stdout); fputc('\n', stdout);
     fwrite("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", 1, sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1, stdout); fputc('\n', stdout);
@@ -22592,17 +22599,17 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(i, <, argc)) {
     oc_string first = cstr_to_string(__OC_AT((argv), (i)));
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("version"), .len = sizeof("version") - 1 })) {
-    fwrite("oC 1.0.3", 1, sizeof("oC 1.0.3") - 1, stdout); fputc('\n', stdout);
+    print_version();
     return ((int32_t)0);
     }
     else {
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("--version"), .len = sizeof("--version") - 1 })) {
-    fwrite("oC 1.0.3", 1, sizeof("oC 1.0.3") - 1, stdout); fputc('\n', stdout);
+    print_version();
     return ((int32_t)0);
     }
     else {
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("-v"), .len = sizeof("-v") - 1 })) {
-    fwrite("oC 1.0.3", 1, sizeof("oC 1.0.3") - 1, stdout); fputc('\n', stdout);
+    print_version();
     return ((int32_t)0);
     }
     else {

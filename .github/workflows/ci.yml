@@ -3,6 +3,7 @@ name: oC CI (Self-Host + Dual-Backend Probes + Cross-Platform)
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   pull_request:
     branches: [ main ]
 
@@ -18,6 +19,10 @@ jobs:
         run: |
           cc -O2 bootstrap/occ_bootstrap.c -o bin/occ
           ./showcase.sh
+
+      - name: A release tag matches occ --version (OC_VERSION in compiler/main.oc)
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: test "$(./bin/occ --version)" = "oC ${GITHUB_REF_NAME#v}"
 
       - name: occ install, then run by name from another directory
         run: |
