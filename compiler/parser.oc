@@ -2557,6 +2557,12 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr.tag == NODE_CAST { return expr.type_name; }
     if expr.tag == NODE_INT { return expr.type_name; } // "" until its context gives it one
     if expr.tag == NODE_STRUCT_INIT { return expr.tok.slice; }
+    if expr.tag == NODE_ADDRESS_OF {
+        let inner: string = validator_expr_type(v, expr.left);
+        if inner.len == 0 { return ""; }
+        if str_eq(expr.type_name, "mut") { return str_concat(v.arena, "*mut ", inner); }
+        return str_concat(v.arena, "*", inner);
+    }
     if expr.tag == NODE_IDENT {
         let idx: i32 = validator_find_var(v, expr.tok.slice);
         if idx >= 0 { return v.vars[idx.as(usize)].type_name; }
@@ -2946,11 +2952,23 @@ fn validator_value_type(v: *mut Validator, value: *mut AstNode) -> string {
 // by the conversion rules instead.
 fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
     if value == (0).as(*mut AstNode) { return true; }
-    let tk: string = type_kind(target);
-    if tk.len == 0 { return true; }
+    let mut tk: string = type_kind(target);
     let vt: string = validator_value_type(v, value);
     let mut vk: string = type_kind(vt);
     if str_eq(vt, "an integer") { vk = "int"; }
+    // A struct goes only into a place of its own type (#118): not into a pointer to it, not
+    // into another struct with the same fields. Pointers to two different structs do not mix.
+    let t_struct: bool = validator_is_struct_type(v, target);
+    let v_struct: bool = validator_is_struct_type(v, vt);
+    if t_struct { tk = "struct"; }
+    if v_struct { vk = "struct"; }
+    if t_struct && v_struct && !str_eq(target, vt) { vk = "other"; }
+    if str_eq(tk, "ptr") && str_eq(vk, "ptr") {
+        let tp: string = strip_ptr_type(target);
+        let vp: string = strip_ptr_type(vt);
+        if validator_is_struct_type(v, tp) && validator_is_struct_type(v, vp) && !str_eq(tp, vp) { vk = "other"; }
+    }
+    if tk.len == 0 { return true; }
     if vk.len == 0 { return true; }
     if str_eq(tk, vk) { return true; }
     let mut numbers: bool = false;

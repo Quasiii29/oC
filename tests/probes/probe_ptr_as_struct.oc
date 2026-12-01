@@ -1,0 +1,6 @@
+struct S { a: i64 }
+fn main() {
+    let s: S = S { a: 41 };
+    let q: S = &s;
+    print(q.a);
+}
