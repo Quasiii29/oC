@@ -392,11 +392,11 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/case1.oc</span>
-<span class="term-trap">error: borrowed argument 'local_leaf' does not live long enough (escapes into 'root')</span></code></pre>
+<span class="term-trap">examples/exploits/case1.oc:13:9: error: borrowed argument 'local_leaf' does not live long enough (escapes into 'root')</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">
-            <strong>Active Defense Analysis:</strong> <code>occ</code> calculates the scope depth of both <code>root</code> (depth 1) and <code>local_leaf</code> (depth 2). When <code>attach</code> is invoked, the compiler verifies that borrowed argument lifetimes match or outlive the mutable destination target. Because <code>local_leaf</code> dies at the end of block 2, the borrow assignment is rejected.
+            <strong>Active Defense Analysis:</strong> <code>occ</code> calculates the scope depth of both <code>root</code> (depth 1) and <code>local_leaf</code> (depth 2). When <code>attach</code> is invoked, the compiler verifies that borrowed argument lifetimes match or outlive the mutable destination target. Because <code>local_leaf</code> dies at the end of block 2, the borrow assignment is rejected. The compiler knows which arguments a function stores through which pointer parameters (<code>attach</code> stores <code>child</code> into <code>*parent</code>, directly or through the functions it calls), so the same check applies when the target is a pointer parameter, which outlives the whole call: storing <code>&amp;x</code> or <code>buf[..]</code> of a local through it is rejected too. A call that only reads through its pointers (or stores values read from them, not their addresses) is not affected.
           </div>
         </div>
 

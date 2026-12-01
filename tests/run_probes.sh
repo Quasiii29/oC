@@ -152,6 +152,12 @@ COMPILE_REJECT=(
   "probe_taint_unlink_wrapper.oc|probe_taint_unlink_wrapper.oc:6:21: security error: tainted path passed to 'rm', which passes it to a path syscall"
   "probe_mutbytes_uaf.oc|use-after-free: variable 'b' used after arena 'a' was reset"
   "probe_mutbytes_stack_escape.oc|borrowed pointer escapes enclosing scope"
+  "probe_escape_param_store.oc|probe_escape_param_store.oc:5:5: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
+  "probe_escape_named_slice.oc|probe_escape_named_slice.oc:6:5: error: borrowed argument 's' does not live long enough (escapes into 'b')"
+  "probe_escape_view_call.oc|probe_escape_view_call.oc:5:9: error: borrowed pointer escapes enclosing scope"
+  "probe_escape_inner_block.oc|probe_escape_inner_block.oc:8:9: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
+  "probe_escape_ref_param.oc|probe_escape_ref_param.oc:5:5: error: borrowed argument 'x' does not live long enough (escapes into 'b')"
+  "probe_escape_wrapper.oc|probe_escape_wrapper.oc:6:5: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
 )
 
 RUNTIME_TRAP=(

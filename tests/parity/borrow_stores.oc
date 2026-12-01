@@ -1,0 +1,38 @@
+// Calls that may store an argument somewhere (#117, #120): accepted when nothing on the stack
+// outlives its scope through them.
+struct Box { v: []u8 }
+struct Plain { v: []u8, n: i64 }
+fn keep(b: *mut Box, v: []u8) { b.v = v; }
+fn keep_first(b: *mut Box, src: *Plain) { b.v = src.v; }
+fn pass(b: *mut Box, g: []u8) { keep(b, g); }
+fn use1(a: string, p: *mut i64) -> usize { *p = *p + 1; return a.len; }
+
+fn main() {
+    let mut g: [3]u8 = [7, 8, 9];
+    let mut b: Box = Box { v: g[..] };
+    let mut buf: [2]u8 = [1, 2];
+    keep(&mut b, buf[..]); // same scope: both live to the end
+    print(b.v.len);
+    pass(&mut b, g[..]);
+    print(b.v[2]);
+    let lp: Plain = Plain { v: "hi", n: 1 };
+    keep_first(&mut b, &lp); // stores a value read from lp, not lp's address
+    print(b.v.len);
+
+    let arr: [2]string = ["a", "bb"];
+    let ws: []string = arr[..];
+    let mut n: i64 = 0;
+    let mut total: usize = 0;
+    if true {
+        let w: string = ws[1];
+        total = total + use1(w, &mut n); // use1 stores nothing through p
+    }
+    let mut i: usize = 0;
+    while i < 2 {
+        let w: string = ws[i];
+        total = total + use1(w, &mut n);
+        i = i + 1;
+    }
+    print(total);
+    print(n);
+}

@@ -1,0 +1,7 @@
+struct Box { v: []u8 }
+fn id(v: []u8) -> []u8 { return v; }
+fn fill(b: *mut Box) {
+    let mut buf: [8]u8 = [42,42,42,42,42,42,42,42];
+    b.v = id(buf[..]);
+}
+fn main() { let mut g: [1]u8 = [7]; let mut b: Box = Box { v: g[..] }; fill(&mut b); print(b.v[0]); }
