@@ -1,0 +1,18 @@
+// Top-level constants: an untyped one has the type a local would (`let K = 9` is an i64), and
+// both backends give every kind of literal constant the same value.
+enum Mode { Off, On }
+let BIG = 4294967296;
+let NEG = -3;
+let HALF = 2.5;
+let SMALL: u8 = 200;
+let MODE: Mode = Mode.On;
+let NIL: *u8 = (0).as(*u8);
+
+fn main() {
+    print(BIG + 1);
+    print(NEG);
+    print(HALF);
+    print(SMALL);
+    print(MODE.as(u32));
+    print(NIL.as(usize));
+}
