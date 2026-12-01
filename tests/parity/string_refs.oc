@@ -1,0 +1,36 @@
+// &/* of a single string: locals, parameters, array elements and fields (#113). The native
+// backend keeps a string as { ptr, len } like C, so writes and reads through the pointer agree.
+struct U { name: string, id: i64 }
+fn set(p: *mut string) { p[0] = "ab"; }
+fn setd(p: *mut string) { *p = "xyz"; }
+fn n(r: &string) -> usize { return r.len; }
+fn pl(p: *string) -> usize { return p.len; }
+fn p0(p: *string) -> usize { return p[0].len; }
+fn sl(p: *mut []u8) -> usize { return p.len; }
+fn setsl(p: *mut []u8, b: []u8) { *p = b; }
+fn take(s: string) -> usize { let r: *string = &s; return r.len; }
+fn main() {
+    let mut s: string = "a much longer original string";
+    set(&mut s);
+    print(s.len);
+    print(s);
+    setd(&mut s);
+    print(s);
+    let t: string = "hey";
+    print(n(&t));
+    print(pl(&t));
+    print(p0(&t));
+    let arr: [2]string = ["four", "fivee"];
+    print(pl(&arr[1]));
+    let u: U = U { name: "named", id: 3 };
+    print(pl(&u.name));
+    let mut g: [3]u8 = [1, 2, 3];
+    let mut v: []u8 = g[..];
+    print(sl(&mut v));
+    setsl(&mut v, g[1..]);
+    print(v.len);
+    print(take("seven77"));
+    let q: *string = &t;
+    print(q.len);
+    print(*q);
+}

@@ -2014,9 +2014,9 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                 if s_sz >= 32 { ng_emit_disp_load_r8(code, off + 24); }
                 return;
             }
-            if ng.var_is_slice[u_idx] {
+            if ng.var_is_slice[u_idx] { // a string: { ptr, len } as in C, so &s is a *string
                 ng_emit_disp_load_rax(code, off);
-                ng_emit_disp_load_rdx(code, off - 8);
+                ng_emit_disp_load_rdx(code, off + 8);
                 return;
             }
             let w: i32 = ng_scalar_width(vt);
@@ -2127,6 +2127,15 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         }
         let raw_bt: string = ng_expr_type(ng, expr.left);
         let bt: string = ng_strip_ptr_type(raw_bt);
+        if str_eq(bt, "string") && !str_eq(raw_bt, bt) { // p.len, p.ptr with p: *string
+            ng_emit_expr(ng, code, data, expr.left);
+            if str_eq(expr.tok.slice, "len") {
+                buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 64); buf_append_u8(code, 8); // mov 8(%rax), %rax
+            } else {
+                buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0); // mov (%rax), %rax
+            }
+            return;
+        }
         let ft: string = ng_find_field_type(ng, bt, expr.tok.slice);
         // The field's address; a base that is a value (`make().x`) is first given a frame slot.
         ng_emit_lvalue_addr(ng, code, data, expr);
@@ -2996,10 +3005,10 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng_emit_range_check(ng, code, t_name, "__trap_overflow");
 
         ng.curr_off = ng.curr_off - 8;
-        let off: i32 = ng.curr_off;
         if is_slice {
-            ng.curr_off = ng.curr_off - 8;
+            ng.curr_off = ng.curr_off - 8; // { ptr, len }: ptr at the lower address
         }
+        let off: i32 = ng.curr_off;
         if ng.var_count < NG_VAR_CAP {
             ng.var_names[ng.var_count] = stmt.tok.slice;
             ng.var_offsets[ng.var_count] = off;
@@ -3014,7 +3023,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         }
         ng_emit_disp_store_rax(code, off);
         if is_slice {
-            ng_emit_disp_store_rdx(code, off - 8);
+            ng_emit_disp_store_rdx(code, off + 8);
         }
         return;
     }
@@ -3040,7 +3049,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 ng_emit_range_check(ng, code, vt, "__trap_overflow");
                 ng_emit_disp_store_rax(code, off);
                 if ng_is_var_slice(ng, stmt.left.tok.slice) {
-                    ng_emit_disp_store_rdx(code, off - 8);
+                    ng_emit_disp_store_rdx(code, off + 8);
                 }
                 return;
             }
@@ -4068,9 +4077,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         ng.var_scope[ng.var_count] = 0;
                         ng.var_arr_len[ng.var_count] = 0;
                         ng.var_count = ng.var_count + 1;
-                        if is_slice {
+                        if is_slice { // { ptr, len }: its base is the lower address
                             ng.curr_off = ng.curr_off - 8;
                             param_bytes = param_bytes + 8;
+                            ng.var_offsets[ng.var_count - 1] = ng.curr_off;
                         }
                         // A struct parameter owns its full size; its base is the lowest address.
                         let p_sz: i32 = ng_find_struct_size(ng, p.type_name);
@@ -4142,7 +4152,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         ng_emit_store_param(code, reg_idx, total_words, off);
                         reg_idx = reg_idx + 1;
                         if ng.var_is_slice[p_var_idx] {
-                            ng_emit_store_param(code, reg_idx, total_words, off - 8);
+                            ng_emit_store_param(code, reg_idx, total_words, off + 8);
                             reg_idx = reg_idx + 1;
                         }
                         let mut p_word: i32 = 8;
