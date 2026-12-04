@@ -2984,10 +2984,18 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     if t_struct { tk = "struct"; }
     if v_struct { vk = "struct"; }
     if t_struct && v_struct && !str_eq(target, vt) { vk = "other"; }
+    // An array goes only into the same array type: not a shorter or longer one, another element
+    // type, a slice or a pointer (#128). Pointers must point to the same type: reinterpreting
+    // memory takes an explicit .as().
+    let t_arr: bool = starts_with(target, "[") && !starts_with(target, "[]");
+    let v_arr: bool = starts_with(vt, "[") && !starts_with(vt, "[]");
+    if t_arr { tk = "array"; }
+    if v_arr { vk = "array"; }
+    if t_arr && v_arr && !str_eq(target, vt) { vk = "other"; }
     if str_eq(tk, "ptr") && str_eq(vk, "ptr") {
         let tp: string = strip_ptr_type(target);
         let vp: string = strip_ptr_type(vt);
-        if validator_is_struct_type(v, tp) && validator_is_struct_type(v, vp) && !str_eq(tp, vp) { vk = "other"; }
+        if tp.len > 0 && vp.len > 0 && !str_eq(tp, vp) && !array_prefix_of(tp, vp) { vk = "other"; }
     }
     if tk.len == 0 { return true; }
     if vk.len == 0 { return true; }
@@ -2997,16 +3005,38 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     if str_eq(tk, "float") { numbers = str_eq(vk, "int"); }
     if numbers { return true; }
     if str_eq(tk, "ptr") { if str_eq(vk, "string") { return true; } }
+    // An array passed by value was lowered to `&a` for a `*[N]T` parameter: show the types written.
+    let lowered: bool = value.tag == NODE_ADDRESS_OF && value.tok.tag != TOK_AMP;
     print_src_loc(v.srcmap, value.tok);
     print_str_raw("error: expected ");
-    print_str_raw(target);
+    print_type_as_written(target, lowered);
     print_str_raw(", got ");
-    print_str_raw(vt);
+    print_type_as_written(vt, lowered);
     print_str_raw(" in ");
     print_str_raw(place);
+    if v_arr && (str_eq(target, "string") || starts_with(target, "__Slice__")) { print_str_raw(" (pass a slice of it: a[..])"); }
     print_str_raw("\n");
     v.has_error = true;
     return false;
+}
+
+// A pointer to [M]T may stand for a pointer to [N]T with N <= M: it views a prefix.
+fn array_prefix_of(short: string, long: string) -> bool {
+    if !starts_with(short, "[") || starts_with(short, "[]") { return false; }
+    if !starts_with(long, "[") || starts_with(long, "[]") { return false; }
+    if !str_eq(array_elem_type(short), array_elem_type(long)) { return false; }
+    return ng_parse_array_len(short) <= ng_parse_array_len(long);
+}
+
+// A type as the program wrote it: __Slice__T is []T; with `lowered`, *[N]T is [N]T.
+fn print_type_as_written(t: string, lowered: bool) {
+    let mut u: string = t;
+    if lowered && starts_with(u, "*[") { u = u[1..u.len]; }
+    if starts_with(u, "__Slice__") {
+        print_str_raw("[]");
+        u = u[9..u.len];
+    }
+    print_str_raw(u);
 }
 
 // Bits and signedness of an integer type: every value of `from` fits `to`.

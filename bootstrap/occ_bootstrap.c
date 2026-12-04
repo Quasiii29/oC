@@ -1099,6 +1099,8 @@ bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, 
 oc_string type_kind(oc_string t);
 oc_string validator_value_type(Validator* v, AstNode* value);
 bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_string place);
+bool array_prefix_of(oc_string short__oc, oc_string long__oc);
+void print_type_as_written(oc_string t, bool lowered);
 bool int_type_fits(oc_string from, oc_string to);
 int32_t int_type_bits(oc_string t);
 bool validator_check_int_narrowing(Validator* v, oc_string target, AstNode* value, oc_string place);
@@ -7441,10 +7443,21 @@ bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_str
     if (((t_struct && v_struct) && (!str_eq(target, vt)))) {
     vk = (oc_string){ .ptr = (const uint8_t*)("other"), .len = sizeof("other") - 1 };
     }
+    bool t_arr = (starts_with(target, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }) && (!starts_with(target, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 })));
+    bool v_arr = (starts_with(vt, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }) && (!starts_with(vt, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 })));
+    if (t_arr) {
+    tk = (oc_string){ .ptr = (const uint8_t*)("array"), .len = sizeof("array") - 1 };
+    }
+    if (v_arr) {
+    vk = (oc_string){ .ptr = (const uint8_t*)("array"), .len = sizeof("array") - 1 };
+    }
+    if (((t_arr && v_arr) && (!str_eq(target, vt)))) {
+    vk = (oc_string){ .ptr = (const uint8_t*)("other"), .len = sizeof("other") - 1 };
+    }
     if ((str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }) && str_eq(vk, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }))) {
     oc_string tp = strip_ptr_type(target);
     oc_string vp = strip_ptr_type(vt);
-    if (((validator_is_struct_type(v, tp) && validator_is_struct_type(v, vp)) && (!str_eq(tp, vp)))) {
+    if ((((__OC_SEQ(((tp).len), >, ((size_t)0)) && __OC_SEQ(((vp).len), >, ((size_t)0))) && (!str_eq(tp, vp))) && (!array_prefix_of(tp, vp)))) {
     vk = (oc_string){ .ptr = (const uint8_t*)("other"), .len = sizeof("other") - 1 };
     }
     }
@@ -7472,16 +7485,45 @@ bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_str
     return true;
     }
     }
+    bool lowered = (__OC_SEQ(((__oc_notnull(value))->tag), ==, NODE_ADDRESS_OF) && __OC_SEQ(((((__oc_notnull(value))->tok)).tag), !=, TOK_AMP));
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(value))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: expected "), .len = sizeof("error: expected ") - 1 });
-    print_str_raw(target);
+    print_type_as_written(target, lowered);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(", got "), .len = sizeof(", got ") - 1 });
-    print_str_raw(vt);
+    print_type_as_written(vt, lowered);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(" in "), .len = sizeof(" in ") - 1 });
     print_str_raw(place);
+    if ((v_arr && (str_eq(target, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 }) || starts_with(target, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (pass a slice of it: a[..])"), .len = sizeof(" (pass a slice of it: a[..])") - 1 });
+    }
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;
+}
+
+bool array_prefix_of(oc_string short__oc, oc_string long__oc) {
+    if (((!starts_with(short__oc, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) || starts_with(short__oc, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }))) {
+    return false;
+    }
+    if (((!starts_with(long__oc, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) || starts_with(long__oc, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }))) {
+    return false;
+    }
+    if ((!str_eq(array_elem_type(short__oc), array_elem_type(long__oc)))) {
+    return false;
+    }
+    return __OC_SEQ(ng_parse_array_len(short__oc), <=, ng_parse_array_len(long__oc));
+}
+
+void print_type_as_written(oc_string t, bool lowered) {
+    oc_string u = t;
+    if ((lowered && starts_with(u, (oc_string){ .ptr = (const uint8_t*)("*["), .len = sizeof("*[") - 1 }))) {
+    u = __oc_slice_str(u, 1, ((u).len));
+    }
+    if (starts_with(u, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 });
+    u = __oc_slice_str(u, 9, ((u).len));
+    }
+    print_str_raw(u);
 }
 
 bool int_type_fits(oc_string from, oc_string to) {

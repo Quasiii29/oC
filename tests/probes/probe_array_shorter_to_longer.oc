@@ -1,0 +1,5 @@
+fn main() {
+    let a: [2]i64 = [1, 2];
+    let b: [6]i64 = a;
+    print(b[5]);
+}
