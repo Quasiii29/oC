@@ -1159,6 +1159,10 @@ struct VarInfo {
     scope_depth: u32,
     is_stack_local: bool,
     points_to_stack_local: bool,
+    // A pointer, slice or string whose target memory may itself hold pointers to this frame's
+    // stack: a value loaded through it may point there (#133). points_to_stack_local says where
+    // the variable's own value points; for an array or struct it means what it holds.
+    deref_stack: bool,
     borrowed_from_arena: string,
     borrowed_from_var: string,
     is_invalidated: bool,
@@ -1832,7 +1836,8 @@ fn fx_mark_out(params: *mut AstNode, target: string, outs: *mut bool) {
     let mut pi: usize = 0;
     while prm != (0).as(*mut AstNode) {
         if pi < 16 && str_eq(prm.tok.slice, target) {
-            if starts_with(prm.type_name, "*") || starts_with(prm.type_name, "&mut ") { outs[pi] = true; }
+            let t: string = prm.type_name; // a slice parameter's elements are the caller's (#126)
+            if starts_with(t, "*") || starts_with(t, "&mut ") || starts_with(t, "__Slice__") || starts_with(t, "[]") { outs[pi] = true; }
         }
         prm = prm.next;
         pi = pi + 1;
@@ -3300,37 +3305,160 @@ fn get_local_array_slice_source(v: *mut Validator, expr: *mut AstNode) -> string
     return get_ident_name(expr.left);
 }
 
-// The memory a callee can store into through argument `arg` (#117), as the scope depth it
-// lives to: for `&mut x` or `&mut x.f` (x a value) the variable x; through a pointer (p,
-// &mut p.f, &mut s[i]) what the pointer points to: the variable it was taken from if known, the
-// function's outermost scope (0) if it points to an unknown local, or -1 if it may outlive this
-// frame (a pointer the caller passed in, into an arena, ...). -2: not a place to store through.
+// Lifetimes of memory, as scope depths: a local's block (parameters are at 0, the body's
+// outermost locals at 1; both live until the call returns), or -1 for memory that may outlive this call (what a parameter or an arena pointer points to,
+// or anything not known). A store of a stack reference into memory that outlives it escapes.
+
+fn min_depth(a: i64, b: i64) -> i64 {
+    if a == -1 || b == -1 { return -1; }
+    if a < b { return a; }
+    return b;
+}
+
+// x.f, x[i] and *x read or write through x, not inside it, when x is a pointer (x[i] also when
+// it is a string); the fields of a slice or string value (.ptr, .len) are part of it.
+fn place_goes_through(v: *mut Validator, e: *mut AstNode) -> bool {
+    if e.tag == NODE_DEREF { return true; }
+    let bt: string = validator_expr_type(v, e.left);
+    let ptr: bool = starts_with(bt, "*") || starts_with(bt, "&");
+    if e.tag == NODE_INDEX { return ptr || str_eq(bt, "string") || starts_with(bt, "__Slice__"); }
+    if e.tag == NODE_FIELD_ACCESS { return ptr; }
+    return false;
+}
+
+// The lifetime of the memory a place names (#126): a variable's own slot, part of a value, or
+// what a pointer points to.
+fn place_mem_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
+    if e == (0).as(*mut AstNode) { return -1; }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i < 0 { return -1; } // a top-level constant
+        return v.vars[i.as(usize)].scope_depth.as(i64);
+    }
+    if e.tag == NODE_CAST { return place_mem_depth(v, e.left); }
+    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
+    if e.tag == NODE_DEREF { part = true; }
+    if !part { return -1; }
+    if place_goes_through(v, e) { return pointee_depth(v, e.left); }
+    return place_mem_depth(v, e.left);
+}
+
+// The lifetime of the memory the pointer, slice or string value `e` points to. A local that is
+// not known to point to this frame (a copy of a parameter, an arena pointer) may point anywhere;
+// so may a pointer read from memory (h.p) or returned by a call.
+fn pointee_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
+    if e == (0).as(*mut AstNode) { return -1; }
+    if e.tag == NODE_CAST { return pointee_depth(v, e.left); }
+    if e.tag == NODE_ADDRESS_OF { return place_mem_depth(v, e.left); }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i < 0 { return -1; }
+        let r: VarInfo = v.vars[i.as(usize)];
+        if !r.points_to_stack_local { return -1; }
+        let src: i32 = validator_find_var(v, r.borrowed_from_var);
+        if src >= 0 { return v.vars[src.as(usize)].scope_depth.as(i64); }
+        return 1; // into some local of this function: its body's outermost scope is the safe guess
+    }
+    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "ptr") && !place_goes_through(v, e) {
+        return pointee_depth(v, e.left); // s.ptr of a slice or string s
+    }
+    return -1;
+}
+
+// Whether the memory `e` (a pointer, slice or string value) points to may hold pointers to this
+// frame's stack: what a value loaded through it can point to (#133).
+fn pointee_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_CAST { return pointee_holds_stack(v, e.left); }
+    if e.tag == NODE_ADDRESS_OF { return place_holds_stack(v, e.left); }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i < 0 { return false; }
+        return v.vars[i.as(usize)].deref_stack;
+    }
+    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "ptr") && !place_goes_through(v, e) {
+        return pointee_holds_stack(v, e.left);
+    }
+    if e.tag == NODE_SLICE { // a[i..j]: of an array value, its contents; else through it
+        if starts_with(validator_expr_type(v, e.left), "[") { return place_holds_stack(v, e.left); }
+        return pointee_holds_stack(v, e.left);
+    }
+    if e.tag == NODE_STRUCT_INIT { // a slice literal: { ptr: ..., len: ... }
+        let mut f: *mut AstNode = e.left;
+        while f != (0).as(*mut AstNode) {
+            if str_eq(f.tok.slice, "ptr") { return pointee_holds_stack(v, f.left); }
+            f = f.next;
+        }
+    }
+    if e.tag == NODE_BINARY { return pointee_holds_stack(v, e.left); } // p + n
+    return contains_stack_ref(v, e).len > 0; // a call, a loaded pointer: as much as it can reach
+}
+
+// Whether the memory a place names holds pointers to this frame's stack.
+fn place_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return true; }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i < 0 { return false; }
+        return v.vars[i.as(usize)].points_to_stack_local;
+    }
+    if e.tag == NODE_CAST { return place_holds_stack(v, e.left); }
+    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
+    if e.tag == NODE_DEREF { part = true; }
+    if !part { return true; }
+    if place_goes_through(v, e) { return pointee_holds_stack(v, e.left); }
+    return place_holds_stack(v, e.left);
+}
+
+// A stack reference was stored into the place `e`: what holds it now holds a stack pointer.
+fn mark_place_holds_stack(v: *mut Validator, e: *mut AstNode) {
+    if e == (0).as(*mut AstNode) { return; }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        if i >= 0 { v.vars[i.as(usize)].points_to_stack_local = true; }
+        return;
+    }
+    if e.tag == NODE_CAST { mark_place_holds_stack(v, e.left); return; }
+    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
+    if e.tag == NODE_DEREF { part = true; }
+    if !part { return; }
+    if !place_goes_through(v, e) { mark_place_holds_stack(v, e.left); return; }
+    // through a pointer: it, and the local it was taken from if known, now reach a stack pointer
+    // shortcut: a slice of a local array does not record the array; its loads stay tracked through the slice only.
+    let mut p: *mut AstNode = e.left;
+    while p.tag == NODE_CAST { p = p.left; }
+    if p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") { p = p.left; }
+    if p.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, p.tok.slice);
+        if i >= 0 {
+            v.vars[i.as(usize)].deref_stack = true;
+            let src: i32 = validator_find_var(v, v.vars[i.as(usize)].borrowed_from_var);
+            if src >= 0 { v.vars[src.as(usize)].points_to_stack_local = true; }
+        }
+    } else if p.tag == NODE_ADDRESS_OF {
+        mark_place_holds_stack(v, p.left);
+    }
+}
+
+// The memory a callee can store into through argument `arg` (#117, #126), as a lifetime: for
+// `&mut x` the place x, and when x is itself a pointer or slice also what it points to (the
+// callee may store through it: pp[0].v = v); for a pointer or slice argument what it points to.
+// -2: not something a callee can store through.
 fn store_target_depth(v: *mut Validator, arg: *mut AstNode) -> i64 {
     let mut a: *mut AstNode = arg;
     while a.tag == NODE_CAST { a = a.left; } // (&mut buf).as(*mut u8)
-    let mut through: *mut AstNode = a;
     if a.tag == NODE_ADDRESS_OF {
         if a == arg && !str_eq(a.type_name, "mut") { return -2; }
-        through = a.left;
-    } else {
-        let t: string = validator_expr_type(v, arg);
-        if !starts_with(t, "*mut ") && !starts_with(t, "&mut ") { return -2; }
+        let d: i64 = place_mem_depth(v, a.left);
+        let t: string = validator_expr_type(v, a.left);
+        let mut holds_ptr: bool = starts_with(t, "*") || starts_with(t, "&") || starts_with(t, "__Slice__");
+        if str_eq(t, "string") { holds_ptr = true; }
+        if holds_ptr { return min_depth(d, pointee_depth(v, a.left)); }
+        return d;
     }
-    let root: string = fx_root_name(through);
-    let ri: i32 = validator_find_var(v, root);
-    if ri < 0 { return -1; } // a pointer from a call or a global: unknown, may outlive
-    let r: VarInfo = v.vars[ri.as(usize)];
-    let mut by_ptr: bool = starts_with(r.type_name, "*") || starts_with(r.type_name, "&");
-    if starts_with(r.type_name, "[]") || str_eq(r.type_name, "string") { by_ptr = true; }
-    if a.tag == NODE_ADDRESS_OF {
-        if through.tag == NODE_IDENT || !by_ptr { return r.scope_depth.as(i64); }
-    } else if through.tag != NODE_IDENT && !by_ptr {
-        return -1; // a pointer loaded from a field or element of a local value
-    }
-    if !r.points_to_stack_local { return -1; }
-    let src: i32 = validator_find_var(v, r.borrowed_from_var);
-    if src >= 0 { return v.vars[src.as(usize)].scope_depth.as(i64); }
-    return 0;
+    let t: string = validator_expr_type(v, arg);
+    if !starts_with(t, "*mut ") && !starts_with(t, "&mut ") && !starts_with(t, "__Slice__") { return -2; }
+    return pointee_depth(v, a);
 }
 
 // &x, &x.f or x[..] of a local value x that holds no stack pointers itself: only a callee that
@@ -3461,8 +3589,16 @@ fn contains_stack_ref(v: *mut Validator, expr: *mut AstNode) -> string {
         }
         return "";
     }
-    if expr.tag == NODE_FIELD_ACCESS { return contains_stack_ref(v, expr.left); }
-    if expr.tag == NODE_INDEX { return contains_stack_ref(v, expr.left); }
+    let mut load: bool = expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX;
+    if expr.tag == NODE_DEREF { load = true; }
+    if load {
+        // Read through a pointer or slice: it points to the stack only if that memory holds
+        // stack pointers, not merely because the container is on the stack (#133).
+        if place_goes_through(v, expr) {
+            if !pointee_holds_stack(v, expr.left) { return ""; }
+        }
+        return contains_stack_ref(v, expr.left);
+    }
     if expr.tag == NODE_BINARY {
         if expr.tok.tag == TOK_EQEQ { return ""; }
         if expr.tok.tag == TOK_NEQ { return ""; }
@@ -3475,7 +3611,6 @@ fn contains_stack_ref(v: *mut Validator, expr: *mut AstNode) -> string {
         return contains_stack_ref(v, expr.right);
     }
     if expr.tag == NODE_UNARY { return contains_stack_ref(v, expr.left); }
-    if expr.tag == NODE_DEREF { return contains_stack_ref(v, expr.left); }
     return "";
 }
 
@@ -4853,8 +4988,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         } else {
-            let mut id: string = get_ident_name(stmt.left);
-            if is_scalar_load(v, stmt.left) { id = ""; }
+            let mut id: string = "";
+            if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_IDENT { id = stmt.left.tok.slice; }
             if id.len > 0 {
                 let idx: i32 = validator_find_var(v, id);
                 if idx >= 0 {
@@ -4862,7 +4997,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                         points_to_local = true;
                     }
                 }
-            } else if contains_stack_ref(v, stmt.left).len > 0 {
+            } else if contains_stack_ref(v, stmt.left).len > 0 { // a load: what it reads (#133)
                 if !is_scalar_value_type(inferred_type) {
                     points_to_local = true;
                 }
@@ -4936,12 +5071,14 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if !let_fd_open { let_fd_owner = fd_link_of(v, stmt.left, &mut let_fd_field); }
         let let_cmd_taint: u32 = expr_taint(v, stmt.left, true);
         let let_path_taint: u32 = expr_taint(v, stmt.left, false);
+        let let_deref: bool = points_to_local && pointee_holds_stack(v, stmt.left);
         v.vars[v.vars_count] = VarInfo {
             name: stmt.tok.slice,
             type_name: inferred_type,
             scope_depth: v.scope_depth,
             is_stack_local: true,
             points_to_stack_local: points_to_local,
+            deref_stack: let_deref,
             borrowed_from_arena: arena_source,
             borrowed_from_var: var_source,
             is_invalidated: false,
@@ -5021,8 +5158,32 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         let mut src_opt: string = get_underlying_address_of(stmt.right);
         if src_opt.len == 0 { src_opt = get_local_array_slice_source(v, stmt.right); }
         let tgt_opt: string = get_ident_name(stmt.left);
-        let mut val_ident: string = get_ident_name(stmt.right);
-        if is_scalar_load(v, stmt.right) { val_ident = ""; }
+        let mut val_ident: string = ""; // x = y; a load (y.f, y[i]) is judged by what it reads
+        if stmt.right != (0).as(*mut AstNode) && stmt.right.tag == NODE_IDENT { val_ident = stmt.right.tok.slice; }
+        if !is_direct_ident {
+            // A store through a pointer, slice or string writes what it points to (#126): a local
+            // copy of a pointer parameter or a pointer held in a struct may point outside the frame.
+            let rt: string = validator_expr_type(v, stmt.right);
+            if !is_scalar_value_type(rt) && !is_float_type_name(rt) {
+                let held: string = contains_stack_ref(v, stmt.right);
+                let h_idx: i32 = validator_find_var(v, held);
+                if h_idx >= 0 {
+                    let pd: i64 = place_mem_depth(v, stmt.left);
+                    if pd == -1 || v.vars[h_idx.as(usize)].scope_depth.as(i64) > pd {
+                        print_src_loc(v.srcmap, stmt.tok);
+                        print("error: borrowed pointer escapes enclosing scope");
+                        v.has_error = true;
+                        return false;
+                    }
+                    mark_place_holds_stack(v, stmt.left);
+                }
+            }
+        } else if stmt.right != (0).as(*mut AstNode) {
+            let lhs_i: i32 = validator_find_var(v, stmt.left.tok.slice);
+            if lhs_i >= 0 && pointee_holds_stack(v, stmt.right) && contains_stack_ref(v, stmt.right).len > 0 {
+                v.vars[lhs_i.as(usize)].deref_stack = true; // p = &y, with y holding stack pointers
+            }
+        }
         let rhs_arena: string = get_expr_arena_borrow(v, stmt.right);
 
         if rhs_arena.len > 0 {

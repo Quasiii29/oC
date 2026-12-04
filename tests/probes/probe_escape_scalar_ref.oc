@@ -1,0 +1,7 @@
+struct R { r: &i64 }
+fn fill(b: *mut R) {
+    let x: i64 = 42;
+    let q: *mut R = b;
+    q.r = &x;
+}
+fn main() { print(1); }
