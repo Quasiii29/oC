@@ -3020,6 +3020,16 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     return false;
 }
 
+fn node_list_len(n: *mut AstNode) -> usize {
+    let mut k: usize = 0;
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        k = k + 1;
+        cur = cur.next;
+    }
+    return k;
+}
+
 // A pointer to [M]T may stand for a pointer to [N]T with N <= M: it views a prefix.
 fn array_prefix_of(short: string, long: string) -> bool {
     if !starts_with(short, "[") || starts_with(short, "[]") { return false; }
@@ -4023,6 +4033,20 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
 
         let callee: *mut AstNode = validator_find_fn(v, expr.tok.slice);
         if callee != (0).as(*mut AstNode) {
+            let np: usize = node_list_len(callee.left);
+            let na: usize = node_list_len(expr.left);
+            if np != na { // native would read a missing argument from a stale register
+                print_src_loc(v.srcmap, expr.tok);
+                print_str_raw("error: '");
+                print_str_raw(called);
+                print_str_raw("' takes ");
+                print_u32_raw(np.as(u32));
+                if np == 1 { print_str_raw(" argument, got "); } else { print_str_raw(" arguments, got "); }
+                print_u32_raw(na.as(u32));
+                print_str_raw("\n");
+                v.has_error = true;
+                return false;
+            }
             let mut prm: *mut AstNode = callee.left;
             let mut arg_v: *mut AstNode = expr.left;
             while prm != (0).as(*mut AstNode) {

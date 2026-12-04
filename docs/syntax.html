@@ -1125,6 +1125,7 @@ IPv4 Header Initialized. TTL: 64</code></pre>
           <li><strong>Primitives &amp; Structs:</strong> Passed by value (copied onto the call frame).</li>
           <li><strong>Pointers &amp; References:</strong> <code>*T</code>, <code>*mut T</code>, <code>&amp;T</code>, <code>&amp;mut T</code> pass memory addresses without copying the underlying object.</li>
           <li><strong>Slices:</strong> Passed by value as 16-byte fat slices (<code>ptr</code> + <code>len</code>).</li>
+          <li><strong>Argument count:</strong> A call passes exactly as many arguments as the function has parameters; anything else is a compile error (<code>'f' takes 2 arguments, got 1</code>).</li>
         </ul>
 
         <h3>512-Frame Recursion Depth Guard</h3>
