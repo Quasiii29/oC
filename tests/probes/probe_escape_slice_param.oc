@@ -1,0 +1,12 @@
+struct Box { v: []u8 }
+fn set(a: []Box, v: []u8) { a[0].v = v; }
+fn fill(bs: []Box) {
+    let mut buf: [8]u8 = [42,42,42,42,42,42,42,42];
+    set(bs, buf[..]);
+}
+fn main() {
+    let mut g: [1]u8 = [7];
+    let mut a: [1]Box = [Box { v: g[..] }];
+    fill(a[..]);
+    print(a[0].v[0]);
+}

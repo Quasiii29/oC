@@ -179,6 +179,11 @@ COMPILE_REJECT=(
   "probe_escape_inner_block.oc|probe_escape_inner_block.oc:8:9: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
   "probe_escape_ref_param.oc|probe_escape_ref_param.oc:5:5: error: borrowed argument 'x' does not live long enough (escapes into 'b')"
   "probe_escape_wrapper.oc|probe_escape_wrapper.oc:6:5: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
+  "probe_escape_local_alias.oc|probe_escape_local_alias.oc:6:9: error: borrowed pointer escapes enclosing scope"
+  "probe_escape_holder_struct.oc|probe_escape_holder_struct.oc:7:11: error: borrowed pointer escapes enclosing scope"
+  "probe_escape_ptr_ptr.oc|probe_escape_ptr_ptr.oc:7:5: error: borrowed argument 'buf' does not live long enough (escapes into 'q')"
+  "probe_escape_slice_param.oc|probe_escape_slice_param.oc:5:5: error: borrowed argument 'buf' does not live long enough (escapes into 'bs')"
+  "probe_escape_scalar_ref.oc|probe_escape_scalar_ref.oc:5:9: error: borrowed pointer escapes enclosing scope"
 )
 
 RUNTIME_TRAP=(

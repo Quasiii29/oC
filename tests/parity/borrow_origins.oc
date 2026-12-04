@@ -1,0 +1,29 @@
+// Stores of borrowed memory that stay within its lifetime (#126, #133): accepted. What a value
+// read from a container points to is what the container holds, not the container itself.
+struct B { s: string }
+struct Box { v: []u8 }
+fn k(b: *mut B, s: string) { b.s = s; }
+
+fn main() {
+    // An element read in a loop body from a local array of literals, stored into an outer b.
+    let w: [2]string = ["a", "bb"];
+    let ws: []string = w[..];
+    let mut b: B = B { s: "" };
+    let mut i: usize = 0;
+    while i < 2 {
+        let t: string = ws[i];
+        k(&mut b, t);
+        i = i + 1;
+    }
+    print(b.s);
+    // Through a pointer to a local at the same scope.
+    let pb: *mut B = &mut b;
+    let buf: [2]u8 = [97, 98];
+    pb.s = buf[..];
+    print(b.s);
+    // Into a local array through a slice of it.
+    let mut arr: [2]Box = [Box { v: buf[..] }, Box { v: buf[..] }];
+    let sl: []Box = arr[..];
+    sl[1].v = buf[1..];
+    print(arr[1].v.len);
+}
