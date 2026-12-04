@@ -967,7 +967,7 @@ fn main() {
 
         <h3>Sub-slicing Syntax: <code>s[start..end]</code></h3>
         <p>
-          Sub-slicing creates a new view into existing memory without allocating dynamic memory. The slice expression verifies:
+          Sub-slicing creates a new view into existing memory without allocating dynamic memory. Both bounds are integers, like an index (<code>s[0..true]</code> is a compile error). The slice expression verifies:
         </p>
         <ul>
           <li><code>start &lt;= end</code> (start cannot exceed end)</li>
