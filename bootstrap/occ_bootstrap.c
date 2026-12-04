@@ -1129,6 +1129,7 @@ void mark_place_holds_stack(Validator* v, AstNode* e);
 int64_t store_target_depth(Validator* v, AstNode* arg);
 bool is_stack_address(Validator* v, AstNode* arg);
 bool check_index_type(Validator* v, AstNode* expr);
+bool check_bound_type(Validator* v, AstNode* b, Token at);
 oc_string contains_stack_ref(Validator* v, AstNode* expr);
 bool is_taint_combinator(oc_string fn_name);
 bool expr_is_tainted(Validator* v, AstNode* expr, bool for_cmd_sink);
@@ -1248,6 +1249,9 @@ AstNode* dz_stmt_in(Errs* e, AstNode* s);
 AstNode* dz_stmt(Errs* e, AstNode* s);
 AstNode* dz_stmts(Errs* e, AstNode* first);
 oc_string dz_type(Errs* e, oc_string t);
+void rename_libc_clashes(AstNode* root, SourceMap* m, Arena* arena);
+void rename_calls(AstNode* n, oc_string old, oc_string new);
+bool is_libc_name(oc_string name);
 void order_structs(AstNode* root, Arena* arena);
 void order_struct_visit(AstNode** structs, uint8_t* state, size_t n, size_t at, AstNode** sorted, size_t* done);
 oc_string dz_slice_types(Errs* e, oc_string t);
@@ -4506,7 +4510,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    __auto_type _ = parse_deeper(p);
+    bool _ = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -8265,6 +8269,25 @@ bool check_index_type(Validator* v, AstNode* expr) {
     return false;
 }
 
+bool check_bound_type(Validator* v, AstNode* b, Token at) {
+    if (__OC_SEQ(b, ==, ((AstNode*)(0)))) {
+    return true;
+    }
+    oc_string t = validator_expr_type(v, b);
+    if ((__OC_SEQ(((t).len), ==, ((size_t)0)) || is_int_type_name(t))) {
+    return true;
+    }
+    print_src_loc(((__oc_notnull(v))->srcmap), at);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: a slice bound must be an integer, not "), .len = sizeof("error: a slice bound must be an integer, not ") - 1 });
+    print_str_raw(t);
+    if ((is_float_type_name(t) || str_eq(t, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 }))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("; convert it with .as(usize)"), .len = sizeof("; convert it with .as(usize)") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+}
+
 oc_string contains_stack_ref(Validator* v, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
@@ -9379,6 +9402,12 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     return false;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->right), !=, ((AstNode*)(0)))) {
+    if ((!check_bound_type(v, ((__oc_notnull(((__oc_notnull(expr))->right)))->left), ((__oc_notnull(expr))->tok)))) {
+    return false;
+    }
+    if ((!check_bound_type(v, ((__oc_notnull(((__oc_notnull(expr))->right)))->right), ((__oc_notnull(expr))->tok)))) {
+    return false;
+    }
     if ((!check_expr_use(v, ((__oc_notnull(((__oc_notnull(expr))->right)))->left)))) {
     return false;
     }
@@ -10215,6 +10244,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (__OC_SEQ(((inferred_type).len), ==, ((size_t)0))) {
     inferred_type = int_expr_default_type(v, ((__oc_notnull(stmt))->left));
+    }
+    if (str_eq(inferred_type, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    ((__oc_notnull(stmt))->type_name) = inferred_type;
     }
     }
     }
@@ -13716,6 +13748,49 @@ oc_string dz_type(Errs* e, oc_string t) {
     return gx_done(u);
 }
 
+void rename_libc_clashes(AstNode* root, SourceMap* m, Arena* arena) {
+    AstNode* d = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    if ((((__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_FN) && __OC_SEQ(((__oc_notnull(d))->right), !=, ((AstNode*)(0)))) && is_libc_name(((((__oc_notnull(d))->tok)).slice))) && (!in_std_module(m, ((__oc_notnull(d))->tok))))) {
+    oc_string old = ((((__oc_notnull(d))->tok)).slice);
+    oc_string new = str_concat(arena, old, (oc_string){ .ptr = (const uint8_t*)("__oc"), .len = sizeof("__oc") - 1 });
+    AstNode* f = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(f))->tag), ==, NODE_FN) && str_eq(((((__oc_notnull(f))->tok)).slice), old))) {
+    ((((__oc_notnull(f))->tok)).slice) = new;
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    rename_calls(((__oc_notnull(root))->left), old, new);
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+}
+
+void rename_calls(AstNode* n, oc_string old, oc_string new) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL) && str_eq(((((__oc_notnull(cur))->tok)).slice), old))) {
+    ((((__oc_notnull(cur))->tok)).slice) = new;
+    }
+    rename_calls(((__oc_notnull(cur))->left), old, new);
+    rename_calls(((__oc_notnull(cur))->right), old, new);
+    cur = ((__oc_notnull(cur))->next);
+    }
+}
+
+bool is_libc_name(oc_string name) {
+    oc_string names = (oc_string){ .ptr = (const uint8_t*)(" abort abs atexit atof atoi atol atoll bsearch calloc div exit free getenv labs ldiv llabs lldiv malloc qsort rand realloc srand strtod strtof strtol strtoll strtoul strtoull system aligned_alloc quick_exit mkstemp mkdtemp realpath setenv unsetenv putenv random srandom printf fprintf sprintf snprintf scanf fscanf sscanf puts fputs putc putchar fputc getc getchar fgetc gets fgets fopen fclose fread fwrite fflush fseek ftell rewind feof ferror perror remove rename tmpfile tmpnam setvbuf setbuf ungetc clearerr fileno popen pclose vprintf vfprintf vsprintf vsnprintf getline dprintf memcpy memmove memset memcmp memchr strcpy strncpy strcat strncat strcmp strncmp strchr strrchr strstr strlen strtok strdup strndup strerror strspn strcspn strpbrk strcoll strxfrm strnlen read write close open creat fcntl lseek unlink rmdir chdir getcwd getpid getppid fork execv execve execvp pipe dup dup2 sleep usleep access link symlink readlink isatty sync truncate ftruncate getuid alarm pause chown nice stat fstat lstat mkdir chmod umask "), .len = sizeof(" abort abs atexit atof atoi atol atoll bsearch calloc div exit free getenv labs ldiv llabs lldiv malloc qsort rand realloc srand strtod strtof strtol strtoll strtoul strtoull system aligned_alloc quick_exit mkstemp mkdtemp realpath setenv unsetenv putenv random srandom printf fprintf sprintf snprintf scanf fscanf sscanf puts fputs putc putchar fputc getc getchar fgetc gets fgets fopen fclose fread fwrite fflush fseek ftell rewind feof ferror perror remove rename tmpfile tmpnam setvbuf setbuf ungetc clearerr fileno popen pclose vprintf vfprintf vsprintf vsnprintf getline dprintf memcpy memmove memset memcmp memchr strcpy strncpy strcat strncat strcmp strncmp strchr strrchr strstr strlen strtok strdup strndup strerror strspn strcspn strpbrk strcoll strxfrm strnlen read write close open creat fcntl lseek unlink rmdir chdir getcwd getpid getppid fork execv execve execvp pipe dup dup2 sleep usleep access link symlink readlink isatty sync truncate ftruncate getuid alarm pause chown nice stat fstat lstat mkdir chmod umask ") - 1 };
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(__OC_ADD(__OC_ADD(i, ((name).len)), ((size_t)1)), <, ((names).len))) {
+    if (((__OC_SEQ(__oc_index_str(names, i), ==, ((uint8_t)32)) && __OC_SEQ(__oc_index_str(names, __OC_ADD(__OC_ADD(i, ((name).len)), ((size_t)1))), ==, ((uint8_t)32))) && str_eq(__oc_slice_str(names, __OC_ADD(i, ((size_t)1)), __OC_ADD(__OC_ADD(i, ((size_t)1)), ((name).len))), name))) {
+    return true;
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return false;
+}
+
 void order_structs(AstNode* root, Arena* arena) {
     size_t total = ((size_t)0);
     size_t n = ((size_t)0);
@@ -14960,6 +15035,9 @@ bool is_expr_string(AstNode* expr, CodeBuffer* out) {
     i = __OC_ADD(i, ((size_t)1));
     }
     return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
+    return is_type_str(cg_expr_type(expr, out));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS)) {
     oc_string ft = cg_expr_type(expr, out);
@@ -23671,6 +23749,7 @@ int main(int argc, char** argv) {
     ((out).arena_poison) = arena_poison;
     ((out).panic_loc) = panic_loc;
     ((out).srcmap) = (&(((loader).map)));
+    rename_libc_clashes(prog, (&(((loader).map))), (&(arena)));
     codegen_program(prog, (&(out)));
     buf_deinit((&(combined_buf)));
     if (((out).overflow)) {

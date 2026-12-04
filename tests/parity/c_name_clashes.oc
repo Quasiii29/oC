@@ -1,0 +1,20 @@
+// Backend disagreements (#132): an inferred bool prints as a bool on C too, a function may be
+// named like a libc function (div, read, abs), and an element of an array of strings is a
+// string that can be indexed.
+fn div(a: i64, b: i64) -> i64 { return a / b; }
+fn read(n: i64) -> i64 { return n + 1; }
+fn abs(n: i64) -> i64 { if n < 0 { return 0 - n; } return n; }
+
+fn main() {
+    let x: i64 = 1;
+    let d = x < 2;
+    print(d);
+    let e = !d;
+    print(e);
+    print(div(6, 2));
+    print(read(41));
+    print(abs(-7));
+    let w: [2]string = ["a", "bc"];
+    print(w[1][0]);
+    print(w[1][1..2]);
+}
