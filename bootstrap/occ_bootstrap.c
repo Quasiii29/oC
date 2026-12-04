@@ -1234,6 +1234,8 @@ AstNode* dz_stmt_in(Errs* e, AstNode* s);
 AstNode* dz_stmt(Errs* e, AstNode* s);
 AstNode* dz_stmts(Errs* e, AstNode* first);
 oc_string dz_type(Errs* e, oc_string t);
+void order_structs(AstNode* root, Arena* arena);
+void order_struct_visit(AstNode** structs, uint8_t* state, size_t n, size_t at, AstNode** sorted, size_t* done);
 oc_string dz_slice_types(Errs* e, oc_string t);
 bool dz_is_slice_type(oc_string t);
 oc_string dz_elem_type(oc_string t);
@@ -13271,6 +13273,93 @@ oc_string dz_type(Errs* e, oc_string t) {
     return gx_done(u);
 }
 
+void order_structs(AstNode* root, Arena* arena) {
+    size_t total = ((size_t)0);
+    size_t n = ((size_t)0);
+    AstNode* d = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    total = __OC_ADD(total, ((size_t)1));
+    if (__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL)) {
+    n = __OC_ADD(n, ((size_t)1));
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+    if (__OC_SEQ(n, <, ((size_t)2))) {
+    return;
+    }
+    AstNode** all = ((AstNode**)(arena_alloc(arena, __OC_MUL(total, ((size_t)8)))));
+    AstNode** structs = ((AstNode**)(arena_alloc(arena, __OC_MUL(n, ((size_t)8)))));
+    AstNode** sorted = ((AstNode**)(arena_alloc(arena, __OC_MUL(n, ((size_t)8)))));
+    uint8_t* state = ((uint8_t*)(arena_alloc(arena, n)));
+    if ((((__OC_SEQ(((size_t)(all)), ==, ((size_t)0)) || __OC_SEQ(((size_t)(structs)), ==, ((size_t)0))) || __OC_SEQ(((size_t)(sorted)), ==, ((size_t)0))) || __OC_SEQ(((size_t)(state)), ==, ((size_t)0)))) {
+    return;
+    }
+    size_t i = ((size_t)0);
+    size_t k = ((size_t)0);
+    d = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    __OC_AT((all), (i)) = d;
+    if (__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL)) {
+    __OC_AT((structs), (k)) = d;
+    __OC_AT((state), (k)) = ((uint8_t)0);
+    k = __OC_ADD(k, ((size_t)1));
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    d = ((__oc_notnull(d))->next);
+    }
+    size_t done = ((size_t)0);
+    k = ((size_t)0);
+    while (__OC_SEQ(k, <, n)) {
+    order_struct_visit(structs, state, n, k, sorted, (&(done)));
+    k = __OC_ADD(k, ((size_t)1));
+    }
+    k = ((size_t)0);
+    i = ((size_t)0);
+    while (__OC_SEQ(i, <, total)) {
+    if (__OC_SEQ(((__oc_notnull(__OC_AT((all), (i))))->tag), ==, NODE_STRUCT_DECL)) {
+    __OC_AT((all), (i)) = __OC_AT((sorted), (k));
+    k = __OC_ADD(k, ((size_t)1));
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    ((__oc_notnull(root))->left) = __OC_AT((all), (0));
+    i = ((size_t)0);
+    while (__OC_SEQ(__OC_ADD(i, ((size_t)1)), <, total)) {
+    ((__oc_notnull(__OC_AT((all), (i))))->next) = __OC_AT((all), (__OC_ADD(i, ((size_t)1))));
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    ((__oc_notnull(__OC_AT((all), (__OC_SUB(total, ((size_t)1))))))->next) = ((AstNode*)(0));
+}
+
+void order_struct_visit(AstNode** structs, uint8_t* state, size_t n, size_t at, AstNode** sorted, size_t* done) {
+    if (__OC_SEQ(__OC_AT((state), (at)), !=, ((uint8_t)0))) {
+    return;
+    }
+    __OC_AT((state), (at)) = ((uint8_t)1);
+    AstNode* f = ((__oc_notnull(__OC_AT((structs), (at))))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    oc_string t = ((__oc_notnull(f))->type_name);
+    while ((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }) && (!starts_with(t, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 })))) {
+    oc_string el = array_elem_type(t);
+    if (__OC_SEQ(((el).len), ==, ((size_t)0))) {
+    break;
+    }
+    t = el;
+    }
+    size_t j = ((size_t)0);
+    while (__OC_SEQ(j, <, n)) {
+    if (str_eq(((((__oc_notnull(__OC_AT((structs), (j))))->tok)).slice), t)) {
+    order_struct_visit(structs, state, n, j, sorted, done);
+    }
+    j = __OC_ADD(j, ((size_t)1));
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    __OC_AT((state), (at)) = ((uint8_t)2);
+    __OC_AT((sorted), (__OC_AT((done), (0)))) = __OC_AT((structs), (at));
+    __OC_AT((done), (0)) = __OC_ADD(__OC_AT((done), (0)), ((size_t)1));
+}
+
 oc_string dz_slice_types(Errs* e, oc_string t) {
     oc_string cur = t;
     size_t from = ((size_t)0);
@@ -23081,6 +23170,7 @@ int main(int argc, char** argv) {
     arena_deinit((&(arena)));
     return ((int32_t)1);
     }
+    order_structs(prog, (&(arena)));
     bool valid = validate_program(prog, (&(((loader).map))), (&(gen)));
     if ((!valid)) {
     buf_deinit((&(combined_buf)));
