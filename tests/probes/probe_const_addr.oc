@@ -1,0 +1,6 @@
+let N: i64 = 5;
+fn main() {
+    let p: *mut i64 = &mut N;
+    p[0] = 9;
+    print(N);
+}

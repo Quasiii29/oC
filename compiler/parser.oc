@@ -4390,7 +4390,18 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         bind_to_target(expr.type_name, expr.left); // (0.1).as(f32) is the f32 nearest to 0.1
         return check_expr_use(v, expr.left);
     }
-    if expr.tag == NODE_ADDRESS_OF { return check_expr_use(v, expr.left); }
+    if expr.tag == NODE_ADDRESS_OF {
+        let root: string = fx_root_name(expr.left);
+        if root.len > 0 && validator_find_var(v, root) < 0 && program_find_global(v.program, root) != (0).as(*mut AstNode) {
+            print_src_loc(v.srcmap, expr.tok); // native keeps a constant as an immediate (#130)
+            print_str_raw("error: a top-level constant has no address; copy '");
+            print_str_raw(root);
+            print_str_raw("' into a local first\n");
+            v.has_error = true;
+            return false;
+        }
+        return check_expr_use(v, expr.left);
+    }
     if expr.tag == NODE_STRUCT_INIT {
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
@@ -5159,6 +5170,14 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             }
         } else {
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
+            if lhs_idx < 0 && program_find_global(v.program, stmt.left.tok.slice) != (0).as(*mut AstNode) {
+                print_src_loc(v.srcmap, stmt.tok); // native ignored it, C did not compile it (#130)
+                print_str_raw("error: cannot assign to top-level constant '");
+                print_str_raw(stmt.left.tok.slice);
+                print_str_raw("'\n");
+                v.has_error = true;
+                return false;
+            }
             if lhs_idx >= 0 {
                 if !v.vars[lhs_idx.as(usize)].is_mut {
                     print("security error: cannot assign to immutable variable");
@@ -5717,13 +5736,50 @@ fn check_const_decl(root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool 
         d = d.next;
     }
     if what.len == 0 && !is_const_literal(k.left) { what = "a computed value"; }
-    if what.len == 0 { return true; }
+    if what.len == 0 { return check_const_value(m, k); }
     print_src_loc(m, k.tok);
     print_str_raw("error: top-level constant '");
     print_str_raw(k.tok.slice);
     print_str_raw("' is ");
     print_str_raw(what);
     print_str_raw("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\n");
+    return false;
+}
+
+// The literal of a typed constant must fit its type (#130): `let U: u8 = 300;` and
+// `let N: i64 = "x";` are errors, as they would be for a local.
+fn check_const_value(m: *SourceMap, k: *mut AstNode) -> bool {
+    if k.type_name.len == 0 { return true; } // it takes the literal's type
+    let tk: string = type_kind(k.type_name);
+    let lk: string = type_kind(const_literal_type(k.left));
+    if tk.len == 0 || lk.len == 0 { return true; } // an enum: its variant is a cast to it
+    let mut ok: bool = str_eq(tk, lk);
+    if str_eq(tk, "float") && str_eq(lk, "int") && k.left.tag != NODE_CAST { ok = true; }
+    if ok && str_eq(tk, "int") && k.left.tag != NODE_CAST {
+        let mut lit: *mut AstNode = k.left;
+        let negative: bool = lit.tag == NODE_UNARY;
+        if negative { lit = lit.left; }
+        if int_literal_fits(lit.tok.slice, negative, k.type_name) { return true; }
+        print_src_loc(m, k.tok);
+        print_str_raw("error: top-level constant '");
+        print_str_raw(k.tok.slice);
+        print_str_raw("': ");
+        if negative { print_str_raw("-"); }
+        print_str_raw(lit.tok.slice);
+        print_str_raw(" does not fit ");
+        print_str_raw(k.type_name);
+        print_str_raw("\n");
+        return false;
+    }
+    if ok { return true; }
+    print_src_loc(m, k.tok);
+    print_str_raw("error: top-level constant '");
+    print_str_raw(k.tok.slice);
+    print_str_raw("' is declared ");
+    print_str_raw(k.type_name);
+    print_str_raw(", but its value is ");
+    print_str_raw(const_literal_type(k.left));
+    print_str_raw("\n");
     return false;
 }
 

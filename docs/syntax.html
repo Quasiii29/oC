@@ -709,7 +709,7 @@ let mut buf: [32]u8 = [0]; // Valid: zero-initialized fixed array
 
         <h3>Scope &amp; Shadowing Rules</h3>
         <p>
-          Variables are lexically scoped within blocks <code>{ ... }</code>. Inner blocks inherit variables from outer scopes, but <strong>identifier shadowing is forbidden</strong> within the same scope depth to prevent confusion and inadvertent variable hiding. Top-level constants can be defined using <code>let IDENT: T = expr;</code> outside function bodies, where <code>expr</code> is a literal: a number (optionally negative), a bool, a string or an enum variant, or a cast of one. An array, a struct or a computed value (<code>let K: i64 = 3 + 4;</code>) is rejected at the declaration; declare it inside a function.
+          Variables are lexically scoped within blocks <code>{ ... }</code>. Inner blocks inherit variables from outer scopes, but <strong>identifier shadowing is forbidden</strong> within the same scope depth to prevent confusion and inadvertent variable hiding. Top-level constants can be defined using <code>let IDENT: T = expr;</code> outside function bodies, where <code>expr</code> is a literal: a number (optionally negative), a bool, a string or an enum variant, or a cast of one. An array, a struct or a computed value (<code>let K: i64 = 3 + 4;</code>) is rejected at the declaration; declare it inside a function. The literal must fit the declared type (<code>let U: u8 = 300;</code> is an error). A constant cannot be assigned to, and has no address (<code>&amp;K</code> is an error: copy it into a local first).
         </p>
 
         <!-- Example Card 3 -->

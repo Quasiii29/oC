@@ -1162,6 +1162,7 @@ bool validate_stmt(Validator* v, AstNode* stmt);
 bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps);
 bool bind_free_ints(Validator* v, AstNode* n);
 bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k);
+bool check_const_value(SourceMap* m, AstNode* k);
 oc_string const_literal_type(AstNode* e);
 bool is_const_literal(AstNode* e);
 bool validate_program(AstNode* root, SourceMap* m, Generics* g);
@@ -9393,6 +9394,15 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     return check_expr_use(v, ((__oc_notnull(expr))->left));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_ADDRESS_OF)) {
+    oc_string root = fx_root_name(((__oc_notnull(expr))->left));
+    if (((__OC_SEQ(((root).len), >, ((size_t)0)) && __OC_SEQ(validator_find_var(v, root), <, ((int32_t)0))) && __OC_SEQ(program_find_global(((__oc_notnull(v))->program), root), !=, ((AstNode*)(0))))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: a top-level constant has no address; copy '"), .len = sizeof("error: a top-level constant has no address; copy '") - 1 });
+    print_str_raw(root);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' into a local first\012"), .len = sizeof("' into a local first\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     return check_expr_use(v, ((__oc_notnull(expr))->left));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_STRUCT_INIT)) {
@@ -10338,6 +10348,14 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     else {
     int32_t lhs_idx = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
+    if ((__OC_SEQ(lhs_idx, <, ((int32_t)0)) && __OC_SEQ(program_find_global(((__oc_notnull(v))->program), ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice)), !=, ((AstNode*)(0))))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: cannot assign to top-level constant '"), .len = sizeof("error: cannot assign to top-level constant '") - 1 });
+    print_str_raw(((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("'\012"), .len = sizeof("'\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     if (__OC_SEQ(lhs_idx, >=, ((int32_t)0))) {
     if ((!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_mut))) {
     fwrite("security error: cannot assign to immutable variable", 1, sizeof("security error: cannot assign to immutable variable") - 1, stdout); fputc('\n', stdout);
@@ -10938,7 +10956,7 @@ bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k) {
     what = (oc_string){ .ptr = (const uint8_t*)("a computed value"), .len = sizeof("a computed value") - 1 };
     }
     if (__OC_SEQ(((what).len), ==, ((size_t)0))) {
-    return true;
+    return check_const_value(m, k);
     }
     print_src_loc(m, ((__oc_notnull(k))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: top-level constant '"), .len = sizeof("error: top-level constant '") - 1 });
@@ -10946,6 +10964,55 @@ bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k) {
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is "), .len = sizeof("' is ") - 1 });
     print_str_raw(what);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\012"), .len = sizeof("; a constant must be a number, bool, string or enum literal (declare arrays, structs and computed values inside a function)\012") - 1 });
+    return false;
+}
+
+bool check_const_value(SourceMap* m, AstNode* k) {
+    if (__OC_SEQ(((((__oc_notnull(k))->type_name)).len), ==, ((size_t)0))) {
+    return true;
+    }
+    oc_string tk = type_kind(((__oc_notnull(k))->type_name));
+    oc_string lk = type_kind(const_literal_type(((__oc_notnull(k))->left)));
+    if ((__OC_SEQ(((tk).len), ==, ((size_t)0)) || __OC_SEQ(((lk).len), ==, ((size_t)0)))) {
+    return true;
+    }
+    bool ok = str_eq(tk, lk);
+    if (((str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("float"), .len = sizeof("float") - 1 }) && str_eq(lk, (oc_string){ .ptr = (const uint8_t*)("int"), .len = sizeof("int") - 1 })) && __OC_SEQ(((__oc_notnull(((__oc_notnull(k))->left)))->tag), !=, NODE_CAST))) {
+    ok = true;
+    }
+    if (((ok && str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("int"), .len = sizeof("int") - 1 })) && __OC_SEQ(((__oc_notnull(((__oc_notnull(k))->left)))->tag), !=, NODE_CAST))) {
+    AstNode* lit = ((__oc_notnull(k))->left);
+    bool negative = __OC_SEQ(((__oc_notnull(lit))->tag), ==, NODE_UNARY);
+    if (negative) {
+    lit = ((__oc_notnull(lit))->left);
+    }
+    if (int_literal_fits(((((__oc_notnull(lit))->tok)).slice), negative, ((__oc_notnull(k))->type_name))) {
+    return true;
+    }
+    print_src_loc(m, ((__oc_notnull(k))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: top-level constant '"), .len = sizeof("error: top-level constant '") - 1 });
+    print_str_raw(((((__oc_notnull(k))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("': "), .len = sizeof("': ") - 1 });
+    if (negative) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 });
+    }
+    print_str_raw(((((__oc_notnull(lit))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" does not fit "), .len = sizeof(" does not fit ") - 1 });
+    print_str_raw(((__oc_notnull(k))->type_name));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    return false;
+    }
+    if (ok) {
+    return true;
+    }
+    print_src_loc(m, ((__oc_notnull(k))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: top-level constant '"), .len = sizeof("error: top-level constant '") - 1 });
+    print_str_raw(((((__oc_notnull(k))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is declared "), .len = sizeof("' is declared ") - 1 });
+    print_str_raw(((__oc_notnull(k))->type_name));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(", but its value is "), .len = sizeof(", but its value is ") - 1 });
+    print_str_raw(const_literal_type(((__oc_notnull(k))->left)));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
     return false;
 }
 
