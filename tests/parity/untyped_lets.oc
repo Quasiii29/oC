@@ -1,0 +1,32 @@
+// Unannotated lets of shifts and ~ on literals, and reads through scalar references, have a
+// type (#129): print accepts them, and both backends compute in i64.
+enum E { A, B }
+
+fn main() {
+    let x: i64 = 2;
+    let a = 1 << 3;
+    let b = ~1;
+    let c = 1 << x;
+    let d = 8 >> 1;
+    let e = (1 + 1) << 2;
+    let f = -(1 << 2);
+    print(a);
+    print(b);
+    print(c);
+    print(d);
+    print(e);
+    print(f);
+    print(a + b * c);
+    let g = (1 << 3) + 1;
+    let h = ~(2 << 1) * 3;
+    print(g);
+    print(h);
+    let r: &i64 = &x;
+    print(r[0]);
+    let flag: bool = true;
+    let rb: &bool = &flag;
+    if rb[0] { print(1); }
+    let m: E = E.B;
+    let rm: &E = &m;
+    print(rm[0].as(u32));
+}

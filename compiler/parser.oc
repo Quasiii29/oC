@@ -2629,7 +2629,7 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr.tag == NODE_INDEX {
         let mut base: string = validator_expr_type(v, expr.left);
         if str_eq(base, "string") { return "u8"; }
-        if starts_with(base, "*") { // p[i]; on a *[N]T it indexes the array p points to
+        if starts_with(base, "*") || starts_with(base, "&") { // p[i]; on a *[N]T it indexes the array p points to
             base = strip_ptr_type(base);
             if !starts_with(base, "[") { return base; }
         }
@@ -3249,6 +3249,29 @@ fn int_literal_default_type(text: string) -> string {
 }
 
 // The type arithmetic on untyped literals has when no context types it.
+// The type an unannotated let gets for integer arithmetic whose literals the checker has already
+// typed (a shift or ~ of a literal records i64, which both backends compute in): `let t = 1 << 3`
+// is an i64 (#129). "" if `e` is not integer arithmetic.
+fn int_expr_default_type(v: *mut Validator, e: *mut AstNode) -> string {
+    if e == (0).as(*mut AstNode) { return ""; }
+    let t: string = validator_expr_type(v, e);
+    if is_int_type_name(t) { return t; }
+    if is_untyped_int(e) { return untyped_int_type(e); }
+    if e.tag == NODE_UNARY {
+        if e.tok.tag == TOK_BANG { return ""; }
+        if is_int_type_name(e.type_name) { return e.type_name; }
+        return int_expr_default_type(v, e.left);
+    }
+    if e.tag != NODE_BINARY { return ""; }
+    if is_comparison_tok(e.tok.tag) || is_logical_tok(e.tok.tag) { return ""; }
+    if is_shift_tok(e.tok.tag) && is_int_type_name(e.type_name) { return e.type_name; }
+    let l: string = int_expr_default_type(v, e.left);
+    let r: string = int_expr_default_type(v, e.right);
+    if l.len == 0 || r.len == 0 { return ""; }
+    if is_shift_tok(e.tok.tag) { return l; }
+    return int_rank_type(l, r);
+}
+
 fn is_wrapping_call(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) || e.tag != NODE_CALL { return false; }
     if wrapping_op(e.tok.slice).len == 0 { return false; }
@@ -4994,6 +5017,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     // `let y = 5` is an i64 (u64 above the i64 maximum); `let r = &x` a *T, ...
                     if is_untyped_int(stmt.left) { inferred_type = untyped_int_type(stmt.left); }
                     else { inferred_type = validator_expr_type(v, stmt.left); }
+                    if inferred_type.len == 0 { inferred_type = int_expr_default_type(v, stmt.left); }
                 }
             }
         }

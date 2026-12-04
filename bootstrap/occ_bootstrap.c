@@ -1113,6 +1113,7 @@ bool is_shift_tok(uint32_t tag);
 oc_string int_rank_type(oc_string a, oc_string b);
 oc_string wrapping_result_type(oc_string lt, oc_string rt);
 oc_string int_literal_default_type(oc_string text);
+oc_string int_expr_default_type(Validator* v, AstNode* e);
 bool is_wrapping_call(AstNode* e);
 oc_string untyped_int_type(AstNode* expr);
 bool is_untyped_int(AstNode* expr);
@@ -6940,7 +6941,7 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     return (oc_string){ .ptr = (const uint8_t*)("u8"), .len = sizeof("u8") - 1 };
     }
-    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) {
+    if ((starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(base, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }))) {
     base = strip_ptr_type(base);
     if ((!starts_with(base, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
     return base;
@@ -7824,6 +7825,46 @@ oc_string int_literal_default_type(oc_string text) {
     return (oc_string){ .ptr = (const uint8_t*)("u64"), .len = sizeof("u64") - 1 };
     }
     return (oc_string){ .ptr = (const uint8_t*)("i64"), .len = sizeof("i64") - 1 };
+}
+
+oc_string int_expr_default_type(Validator* v, AstNode* e) {
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    oc_string t = validator_expr_type(v, e);
+    if (is_int_type_name(t)) {
+    return t;
+    }
+    if (is_untyped_int(e)) {
+    return untyped_int_type(e);
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_UNARY)) {
+    if (__OC_SEQ(((((__oc_notnull(e))->tok)).tag), ==, TOK_BANG)) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (is_int_type_name(((__oc_notnull(e))->type_name))) {
+    return ((__oc_notnull(e))->type_name);
+    }
+    return int_expr_default_type(v, ((__oc_notnull(e))->left));
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_BINARY)) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if ((is_comparison_tok(((((__oc_notnull(e))->tok)).tag)) || is_logical_tok(((((__oc_notnull(e))->tok)).tag)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if ((is_shift_tok(((((__oc_notnull(e))->tok)).tag)) && is_int_type_name(((__oc_notnull(e))->type_name)))) {
+    return ((__oc_notnull(e))->type_name);
+    }
+    oc_string l = int_expr_default_type(v, ((__oc_notnull(e))->left));
+    oc_string r = int_expr_default_type(v, ((__oc_notnull(e))->right));
+    if ((__OC_SEQ(((l).len), ==, ((size_t)0)) || __OC_SEQ(((r).len), ==, ((size_t)0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (is_shift_tok(((((__oc_notnull(e))->tok)).tag))) {
+    return l;
+    }
+    return int_rank_type(l, r);
 }
 
 bool is_wrapping_call(AstNode* e) {
@@ -10171,6 +10212,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     else {
     inferred_type = validator_expr_type(v, ((__oc_notnull(stmt))->left));
+    }
+    if (__OC_SEQ(((inferred_type).len), ==, ((size_t)0))) {
+    inferred_type = int_expr_default_type(v, ((__oc_notnull(stmt))->left));
     }
     }
     }
