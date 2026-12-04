@@ -3326,6 +3326,39 @@ fn place_goes_through(v: *mut Validator, e: *mut AstNode) -> bool {
     return false;
 }
 
+// A write into a place must reach writable memory (#131): a string (and []u8, the same type)
+// is read-only, and so is what a *T or &T points to; *mut T, &mut T and other slices are not.
+fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
+    let mut p: *mut AstNode = e;
+    while p != (0).as(*mut AstNode) {
+        let mut part: bool = p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX;
+        if p.tag == NODE_DEREF { part = true; }
+        if !part { return true; }
+        if place_goes_through(v, p) { // the write lands in what p.left points to
+            let bt: string = validator_expr_type(v, p.left);
+            let mut why: string = "";
+            if str_eq(bt, "string") {
+                why = "a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes";
+            } else if (starts_with(bt, "*") && !starts_with(bt, "*mut ")) || (starts_with(bt, "&") && !starts_with(bt, "&mut ")) {
+                why = "it is reached through a read-only pointer; use *mut or &mut";
+            }
+            if why.len > 0 {
+                print_src_loc(v.srcmap, at);
+                print_str_raw("error: cannot write here: ");
+                print_str_raw(why);
+                print_str_raw(" (");
+                print_str_raw(bt);
+                print_str_raw(")\n");
+                v.has_error = true;
+                return false;
+            }
+            return true;
+        }
+        p = p.left;
+    }
+    return true;
+}
+
 // The lifetime of the memory a place names (#126): a variable's own slot, part of a value, or
 // what a pointer points to.
 fn place_mem_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
@@ -5161,6 +5194,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         let mut val_ident: string = ""; // x = y; a load (y.f, y[i]) is judged by what it reads
         if stmt.right != (0).as(*mut AstNode) && stmt.right.tag == NODE_IDENT { val_ident = stmt.right.tok.slice; }
         if !is_direct_ident {
+            if !check_place_writable(v, stmt.left, stmt.tok) { return false; }
             // A store through a pointer, slice or string writes what it points to (#126): a local
             // copy of a pointer parameter or a pointer held in a struct may point outside the frame.
             let rt: string = validator_expr_type(v, stmt.right);

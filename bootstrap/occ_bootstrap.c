@@ -1119,6 +1119,7 @@ bool is_untyped_int(AstNode* expr);
 oc_string get_local_array_slice_source(Validator* v, AstNode* expr);
 int64_t min_depth(int64_t a, int64_t b);
 bool place_goes_through(Validator* v, AstNode* e);
+bool check_place_writable(Validator* v, AstNode* e, Token at);
 int64_t place_mem_depth(Validator* v, AstNode* e);
 int64_t pointee_depth(Validator* v, AstNode* e);
 bool pointee_holds_stack(Validator* v, AstNode* e);
@@ -7941,6 +7942,44 @@ bool place_goes_through(Validator* v, AstNode* e) {
     return false;
 }
 
+bool check_place_writable(Validator* v, AstNode* e, Token at) {
+    AstNode* p = e;
+    while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
+    bool part = (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_INDEX));
+    if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_DEREF)) {
+    part = true;
+    }
+    if ((!part)) {
+    return true;
+    }
+    if (place_goes_through(v, p)) {
+    oc_string bt = validator_expr_type(v, ((__oc_notnull(p))->left));
+    oc_string why = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if (str_eq(bt, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    why = (oc_string){ .ptr = (const uint8_t*)("a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes"), .len = sizeof("a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes") - 1 };
+    }
+    else {
+    if (((starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) && (!starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 }))) || (starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }) && (!starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("&mut "), .len = sizeof("&mut ") - 1 }))))) {
+    why = (oc_string){ .ptr = (const uint8_t*)("it is reached through a read-only pointer; use *mut or &mut"), .len = sizeof("it is reached through a read-only pointer; use *mut or &mut") - 1 };
+    }
+    }
+    if (__OC_SEQ(((why).len), >, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), at);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: cannot write here: "), .len = sizeof("error: cannot write here: ") - 1 });
+    print_str_raw(why);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" ("), .len = sizeof(" (") - 1 });
+    print_str_raw(bt);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(")\012"), .len = sizeof(")\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    return true;
+    }
+    p = ((__oc_notnull(p))->left);
+    }
+    return true;
+}
+
 int64_t place_mem_depth(Validator* v, AstNode* e) {
     if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
     return ((int64_t)(-(int64_t)1));
@@ -10338,6 +10377,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     val_ident = ((((__oc_notnull(((__oc_notnull(stmt))->right)))->tok)).slice);
     }
     if ((!is_direct_ident)) {
+    if ((!check_place_writable(v, ((__oc_notnull(stmt))->left), ((__oc_notnull(stmt))->tok)))) {
+    return false;
+    }
     oc_string rt = validator_expr_type(v, ((__oc_notnull(stmt))->right));
     if (((!is_scalar_value_type(rt)) && (!is_float_type_name(rt)))) {
     oc_string held = contains_stack_ref(v, ((__oc_notnull(stmt))->right));

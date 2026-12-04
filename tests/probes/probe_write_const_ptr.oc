@@ -1,0 +1,5 @@
+fn main() {
+    let s: string = "abc";
+    let p: *u8 = s.ptr;
+    p[0] = 122;
+}

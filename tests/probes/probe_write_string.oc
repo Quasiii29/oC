@@ -1,0 +1,5 @@
+fn main() {
+    let s: string = "abc";
+    s[0] = 122;
+    print(s);
+}
