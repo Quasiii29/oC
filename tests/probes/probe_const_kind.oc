@@ -1,0 +1,2 @@
+let N: i64 = "x";
+fn main() { print(N); }
