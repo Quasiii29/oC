@@ -1,0 +1,5 @@
+fn f(s: []i64) { print(s.len); }
+fn main() {
+    let a: [3]i64 = [1, 2, 3];
+    f(a);
+}
