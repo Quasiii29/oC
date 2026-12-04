@@ -1099,6 +1099,7 @@ bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, 
 oc_string type_kind(oc_string t);
 oc_string validator_value_type(Validator* v, AstNode* value);
 bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_string place);
+size_t node_list_len(AstNode* n);
 bool array_prefix_of(oc_string short__oc, oc_string long__oc);
 void print_type_as_written(oc_string t, bool lowered);
 bool int_type_fits(oc_string from, oc_string to);
@@ -7501,6 +7502,16 @@ bool validator_check_kind(Validator* v, oc_string target, AstNode* value, oc_str
     return false;
 }
 
+size_t node_list_len(AstNode* n) {
+    size_t k = ((size_t)0);
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    k = __OC_ADD(k, ((size_t)1));
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return k;
+}
+
 bool array_prefix_of(oc_string short__oc, oc_string long__oc) {
     if (((!starts_with(short__oc, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) || starts_with(short__oc, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }))) {
     return false;
@@ -8917,6 +8928,25 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     }
     AstNode* callee = validator_find_fn(v, ((((__oc_notnull(expr))->tok)).slice));
     if (__OC_SEQ(callee, !=, ((AstNode*)(0)))) {
+    size_t np = node_list_len(((__oc_notnull(callee))->left));
+    size_t na = node_list_len(((__oc_notnull(expr))->left));
+    if (__OC_SEQ(np, !=, na)) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(called);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' takes "), .len = sizeof("' takes ") - 1 });
+    print_u32_raw(({ __auto_type _v = (np); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    if (__OC_SEQ(np, ==, ((size_t)1))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" argument, got "), .len = sizeof(" argument, got ") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" arguments, got "), .len = sizeof(" arguments, got ") - 1 });
+    }
+    print_u32_raw(({ __auto_type _v = (na); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     AstNode* prm = ((__oc_notnull(callee))->left);
     AstNode* arg_v = ((__oc_notnull(expr))->left);
     while (__OC_SEQ(prm, !=, ((AstNode*)(0)))) {

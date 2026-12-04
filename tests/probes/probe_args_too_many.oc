@@ -1,0 +1,4 @@
+fn f(a: i64) { print(a); }
+fn main() {
+    f(1, 2, 3);
+}
