@@ -548,7 +548,7 @@ struct Packet {
 
 fn main() {
     let mut arena = arena_init(1024);
-    let chunk: &amp;mut Packet = arena_alloc(&amp;mut arena, 64);
+    let chunk: &amp;mut Packet = arena_alloc(&amp;mut arena, 64).as(&amp;mut Packet);
     
     // Legitimate use...
     chunk.id = 1337;
