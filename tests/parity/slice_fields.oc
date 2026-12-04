@@ -1,0 +1,25 @@
+// Struct fields of slice types other than []u8 (#125): a []T field is 16 bytes on both backends,
+// whichever order the struct and the slice instance are declared in; so is a struct used before
+// its declaration. Writing the next field leaves the slice alone, and its bounds hold.
+struct S { x: i64, y: u8 }
+struct Outer { inner: Later, tag: u8 }
+struct B { v: []i64, k: i64, w: []i8, s: []S, z: u8 }
+struct Later { a: i64, b: []u16 }
+fn total(b: B) -> i64 { return b.v[0] + b.v[2] + b.k + b.w[1].as(i64) + b.s[0].x + b.z.as(i64); }
+fn main() {
+    let a: [3]i64 = [1, 2, 3];
+    let mut i8s: [2]i8 = [-4, 5];
+    let ss: [1]S = [S { x: 40, y: 1 }];
+    let h: [1]u16 = [9];
+    let mut b: B = B { v: a[..], k: 7, w: i8s[..], s: ss[..], z: 200 };
+    print(b.v.len);
+    b.k = 1000;
+    print(b.v.len);
+    print(b.w.len);
+    print(b.s.len);
+    print(total(b));
+    let o: Outer = Outer { inner: Later { a: 5, b: h[..] }, tag: 3 };
+    print(o.inner.b[0]);
+    print(o.tag);
+    print(b.v[500]);
+}

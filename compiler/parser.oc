@@ -7800,6 +7800,85 @@ fn dz_type(e: *mut Errs, t: string) -> string {
     return gx_done(u);
 }
 
+// Puts struct definitions in an order where each comes after the structs it holds by value: a
+// generic instance such as __Slice__i64 is appended after its first use, but both backends lay
+// a struct out, and C defines it, from the ones before it (#125). The other declarations keep
+// their places; the structs take the places structs had.
+fn order_structs(root: *mut AstNode, arena: *mut Arena) {
+    let mut total: usize = 0;
+    let mut n: usize = 0;
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        total = total + 1;
+        if d.tag == NODE_STRUCT_DECL { n = n + 1; }
+        d = d.next;
+    }
+    if n < 2 { return; }
+    let all: *mut *mut AstNode = arena_alloc(arena, total * 8).as(*mut *mut AstNode);
+    let structs: *mut *mut AstNode = arena_alloc(arena, n * 8).as(*mut *mut AstNode);
+    let sorted: *mut *mut AstNode = arena_alloc(arena, n * 8).as(*mut *mut AstNode);
+    let state: *mut u8 = arena_alloc(arena, n).as(*mut u8);
+    if all.as(usize) == 0 || structs.as(usize) == 0 || sorted.as(usize) == 0 || state.as(usize) == 0 { return; }
+    let mut i: usize = 0;
+    let mut k: usize = 0;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        all[i] = d;
+        if d.tag == NODE_STRUCT_DECL {
+            structs[k] = d;
+            state[k] = 0;
+            k = k + 1;
+        }
+        i = i + 1;
+        d = d.next;
+    }
+    let mut done: usize = 0;
+    k = 0;
+    while k < n {
+        order_struct_visit(structs, state, n, k, sorted, &mut done);
+        k = k + 1;
+    }
+    k = 0;
+    i = 0;
+    while i < total {
+        if all[i].tag == NODE_STRUCT_DECL {
+            all[i] = sorted[k];
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    root.left = all[0];
+    i = 0;
+    while i + 1 < total {
+        all[i].next = all[i + 1];
+        i = i + 1;
+    }
+    all[total - 1].next = (0).as(*mut AstNode);
+}
+
+fn order_struct_visit(structs: *mut *mut AstNode, state: *mut u8, n: usize, at: usize, sorted: *mut *mut AstNode, done: *mut usize) {
+    if state[at] != 0 { return; } // placed, or being placed (a struct cannot hold itself by value)
+    state[at] = 1;
+    let mut f: *mut AstNode = structs[at].left;
+    while f != (0).as(*mut AstNode) {
+        let mut t: string = f.type_name; // [N]S holds S by value too
+        while starts_with(t, "[") && !starts_with(t, "[]") {
+            let el: string = array_elem_type(t);
+            if el.len == 0 { break; }
+            t = el;
+        }
+        let mut j: usize = 0;
+        while j < n {
+            if str_eq(structs[j].tok.slice, t) { order_struct_visit(structs, state, n, j, sorted, done); }
+            j = j + 1;
+        }
+        f = f.next;
+    }
+    state[at] = 2;
+    sorted[done[0]] = structs[at];
+    done[0] = done[0] + 1;
+}
+
 // Slice types: "[]u8" is string; any other "[]T" is the struct __Slice<T> { ptr, len }.
 // Rewrites every "[]X" in t, X up to the end of its type ("Pair<[]i32, u8>" too).
 fn dz_slice_types(e: *mut Errs, t: string) -> string {
