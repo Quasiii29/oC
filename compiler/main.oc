@@ -923,6 +923,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         out.arena_poison = arena_poison;
         out.panic_loc = panic_loc;
         out.srcmap = &loader.map;
+        rename_libc_clashes(prog, &loader.map, &mut arena);
         codegen_program(prog, &mut out);
         buf_deinit(&mut combined_buf);
         if out.overflow {

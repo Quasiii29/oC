@@ -128,6 +128,7 @@ COMPILE_REJECT=(
   "probe_index_bool.oc|probe_index_bool.oc:5:15: error: an index must be an integer, not bool"
   "probe_index_bool_write.oc|probe_index_bool_write.oc:4:10: error: an index must be an integer, not bool"
   "probe_index_struct_write.oc|probe_index_struct_write.oc:5:10: error: an index must be an integer, not S"
+  "probe_slice_bound_bool.oc|probe_slice_bound_bool.oc:3:21: error: a slice bound must be an integer, not bool"
   "probe_write_u8_slice.oc|probe_write_u8_slice.oc:4:10: error: cannot write here: a string (or []u8) is read-only"
   "probe_write_string.oc|probe_write_string.oc:3:10: error: cannot write here: a string (or []u8) is read-only"
   "probe_write_const_ptr.oc|probe_write_const_ptr.oc:4:10: error: cannot write here: it is reached through a read-only pointer; use *mut or &mut (*u8)"

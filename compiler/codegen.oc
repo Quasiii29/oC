@@ -466,6 +466,7 @@ fn is_expr_string(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
         }
         return false;
     }
+    if expr.tag == NODE_INDEX { return is_type_str(cg_expr_type(expr, out)); } // w[1] of a [2]string
     if expr.tag == NODE_FIELD_ACCESS {
         let ft: string = cg_expr_type(expr, out);
         if ft.len > 0 { return is_type_str(ft); }
