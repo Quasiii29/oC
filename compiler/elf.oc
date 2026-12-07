@@ -1333,14 +1333,9 @@ fn ng_emit_fp_check(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBu
 }
 
 // write(2, %rsi, %rdx) inside a trap stub.
-fn ng_emit_stderr_write(ng: *mut NativeGen, code: *mut CodeBuffer, is_win: bool) {
+fn ng_emit_stderr_write(ng: *mut NativeGen, code: *mut CodeBuffer) {
     buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 199); elf_append_u32(code, 2); // mov $2, %rdi
-    if is_win {
-        ng_emit_call(ng, code, "__win_write");
-    } else {
-        buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); elf_append_u32(code, 1); // mov $1, %rax
-        buf_append_u8(code, 15); buf_append_u8(code, 5); // syscall
-    }
+    ng_emit_write_fd(ng, code);
 }
 
 // mov %rax / %rdx (reg 0 / 2) or %al (width 1) to disp(%rbp), or to disp(%rsp) with at_rsp.
@@ -2869,14 +2864,6 @@ fn ng_emit_print_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     let emitted_len: usize = ng_append_unescaped_str(data, raw);
     buf_append_u8(data, 10); // '\n'
 
-    let is_win: bool = ng.target == OC_TARGET_WINDOWS_X86_64;
-    if !is_win {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 199);
-        buf_append_u8(code, 192);
-        elf_append_u32(code, 1);
-    }
-
     buf_append_u8(code, 72);
     buf_append_u8(code, 199);
     buf_append_u8(code, 199);
@@ -2892,13 +2879,7 @@ fn ng_emit_print_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     buf_append_u8(code, 199);
     buf_append_u8(code, 194);
     elf_append_u32(code, (emitted_len + 1).as(u32));
-
-    if is_win {
-        ng_emit_call(ng, code, "__win_write");
-    } else {
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 5);
-    }
+    ng_emit_write_fd(ng, code);
 }
 
 fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
@@ -3504,13 +3485,13 @@ fn ng_define_helper(ng: *mut NativeGen, has_offset: *mut bool, name: string, off
 }
 
 // write(fd = %rdi, buf = %rsi, len = %rdx): raw syscall on Linux, kernel32 shim on Windows.
+// Writes %rdx bytes at %rsi to fd %rdi; clobbers %rax, %rcx, %rsi, %rdx, %r11.
 fn ng_emit_write_fd(ng: *mut NativeGen, code: *mut CodeBuffer) {
     if ng.target == OC_TARGET_WINDOWS_X86_64 {
         ng_emit_call(ng, code, "__win_write");
-        return;
+    } else {
+        ng_emit_call(ng, code, "__write_all");
     }
-    buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); elf_append_u32(code, 1); // mov $1, %rax
-    buf_append_u8(code, 15); buf_append_u8(code, 5); // syscall
 }
 
 // Windows runtime shims. oC code keeps its internal SysV-style convention (%rdi, %rsi, %rdx, ...);
@@ -4288,6 +4269,27 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         ng_emit_win_runtime(ng, code, has_offset);
     }
 
+    // __write_all(fd = %rdi, buf = %rsi, len = %rdx): print and the traps write through it. It
+    // retries a write a signal interrupts (-EINTR), as sys_write does, and finishes a short write;
+    // on another error it gives up, as a single write did.
+    if !is_win {
+        ng_define_helper(ng, has_offset, "__write_all", code.len);
+        let wa_top: usize = code.len;
+        buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 210); // test %rdx, %rdx
+        buf_append_u8(code, 116); buf_append_u8(code, 28);                           // je done
+        let wa_retry: usize = code.len;
+        buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); elf_append_u32(code, 1); // mov $1, %rax
+        buf_append_u8(code, 15); buf_append_u8(code, 5);                             // syscall
+        buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 248); buf_append_u8(code, 252); // cmp $-4, %rax
+        buf_append_u8(code, 116); buf_append_u8(code, (256 + (wa_retry.as(i64) - (code.len + 1).as(i64))).as(u8)); // je retry
+        buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+        buf_append_u8(code, 126); buf_append_u8(code, 8);                            // jle done
+        buf_append_u8(code, 72); buf_append_u8(code, 1); buf_append_u8(code, 198);   // add %rax, %rsi
+        buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 194);  // sub %rax, %rdx
+        buf_append_u8(code, 235); buf_append_u8(code, (256 + (wa_top.as(i64) - (code.len + 1).as(i64))).as(u8)); // jmp top
+        buf_append_u8(code, 195);                                                    // done: ret
+    }
+
     // __print_i64
     ng_define_helper(ng, has_offset, "__print_i64", code.len);
     buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 255);
@@ -4334,16 +4336,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     buf_append_u8(code, 117);
     buf_append_u8(code, (u8_val % 256).as(u8));
 
-    if !is_win {
-        buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); elf_append_u32(code, 1);
-    }
     buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 199); elf_append_u32(code, 1);
     buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 202);
-    if is_win {
-        ng_emit_call(ng, code, "__win_write");
-    } else {
-        buf_append_u8(code, 15); buf_append_u8(code, 5);
-    }
+    ng_emit_write_fd(ng, code);
     buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 236);
     buf_append_u8(code, 93);
     buf_append_u8(code, 195);
@@ -4411,15 +4406,15 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         elf_append_u64(code, 0);
         ng_add_data_reloc(ng, t_patch, t_data_off);
         buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, tmsg.len.as(u32));
-        ng_emit_stderr_write(ng, code, is_win);
+        ng_emit_stderr_write(ng, code);
         if with_loc {
             buf_append_u8(code, 90); buf_append_u8(code, 94); // pop %rdx; pop %rsi
-            ng_emit_stderr_write(ng, code, is_win);
+            ng_emit_stderr_write(ng, code);
             // Two pushes keep the stack alignment the Windows call relies on; %rsi points at "\n".
             buf_append_u8(code, 106); buf_append_u8(code, 10); buf_append_u8(code, 106); buf_append_u8(code, 10); // push $10 (x2)
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 230); // mov %rsp, %rsi
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 1); // mov $1, %rdx
-            ng_emit_stderr_write(ng, code, is_win);
+            ng_emit_stderr_write(ng, code);
         }
         if stmt_loc {
             ng_emit_loc_slot_rdi(ng, code);
@@ -4436,16 +4431,16 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             elf_append_u64(code, 0);
             ng_add_data_reloc(ng, at_patch, at_off);
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 4); // mov $4, %rdx
-            ng_emit_stderr_write(ng, code, is_win);
+            ng_emit_stderr_write(ng, code);
             buf_append_u8(code, 94); buf_append_u8(code, 94); // pop %rsi (x2)
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 22);  // mov (%rsi), %rdx: the length
             buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 198); buf_append_u8(code, 8); // add $8, %rsi
-            ng_emit_stderr_write(ng, code, is_win);
+            ng_emit_stderr_write(ng, code);
             elf_patch_i32(code, jz_pos, (code.len - (jz_pos + 4)).as(i32));
             buf_append_u8(code, 106); buf_append_u8(code, 10); buf_append_u8(code, 106); buf_append_u8(code, 10); // push $10 (x2)
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 230); // mov %rsp, %rsi
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); elf_append_u32(code, 1); // mov $1, %rdx
-            ng_emit_stderr_write(ng, code, is_win);
+            ng_emit_stderr_write(ng, code);
         }
         if is_win {
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 199); elf_append_u32(code, 1);
