@@ -1,0 +1,26 @@
+import "std/net.oc";
+
+// `catch` on a descriptor-returning call, closed on the success path (#141).
+fn listen_or(d: i32) -> i32 {
+    let l: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch d;
+    return l;
+}
+
+fn main() -> i32 {
+    let a: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;
+    if a >= 0 { net_close(a); print("let"); }
+
+    let mut b: i32 = 0;
+    b = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;
+    if b >= 0 { net_close(b); print("assign"); }
+
+    let c: i32 = listen_or(-1);
+    if c >= 0 { net_close(c); print("returned"); }
+
+    let r: i32!NetError = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4);
+    let d: i32 = r catch -1;
+    if d < 0 { return 1; }
+    net_close(d);
+    print("named");
+    return 0;
+}

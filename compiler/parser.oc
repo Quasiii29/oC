@@ -4956,6 +4956,25 @@ fn expr_is_fd_acq(fx: *mut FnEffects, expr: *mut AstNode) -> bool {
     return false;
 }
 
+// Moves the descriptor that rhs holds into the variable it is stored in: rhs is `u.value` of an
+// open error union, a try / catch temporary, or (into_tmp) anything stored into one. Returns
+// whether it moved. No user name starts with __.
+fn fd_take(v: *mut Validator, rhs: *mut AstNode, into_tmp: bool) -> bool {
+    let mut src: string = expr_err_union_value_base(rhs);
+    if src.len == 0 {
+        let id: string = expr_fd_ident(rhs);
+        if into_tmp || starts_with(id, "__err") { src = id; }
+    }
+    if src.len == 0 { return false; }
+    let i: i32 = validator_find_var(v, src);
+    if i < 0 { return false; }
+    if !v.vars[i.as(usize)].fd_open { return false; }
+    v.vars[i.as(usize)].fd_open = false;
+    // Moved out: a later `code` check on it must not re-open it.
+    v.vars[i.as(usize)].fd_source = false;
+    return true;
+}
+
 fn expr_err_union_value_base(expr: *mut AstNode) -> string {
     let mut e: *mut AstNode = expr;
     if e != (0).as(*mut AstNode) {
@@ -5123,14 +5142,25 @@ fn apply_if_refinement(v: *mut Validator, cond: *mut AstNode, is_then: bool) -> 
     return "";
 }
 
+// 'name', or for a compiler temporary the expression it holds the value of.
+fn print_fd_name(name: string) {
+    if starts_with(name, "__") {
+        print_str_raw("(the value of a try or catch expression)");
+        return;
+    }
+    print_str_raw("'");
+    print_str_raw(name);
+    print_str_raw("'");
+}
+
 fn check_fd_leaks_range(v: *mut Validator, lo: usize, hi: usize, tok: Token, ctx_msg: string) -> bool {
     let mut i: usize = lo;
     while i < hi {
         if v.vars[i].fd_open {
             print_src_loc(v.srcmap, tok);
-            print_str_raw("security error: file descriptor '");
-            print_str_raw(v.vars[i].name);
-            print_str_raw("' leaked ");
+            print_str_raw("security error: file descriptor ");
+            print_fd_name(v.vars[i].name);
+            print_str_raw(" leaked ");
             print_str_raw(ctx_msg);
             print_str_raw(" without sys_close (CWE-775)\n");
             v.has_error = true;
@@ -5380,31 +5410,10 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
         let mut let_fd_open: bool = expr_is_fd_acq(v.fx, stmt.left);
         let mut let_fd_src: bool = let_fd_open;
-        let eu_base: string = expr_err_union_value_base(stmt.left);
-        if eu_base.len > 0 {
-            let e_idx: i32 = validator_find_var(v, eu_base);
-            if e_idx >= 0 {
-                if v.vars[e_idx.as(usize)].fd_open {
-                    let_fd_open = true;
-                    let_fd_src = true;
-                    v.vars[e_idx.as(usize)].fd_open = false;
-                }
-            }
-        }
-        if !let_fd_open {
-            if starts_with(stmt.tok.slice, "__err") {
-                let mv: string = expr_fd_ident(stmt.left);
-                if mv.len > 0 {
-                    let m_idx: i32 = validator_find_var(v, mv);
-                    if m_idx >= 0 {
-                        if v.vars[m_idx.as(usize)].fd_open {
-                            let_fd_open = true;
-                            let_fd_src = true;
-                            v.vars[m_idx.as(usize)].fd_open = false;
-                        }
-                    }
-                }
-            }
+        // Out of `u.value`, or into or out of a try / catch temporary (#141): the descriptor moves.
+        if fd_take(v, stmt.left, starts_with(stmt.tok.slice, "__err")) {
+            let_fd_open = true;
+            let_fd_src = true;
         }
         // A copy of a tracked descriptor shares its owner's state (linear tracking, #86).
         let mut let_fd_owner: usize = 0;
@@ -5629,11 +5638,14 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if is_direct_ident {
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
             if lhs_idx >= 0 {
+                // `u catch d` assigns d to its value temporary only when u failed, and then that
+                // temporary holds no descriptor (#141); no user name starts with __.
+                if starts_with(stmt.left.tok.slice, "__err") { v.vars[lhs_idx.as(usize)].fd_open = false; }
                 if v.vars[lhs_idx.as(usize)].fd_open {
                     print_src_loc(v.srcmap, stmt.tok);
-                    print_str_raw("security error: open file descriptor '");
-                    print_str_raw(stmt.left.tok.slice);
-                    print_str_raw("' overwritten without sys_close (CWE-775)\n");
+                    print_str_raw("security error: open file descriptor ");
+                    print_fd_name(stmt.left.tok.slice);
+                    print_str_raw(" overwritten without sys_close (CWE-775)\n");
                     v.has_error = true;
                     return false;
                 }
@@ -5641,16 +5653,9 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 v.vars[lhs_idx.as(usize)].borrowed_from_arena = rhs_arena;
                 let mut new_fd_open: bool = expr_is_fd_acq(v.fx, stmt.right);
                 let mut new_fd_src: bool = new_fd_open;
-                let eu_b: string = expr_err_union_value_base(stmt.right);
-                if eu_b.len > 0 {
-                    let e_i: i32 = validator_find_var(v, eu_b);
-                    if e_i >= 0 {
-                        if v.vars[e_i.as(usize)].fd_open {
-                            new_fd_open = true;
-                            new_fd_src = true;
-                            v.vars[e_i.as(usize)].fd_open = false;
-                        }
-                    }
+                if fd_take(v, stmt.right, false) {
+                    new_fd_open = true;
+                    new_fd_src = true;
                 }
                 v.vars[lhs_idx.as(usize)].fd_open = new_fd_open;
                 v.vars[lhs_idx.as(usize)].fd_closed = false;
