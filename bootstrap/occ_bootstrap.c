@@ -578,6 +578,13 @@ struct FnEffects {
     bool views_addr[16384];
     uint32_t outs_addr[16384];
     bool addr;
+    uint32_t esc[1024];
+    uint32_t esc_addr[1024];
+    oc_string pnames[16384];
+    size_t pcount[32];
+    AstNode* cur_fn;
+    AstNode* program;
+    bool esc_now;
     bool fd_closes[16384];
     bool fd_returns[1024];
     bool ret_tainted[1024];
@@ -1052,7 +1059,16 @@ bool fx_is_ptr_name(FnEffects* fx, oc_string name);
 bool fx_view_of(FnEffects* fx, AstNode* expr, oc_string* names, size_t count);
 void fx_taint(FnEffects* fx, AstNode* n, oc_string* names, size_t* count);
 void fx_find_escapes(FnEffects* fx, AstNode* n, oc_string* names, size_t count, AstNode* params, bool* rets, bool* outs);
-void fx_mark_out(AstNode* params, oc_string target, bool* outs);
+void fx_store_through(FnEffects* fx, AstNode* params, AstNode* e, bool is_place, bool* outs);
+uint8_t fx_place_walk(FnEffects* fx, AstNode* e, oc_string root_t, oc_string* t_out);
+oc_string fx_field_type(FnEffects* fx, oc_string s_name, oc_string f_name);
+oc_string fx_name_type(FnEffects* fx, AstNode* params, oc_string name);
+oc_string fx_let_type(AstNode* n, oc_string name);
+int32_t fx_param_index(AstNode* params, oc_string name);
+bool fx_param_is_ptr(AstNode* params, size_t m);
+bool fx_names_have(FnEffects* fx, size_t list, oc_string name);
+void fx_fill_names(FnEffects* fx, AstNode* f, size_t n, size_t mode);
+uint32_t fx_param_esc(FnEffects* fx, oc_string fn_name);
 oc_string fx_root_name(AstNode* e);
 bool fx_param_summary(FnEffects* fx, size_t slot, AstNode* f, size_t n, bool ret_ptr);
 oc_string fx_param_name(AstNode* f, size_t n);
@@ -5872,12 +5888,13 @@ void fx_find_escapes(FnEffects* fx, AstNode* n, oc_string* names, size_t count, 
     if (__OC_SEQ(((__oc_notnull(cur))->left), !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(((__oc_notnull(cur))->left)))->tag), !=, NODE_IDENT)) {
     if (fx_view_of(fx, ((__oc_notnull(cur))->right), names, count)) {
-    fx_mark_out(params, fx_root_name(((__oc_notnull(cur))->left)), outs);
+    fx_store_through(fx, params, ((__oc_notnull(cur))->left), true, outs);
     }
     }
     }
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
+    uint32_t esc_mask = fx_param_esc(fx, ((((__oc_notnull(cur))->tok)).slice));
     AstNode* ta = ((__oc_notnull(cur))->left);
     size_t ti = ((size_t)0);
     while (__OC_SEQ(ta, !=, ((AstNode*)(0)))) {
@@ -5885,12 +5902,17 @@ void fx_find_escapes(FnEffects* fx, AstNode* n, oc_string* names, size_t count, 
     if (((__oc_notnull(fx))->addr)) {
     mask = fx_param_outs_addr(fx, ((((__oc_notnull(cur))->tok)).slice), ti);
     }
+    if ((__OC_SEQ(ti, <, ((size_t)16)) && __OC_SEQ(__OC_BIT(__OC_SHR(uint32_t, esc_mask, ({ __auto_type _v = (ti); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })), &, ((uint32_t)1)), !=, ((uint32_t)0)))) {
+    if (fx_view_of(fx, ta, names, count)) {
+    ((__oc_notnull(fx))->esc_now) = true;
+    }
+    }
     AstNode* sa = ((__oc_notnull(cur))->left);
     uint32_t si = ((uint32_t)0);
     while ((__OC_SEQ(sa, !=, ((AstNode*)(0))) && __OC_SEQ(mask, !=, ((uint32_t)0)))) {
     if ((__OC_SEQ(si, <, ((uint32_t)16)) && __OC_SEQ(__OC_BIT(__OC_SHR(uint32_t, mask, si), &, ((uint32_t)1)), !=, ((uint32_t)0)))) {
     if (fx_view_of(fx, sa, names, count)) {
-    fx_mark_out(params, fx_root_name(ta), outs);
+    fx_store_through(fx, params, ta, false, outs);
     }
     }
     sa = ((__oc_notnull(sa))->next);
@@ -5906,19 +5928,284 @@ void fx_find_escapes(FnEffects* fx, AstNode* n, oc_string* names, size_t count, 
     }
 }
 
-void fx_mark_out(AstNode* params, oc_string target, bool* outs) {
-    AstNode* prm = params;
-    size_t pi = ((size_t)0);
-    while (__OC_SEQ(prm, !=, ((AstNode*)(0)))) {
-    if ((__OC_SEQ(pi, <, ((size_t)16)) && str_eq(((((__oc_notnull(prm))->tok)).slice), target))) {
-    oc_string t = ((__oc_notnull(prm))->type_name);
-    if ((((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("&mut "), .len = sizeof("&mut ") - 1 })) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }))) {
-    __OC_AT((outs), (pi)) = true;
+void fx_store_through(FnEffects* fx, AstNode* params, AstNode* e, bool is_place, bool* outs) {
+    AstNode* a = e;
+    while (__OC_SEQ(((__oc_notnull(a))->tag), ==, NODE_CAST)) {
+    a = ((__oc_notnull(a))->left);
+    }
+    AstNode* place = a;
+    bool via_ptr = (!is_place);
+    if (((!is_place) && __OC_SEQ(((__oc_notnull(a))->tag), ==, NODE_ADDRESS_OF))) {
+    place = ((__oc_notnull(a))->left);
+    via_ptr = false;
+    }
+    oc_string r = fx_root_name(place);
+    if (__OC_SEQ(((r).len), ==, ((size_t)0))) {
+    ((__oc_notnull(fx))->esc_now) = true;
+    return;
+    }
+    int32_t pi = fx_param_index(params, r);
+    uint32_t exact = ((uint32_t)0);
+    uint32_t loose = ((uint32_t)0);
+    if (__OC_SEQ(pi, >=, ((int32_t)0))) {
+    exact = __OC_SHL(int64_t, 1, ({ __auto_type _v = (pi); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    loose = exact;
+    }
+    else {
+    size_t m = ((size_t)0);
+    while (__OC_SEQ(m, <, ((size_t)16))) {
+    if (fx_names_have(fx, __OC_ADD(__OC_MUL(m, ((size_t)2)), ((size_t)1)), r)) {
+    exact = __OC_BIT(exact, |, __OC_SHL(uint32_t, ((uint32_t)1), ({ __auto_type _v = (m); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })));
+    }
+    if (fx_names_have(fx, __OC_MUL(m, ((size_t)2)), r)) {
+    loose = __OC_BIT(loose, |, __OC_SHL(uint32_t, ((uint32_t)1), ({ __auto_type _v = (m); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })));
+    }
+    m = __OC_ADD(m, ((size_t)1));
+    }
+    if ((__OC_SEQ(loose, ==, ((uint32_t)0)) && __OC_SEQ(exact, ==, ((uint32_t)0)))) {
+    return;
     }
     }
-    prm = ((__oc_notnull(prm))->next);
-    pi = __OC_ADD(pi, ((size_t)1));
+    uint8_t k = ((uint8_t)2);
+    if (via_ptr) {
+    if (__OC_SEQ(((__oc_notnull(place))->tag), ==, NODE_IDENT)) {
+    k = ((uint8_t)1);
     }
+    }
+    else {
+    oc_string t = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    k = fx_place_walk(fx, place, fx_name_type(fx, params, r), (&(t)));
+    }
+    if (__OC_SEQ(k, ==, ((uint8_t)0))) {
+    return;
+    }
+    if (__OC_SEQ(k, ==, ((uint8_t)1))) {
+    bool marked = false;
+    size_t m = ((size_t)0);
+    while (__OC_SEQ(m, <, ((size_t)16))) {
+    if ((__OC_SEQ(__OC_BIT(__OC_SHR(uint32_t, exact, ({ __auto_type _v = (m); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })), &, ((uint32_t)1)), !=, ((uint32_t)0)) && fx_param_is_ptr(params, m))) {
+    __OC_AT((outs), (m)) = true;
+    marked = true;
+    }
+    m = __OC_ADD(m, ((size_t)1));
+    }
+    if (marked) {
+    return;
+    }
+    }
+    ((__oc_notnull(fx))->esc_now) = true;
+}
+
+uint8_t fx_place_walk(FnEffects* fx, AstNode* e, oc_string root_t, oc_string* t_out) {
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return ((uint8_t)3);
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT)) {
+    __OC_AT((t_out), (0)) = root_t;
+    if (__OC_SEQ(((root_t).len), ==, ((size_t)0))) {
+    return ((uint8_t)3);
+    }
+    return ((uint8_t)0);
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
+    uint8_t ck = fx_place_walk(fx, ((__oc_notnull(e))->left), root_t, t_out);
+    __OC_AT((t_out), (0)) = ((__oc_notnull(e))->type_name);
+    return ck;
+    }
+    bool part = (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX));
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF)) {
+    part = true;
+    }
+    if ((!part)) {
+    return ((uint8_t)3);
+    }
+    oc_string bt = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    uint8_t k = fx_place_walk(fx, ((__oc_notnull(e))->left), root_t, (&(bt)));
+    if (__OC_SEQ(k, ==, ((uint8_t)3))) {
+    return ((uint8_t)3);
+    }
+    bool ptr = (starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }));
+    bool slice = (starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 }) || starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }));
+    bool deref = __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF);
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX) && ((ptr || slice) || str_eq(bt, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })))) {
+    deref = true;
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) && ptr)) {
+    deref = true;
+    }
+    oc_string t = bt;
+    if (deref) {
+    bool own = __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_IDENT);
+    if (((__OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_FIELD_ACCESS) && str_eq(((((__oc_notnull(((__oc_notnull(e))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 })) && __OC_SEQ(((__oc_notnull(((__oc_notnull(((__oc_notnull(e))->left)))->left)))->tag), ==, NODE_IDENT))) {
+    own = true;
+    }
+    if ((__OC_SEQ(k, ==, ((uint8_t)0)) && own)) {
+    k = ((uint8_t)1);
+    }
+    else {
+    k = ((uint8_t)2);
+    }
+    if (ptr) {
+    t = strip_ptr_type(bt);
+    }
+    else {
+    if (starts_with(bt, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })) {
+    t = strip_ptr_type(fx_field_type(fx, bt, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }));
+    }
+    else {
+    if (slice) {
+    t = array_elem_type(bt);
+    }
+    else {
+    t = (oc_string){ .ptr = (const uint8_t*)("u8"), .len = sizeof("u8") - 1 };
+    }
+    }
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX) && starts_with(t, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
+    t = array_elem_type(t);
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS)) {
+    t = fx_field_type(fx, t, ((((__oc_notnull(e))->tok)).slice));
+    }
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS)) {
+    t = fx_field_type(fx, bt, ((((__oc_notnull(e))->tok)).slice));
+    }
+    else {
+    t = array_elem_type(bt);
+    }
+    }
+    __OC_AT((t_out), (0)) = t;
+    if (__OC_SEQ(((t).len), ==, ((size_t)0))) {
+    return ((uint8_t)3);
+    }
+    return k;
+}
+
+oc_string fx_field_type(FnEffects* fx, oc_string s_name, oc_string f_name) {
+    if (__OC_SEQ(((__oc_notnull(fx))->program), ==, ((AstNode*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (str_eq(s_name, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    if (str_eq(f_name, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 })) {
+    return (oc_string){ .ptr = (const uint8_t*)("*u8"), .len = sizeof("*u8") - 1 };
+    }
+    if (str_eq(f_name, (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
+    return (oc_string){ .ptr = (const uint8_t*)("usize"), .len = sizeof("usize") - 1 };
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    AstNode* d = ((__oc_notnull(((__oc_notnull(fx))->program)))->left);
+    while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL) && str_eq(((((__oc_notnull(d))->tok)).slice), s_name))) {
+    AstNode* f = ((__oc_notnull(d))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if (str_eq(((((__oc_notnull(f))->tok)).slice), f_name)) {
+    return ((__oc_notnull(f))->type_name);
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    d = ((__oc_notnull(d))->next);
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+}
+
+oc_string fx_name_type(FnEffects* fx, AstNode* params, oc_string name) {
+    AstNode* p = params;
+    while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
+    if (str_eq(((((__oc_notnull(p))->tok)).slice), name)) {
+    return ((__oc_notnull(p))->type_name);
+    }
+    p = ((__oc_notnull(p))->next);
+    }
+    if (__OC_SEQ(((__oc_notnull(fx))->cur_fn), ==, ((AstNode*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    return fx_let_type(((__oc_notnull(((__oc_notnull(fx))->cur_fn)))->right), name);
+}
+
+oc_string fx_let_type(AstNode* n, oc_string name) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_LET) && str_eq(((((__oc_notnull(cur))->tok)).slice), name))) {
+    return ((__oc_notnull(cur))->type_name);
+    }
+    oc_string l = fx_let_type(((__oc_notnull(cur))->left), name);
+    if (__OC_SEQ(((l).len), >, ((size_t)0))) {
+    return l;
+    }
+    oc_string r = fx_let_type(((__oc_notnull(cur))->right), name);
+    if (__OC_SEQ(((r).len), >, ((size_t)0))) {
+    return r;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+}
+
+int32_t fx_param_index(AstNode* params, oc_string name) {
+    AstNode* p = params;
+    int32_t i = ((int32_t)0);
+    while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(i, <, ((int32_t)16)) && str_eq(((((__oc_notnull(p))->tok)).slice), name))) {
+    return i;
+    }
+    p = ((__oc_notnull(p))->next);
+    i = __OC_ADD(i, ((int32_t)1));
+    }
+    return ((int32_t)(-(int64_t)1));
+}
+
+bool fx_param_is_ptr(AstNode* params, size_t m) {
+    AstNode* p = params;
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(i, ==, m)) {
+    oc_string t = ((__oc_notnull(p))->type_name);
+    return (((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("&mut "), .len = sizeof("&mut ") - 1 })) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }));
+    }
+    p = ((__oc_notnull(p))->next);
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return false;
+}
+
+bool fx_names_have(FnEffects* fx, size_t list, oc_string name) {
+    size_t base = __OC_MUL(list, ((size_t)512));
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, __OC_AT((((__oc_notnull(fx))->pcount)), (list)))) {
+    if (str_eq(__OC_AT((((__oc_notnull(fx))->pnames)), (__OC_ADD(base, i))), name)) {
+    return true;
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return false;
+}
+
+void fx_fill_names(FnEffects* fx, AstNode* f, size_t n, size_t mode) {
+    size_t list = __OC_ADD(__OC_MUL(n, ((size_t)2)), mode);
+    __OC_AT((((__oc_notnull(fx))->pnames)), (__OC_MUL(list, ((size_t)512)))) = fx_param_name(f, n);
+    size_t count = ((size_t)1);
+    size_t before = ((size_t)0);
+    while (__OC_SEQ(before, !=, count)) {
+    before = count;
+    fx_taint(fx, ((__oc_notnull(f))->right), ((oc_string*)((&(__OC_AT((((__oc_notnull(fx))->pnames)), (__OC_MUL(list, ((size_t)512)))))))), (&(count)));
+    }
+    __OC_AT((((__oc_notnull(fx))->pcount)), (list)) = count;
+}
+
+uint32_t fx_param_esc(FnEffects* fx, oc_string fn_name) {
+    int32_t f = fx_lookup(fx, fn_name);
+    if (__OC_SEQ(f, <, ((int32_t)0))) {
+    return ((uint32_t)0);
+    }
+    if (((__oc_notnull(fx))->addr)) {
+    return __OC_AT((((__oc_notnull(fx))->esc_addr)), (({ __auto_type _v = (f); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })));
+    }
+    return __OC_AT((((__oc_notnull(fx))->esc)), (({ __auto_type _v = (f); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })));
 }
 
 oc_string fx_root_name(AstNode* e) {
@@ -5950,18 +6237,32 @@ oc_string fx_root_name(AstNode* e) {
 
 bool fx_param_summary(FnEffects* fx, size_t slot, AstNode* f, size_t n, bool ret_ptr) {
     bool changed = false;
-    oc_string prm_name = fx_param_name(f, n);
-    oc_string names[512] = {0};
-    __OC_AT((names), (0)) = prm_name;
-    size_t count = ((size_t)1);
-    size_t before = ((size_t)0);
-    while (__OC_SEQ(before, !=, count)) {
-    before = count;
-    fx_taint(fx, ((__oc_notnull(f))->right), ((oc_string*)((&(names)))), (&(count)));
+    size_t mode = ((size_t)0);
+    if (((__oc_notnull(fx))->addr)) {
+    mode = ((size_t)1);
     }
+    oc_string* names = ((oc_string*)((&(__OC_AT((((__oc_notnull(fx))->pnames)), (__OC_MUL(__OC_ADD(__OC_MUL(n, ((size_t)2)), mode), ((size_t)512))))))));
+    size_t count = __OC_AT((((__oc_notnull(fx))->pcount)), (__OC_ADD(__OC_MUL(n, ((size_t)2)), mode)));
     bool rets[1] = {0};
     bool outs[16] = {0};
-    fx_find_escapes(fx, ((__oc_notnull(f))->right), ((oc_string*)((&(names)))), count, ((__oc_notnull(f))->left), ((bool*)((&(rets)))), ((bool*)((&(outs)))));
+    bool esc[1] = {0};
+    ((__oc_notnull(fx))->esc_now) = false;
+    fx_find_escapes(fx, ((__oc_notnull(f))->right), names, count, ((__oc_notnull(f))->left), ((bool*)((&(rets)))), ((bool*)((&(outs)))));
+    uint32_t bit = __OC_SHL(int64_t, 1, ({ __auto_type _v = (n); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    if (((__oc_notnull(fx))->esc_now)) {
+    if (((__oc_notnull(fx))->addr)) {
+    if (__OC_SEQ(__OC_BIT(__OC_AT((((__oc_notnull(fx))->esc_addr)), (slot)), &, bit), ==, ((uint32_t)0))) {
+    __OC_AT((((__oc_notnull(fx))->esc_addr)), (slot)) = __OC_BIT(__OC_AT((((__oc_notnull(fx))->esc_addr)), (slot)), |, bit);
+    changed = true;
+    }
+    }
+    else {
+    if (__OC_SEQ(__OC_BIT(__OC_AT((((__oc_notnull(fx))->esc)), (slot)), &, bit), ==, ((uint32_t)0))) {
+    __OC_AT((((__oc_notnull(fx))->esc)), (slot)) = __OC_BIT(__OC_AT((((__oc_notnull(fx))->esc)), (slot)), |, bit);
+    changed = true;
+    }
+    }
+    }
     size_t i = __OC_ADD(__OC_MUL(slot, ((size_t)16)), n);
     if ((ret_ptr && __OC_AT((rets), (0)))) {
     if (((__oc_notnull(fx))->addr)) {
@@ -5977,7 +6278,6 @@ bool fx_param_summary(FnEffects* fx, size_t slot, AstNode* f, size_t n, bool ret
     }
     }
     }
-    uint32_t bit = __OC_SHL(int64_t, 1, ({ __auto_type _v = (n); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
     size_t m = ((size_t)0);
     while (__OC_SEQ(m, <, ((size_t)16))) {
     if ((__OC_AT((outs), (m)) && __OC_SEQ(m, !=, n))) {
@@ -6019,8 +6319,26 @@ bool fx_views(FnEffects* fx, size_t slot, AstNode* f, bool ret_ptr) {
     ((__oc_notnull(fx))->ptr_count) = ((size_t)0);
     fx_collect_scalars(fx, ((__oc_notnull(f))->left));
     fx_collect_scalars(fx, ((__oc_notnull(f))->right));
+    ((__oc_notnull(fx))->cur_fn) = f;
     AstNode* prm = ((__oc_notnull(f))->left);
     size_t n = ((size_t)0);
+    while (__OC_SEQ(prm, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(n, <, ((size_t)16))) {
+    __OC_AT((((__oc_notnull(fx))->pcount)), (__OC_MUL(n, ((size_t)2)))) = ((size_t)0);
+    __OC_AT((((__oc_notnull(fx))->pcount)), (__OC_ADD(__OC_MUL(n, ((size_t)2)), ((size_t)1)))) = ((size_t)0);
+    if (fx_can_point(((__oc_notnull(prm))->type_name))) {
+    ((__oc_notnull(fx))->addr) = false;
+    fx_fill_names(fx, f, n, ((size_t)0));
+    ((__oc_notnull(fx))->addr) = true;
+    fx_fill_names(fx, f, n, ((size_t)1));
+    ((__oc_notnull(fx))->addr) = false;
+    }
+    }
+    prm = ((__oc_notnull(prm))->next);
+    n = __OC_ADD(n, ((size_t)1));
+    }
+    prm = ((__oc_notnull(f))->left);
+    n = ((size_t)0);
     while (__OC_SEQ(prm, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(n, <, ((size_t)16))) {
     if (fx_can_point(((__oc_notnull(prm))->type_name))) {
@@ -9146,6 +9464,29 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     oi = __OC_ADD(oi, ((size_t)1));
     }
     bool call_has_def = __OC_SEQ(fx_lookup(((__oc_notnull(v))->fx), ((((__oc_notnull(expr))->tok)).slice)), >=, ((int32_t)0));
+    if (call_has_def) {
+    size_t fs = ({ __auto_type _v = (fx_lookup(((__oc_notnull(v))->fx), ((((__oc_notnull(expr))->tok)).slice))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    AstNode* ea = ((__oc_notnull(expr))->left);
+    uint32_t ei = ((uint32_t)0);
+    while ((__OC_SEQ(ea, !=, ((AstNode*)(0))) && __OC_SEQ(ei, <, ((uint32_t)16)))) {
+    uint32_t em = __OC_AT((((__oc_notnull(((__oc_notnull(v))->fx)))->esc_addr)), (fs));
+    if (__OC_SEQ(__OC_BIT(__OC_SHR(uint32_t, em, ei), &, ((uint32_t)1)), !=, ((uint32_t)0))) {
+    oc_string origin = contains_stack_ref(v, ea);
+    if (__OC_SEQ(((origin).len), >, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: borrowed argument '"), .len = sizeof("error: borrowed argument '") - 1 });
+    print_str_raw(origin);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' does not live long enough ('"), .len = sizeof("' does not live long enough ('") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' may store it through a pointer that outlives it)\012"), .len = sizeof("' may store it through a pointer that outlives it)\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
+    ea = ((__oc_notnull(ea))->next);
+    ei = __OC_ADD(ei, ((uint32_t)1));
+    }
+    }
     AstNode* tgt_arg = ((__oc_notnull(expr))->left);
     size_t ti = ((size_t)0);
     while (__OC_SEQ(tgt_arg, !=, ((AstNode*)(0)))) {
@@ -11159,7 +11500,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     top = ((__oc_notnull(top))->next);
     }
     Arena fx_arena = arena_init(((size_t)33554432));
-    uint8_t* fx_raw = arena_alloc((&(fx_arena)), ((size_t)524288));
+    uint8_t* fx_raw = arena_alloc((&(fx_arena)), ((size_t)1048576));
     if (__OC_SEQ(((size_t)(fx_raw)), ==, ((size_t)0))) {
     arena_deinit((&(fx_arena)));
     return false;
@@ -11167,6 +11508,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     FnEffects* fx = ((FnEffects*)(fx_raw));
     ((__oc_notnull(fx))->scalar_count) = ((size_t)0);
     ((__oc_notnull(fx))->overflow) = false;
+    ((__oc_notnull(fx))->program) = root;
     ((__oc_notnull(fx))->count) = ((size_t)0);
     size_t hi = ((size_t)0);
     while (__OC_SEQ(hi, <, ((size_t)2048))) {

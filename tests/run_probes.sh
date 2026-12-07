@@ -191,9 +191,13 @@ COMPILE_REJECT=(
   "probe_escape_wrapper.oc|probe_escape_wrapper.oc:6:5: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
   "probe_escape_local_alias.oc|probe_escape_local_alias.oc:6:9: error: borrowed pointer escapes enclosing scope"
   "probe_escape_holder_struct.oc|probe_escape_holder_struct.oc:7:11: error: borrowed pointer escapes enclosing scope"
-  "probe_escape_ptr_ptr.oc|probe_escape_ptr_ptr.oc:7:5: error: borrowed argument 'buf' does not live long enough (escapes into 'q')"
+  "probe_escape_ptr_ptr.oc|probe_escape_ptr_ptr.oc:7:5: error: borrowed argument 'buf' does not live long enough ('set' may store it through a pointer that outlives it)"
   "probe_escape_slice_param.oc|probe_escape_slice_param.oc:5:5: error: borrowed argument 'buf' does not live long enough (escapes into 'bs')"
   "probe_escape_scalar_ref.oc|probe_escape_scalar_ref.oc:5:9: error: borrowed pointer escapes enclosing scope"
+  "probe_escape_callee_alias.oc|probe_escape_callee_alias.oc:13:5: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
+  "probe_escape_returned_ptr.oc|probe_escape_returned_ptr.oc:12:72: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
+  "probe_escape_holder_value.oc|probe_escape_holder_value.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
+  "probe_escape_holder_ptr.oc|probe_escape_holder_ptr.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
 )
 
 RUNTIME_TRAP=(
