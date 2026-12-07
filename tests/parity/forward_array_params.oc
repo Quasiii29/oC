@@ -1,0 +1,20 @@
+// A declaration without a body that takes an array by value (a forward declaration here) is
+// lowered like the definition: the argument is passed by address and the callee copies it.
+fn pair(a: [2]u8) -> i64;
+fn total(a: [3]i64, k: i64) -> i64;
+
+fn main() {
+    let a: [2]u8 = [1, 2];
+    print(pair(a));
+    let t: [3]i64 = [10, 20, 30];
+    print(total(t, 2));
+    print(t[0]);
+}
+
+fn pair(a: [2]u8) -> i64 { return a[1].as(i64) * 10 + a[0].as(i64); }
+
+fn total(a: [3]i64, k: i64) -> i64 {
+    let mut b: [3]i64 = a;
+    b[0] = 0; // a copy: the caller's array is unchanged
+    return (b[1] + b[2]) * k;
+}
