@@ -1209,7 +1209,8 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, ")");
             return;
         }
-        buf_append_ident(out, expr.tok.slice);
+        if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); } // a decoded status (#140)
+        else { buf_append_ident(out, expr.tok.slice); }
         buf_append(out, "(");
         let mut arg: *mut AstNode = expr.left;
         while arg != (0).as(*mut AstNode) {
@@ -1635,6 +1636,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#include <sys/mman.h>\n");
     buf_append(out, "#include <sys/socket.h>\n");
     buf_append(out, "#include <sys/time.h>\n");
+    buf_append(out, "#include <sys/wait.h>\n");
     buf_append(out, "#ifdef __linux__\n#include <sys/syscall.h>\n#endif\n");
     buf_append(out, "#ifndef MAP_ANONYMOUS\n#define MAP_ANONYMOUS MAP_ANON\n#endif\n");
     buf_append(out, "#ifndef MSG_NOSIGNAL\n#define MSG_NOSIGNAL 0\n#endif\n");
@@ -1646,6 +1648,13 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#ifdef ntohs\n#undef ntohs\n#endif\n");
     buf_append(out, "#ifdef htonl\n#undef htonl\n#endif\n");
     buf_append(out, "#ifdef ntohl\n#undef ntohl\n#endif\n\n");
+    // system() returns the command's exit status (128 + the signal if one ended it), as the native
+    // runtime does, not libc's raw wait status (#140). Windows' CRT already returns the exit code.
+    buf_append(out, "#ifdef _WIN32\n");
+    buf_append(out, "static inline int32_t __oc_system(const void* c) { return system((const char*)c); }\n");
+    buf_append(out, "#else\n");
+    buf_append(out, "static inline int32_t __oc_system(const void* c) { if (!c) return system(NULL) ? 1 : 0; int s = system((const char*)c); if (s == -1) return -1; if (WIFEXITED(s)) return WEXITSTATUS(s); if (WIFSIGNALED(s)) return 128 + WTERMSIG(s); return s; }\n");
+    buf_append(out, "#endif\n");
     buf_append(out, "static int __oc_argc = 0;\n");
     buf_append(out, "static char** __oc_argv = 0;\n");
     buf_append(out, "static inline int32_t sys_argc(void) { return (int32_t)__oc_argc; }\n");
