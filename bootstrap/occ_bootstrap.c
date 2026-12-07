@@ -4002,10 +4002,13 @@ oc_string parse_type(Parser* p) {
     }
     }
     }
-    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_EOF)) {
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_IDENT)) {
+    parser_error(p, ((__oc_notnull(p))->current), (oc_string){ .ptr = (const uint8_t*)("parse error: expected a type, found"), .len = sizeof("parse error: expected a type, found") - 1 });
+    ((__oc_notnull(p))->has_error) = true;
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
     end_ptr = (((((((__oc_notnull(p))->current)).slice)).ptr) + ((((((__oc_notnull(p))->current)).slice)).len));
     parser_advance(p);
-    }
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_LT)) {
     int32_t depth = ((int32_t)0);
     bool scanning = true;

@@ -164,10 +164,13 @@ fn parse_type(p: *mut Parser) -> string {
         }
     }
 
-    if p.current.tag != TOK_EOF {
-        end_ptr = p.current.slice.ptr + p.current.slice.len;
-        parser_advance(p);
+    if p.current.tag != TOK_IDENT { // `-> {`, `-> ;`, or nothing at the end of the file (#136)
+        parser_error(p, p.current, "parse error: expected a type, found");
+        p.has_error = true;
+        return "";
     }
+    end_ptr = p.current.slice.ptr + p.current.slice.len;
+    parser_advance(p);
     if p.current.tag == TOK_LT { // a generic struct type: Pair<i32, u8>
         let mut depth: i32 = 0;
         let mut scanning: bool = true;

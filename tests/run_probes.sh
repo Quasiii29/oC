@@ -122,6 +122,8 @@ COMPILE_REJECT=(
   "probe_print_arr.oc|probe_print_arr.oc:4:5: error: print cannot show a value of type [2]i64"
   "probe_print_struct.oc|probe_print_struct.oc:5:5: error: print cannot show a value of type S"
   "probe_print_ptr.oc|probe_print_ptr.oc:2:37: error: print cannot show a value of type *u8"
+  "probe_missing_return_type.oc|probe_missing_return_type.oc:1:22: parse error: expected a type, found 'end of input'"
+  "probe_return_type_not_a_type.oc|probe_return_type_not_a_type.oc:1:17: parse error: expected a type, found ';'"
   "probe_dot_no_field.oc|probe_dot_no_field.oc:5:20: parse error: a field name must follow '.', not ';'"
   "probe_literal_dup_field.oc|probe_literal_dup_field.oc:4:26: error: field 'a' is given twice in this S literal"
   "probe_union_unknown_error.oc|probe_union_unknown_error.oc:2:4: error: unknown error type 'Nope': the type after ! must be an enum"
