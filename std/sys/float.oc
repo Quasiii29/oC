@@ -56,9 +56,19 @@ fn fmt_put_fixed6(buf: *mut u8, n: usize, v: f64) -> usize {
     return pos;
 }
 
+// print's write to stdout: sys_write retries an interrupted write; this also finishes a short one.
+fn fmt_write_out(p: *u8, n: usize) {
+    let mut done: usize = 0;
+    while done < n {
+        let r: i64 = sys_write(1, (p + done).as(*u8), n - done);
+        if r <= 0 { return; }
+        done = done + r.as(usize);
+    }
+}
+
 fn fmt_print_f64(x: f64) {
     if !(x <= x) { // only NaN is not <= itself
-        sys_write(1, "NaN\n".ptr, 4);
+        fmt_write_out("NaN\n".ptr, 4);
         return;
     }
     let mut buf: [48]u8 = [0];
@@ -87,7 +97,7 @@ fn fmt_print_f64(x: f64) {
         n = fmt_put_sci(b, n, v);
     }
     b[n] = 10; // '\n'
-    sys_write(1, b.as(*u8), n + 1);
+    fmt_write_out(b.as(*u8), n + 1);
 }
 
 // Writes v (finite, > 0) as d.dddddde+XX.

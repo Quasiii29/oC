@@ -1299,22 +1299,22 @@ fn codegen_print(node: *mut AstNode, out: *mut CodeBuffer) {
     let arg: *mut AstNode = node.left;
     if arg != (0).as(*mut AstNode) {
         if arg.tag == NODE_STRING {
-            // fwrite, not printf("%s"): a literal may contain \0, and print writes all its bytes.
-            buf_append(out, "    fwrite(");
+            // sizeof, not strlen: a literal may contain \0, and print writes all its bytes.
+            buf_append(out, "    __oc_print_bytes(");
             buf_append_c_literal(out, arg.tok.slice);
-            buf_append(out, ", 1, sizeof(");
+            buf_append(out, ", sizeof(");
             buf_append_c_literal(out, arg.tok.slice);
-            buf_append(out, ") - 1, stdout); fputc('\\n', stdout);\n");
+            buf_append(out, ") - 1);\n");
             return;
         }
         if arg.tag == NODE_IDENT {
             if is_u8_array_type(cg_var_type(out, arg.tok.slice)) {
                 // A [N]u8 prints as text up to the first NUL, and never past its N bytes.
-                buf_append(out, "    printf(\"%.*s\\n\", (int)sizeof(");
+                buf_append(out, "    __oc_print_cbuf(");
                 buf_append_ident(out, arg.tok.slice);
-                buf_append(out, "), (const char*)");
+                buf_append(out, ", sizeof(");
                 buf_append_ident(out, arg.tok.slice);
-                buf_append(out, ");\n");
+                buf_append(out, "));\n");
                 return;
             }
         }
@@ -1817,13 +1817,18 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "    size_t len;\n");
     buf_append(out, "} oc_string;\n\n");
 
-    buf_append(out, "static inline void __oc_print_str(const char* s) { printf(\"%s\\n\", s); }\n");
-    buf_append(out, "static inline void __oc_print_u8_ptr(uint8_t* s) { printf(\"%s\\n\", (const char*)s); }\n");
-    buf_append(out, "static inline void __oc_print_const_u8_ptr(const uint8_t* s) { printf(\"%s\\n\", (const char*)s); }\n");
-    buf_append(out, "static inline void __oc_print_oc_string(oc_string s) { printf(\"%.*s\\n\", (int)s.len, (const char*)s.ptr); }\n");
-    buf_append(out, "static inline void __oc_print_bool(bool b) { printf(\"%s\\n\", b ? \"true\" : \"false\"); }\n");
-    buf_append(out, "static inline void __oc_print_u64(uint64_t u) { printf(\"%llu\\n\", (unsigned long long)u); }\n");
-    buf_append(out, "static inline void __oc_print_i64(int64_t i) { printf(\"%lld\\n\", (long long)i); }\n\n");
+    // print writes with sys_write, not stdio: stdio drops a write that a signal interrupts, and
+    // sys_write retries it. The loop finishes a short write; a line that fits goes in one write.
+    buf_append(out, "static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\n");
+    buf_append(out, "static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\\n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\"\\n\", 1); } }\n");
+    buf_append(out, "static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z ? (size_t)(z - (const char*)p) : cap); }\n");
+    buf_append(out, "static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\n");
+    buf_append(out, "static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\n");
+    buf_append(out, "static inline void __oc_print_const_u8_ptr(const uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\n");
+    buf_append(out, "static inline void __oc_print_oc_string(oc_string s) { __oc_print_bytes((const char*)s.ptr, s.len); }\n");
+    buf_append(out, "static inline void __oc_print_bool(bool b) { if (b) __oc_print_bytes(\"true\", 4); else __oc_print_bytes(\"false\", 5); }\n");
+    buf_append(out, "static inline void __oc_print_u64(uint64_t u) { char b[24]; int n = snprintf(b, sizeof b, \"%llu\", (unsigned long long)u); __oc_print_bytes(b, (size_t)n); }\n");
+    buf_append(out, "static inline void __oc_print_i64(int64_t i) { char b[24]; int n = snprintf(b, sizeof b, \"%lld\", (long long)i); __oc_print_bytes(b, (size_t)n); }\n\n");
 
     buf_append(out, "#define __oc_print(x) _Generic((x), \\\n");
     buf_append(out, "    char*: __oc_print_str, \\\n");
@@ -2080,8 +2085,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 buf_append(out, "    __oc_argc = argc;\n");
                 buf_append(out, "    __oc_argv = argv;\n");
                 buf_append(out, "    (void)argc; (void)argv;\n");
-                // print() goes through stdio while sys_write(), child processes and _exit() do
-                // not: flush stdout per line so output keeps program order and is never lost.
+                // C code called through extern may still print through stdio, while print, sys_write
+                // and child processes do not: flush stdout per line so output keeps program order.
                 buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");
 
                 let body_block: *mut AstNode = decl.right;

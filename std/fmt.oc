@@ -283,7 +283,7 @@ fn print_f64(x: f64, digits: u32) {
     let o: *mut u8 = (&mut out).as(*mut u8);
     let n: usize = fmt_format_f64(o, x, digits);
     o[n] = 10;
-    sys_write(1, o.as(*u8), n + 1);
+    fmt_write_out(o.as(*u8), n + 1);
 }
 
 // Pushes the text of print_f64(x, digits), without the newline, onto a string builder.
