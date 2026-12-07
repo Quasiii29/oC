@@ -1,0 +1,14 @@
+// Frames larger than a page that fit the stack work as before, nested and with parameters (#143).
+fn mid(k: u64, x: i64, s: string) -> u64 {
+    let mut a: [1048576]u8 = [0]; // 1 MiB frame: allocated a page at a time
+    a[0] = (k % 200).as(u8);
+    a[1048575] = 7;
+    let mut sum: u64 = 0;
+    let mut i: usize = 0;
+    while i < 1048576 { sum = sum + a[i].as(u64); i = i + 4096; }
+    if k > 0 { sum = sum + mid(k - 1, x, s); }  // nested large frames
+    return sum + a[1048575].as(u64) + s.len.as(u64) + x.as(u64);
+}
+fn main() {
+    print(mid(3, 5, "abc"));
+}

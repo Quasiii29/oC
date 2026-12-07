@@ -517,6 +517,42 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Running out of stack panics; a large frame cannot skip into another mapping (#143) ==="
+WORK="$(mktemp -d)"
+# "exit code|output on one line" of a program in $WORK, on an 8 MiB stack without core dumps.
+stack_run() {
+  local rc=0 out
+  out="$( (cd "$WORK" && ulimit -s 8192 && ulimit -c 0 && exec "./$1") 2>&1 )" || rc=$?
+  printf '%s|%s' "$rc" "$(printf '%s' "$out" | tr '\n' ' ')"
+}
+for backend in c native; do
+  for t in recursion clash frames wild_write; do
+    "$OCC" build "$ROOT/tests/stack/$t.oc" -o "$WORK/$t" --backend "$backend" >/dev/null
+  done
+  head -c 33554432 /dev/zero | tr '\0' '\021' > "$WORK/map.bin"
+  for check in "recursion|1|panic: stack overflow" "clash|1|mapped panic: stack overflow" "frames|0|66" "wild_write|139|before"; do
+    TOTAL=$((TOTAL + 1))
+    t="${check%%|*}"
+    want="${check#*|}"
+    got="$(stack_run "$t")"
+    if [ "$got" != "$want" ]; then
+      echo "  [FAIL] tests/stack/$t.oc (--backend $backend): want exit|output '$want', got '$got'"
+      exit 1
+    fi
+    echo "  [PASS] tests/stack/$t.oc (--backend $backend): exit|output '$got'"
+    PASS=$((PASS + 1))
+  done
+  TOTAL=$((TOTAL + 1))
+  changed=$(tr -d '\021' < "$WORK/map.bin" | wc -c)
+  if [ "$changed" -ne 0 ]; then
+    echo "  [FAIL] tests/stack/clash.oc (--backend $backend): the frame wrote $changed bytes into the mapping below the stack"
+    exit 1
+  fi
+  echo "  [PASS] tests/stack/clash.oc (--backend $backend): the mapping below the stack is unchanged"
+  PASS=$((PASS + 1))
+done
+rm -rf "$WORK"
+
 echo "=== Standard input: stdin_line, stdin_i64, stdin_all (and the deprecated read_*) ==="
 WORK="$(mktemp -d)"
 { printf '  Ada \r\n-42\n7x\n-2147483649\nabc\r\n\n'; head -c 100000 /dev/zero | tr '\0' x; printf '\ntail1\ntail2'; } > "$WORK/input"

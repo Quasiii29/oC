@@ -1,0 +1,8 @@
+// A fault far from the stack is not reported as a stack overflow: it still ends the process
+// with SIGSEGV (exit 139), as before the stack-overflow handler (#143).
+fn main() {
+    let p: *mut u8 = (68719476736).as(*mut u8); // 64 GiB: nothing is mapped there
+    print("before");
+    p[0] = 1;
+    print("after");
+}

@@ -1637,6 +1637,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#include <sys/socket.h>\n");
     buf_append(out, "#include <sys/time.h>\n");
     buf_append(out, "#include <sys/wait.h>\n");
+    buf_append(out, "#include <sys/resource.h>\n");
+    buf_append(out, "#include <signal.h>\n");
     buf_append(out, "#ifdef __linux__\n#include <sys/syscall.h>\n#endif\n");
     buf_append(out, "#ifndef MAP_ANONYMOUS\n#define MAP_ANONYMOUS MAP_ANON\n#endif\n");
     buf_append(out, "#ifndef MSG_NOSIGNAL\n#define MSG_NOSIGNAL 0\n#endif\n");
@@ -1819,8 +1821,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
 
     // print writes with sys_write, not stdio: stdio drops a write that a signal interrupts, and
     // sys_write retries it. The loop finishes a short write; a line that fits goes in one write.
-    buf_append(out, "static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\n");
-    buf_append(out, "static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\\n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\"\\n\", 1); } }\n");
+    buf_append(out, "static inline void __oc_write_out(int32_t fd, const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(fd, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\n");
+    buf_append(out, "static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\\n'; __oc_write_out(1, b, n + 1); } else { __oc_write_out(1, p, n); __oc_write_out(1, \"\\n\", 1); } }\n");
     buf_append(out, "static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z ? (size_t)(z - (const char*)p) : cap); }\n");
     buf_append(out, "static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\n");
     buf_append(out, "static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\n");
@@ -1849,6 +1851,34 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static const char *__oc_loc = 0;\n");
     buf_append(out, "static inline void __oc_loc_back(const char **saved) { __oc_loc = *saved; }\n");
     buf_append(out, "#define __oc_panic(m) do { if (__oc_loc) fprintf(stderr, \"panic: \" m \" at %s\\n\", __oc_loc); else fprintf(stderr, \"panic: \" m \"\\n\"); } while (0)\n");
+    // Running out of stack is a panic too (#143): main installs a SIGSEGV / SIGBUS handler on an
+    // alternate stack, and a fault inside the stack's range (its limit, plus the kernel's guard
+    // gap) reports it. Any other fault returns; SA_RESETHAND restored the default action, so the
+    // fault repeats and ends the process as before. Only write and _exit: it runs in a handler.
+    buf_append(out, "#ifndef _WIN32\n");
+    buf_append(out, "static uintptr_t __oc_stack_top, __oc_stack_span;\n");
+    buf_append(out, "static char __oc_alt_stack[65536];\n");
+    buf_append(out, "static void __oc_on_segv(int sig, siginfo_t* si, void* uc) {\n");
+    buf_append(out, "    (void)sig; (void)uc;\n");
+    buf_append(out, "    uintptr_t a = (uintptr_t)si->si_addr;\n");
+    buf_append(out, "    if (a >= __oc_stack_top || __oc_stack_top - a > __oc_stack_span) return;\n");
+    buf_append(out, "    __oc_write_out(2, \"panic: stack overflow\", 21);\n");
+    buf_append(out, "    if (__oc_loc) { __oc_write_out(2, \" at \", 4); __oc_write_out(2, __oc_loc, strlen(__oc_loc)); }\n");
+    buf_append(out, "    __oc_write_out(2, \"\\n\", 1);\n");
+    buf_append(out, "    _exit(1);\n");
+    buf_append(out, "}\n");
+    buf_append(out, "static void __oc_stack_guard(void* top) {\n");
+    buf_append(out, "    struct rlimit rl;\n");
+    buf_append(out, "    __oc_stack_top = (uintptr_t)top;\n");
+    buf_append(out, "    __oc_stack_span = (uintptr_t)1 << 40; // shortcut: an unlimited stack counts as 1 TiB\n");
+    buf_append(out, "    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) __oc_stack_span = (uintptr_t)rl.rlim_cur + ((uintptr_t)4 << 20);\n");
+    buf_append(out, "    stack_t ss; memset(&ss, 0, sizeof ss); ss.ss_sp = __oc_alt_stack; ss.ss_size = sizeof __oc_alt_stack;\n");
+    buf_append(out, "    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = __oc_on_segv; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND; sigemptyset(&sa.sa_mask);\n");
+    buf_append(out, "    if (sigaltstack(&ss, 0) == 0) { sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); }\n");
+    buf_append(out, "}\n");
+    buf_append(out, "#else\n");
+    buf_append(out, "static void __oc_stack_guard(void* top) { (void)top; }\n");
+    buf_append(out, "#endif\n");
     buf_append(out, "static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {\n");
     buf_append(out, "    if (start > end || end > s.len) { __oc_panic(\"slice index out of bounds\"); exit(1); }\n");
     buf_append(out, "    return (oc_string){ .ptr = s.ptr + start, .len = end - start };\n");
@@ -2088,6 +2118,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 // C code called through extern may still print through stdio, while print, sys_write
                 // and child processes do not: flush stdout per line so output keeps program order.
                 buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");
+                buf_append(out, "    __oc_stack_guard(__builtin_frame_address(0));\n");
 
                 let body_block: *mut AstNode = decl.right;
                 out.loc_fn = out.panic_loc && !in_std_module(out.srcmap, decl.tok);
