@@ -1,0 +1,4 @@
+import "std/net.oc";
+fn main() {
+    print(tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1);
+}
