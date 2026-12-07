@@ -169,6 +169,8 @@ COMPILE_REJECT=(
   "probe_fd_leak_logical_and.oc|probe_fd_leak_logical_and.oc:4:4: security error: file descriptor 'fd' leaked at end of scope"
   "probe_fd_leak_logical_or.oc|probe_fd_leak_logical_or.oc:4:4: security error: file descriptor 'fd' leaked at end of scope"
   "probe_fd_use_after_close.oc|file descriptor 'fd' used after sys_close"
+  "probe_fd_leak_catch.oc|file descriptor 'l' leaked at end of scope"
+  "probe_fd_leak_catch_temp.oc|file descriptor (the value of a try or catch expression) leaked at end of scope"
   "probe_fd_branch_leak.oc|file descriptor 'fd' leaked before return"
   "probe_taint_cmd_inject.oc|tainted external input passed to command sink 'system'"
   "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"

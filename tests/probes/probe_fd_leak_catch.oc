@@ -1,0 +1,5 @@
+import "std/net.oc";
+fn main() {
+    let l: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;
+    print(l);
+}

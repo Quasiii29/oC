@@ -1171,11 +1171,13 @@ bool block_always_returns(AstNode* block);
 int32_t fd_owner_idx(Validator* v, AstNode* expr);
 size_t fd_link_of(Validator* v, AstNode* rhs, oc_string* field);
 bool expr_is_fd_acq(FnEffects* fx, AstNode* expr);
+bool fd_take(Validator* v, AstNode* rhs, bool into_tmp);
 oc_string expr_err_union_value_base(AstNode* expr);
 oc_string expr_fd_ident(AstNode* expr);
 bool is_zero_node(AstNode* n);
 bool is_neg_one_node(AstNode* n);
 oc_string apply_if_refinement(Validator* v, AstNode* cond, bool is_then);
+void print_fd_name(oc_string name);
 bool check_fd_leaks_range(Validator* v, size_t lo, size_t hi, Token tok, oc_string ctx_msg);
 void taint_record_exit(Validator* v);
 bool validate_stmt(Validator* v, AstNode* stmt);
@@ -10137,6 +10139,29 @@ bool expr_is_fd_acq(FnEffects* fx, AstNode* expr) {
     return false;
 }
 
+bool fd_take(Validator* v, AstNode* rhs, bool into_tmp) {
+    oc_string src = expr_err_union_value_base(rhs);
+    if (__OC_SEQ(((src).len), ==, ((size_t)0))) {
+    oc_string id = expr_fd_ident(rhs);
+    if ((into_tmp || starts_with(id, (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 }))) {
+    src = id;
+    }
+    }
+    if (__OC_SEQ(((src).len), ==, ((size_t)0))) {
+    return false;
+    }
+    int32_t i = validator_find_var(v, src);
+    if (__OC_SEQ(i, <, ((int32_t)0))) {
+    return false;
+    }
+    if ((!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open))) {
+    return false;
+    }
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = false;
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_source) = false;
+    return true;
+}
+
 oc_string expr_err_union_value_base(AstNode* expr) {
     AstNode* e = expr;
     if (__OC_SEQ(e, !=, ((AstNode*)(0)))) {
@@ -10399,14 +10424,24 @@ oc_string apply_if_refinement(Validator* v, AstNode* cond, bool is_then) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
+void print_fd_name(oc_string name) {
+    if (starts_with(name, (oc_string){ .ptr = (const uint8_t*)("__"), .len = sizeof("__") - 1 })) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("(the value of a try or catch expression)"), .len = sizeof("(the value of a try or catch expression)") - 1 });
+    return;
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 });
+    print_str_raw(name);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 });
+}
+
 bool check_fd_leaks_range(Validator* v, size_t lo, size_t hi, Token tok, oc_string ctx_msg) {
     size_t i = lo;
     while (__OC_SEQ(i, <, hi)) {
     if (((__OC_AT((((__oc_notnull(v))->vars)), (i))).fd_open)) {
     print_src_loc(((__oc_notnull(v))->srcmap), tok);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: file descriptor '"), .len = sizeof("security error: file descriptor '") - 1 });
-    print_str_raw(((__OC_AT((((__oc_notnull(v))->vars)), (i))).name));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' leaked "), .len = sizeof("' leaked ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: file descriptor "), .len = sizeof("security error: file descriptor ") - 1 });
+    print_fd_name(((__OC_AT((((__oc_notnull(v))->vars)), (i))).name));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" leaked "), .len = sizeof(" leaked ") - 1 });
     print_str_raw(ctx_msg);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(" without sys_close (CWE-775)\012"), .len = sizeof(" without sys_close (CWE-775)\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
@@ -10694,31 +10729,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     bool let_fd_open = expr_is_fd_acq(((__oc_notnull(v))->fx), ((__oc_notnull(stmt))->left));
     bool let_fd_src = let_fd_open;
-    oc_string eu_base = expr_err_union_value_base(((__oc_notnull(stmt))->left));
-    if (__OC_SEQ(((eu_base).len), >, ((size_t)0))) {
-    int32_t e_idx = validator_find_var(v, eu_base);
-    if (__OC_SEQ(e_idx, >=, ((int32_t)0))) {
-    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (e_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open)) {
+    if (fd_take(v, ((__oc_notnull(stmt))->left), starts_with(((((__oc_notnull(stmt))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 }))) {
     let_fd_open = true;
     let_fd_src = true;
-    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (e_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = false;
-    }
-    }
-    }
-    if ((!let_fd_open)) {
-    if (starts_with(((((__oc_notnull(stmt))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 })) {
-    oc_string mv = expr_fd_ident(((__oc_notnull(stmt))->left));
-    if (__OC_SEQ(((mv).len), >, ((size_t)0))) {
-    int32_t m_idx = validator_find_var(v, mv);
-    if (__OC_SEQ(m_idx, >=, ((int32_t)0))) {
-    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (m_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open)) {
-    let_fd_open = true;
-    let_fd_src = true;
-    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (m_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = false;
-    }
-    }
-    }
-    }
     }
     size_t let_fd_owner = ((size_t)0);
     oc_string let_fd_field = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
@@ -10944,11 +10957,14 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     if (is_direct_ident) {
     int32_t lhs_idx = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
     if (__OC_SEQ(lhs_idx, >=, ((int32_t)0))) {
+    if (starts_with(((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 })) {
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = false;
+    }
     if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open)) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: open file descriptor '"), .len = sizeof("security error: open file descriptor '") - 1 });
-    print_str_raw(((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' overwritten without sys_close (CWE-775)\012"), .len = sizeof("' overwritten without sys_close (CWE-775)\012") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: open file descriptor "), .len = sizeof("security error: open file descriptor ") - 1 });
+    print_fd_name(((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" overwritten without sys_close (CWE-775)\012"), .len = sizeof(" overwritten without sys_close (CWE-775)\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10956,16 +10972,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_arena) = rhs_arena;
     bool new_fd_open = expr_is_fd_acq(((__oc_notnull(v))->fx), ((__oc_notnull(stmt))->right));
     bool new_fd_src = new_fd_open;
-    oc_string eu_b = expr_err_union_value_base(((__oc_notnull(stmt))->right));
-    if (__OC_SEQ(((eu_b).len), >, ((size_t)0))) {
-    int32_t e_i = validator_find_var(v, eu_b);
-    if (__OC_SEQ(e_i, >=, ((int32_t)0))) {
-    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (e_i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open)) {
+    if (fd_take(v, ((__oc_notnull(stmt))->right), false)) {
     new_fd_open = true;
     new_fd_src = true;
-    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (e_i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = false;
-    }
-    }
     }
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_open) = new_fd_open;
     ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_closed) = false;
