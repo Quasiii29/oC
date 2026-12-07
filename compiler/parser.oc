@@ -8563,7 +8563,8 @@ fn dz_lower_array_params(e: *mut Errs, f: *mut AstNode) {
     if dz_is_array_type(f.type_name) {
         dz_err(e, f.tok, "a function cannot return an array (", f.type_name, "); return a struct that holds it, or fill one passed as *mut [N]T");
     }
-    if f.right == (0).as(*mut AstNode) { return; }
+    // A declaration without a body (a forward or extern one) takes the address too, so it agrees
+    // with the definition and its calls pass &a; it just has no copy to make.
     let mut copies: *mut AstNode = (0).as(*mut AstNode);
     let mut p: *mut AstNode = f.left;
     while p != (0).as(*mut AstNode) {
@@ -8573,6 +8574,7 @@ fn dz_lower_array_params(e: *mut Errs, f: *mut AstNode) {
             let hidden: string = str_concat(e.arena, "__arg_", name);
             p.tok.slice = hidden;
             p.type_name = str_concat(e.arena, "*", arr_t);
+            if f.right == (0).as(*mut AstNode) { p = p.next; continue; }
             let deref: *mut AstNode = ast_alloc_node(e.arena, NODE_DEREF, p.tok);
             deref.left = dz_ident(e, hidden, p.tok);
             let copy: *mut AstNode = ast_alloc_node(e.arena, NODE_LET, dz_tok(p.tok, TOK_IDENT, name));

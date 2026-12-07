@@ -14244,9 +14244,6 @@ void dz_lower_array_params(Errs* e, AstNode* f) {
     if (dz_is_array_type(((__oc_notnull(f))->type_name))) {
     dz_err(e, ((__oc_notnull(f))->tok), (oc_string){ .ptr = (const uint8_t*)("a function cannot return an array ("), .len = sizeof("a function cannot return an array (") - 1 }, ((__oc_notnull(f))->type_name), (oc_string){ .ptr = (const uint8_t*)("); return a struct that holds it, or fill one passed as *mut [N]T"), .len = sizeof("); return a struct that holds it, or fill one passed as *mut [N]T") - 1 });
     }
-    if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
-    return;
-    }
     AstNode* copies = ((AstNode*)(0));
     AstNode* p = ((__oc_notnull(f))->left);
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
@@ -14256,6 +14253,10 @@ void dz_lower_array_params(Errs* e, AstNode* f) {
     oc_string hidden = str_concat(((__oc_notnull(e))->arena), (oc_string){ .ptr = (const uint8_t*)("__arg_"), .len = sizeof("__arg_") - 1 }, name);
     ((((__oc_notnull(p))->tok)).slice) = hidden;
     ((__oc_notnull(p))->type_name) = str_concat(((__oc_notnull(e))->arena), (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }, arr_t);
+    if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
+    p = ((__oc_notnull(p))->next);
+    continue;
+    }
     AstNode* deref = ast_alloc_node(((__oc_notnull(e))->arena), NODE_DEREF, ((__oc_notnull(p))->tok));
     ((__oc_notnull(deref))->left) = dz_ident(e, hidden, ((__oc_notnull(p))->tok));
     AstNode* copy = ast_alloc_node(((__oc_notnull(e))->arena), NODE_LET, dz_tok(((__oc_notnull(p))->tok), TOK_IDENT, name));
