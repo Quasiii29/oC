@@ -427,7 +427,7 @@ static const size_t NG_IMP_GET_STD_HANDLE = 1;
 static const size_t NG_IMP_WRITE_FILE = 2;
 static const size_t NG_IMP_COUNT = 14;
 static const size_t NG_LOC_SLOT = 4088;
-static const oc_string OC_VERSION = (oc_string){ .ptr = (const uint8_t*)("1.0.5"), .len = sizeof("1.0.5") - 1 };
+static const oc_string OC_VERSION = (oc_string){ .ptr = (const uint8_t*)("1.0.6"), .len = sizeof("1.0.6") - 1 };
 
 typedef struct Arena Arena;
 typedef struct MutBytes MutBytes;
