@@ -1,0 +1,16 @@
+// Stores through embedded fields and through a local alias of a pointer parameter, into memory
+// at the same scope as the stored slice (#138): accepted on both backends.
+struct Inner { v: []u8 }
+struct Outer { inner: Inner, n: i64 }
+struct Box { v: []u8 }
+fn set(p: *mut Outer, s: []u8) { p.inner.v = s; }
+fn alias_set(b: *mut Box, v: []u8) { let q: *mut Box = b; q.v = v; }
+fn main() {
+    let buf: [3]u8 = [1, 2, 3];
+    let mut o: Outer = Outer { inner: Inner { v: buf[..] }, n: 0 };
+    set(&mut o, buf[1..]);          // an embedded field: o is at buf's scope
+    print(o.inner.v.len);
+    let mut b: Box = Box { v: buf[..] };
+    alias_set(&mut b, buf[2..]);    // through an alias of b: still b, same scope
+    print(b.v.len);
+}
