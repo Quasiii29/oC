@@ -1,0 +1,33 @@
+// Reads through references and pointers to arrays and floats (#135): the C backend typed
+// r[i] and p.f through &T like a value of unknown type, printing an address for &[N]T, an
+// integer for &f64, and failing on float fields read through &S.
+struct P { x: f64, n: i64 }
+
+fn show(r: &f64) { print(r[0]); }
+fn fields(p: &P) { print(p.x); print(p.n); }
+
+fn main() {
+    let a: [3]i64 = [4, 5, 6];
+    let r: &[3]i64 = &a;
+    let p: *[3]i64 = &a;
+    print(r[0]);
+    print(r[1] + 1);
+    print(p[2]);
+    let f: f64 = 2.5;
+    show(&f);
+    let rf: &f64 = &f;
+    print(rf[0] * 2.0);
+    print(*rf);
+    let x: f32 = 1.5;
+    let rx: &f32 = &x;
+    print(rx[0]);
+    let fa: [2]f64 = [1.25, 3.5];
+    let pa: *[2]f64 = &fa;
+    let ra: &[2]f64 = &fa;
+    print(pa[1]);
+    print(ra[0] + 1.0);
+    let s: P = P { x: 0.75, n: 9 };
+    fields(&s);
+    let rs: &P = &s;
+    print(rs.x * 2.0);
+}

@@ -1292,6 +1292,8 @@ oc_string to_c_type(oc_string type_name);
 void emit_c_type(oc_string type_name, CodeBuffer* out);
 void buf_append_c_type(CodeBuffer* out, oc_string t);
 bool is_type_ptr(oc_string t);
+oc_string cg_pointee(oc_string t);
+oc_string cg_pointee_elem(oc_string t);
 bool is_type_str(oc_string t);
 oc_string cg_var_type(CodeBuffer* out, oc_string name);
 oc_string cg_expr_type(AstNode* expr, CodeBuffer* out);
@@ -14902,6 +14904,27 @@ bool is_type_ptr(oc_string t) {
     return false;
 }
 
+oc_string cg_pointee(oc_string t) {
+    if ((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 }) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("&mut "), .len = sizeof("&mut ") - 1 }))) {
+    return __oc_slice_str(t, 5, ((t).len));
+    }
+    if ((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }))) {
+    return __oc_slice_str(t, 1, ((t).len));
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+}
+
+oc_string cg_pointee_elem(oc_string t) {
+    size_t close = ((size_t)1);
+    while (__OC_SEQ(close, <, ((t).len))) {
+    if (__OC_SEQ(__oc_index_str(t, close), ==, ((uint8_t)93))) {
+    return __oc_slice_str(t, __OC_ADD(close, ((size_t)1)), ((t).len));
+    }
+    close = __OC_ADD(close, ((size_t)1));
+    }
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+}
+
 bool is_type_str(oc_string t) {
     return str_eq(t, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
 }
@@ -14937,15 +14960,14 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     }
     if (elem_of) {
     oc_string pt = cg_expr_type(((__oc_notnull(expr))->left), out);
-    if (__OC_SEQ(((pt).len), >, ((size_t)5))) {
-    if (str_eq(__oc_slice_str(pt, 0, 5), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
-    return __oc_slice_str(pt, 5, ((pt).len));
+    oc_string to = cg_pointee(pt);
+    if (__OC_SEQ(((to).len), >, ((size_t)0))) {
+    if ((__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX) && starts_with(to, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
+    return cg_pointee_elem(to);
     }
+    return to;
     }
     if (__OC_SEQ(((pt).len), >, ((size_t)1))) {
-    if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)42))) {
-    return __oc_slice_str(pt, 1, ((pt).len));
-    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
     if (__OC_SEQ(__oc_index_str(pt, 0), ==, ((uint8_t)91))) {
     size_t close = ((size_t)1);
@@ -14977,15 +14999,8 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS)) {
     oc_string st = cg_expr_type(((__oc_notnull(expr))->left), out);
-    if (__OC_SEQ(((st).len), >, ((size_t)5))) {
-    if (str_eq(__oc_slice_str(st, 0, 5), (oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 })) {
-    st = __oc_slice_str(st, 5, ((st).len));
-    }
-    }
-    if (__OC_SEQ(((st).len), >, ((size_t)1))) {
-    if (__OC_SEQ(__oc_index_str(st, 0), ==, ((uint8_t)42))) {
-    st = __oc_slice_str(st, 1, ((st).len));
-    }
+    if (__OC_SEQ(((cg_pointee(st)).len), >, ((size_t)0))) {
+    st = cg_pointee(st);
     }
     if (str_eq(st, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
@@ -15799,10 +15814,7 @@ void codegen_expr_node(AstNode* expr, CodeBuffer* out) {
     return;
     }
     oc_string base_t = cg_expr_type(((__oc_notnull(expr))->left), out);
-    bool via_array_ptr = starts_with(base_t, (oc_string){ .ptr = (const uint8_t*)("*["), .len = sizeof("*[") - 1 });
-    if (starts_with(base_t, (oc_string){ .ptr = (const uint8_t*)("*mut ["), .len = sizeof("*mut [") - 1 })) {
-    via_array_ptr = true;
-    }
+    bool via_array_ptr = starts_with(cg_pointee(base_t), (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_AT(("), .len = sizeof("__OC_AT((") - 1 });
     if (via_array_ptr) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("*(__oc_notnull("), .len = sizeof("*(__oc_notnull(") - 1 });
