@@ -961,6 +961,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
         // Each nested checked operation is a few brackets in C, and clang stops at 256 by
         // default: allow what oC accepts (1000 levels). cc is Apple clang on macOS.
         if is_macos_target(host) { buf_append(&mut cmd_buf, " -fbracket-depth=4096"); }
+        // Large frames touch each stack page on the way down, so they cannot skip past the guard
+        // gap into another mapping (#143). Windows and macOS compilers probe by default; on Linux
+        // it depends on how the distribution built gcc or clang.
+        if out_target == OC_TARGET_LINUX_X86_64 { buf_append(&mut cmd_buf, " -fstack-clash-protection"); }
         if out_target == OC_TARGET_WINDOWS_X86_64 {
             // MinGW ld stamps the link time into the PE header; without it identical input
             // gives a byte-identical .exe (reproducible builds, stage2 == stage3 by plain hash).

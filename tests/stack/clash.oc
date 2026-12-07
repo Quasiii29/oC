@@ -1,0 +1,27 @@
+// A 24 MiB frame on an 8 MiB stack, with a file mapped where its bottom would land (#143).
+// Allocated a page at a time, the frame faults at the stack limit and panics; moved down in
+// one step, its initializer wrote into the mapping before faulting. run_probes.sh checks
+// that map.bin (32 MiB of 0x11) is unchanged afterwards.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+extern fn sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, offset: usize) -> *mut u8;
+
+fn big() -> u8 {
+    let mut a: [25165824]u8 = [0];
+    a[0] = 1;
+    return a[0];
+}
+
+fn main() -> i32 {
+    let x: u8 = 0;
+    let sp: usize = (&x).as(usize);
+    let fd: i32 = sys_open("map.bin\0".ptr, 2, 0);
+    // 32 MiB of the file, shared, from 40 MiB to 8 MiB below the stack: past an 8 MiB stack limit.
+    let want: usize = ((sp - 41943040) / 4096) * 4096;
+    let p: *mut u8 = sys_mmap(want, 33554432, 3, 1, fd, 0);
+    let _ = sys_close(fd); // the mapping stays
+    if p.as(usize) != want { print("mapping not placed"); return 2; }
+    print("mapped");
+    print(big());
+    return 0;
+}

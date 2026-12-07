@@ -1128,9 +1128,9 @@ IPv4 Header Initialized. TTL: 64</code></pre>
           <li><strong>Argument count:</strong> A call passes exactly as many arguments as the function has parameters; anything else is a compile error (<code>'f' takes 2 arguments, got 1</code>).</li>
         </ul>
 
-        <h3>512-Frame Recursion Depth Guard</h3>
+        <h3>Recursion and Stack Depth</h3>
         <p>
-          To prevent stack overflow attacks and unbounded recursive loops (CWE-674 Uncontrolled Recursion), the compiler enforces recursion depth verification. Deep or unbounded recursion is flagged or bounded, ensuring deterministic stack frame execution.
+          Recursion depth is not limited at compile time. A program that runs out of stack, through unbounded or very deep recursion or a frame larger than the stack, stops with <code>panic: stack overflow</code> and exit code 1, like any other runtime error (CWE-674 Uncontrolled Recursion). A frame larger than a page is allocated one page at a time, so it cannot skip the guard gap below the stack and land in another mapping (stack clash). The panic is printed on Linux and macOS; on Windows the system's stack-overflow error ends the process.
         </p>
 
         <h3>Foreign Function Declarations (<code>extern fn</code>)</h3>

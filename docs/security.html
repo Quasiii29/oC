@@ -170,6 +170,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
             <li><strong>Spatial Slice Bounds Traps (CWE-125 / CWE-787):</strong> Array indexing and sub-slice expressions emit an unsigned comparison against the fat slice length: <code>cmp %rsi, %rdi; jae __trap_slice_bounds</code>. Out-of-bounds reads or buffer overruns terminate immediately.</li>
             <li><strong>NULL Pointer Dereference Hardware Traps (CWE-476):</strong> Direct pointer dereferences verify that the target address is non-zero: <code>test %rax, %rax; jz __trap_null_deref</code>.</li>
             <li><strong>Checked Narrowing Casts (CWE-195 / CWE-197):</strong> <code>.as(T)</code> casts verify sign parity and upper bit boundaries, halting execution if numeric truncation alters the stored value.</li>
+            <li><strong>Stack Clash &amp; Stack Exhaustion (CWE-787 / CWE-674):</strong> A frame larger than a page is allocated one page at a time, touching each page in order (native: <code>__stack_alloc</code>; C backend: <code>-fstack-clash-protection</code> on Linux, the compiler's default on macOS and Windows), so it cannot skip the guard gap below the stack and write into another mapping. When the stack runs out, a <code>SIGSEGV</code> handler on its own stack prints <code>panic: stack overflow</code> and exits 1 (Linux and macOS; on Windows the system's stack-overflow error ends the process). A fault anywhere else is not caught and ends the process as before.</li>
           </ul>
         </div>
       </section>
@@ -246,6 +247,13 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
               <td>Layer 4 (Hardware)</td>
               <td>Emits <code>jo __trap_overflow</code> immediately following <code>add</code>, <code>sub</code>, and <code>imul</code> instructions</td>
               <td class="tag-blocked">1 branch on OF</td>
+            </tr>
+            <tr>
+              <td><code>CWE-674</code></td>
+              <td>Uncontrolled Recursion / Stack Clash</td>
+              <td>Layer 4 (Hardware)</td>
+              <td>Frames over a page are probed a page at a time (<code>__stack_alloc</code>); a fault in the stack's range prints <code>panic: stack overflow</code></td>
+              <td class="tag-blocked">a store per page of frames over 4 KiB</td>
             </tr>
             <tr>
               <td><code>CWE-369</code></td>
