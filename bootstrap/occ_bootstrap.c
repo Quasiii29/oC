@@ -24,6 +24,8 @@ __declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <sys/wait.h>
+#include <sys/resource.h>
+#include <signal.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
@@ -223,8 +225,8 @@ typedef struct {
     size_t len;
 } oc_string;
 
-static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }
-static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out("\n", 1); } }
+static inline void __oc_write_out(int32_t fd, const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(fd, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }
+static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\n'; __oc_write_out(1, b, n + 1); } else { __oc_write_out(1, p, n); __oc_write_out(1, "\n", 1); } }
 static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z ? (size_t)(z - (const char*)p) : cap); }
 static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }
 static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }
@@ -252,6 +254,30 @@ static inline void __oc_print_i64(int64_t i) { char b[24]; int n = snprintf(b, s
 static const char *__oc_loc = 0;
 static inline void __oc_loc_back(const char **saved) { __oc_loc = *saved; }
 #define __oc_panic(m) do { if (__oc_loc) fprintf(stderr, "panic: " m " at %s\n", __oc_loc); else fprintf(stderr, "panic: " m "\n"); } while (0)
+#ifndef _WIN32
+static uintptr_t __oc_stack_top, __oc_stack_span;
+static char __oc_alt_stack[65536];
+static void __oc_on_segv(int sig, siginfo_t* si, void* uc) {
+    (void)sig; (void)uc;
+    uintptr_t a = (uintptr_t)si->si_addr;
+    if (a >= __oc_stack_top || __oc_stack_top - a > __oc_stack_span) return;
+    __oc_write_out(2, "panic: stack overflow", 21);
+    if (__oc_loc) { __oc_write_out(2, " at ", 4); __oc_write_out(2, __oc_loc, strlen(__oc_loc)); }
+    __oc_write_out(2, "\n", 1);
+    _exit(1);
+}
+static void __oc_stack_guard(void* top) {
+    struct rlimit rl;
+    __oc_stack_top = (uintptr_t)top;
+    __oc_stack_span = (uintptr_t)1 << 40; // shortcut: an unlimited stack counts as 1 TiB
+    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) __oc_stack_span = (uintptr_t)rl.rlim_cur + ((uintptr_t)4 << 20);
+    stack_t ss; memset(&ss, 0, sizeof ss); ss.ss_sp = __oc_alt_stack; ss.ss_size = sizeof __oc_alt_stack;
+    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = __oc_on_segv; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND; sigemptyset(&sa.sa_mask);
+    if (sigaltstack(&ss, 0) == 0) { sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); }
+}
+#else
+static void __oc_stack_guard(void* top) { (void)top; }
+#endif
 static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {
     if (start > end || end > s.len) { __oc_panic("slice index out of bounds"); exit(1); }
     return (oc_string){ .ptr = s.ptr + start, .len = end - start };
@@ -427,6 +453,8 @@ static const size_t NG_IMP_GET_STD_HANDLE = 1;
 static const size_t NG_IMP_WRITE_FILE = 2;
 static const size_t NG_IMP_COUNT = 14;
 static const size_t NG_LOC_SLOT = 4088;
+static const size_t NG_ALT_STACK = 4096;
+static const uint32_t NG_ALT_STACK_SIZE = 65536;
 static const oc_string OC_VERSION = (oc_string){ .ptr = (const uint8_t*)("1.0.6"), .len = sizeof("1.0.6") - 1 };
 
 typedef struct Arena Arena;
@@ -1423,6 +1451,7 @@ uint64_t ng_float_cast_lo(oc_string t);
 uint64_t ng_float_cast_hi(oc_string t);
 void ng_emit_xmm1_const(CodeBuffer* code, uint64_t bits);
 void ng_emit_float_to_int(NativeGen* ng, CodeBuffer* code, oc_string src, oc_string dst);
+void ng_emit_segv_setup(NativeGen* ng, CodeBuffer* code);
 void ng_emit_loc_slot_rdi(NativeGen* ng, CodeBuffer* code);
 void ng_emit_set_loc(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, Token tok);
 void ng_emit_loc_restore(NativeGen* ng, CodeBuffer* code);
@@ -1445,6 +1474,7 @@ void ng_emit_store_param_reg(CodeBuffer* code, size_t reg_idx, int32_t off);
 void ng_emit_load_arg_reg(CodeBuffer* code, size_t reg_idx, uint32_t disp);
 void ng_emit_store_param(CodeBuffer* code, size_t reg_idx, size_t total, int32_t off);
 void ng_define_helper(NativeGen* ng, bool* has_offset, oc_string name, size_t off);
+void ng_frame_alloc(NativeGen* ng, CodeBuffer* code, size_t at, uint32_t sz);
 void ng_emit_write_fd(NativeGen* ng, CodeBuffer* code);
 void ng_emit_win_runtime(NativeGen* ng, CodeBuffer* code, bool* has_offset);
 size_t pe_align(size_t v, size_t a);
@@ -16860,6 +16890,8 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/socket.h>\012"), .len = sizeof("#include <sys/socket.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/time.h>\012"), .len = sizeof("#include <sys/time.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/wait.h>\012"), .len = sizeof("#include <sys/wait.h>\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/resource.h>\012"), .len = sizeof("#include <sys/resource.h>\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <signal.h>\012"), .len = sizeof("#include <signal.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef __linux__\012#include <sys/syscall.h>\012#endif\012"), .len = sizeof("#ifdef __linux__\012#include <sys/syscall.h>\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifndef MAP_ANONYMOUS\012#define MAP_ANONYMOUS MAP_ANON\012#endif\012"), .len = sizeof("#ifndef MAP_ANONYMOUS\012#define MAP_ANONYMOUS MAP_ANON\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifndef MSG_NOSIGNAL\012#define MSG_NOSIGNAL 0\012#endif\012"), .len = sizeof("#ifndef MSG_NOSIGNAL\012#define MSG_NOSIGNAL 0\012#endif\012") - 1 });
@@ -17030,8 +17062,8 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    const uint8_t* ptr;\012"), .len = sizeof("    const uint8_t* ptr;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    size_t len;\012"), .len = sizeof("    size_t len;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("} oc_string;\012\012"), .len = sizeof("} oc_string;\012\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012"), .len = sizeof("static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\042\134n\042, 1); } }\012"), .len = sizeof("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\042\134n\042, 1); } }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_write_out(int32_t fd, const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(fd, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012"), .len = sizeof("static inline void __oc_write_out(int32_t fd, const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(fd, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(1, b, n + 1); } else { __oc_write_out(1, p, n); __oc_write_out(1, \042\134n\042, 1); } }\012"), .len = sizeof("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(1, b, n + 1); } else { __oc_write_out(1, p, n); __oc_write_out(1, \042\134n\042, 1); } }\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z \077 (size_t)(z - (const char*)p) : cap); }\012"), .len = sizeof("static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z \077 (size_t)(z - (const char*)p) : cap); }\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\012"), .len = sizeof("static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012"), .len = sizeof("static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012") - 1 });
@@ -17057,6 +17089,30 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static const char *__oc_loc = 0;\012"), .len = sizeof("static const char *__oc_loc = 0;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_loc_back(const char **saved) { __oc_loc = *saved; }\012"), .len = sizeof("static inline void __oc_loc_back(const char **saved) { __oc_loc = *saved; }\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#define __oc_panic(m) do { if (__oc_loc) fprintf(stderr, \042panic: \042 m \042 at %s\134n\042, __oc_loc); else fprintf(stderr, \042panic: \042 m \042\134n\042); } while (0)\012"), .len = sizeof("#define __oc_panic(m) do { if (__oc_loc) fprintf(stderr, \042panic: \042 m \042 at %s\134n\042, __oc_loc); else fprintf(stderr, \042panic: \042 m \042\134n\042); } while (0)\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifndef _WIN32\012"), .len = sizeof("#ifndef _WIN32\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static uintptr_t __oc_stack_top, __oc_stack_span;\012"), .len = sizeof("static uintptr_t __oc_stack_top, __oc_stack_span;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static char __oc_alt_stack[65536];\012"), .len = sizeof("static char __oc_alt_stack[65536];\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static void __oc_on_segv(int sig, siginfo_t* si, void* uc) {\012"), .len = sizeof("static void __oc_on_segv(int sig, siginfo_t* si, void* uc) {\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    (void)sig; (void)uc;\012"), .len = sizeof("    (void)sig; (void)uc;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    uintptr_t a = (uintptr_t)si->si_addr;\012"), .len = sizeof("    uintptr_t a = (uintptr_t)si->si_addr;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    if (a >= __oc_stack_top || __oc_stack_top - a > __oc_stack_span) return;\012"), .len = sizeof("    if (a >= __oc_stack_top || __oc_stack_top - a > __oc_stack_span) return;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_write_out(2, \042panic: stack overflow\042, 21);\012"), .len = sizeof("    __oc_write_out(2, \042panic: stack overflow\042, 21);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    if (__oc_loc) { __oc_write_out(2, \042 at \042, 4); __oc_write_out(2, __oc_loc, strlen(__oc_loc)); }\012"), .len = sizeof("    if (__oc_loc) { __oc_write_out(2, \042 at \042, 4); __oc_write_out(2, __oc_loc, strlen(__oc_loc)); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_write_out(2, \042\134n\042, 1);\012"), .len = sizeof("    __oc_write_out(2, \042\134n\042, 1);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    _exit(1);\012"), .len = sizeof("    _exit(1);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("}\012"), .len = sizeof("}\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static void __oc_stack_guard(void* top) {\012"), .len = sizeof("static void __oc_stack_guard(void* top) {\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    struct rlimit rl;\012"), .len = sizeof("    struct rlimit rl;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_stack_top = (uintptr_t)top;\012"), .len = sizeof("    __oc_stack_top = (uintptr_t)top;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_stack_span = (uintptr_t)1 << 40; // shortcut: an unlimited stack counts as 1 TiB\012"), .len = sizeof("    __oc_stack_span = (uintptr_t)1 << 40; // shortcut: an unlimited stack counts as 1 TiB\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) __oc_stack_span = (uintptr_t)rl.rlim_cur + ((uintptr_t)4 << 20);\012"), .len = sizeof("    if (getrlimit(RLIMIT_STACK, &rl) == 0 && rl.rlim_cur != RLIM_INFINITY) __oc_stack_span = (uintptr_t)rl.rlim_cur + ((uintptr_t)4 << 20);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    stack_t ss; memset(&ss, 0, sizeof ss); ss.ss_sp = __oc_alt_stack; ss.ss_size = sizeof __oc_alt_stack;\012"), .len = sizeof("    stack_t ss; memset(&ss, 0, sizeof ss); ss.ss_sp = __oc_alt_stack; ss.ss_size = sizeof __oc_alt_stack;\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = __oc_on_segv; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND; sigemptyset(&sa.sa_mask);\012"), .len = sizeof("    struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_sigaction = __oc_on_segv; sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_RESETHAND; sigemptyset(&sa.sa_mask);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    if (sigaltstack(&ss, 0) == 0) { sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); }\012"), .len = sizeof("    if (sigaltstack(&ss, 0) == 0) { sigaction(SIGSEGV, &sa, 0); sigaction(SIGBUS, &sa, 0); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("}\012"), .len = sizeof("}\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#else\012"), .len = sizeof("#else\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static void __oc_stack_guard(void* top) { (void)top; }\012"), .len = sizeof("static void __oc_stack_guard(void* top) { (void)top; }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#endif\012"), .len = sizeof("#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {\012"), .len = sizeof("static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    if (start > end || end > s.len) { __oc_panic(\042slice index out of bounds\042); exit(1); }\012"), .len = sizeof("    if (start > end || end > s.len) { __oc_panic(\042slice index out of bounds\042); exit(1); }\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    return (oc_string){ .ptr = s.ptr + start, .len = end - start };\012"), .len = sizeof("    return (oc_string){ .ptr = s.ptr + start, .len = end - start };\012") - 1 });
@@ -17290,6 +17346,7 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_argv = argv;\012"), .len = sizeof("    __oc_argv = argv;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    (void)argc; (void)argv;\012"), .len = sizeof("    (void)argc; (void)argv;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\012"), .len = sizeof("    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_stack_guard(__builtin_frame_address(0));\012"), .len = sizeof("    __oc_stack_guard(__builtin_frame_address(0));\012") - 1 });
     AstNode* body_block = ((__oc_notnull(decl))->right);
     ((__oc_notnull(out))->loc_fn) = (((__oc_notnull(out))->panic_loc) && (!in_std_module(((__oc_notnull(out))->srcmap), ((__oc_notnull(decl))->tok))));
     if (__OC_SEQ(body_block, !=, ((AstNode*)(0)))) {
@@ -18993,6 +19050,94 @@ void ng_emit_float_to_int(NativeGen* ng, CodeBuffer* code, oc_string src, oc_str
     buf_append_u8(code, ((uint8_t)15));
     buf_append_u8(code, ((uint8_t)44));
     buf_append_u8(code, ((uint8_t)192));
+}
+
+void ng_emit_segv_setup(NativeGen* ng, CodeBuffer* code) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)131));
+    buf_append_u8(code, ((uint8_t)236));
+    buf_append_u8(code, ((uint8_t)32));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)184));
+    size_t alt = ((__oc_notnull(code))->len);
+    elf_append_u64(code, ((uint64_t)0));
+    ng_add_bss_reloc(ng, alt, NG_ALT_STACK);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)4));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)68));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)8));
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)68));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)16));
+    elf_append_u32(code, NG_ALT_STACK_SIZE);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)231));
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)246));
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u32(code, ((uint32_t)131));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)5));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)141));
+    buf_append_u8(code, ((uint8_t)5));
+    ng_add_fixup(ng, __OC_SUB(((__oc_notnull(code))->len), ((size_t)2)), (oc_string){ .ptr = (const uint8_t*)("__on_segv"), .len = sizeof("__on_segv") - 1 }, true);
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)4));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u64(code, ((uint64_t)2348810244));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)68));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)8));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)141));
+    buf_append_u8(code, ((uint8_t)5));
+    ng_add_fixup(ng, __OC_SUB(((__oc_notnull(code))->len), ((size_t)2)), (oc_string){ .ptr = (const uint8_t*)("__sigreturn"), .len = sizeof("__sigreturn") - 1 }, true);
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)68));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)16));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)68));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)24));
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)191));
+    elf_append_u32(code, ((uint32_t)11));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)230));
+    buf_append_u8(code, ((uint8_t)49));
+    buf_append_u8(code, ((uint8_t)210));
+    buf_append_u8(code, ((uint8_t)65));
+    buf_append_u8(code, ((uint8_t)186));
+    elf_append_u32(code, ((uint32_t)8));
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u32(code, ((uint32_t)13));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)5));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)131));
+    buf_append_u8(code, ((uint8_t)196));
+    buf_append_u8(code, ((uint8_t)32));
 }
 
 void ng_emit_loc_slot_rdi(NativeGen* ng, CodeBuffer* code) {
@@ -21759,6 +21904,27 @@ void ng_define_helper(NativeGen* ng, bool* has_offset, oc_string name, size_t of
     }
 }
 
+void ng_frame_alloc(NativeGen* ng, CodeBuffer* code, size_t at, uint32_t sz) {
+    uint8_t* b = ((__oc_notnull(code))->buffer);
+    if (__OC_SEQ(sz, >, ((uint32_t)4096))) {
+    __OC_AT((b), (at)) = ((uint8_t)65);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)1)))) = ((uint8_t)187);
+    elf_patch_u32(code, __OC_ADD(at, ((size_t)2)), sz);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)6)))) = ((uint8_t)232);
+    ng_add_fixup(ng, __OC_ADD(at, ((size_t)6)), (oc_string){ .ptr = (const uint8_t*)("__stack_alloc"), .len = sizeof("__stack_alloc") - 1 }, false);
+    }
+    else {
+    __OC_AT((b), (at)) = ((uint8_t)72);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)1)))) = ((uint8_t)129);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)2)))) = ((uint8_t)236);
+    elf_patch_u32(code, __OC_ADD(at, ((size_t)3)), sz);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)7)))) = ((uint8_t)15);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)8)))) = ((uint8_t)31);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)9)))) = ((uint8_t)64);
+    __OC_AT((b), (__OC_ADD(at, ((size_t)10)))) = ((uint8_t)0);
+    }
+}
+
 void ng_emit_write_fd(NativeGen* ng, CodeBuffer* code) {
     if (__OC_SEQ(((__oc_notnull(ng))->target), ==, OC_TARGET_WINDOWS_X86_64)) {
     ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__win_write"), .len = sizeof("__win_write") - 1 });
@@ -22373,6 +22539,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)8));
     }
     else {
+    ng_emit_segv_setup(ng, code);
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)139));
     buf_append_u8(code, ((uint8_t)60));
@@ -22508,11 +22675,12 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)137));
     buf_append_u8(code, ((uint8_t)229));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)129));
-    buf_append_u8(code, ((uint8_t)236));
-    size_t frame_patch = ((__oc_notnull(code))->len);
-    elf_append_u32(code, stack_sz);
+    size_t frame_slot = ((__oc_notnull(code))->len);
+    size_t fs_i = ((size_t)0);
+    while (__OC_SEQ(fs_i, <, ((size_t)11))) {
+    buf_append_u8(code, ((uint8_t)144));
+    fs_i = __OC_ADD(fs_i, ((size_t)1));
+    }
     size_t total_words = ((size_t)0);
     if (__OC_SEQ(ret_sz_fn, >, ((int32_t)32))) {
     total_words = ((size_t)1);
@@ -22601,10 +22769,11 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     }
     ng_emit_loc_restore(ng, code);
     ((__oc_notnull(ng))->loc_fn) = false;
-    uint32_t used_sz = ({ __auto_type _v = (__OC_MUL(__OC_DIV(__OC_ADD(__OC_SUB((int32_t)0, ((__oc_notnull(ng))->curr_off)), ((int32_t)15)), ((int32_t)16)), ((int32_t)16))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; });
-    if (__OC_SEQ(used_sz, >, stack_sz)) {
-    elf_patch_u32(code, frame_patch, used_sz);
+    uint32_t frame_sz = ({ __auto_type _v = (__OC_MUL(__OC_DIV(__OC_ADD(__OC_SUB((int32_t)0, ((__oc_notnull(ng))->curr_off)), ((int32_t)15)), ((int32_t)16)), ((int32_t)16))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; });
+    if (__OC_SEQ(frame_sz, <, stack_sz)) {
+    frame_sz = stack_sz;
     }
+    ng_frame_alloc(ng, code, frame_slot, frame_sz);
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)49));
     buf_append_u8(code, ((uint8_t)192));
@@ -22662,6 +22831,65 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)235));
     buf_append_u8(code, ({ __auto_type _v = (__OC_ADD(((int64_t)256), __OC_SUB(({ __auto_type _v = (wa_top); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), ({ __auto_type _v = (__OC_ADD(((__oc_notnull(code))->len), ((size_t)1))); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; })))); if (_v < 0 || (uint64_t)_v > 255ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint8_t)_v; }));
     buf_append_u8(code, ((uint8_t)195));
+    }
+    ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__stack_alloc"), .len = sizeof("__stack_alloc") - 1 }, ((__oc_notnull(code))->len));
+    buf_append_u8(code, ((uint8_t)65));
+    buf_append_u8(code, ((uint8_t)90));
+    size_t sa_top = ((__oc_notnull(code))->len);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)129));
+    buf_append_u8(code, ((uint8_t)236));
+    elf_append_u32(code, ((uint32_t)4096));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)131));
+    buf_append_u8(code, ((uint8_t)12));
+    buf_append_u8(code, ((uint8_t)36));
+    buf_append_u8(code, ((uint8_t)0));
+    buf_append_u8(code, ((uint8_t)73));
+    buf_append_u8(code, ((uint8_t)129));
+    buf_append_u8(code, ((uint8_t)235));
+    elf_append_u32(code, ((uint32_t)4096));
+    buf_append_u8(code, ((uint8_t)73));
+    buf_append_u8(code, ((uint8_t)129));
+    buf_append_u8(code, ((uint8_t)251));
+    elf_append_u32(code, ((uint32_t)4096));
+    buf_append_u8(code, ((uint8_t)119));
+    buf_append_u8(code, ({ __auto_type _v = (__OC_ADD(((int64_t)256), __OC_SUB(({ __auto_type _v = (sa_top); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), ({ __auto_type _v = (__OC_ADD(((__oc_notnull(code))->len), ((size_t)1))); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; })))); if (_v < 0 || (uint64_t)_v > 255ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint8_t)_v; }));
+    buf_append_u8(code, ((uint8_t)76));
+    buf_append_u8(code, ((uint8_t)41));
+    buf_append_u8(code, ((uint8_t)220));
+    buf_append_u8(code, ((uint8_t)65));
+    buf_append_u8(code, ((uint8_t)255));
+    buf_append_u8(code, ((uint8_t)226));
+    if ((!is_win)) {
+    ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__on_segv"), .len = sizeof("__on_segv") - 1 }, ((__oc_notnull(code))->len));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)139));
+    buf_append_u8(code, ((uint8_t)70));
+    buf_append_u8(code, ((uint8_t)16));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)139));
+    buf_append_u8(code, ((uint8_t)138));
+    elf_append_u32(code, ((uint32_t)160));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)41));
+    buf_append_u8(code, ((uint8_t)200));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)5));
+    elf_append_u32(code, ((uint32_t)65536));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)61));
+    elf_append_u32(code, ((uint32_t)131072));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_stack_overflow"), .len = sizeof("__trap_stack_overflow") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)130));
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)195));
+    ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__sigreturn"), .len = sizeof("__sigreturn") - 1 }, ((__oc_notnull(code))->len));
+    buf_append_u8(code, ((uint8_t)184));
+    elf_append_u32(code, ((uint32_t)15));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)5));
     }
     ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__print_i64"), .len = sizeof("__print_i64") - 1 }, ((__oc_notnull(code))->len));
     buf_append_u8(code, ((uint8_t)72));
@@ -22804,7 +23032,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)236));
     buf_append_u8(code, ((uint8_t)93));
     buf_append_u8(code, ((uint8_t)195));
-    oc_string traps[9] = {0};
+    oc_string traps[10] = {0};
     __OC_AT((traps), (0)) = (oc_string){ .ptr = (const uint8_t*)("__trap_null_deref"), .len = sizeof("__trap_null_deref") - 1 };
     __OC_AT((traps), (1)) = (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 };
     __OC_AT((traps), (2)) = (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 };
@@ -22814,7 +23042,8 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     __OC_AT((traps), (6)) = (oc_string){ .ptr = (const uint8_t*)("__trap_fp"), .len = sizeof("__trap_fp") - 1 };
     __OC_AT((traps), (7)) = (oc_string){ .ptr = (const uint8_t*)("__trap_shift"), .len = sizeof("__trap_shift") - 1 };
     __OC_AT((traps), (8)) = (oc_string){ .ptr = (const uint8_t*)("__trap_enum"), .len = sizeof("__trap_enum") - 1 };
-    oc_string trap_msgs[9] = {0};
+    __OC_AT((traps), (9)) = (oc_string){ .ptr = (const uint8_t*)("__trap_stack_overflow"), .len = sizeof("__trap_stack_overflow") - 1 };
+    oc_string trap_msgs[10] = {0};
     __OC_AT((trap_msgs), (0)) = (oc_string){ .ptr = (const uint8_t*)("panic: null pointer dereference\012"), .len = sizeof("panic: null pointer dereference\012") - 1 };
     __OC_AT((trap_msgs), (1)) = (oc_string){ .ptr = (const uint8_t*)("panic: slice index out of bounds\012"), .len = sizeof("panic: slice index out of bounds\012") - 1 };
     __OC_AT((trap_msgs), (2)) = (oc_string){ .ptr = (const uint8_t*)("panic: integer overflow\012"), .len = sizeof("panic: integer overflow\012") - 1 };
@@ -22824,8 +23053,9 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     __OC_AT((trap_msgs), (6)) = (oc_string){ .ptr = (const uint8_t*)("panic: floating-point result is NaN or infinite at "), .len = sizeof("panic: floating-point result is NaN or infinite at ") - 1 };
     __OC_AT((trap_msgs), (7)) = (oc_string){ .ptr = (const uint8_t*)("panic: shift count out of range\012"), .len = sizeof("panic: shift count out of range\012") - 1 };
     __OC_AT((trap_msgs), (8)) = (oc_string){ .ptr = (const uint8_t*)("panic: invalid enum value\012"), .len = sizeof("panic: invalid enum value\012") - 1 };
+    __OC_AT((trap_msgs), (9)) = (oc_string){ .ptr = (const uint8_t*)("panic: stack overflow\012"), .len = sizeof("panic: stack overflow\012") - 1 };
     size_t ti = ((size_t)0);
-    while (__OC_SEQ(ti, <, ((size_t)9))) {
+    while (__OC_SEQ(ti, <, ((size_t)10))) {
     ng_define_helper(ng, has_offset, __OC_AT((traps), (ti)), ((__oc_notnull(code))->len));
     bool stmt_loc = (((__oc_notnull(ng))->panic_loc) && __OC_SEQ(ti, !=, ((size_t)6)));
     oc_string tmsg = __OC_AT((trap_msgs), (ti));
@@ -23028,7 +23258,7 @@ bool ng_write_elf(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_string o
     size_t code_file_off = __OC_MUL(__OC_DIV(__OC_ADD(rodata_end_off, ((size_t)4095)), ((size_t)4096)), ((size_t)4096));
     uint64_t code_vaddr = ({ __auto_type _v = (code_file_off); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; });
     size_t total_code_len = ((__oc_notnull(code))->len);
-    size_t bss_vsize = ((size_t)4096);
+    size_t bss_vsize = __OC_ADD(NG_ALT_STACK, ({ __auto_type _v = (NG_ALT_STACK_SIZE); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     size_t bss_vaddr = __OC_MUL(__OC_DIV(__OC_ADD(__OC_ADD(code_file_off, total_code_len), ((size_t)4095)), ((size_t)4096)), ((size_t)4096));
     if ((!ng_patch_rip_data_relocs(ng, code, code_file_off, rodata_off, bss_vaddr))) {
     return false;
@@ -23755,6 +23985,7 @@ int main(int argc, char** argv) {
     __oc_argv = argv;
     (void)argc; (void)argv;
     setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);
+    __oc_stack_guard(__builtin_frame_address(0));
     if (__OC_SEQ(argc, <, ((int32_t)2))) {
     print_usage();
     return ((int32_t)0);
@@ -24168,6 +24399,9 @@ int main(int argc, char** argv) {
     buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -ffp-contract=off -fno-math-errno"), .len = sizeof(" -ffp-contract=off -fno-math-errno") - 1 });
     if (is_macos_target(host)) {
     buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -fbracket-depth=4096"), .len = sizeof(" -fbracket-depth=4096") - 1 });
+    }
+    if (__OC_SEQ(out_target, ==, OC_TARGET_LINUX_X86_64)) {
+    buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -fstack-clash-protection"), .len = sizeof(" -fstack-clash-protection") - 1 });
     }
     if (__OC_SEQ(out_target, ==, OC_TARGET_WINDOWS_X86_64)) {
     buf_append((&(cmd_buf)), (oc_string){ .ptr = (const uint8_t*)(" -Wl,--no-insert-timestamp"), .len = sizeof(" -Wl,--no-insert-timestamp") - 1 });

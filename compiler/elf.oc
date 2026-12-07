@@ -1273,6 +1273,47 @@ fn ng_emit_float_to_int(ng: *mut NativeGen, code: *mut CodeBuffer, src: string, 
 // entry and puts it back before it returns; std code leaves it alone, so a trap inside std
 // names the user statement that called it. Only %rsi and %rdi are used: no return register.
 let NG_LOC_SLOT: usize = 4088; // the last word of the 4 KiB .bss (std/sys/windows.oc uses ..3688)
+// Linux: the SIGSEGV handler's alternate stack follows those 4 KiB (#143).
+let NG_ALT_STACK: usize = 4096;
+let NG_ALT_STACK_SIZE: u32 = 65536;
+
+// _start on Linux, before argc is read: sigaltstack(.bss alternate stack), then
+// rt_sigaction(SIGSEGV, __on_segv on that stack, SA_SIGINFO | SA_ONSTACK | SA_RESTORER |
+// SA_RESETHAND), so running out of stack panics instead of dying silently. Failures are
+// ignored: the fault then ends the process as it did without the handler.
+fn ng_emit_segv_setup(ng: *mut NativeGen, code: *mut CodeBuffer) {
+    buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 236); buf_append_u8(code, 32); // sub $32, %rsp
+    buf_append_u8(code, 72); buf_append_u8(code, 184);                           // movabs $altstack, %rax
+    let alt: usize = code.len;
+    elf_append_u64(code, 0);
+    ng_add_bss_reloc(ng, alt, NG_ALT_STACK);
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 4); buf_append_u8(code, 36); // mov %rax, (%rsp) (ss_sp)
+    buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 68); buf_append_u8(code, 36); buf_append_u8(code, 8); elf_append_u32(code, 0); // movq $0, 8(%rsp) (ss_flags)
+    buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 68); buf_append_u8(code, 36); buf_append_u8(code, 16); elf_append_u32(code, NG_ALT_STACK_SIZE); // movq $size, 16(%rsp)
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 231); // mov %rsp, %rdi
+    buf_append_u8(code, 49); buf_append_u8(code, 246);                           // xor %esi, %esi
+    buf_append_u8(code, 184); elf_append_u32(code, 131);                         // mov $131, %eax (sigaltstack)
+    buf_append_u8(code, 15); buf_append_u8(code, 5);                             // syscall
+    // struct sigaction for the kernel: handler, flags, restorer, mask.
+    buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 5);   // lea __on_segv(%rip), %rax
+    ng_add_fixup(ng, code.len - 2, "__on_segv", true); // rel32 ends the instruction, as for a jcc
+    elf_append_u32(code, 0);
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 4); buf_append_u8(code, 36); // mov %rax, (%rsp)
+    buf_append_u8(code, 72); buf_append_u8(code, 184); elf_append_u64(code, 2348810244); // movabs $0x8C000004, %rax (the flags)
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 68); buf_append_u8(code, 36); buf_append_u8(code, 8); // mov %rax, 8(%rsp)
+    buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 5);   // lea __sigreturn(%rip), %rax
+    ng_add_fixup(ng, code.len - 2, "__sigreturn", true);
+    elf_append_u32(code, 0);
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 68); buf_append_u8(code, 36); buf_append_u8(code, 16); // mov %rax, 16(%rsp)
+    buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 68); buf_append_u8(code, 36); buf_append_u8(code, 24); elf_append_u32(code, 0); // movq $0, 24(%rsp) (mask)
+    buf_append_u8(code, 191); elf_append_u32(code, 11);                          // mov $11, %edi (SIGSEGV)
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 230); // mov %rsp, %rsi
+    buf_append_u8(code, 49); buf_append_u8(code, 210);                           // xor %edx, %edx
+    buf_append_u8(code, 65); buf_append_u8(code, 186); elf_append_u32(code, 8);  // mov $8, %r10d (sigset size)
+    buf_append_u8(code, 184); elf_append_u32(code, 13);                          // mov $13, %eax (rt_sigaction)
+    buf_append_u8(code, 15); buf_append_u8(code, 5);                             // syscall
+    buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 196); buf_append_u8(code, 32); // add $32, %rsp
+}
 
 fn ng_emit_loc_slot_rdi(ng: *mut NativeGen, code: *mut CodeBuffer) {
     buf_append_u8(code, 72); buf_append_u8(code, 191); // movabs $slot, %rdi
@@ -3485,6 +3526,23 @@ fn ng_define_helper(ng: *mut NativeGen, has_offset: *mut bool, name: string, off
 }
 
 // write(fd = %rdi, buf = %rsi, len = %rdx): raw syscall on Linux, kernel32 shim on Windows.
+// Writes the 11-byte frame allocation at `at`, after push %rbp; mov %rsp, %rbp. A frame larger
+// than a page goes through __stack_alloc, which touches each page on the way down: moving %rsp
+// past pages never touched could put the frame inside another mapping (stack clash, #143).
+fn ng_frame_alloc(ng: *mut NativeGen, code: *mut CodeBuffer, at: usize, sz: u32) {
+    let b: *mut u8 = code.buffer;
+    if sz > 4096 {
+        b[at] = 65; b[at + 1] = 187; // mov $sz, %r11d
+        elf_patch_u32(code, at + 2, sz);
+        b[at + 6] = 232;             // call __stack_alloc
+        ng_add_fixup(ng, at + 6, "__stack_alloc", false);
+    } else {
+        b[at] = 72; b[at + 1] = 129; b[at + 2] = 236; // sub $sz, %rsp
+        elf_patch_u32(code, at + 3, sz);
+        b[at + 7] = 15; b[at + 8] = 31; b[at + 9] = 64; b[at + 10] = 0; // nopl 0(%rax)
+    }
+}
+
 // Writes %rdx bytes at %rsi to fd %rdi; clobbers %rax, %rcx, %rsi, %rdx, %r11.
 fn ng_emit_write_fd(ng: *mut NativeGen, code: *mut CodeBuffer) {
     if ng.target == OC_TARGET_WINDOWS_X86_64 {
@@ -4033,6 +4091,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 56);    // mov (%rax), %rdi (argc)
         buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 112); buf_append_u8(code, 8); // mov 8(%rax), %rsi (argv)
     } else {
+        ng_emit_segv_setup(ng, code);
         buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 60); buf_append_u8(code, 36); // mov (%rsp), %rdi (argc)
         buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 116); buf_append_u8(code, 36); buf_append_u8(code, 8); // lea 8(%rsp), %rsi (argv)
         buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 84); buf_append_u8(code, 252); buf_append_u8(code, 16); // lea 16(%rsp,%rdi,8), %rdx (envp)
@@ -4151,11 +4210,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 137);
                 buf_append_u8(code, 229); // mov %rsp, %rbp
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 129);
-                buf_append_u8(code, 236); // sub $stack_sz, %rsp (always emitted so expression temps can grow it)
-                let frame_patch: usize = code.len;
-                elf_append_u32(code, stack_sz);
+                // The frame allocation is written once the body is emitted: expression temps can grow it.
+                let frame_slot: usize = code.len;
+                let mut fs_i: usize = 0;
+                while fs_i < 11 { buf_append_u8(code, 144); fs_i = fs_i + 1; }
 
                 // Total parameter words, to find the ones passed on the stack.
                 let mut total_words: usize = 0;
@@ -4238,10 +4296,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
                 // The pre-pass cannot infer every unannotated `let` (e.g. struct literals); grow the
                 // frame to what emission actually used so no local lives below %rsp.
-                let used_sz: u32 = ((((-ng.curr_off) + 15) / 16) * 16).as(u32);
-                if used_sz > stack_sz {
-                    elf_patch_u32(code, frame_patch, used_sz);
-                }
+                let mut frame_sz: u32 = ((((-ng.curr_off) + 15) / 16) * 16).as(u32);
+                if frame_sz < stack_sz { frame_sz = stack_sz; }
+                ng_frame_alloc(ng, code, frame_slot, frame_sz);
 
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 49);
@@ -4288,6 +4345,38 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 194);  // sub %rax, %rdx
         buf_append_u8(code, 235); buf_append_u8(code, (256 + (wa_top.as(i64) - (code.len + 1).as(i64))).as(u8)); // jmp top
         buf_append_u8(code, 195);                                                    // done: ret
+    }
+
+    // __stack_alloc(%r11 = frame bytes, over a page): lowers %rsp a page at a time and touches
+    // each page, so the stack faults in its guard gap instead of skipping into another mapping.
+    ng_define_helper(ng, has_offset, "__stack_alloc", code.len);
+    buf_append_u8(code, 65); buf_append_u8(code, 90);                            // pop %r10 (return address)
+    let sa_top: usize = code.len;
+    buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 236); elf_append_u32(code, 4096); // sub $4096, %rsp
+    buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 12); buf_append_u8(code, 36); buf_append_u8(code, 0); // orq $0, (%rsp)
+    buf_append_u8(code, 73); buf_append_u8(code, 129); buf_append_u8(code, 235); elf_append_u32(code, 4096); // sub $4096, %r11
+    buf_append_u8(code, 73); buf_append_u8(code, 129); buf_append_u8(code, 251); elf_append_u32(code, 4096); // cmp $4096, %r11
+    buf_append_u8(code, 119); buf_append_u8(code, (256 + (sa_top.as(i64) - (code.len + 1).as(i64))).as(u8)); // ja top
+    buf_append_u8(code, 76); buf_append_u8(code, 41); buf_append_u8(code, 220);  // sub %r11, %rsp (the last page or less)
+    buf_append_u8(code, 65); buf_append_u8(code, 255); buf_append_u8(code, 226); // jmp *%r10
+
+    if !is_win {
+        // __on_segv(sig, siginfo = %rsi, ucontext = %rdx), on the alternate stack: a fault within
+        // 64 KiB of the faulting %rsp is the stack running out (a probe, push or frame store),
+        // and panics. Any other fault returns; SA_RESETHAND made the default action current
+        // again, so the fault repeats and ends the process as before.
+        ng_define_helper(ng, has_offset, "__on_segv", code.len);
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 70); buf_append_u8(code, 16); // mov 16(%rsi), %rax (si_addr)
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 138); elf_append_u32(code, 160); // mov 160(%rdx), %rcx (uc_mcontext rsp)
+        buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 200);  // sub %rcx, %rax
+        buf_append_u8(code, 72); buf_append_u8(code, 5); elf_append_u32(code, 65536); // add $65536, %rax
+        buf_append_u8(code, 72); buf_append_u8(code, 61); elf_append_u32(code, 131072); // cmp $131072, %rax
+        ng_add_fixup(ng, code.len, "__trap_stack_overflow", true);
+        buf_append_u8(code, 15); buf_append_u8(code, 130); elf_append_u32(code, 0); // jb __trap_stack_overflow
+        buf_append_u8(code, 195);                                                    // ret
+        ng_define_helper(ng, has_offset, "__sigreturn", code.len);
+        buf_append_u8(code, 184); elf_append_u32(code, 15);                          // mov $15, %eax (rt_sigreturn)
+        buf_append_u8(code, 15); buf_append_u8(code, 5);                             // syscall
     }
 
     // __print_i64
@@ -4364,7 +4453,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
     // Trap functions
     // Same panic texts as the C backend, so a trap reads the same whichever backend built it.
-    let mut traps: [9]string = [""];
+    let mut traps: [10]string = [""];
     traps[0] = "__trap_null_deref";
     traps[1] = "__trap_slice_bounds";
     traps[2] = "__trap_overflow";
@@ -4374,7 +4463,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     traps[6] = "__trap_fp";
     traps[7] = "__trap_shift";
     traps[8] = "__trap_enum";
-    let mut trap_msgs: [9]string = [""];
+    traps[9] = "__trap_stack_overflow";
+    let mut trap_msgs: [10]string = [""];
     trap_msgs[0] = "panic: null pointer dereference\n";
     trap_msgs[1] = "panic: slice index out of bounds\n";
     trap_msgs[2] = "panic: integer overflow\n";
@@ -4384,8 +4474,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     trap_msgs[6] = "panic: floating-point result is NaN or infinite at "; // + location from %rsi / %rdx
     trap_msgs[7] = "panic: shift count out of range\n";
     trap_msgs[8] = "panic: invalid enum value\n";
+    trap_msgs[9] = "panic: stack overflow\n";
     let mut ti: usize = 0;
-    while ti < 9 {
+    while ti < 10 {
         ng_define_helper(ng, has_offset, traps[ti], code.len);
         let stmt_loc: bool = ng.panic_loc && ti != 6; // --fp-trap names the operation itself
         let mut tmsg: string = trap_msgs[ti];
@@ -4547,7 +4638,7 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     let code_file_off: usize = ((rodata_end_off + 4095) / 4096) * 4096;
     let code_vaddr: u64 = code_file_off.as(u64);
     let total_code_len: usize = code.len;
-    let bss_vsize: usize = 4096;
+    let bss_vsize: usize = NG_ALT_STACK + NG_ALT_STACK_SIZE.as(usize);
     let bss_vaddr: usize = ((code_file_off + total_code_len + 4095) / 4096) * 4096;
 
     if !ng_patch_rip_data_relocs(ng, code, code_file_off, rodata_off, bss_vaddr) {
