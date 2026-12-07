@@ -318,8 +318,8 @@ fn main() -> i32 {
           <tbody>
             <tr>
               <td><code>print</code> &amp; runtime traps</td>
-              <td>libc <code>printf</code> / <code>fprintf(stderr)</code></td>
-              <td><code>syscall</code> write(1|2), exit(1)</td>
+              <td><code>sys_write(1)</code> until every byte is written / <code>fprintf(stderr)</code></td>
+              <td><code>syscall</code> write(1|2) until every byte is written (retried on <code>EINTR</code>), exit(1)</td>
               <td><code>KERNEL32!WriteFile</code> on <code>GetStdHandle</code>, <code>ExitProcess(1)</code></td>
             </tr>
             <tr>

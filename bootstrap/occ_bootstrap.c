@@ -223,13 +223,16 @@ typedef struct {
     size_t len;
 } oc_string;
 
-static inline void __oc_print_str(const char* s) { printf("%s\n", s); }
-static inline void __oc_print_u8_ptr(uint8_t* s) { printf("%s\n", (const char*)s); }
-static inline void __oc_print_const_u8_ptr(const uint8_t* s) { printf("%s\n", (const char*)s); }
-static inline void __oc_print_oc_string(oc_string s) { printf("%.*s\n", (int)s.len, (const char*)s.ptr); }
-static inline void __oc_print_bool(bool b) { printf("%s\n", b ? "true" : "false"); }
-static inline void __oc_print_u64(uint64_t u) { printf("%llu\n", (unsigned long long)u); }
-static inline void __oc_print_i64(int64_t i) { printf("%lld\n", (long long)i); }
+static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }
+static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out("\n", 1); } }
+static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z ? (size_t)(z - (const char*)p) : cap); }
+static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }
+static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }
+static inline void __oc_print_const_u8_ptr(const uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }
+static inline void __oc_print_oc_string(oc_string s) { __oc_print_bytes((const char*)s.ptr, s.len); }
+static inline void __oc_print_bool(bool b) { if (b) __oc_print_bytes("true", 4); else __oc_print_bytes("false", 5); }
+static inline void __oc_print_u64(uint64_t u) { char b[24]; int n = snprintf(b, sizeof b, "%llu", (unsigned long long)u); __oc_print_bytes(b, (size_t)n); }
+static inline void __oc_print_i64(int64_t i) { char b[24]; int n = snprintf(b, sizeof b, "%lld", (long long)i); __oc_print_bytes(b, (size_t)n); }
 
 #define __oc_print(x) _Generic((x), \
     char*: __oc_print_str, \
@@ -1424,7 +1427,7 @@ void ng_emit_loc_slot_rdi(NativeGen* ng, CodeBuffer* code);
 void ng_emit_set_loc(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, Token tok);
 void ng_emit_loc_restore(NativeGen* ng, CodeBuffer* code);
 void ng_emit_fp_check(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, bool wide, Token tok);
-void ng_emit_stderr_write(NativeGen* ng, CodeBuffer* code, bool is_win);
+void ng_emit_stderr_write(NativeGen* ng, CodeBuffer* code);
 void ng_emit_store_disp(CodeBuffer* code, uint8_t reg, int32_t width, int32_t disp, bool at_rsp);
 void ng_emit_array_init_at(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, int32_t off, oc_string arr_t, AstNode* init, bool at_rsp);
 void ng_emit_struct_init_at(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, int32_t base_off, oc_string t_name, AstNode* init);
@@ -1477,6 +1480,7 @@ int32_t handle_self_cmd(bool is_install, oc_string argv0);
 int main(int argc, char** argv);
 size_t fmt_put_u64(uint8_t* buf, size_t n, uint64_t v);
 size_t fmt_put_fixed6(uint8_t* buf, size_t n, double v);
+void fmt_write_out(uint8_t* p, size_t n);
 void fmt_print_f64(double x);
 size_t fmt_put_sci(uint8_t* buf, size_t n, double v);
 __ErrorUnion____Slice__string__u32 arena_try_slice__string(Arena* arena, size_t count);
@@ -4860,7 +4864,7 @@ AstNode* parse_stmt(Parser* p) {
     parser_advance(p);
     parser_expect(p, TOK_SEMICOLON);
     if (__OC_SEQ(((__oc_notnull(p))->loop_depth), <=, ((int32_t)0))) {
-    fwrite("parse error: 'break' outside of loop", 1, sizeof("parse error: 'break' outside of loop") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("parse error: 'break' outside of loop", sizeof("parse error: 'break' outside of loop") - 1);
     ((__oc_notnull(p))->has_error) = true;
     }
     return ast_alloc_node(((__oc_notnull(p))->arena), NODE_BREAK, tok);
@@ -4870,7 +4874,7 @@ AstNode* parse_stmt(Parser* p) {
     parser_advance(p);
     parser_expect(p, TOK_SEMICOLON);
     if (__OC_SEQ(((__oc_notnull(p))->loop_depth), <=, ((int32_t)0))) {
-    fwrite("parse error: 'continue' outside of loop", 1, sizeof("parse error: 'continue' outside of loop") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("parse error: 'continue' outside of loop", sizeof("parse error: 'continue' outside of loop") - 1);
     ((__oc_notnull(p))->has_error) = true;
     }
     return ast_alloc_node(((__oc_notnull(p))->arena), NODE_CONTINUE, tok);
@@ -5181,7 +5185,7 @@ bool validator_mark_deinit(Validator* v, oc_string name) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(v))->deinit_count), >=, ((size_t)128))) {
-    fwrite("security error: validator deinit table capacity exceeded", 1, sizeof("security error: validator deinit table capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator deinit table capacity exceeded", sizeof("security error: validator deinit table capacity exceeded") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -9180,7 +9184,7 @@ bool check_binary_use(Validator* v, AstNode* expr) {
     is_equality = true;
     }
     if (is_equality) {
-    fwrite("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN", 1, sizeof("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN", sizeof("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -9201,7 +9205,7 @@ bool check_binary_use(Validator* v, AstNode* expr) {
     int_only = true;
     }
     if (int_only) {
-    fwrite("error: the operators % & | ^ << >> are defined for integers only, not for floats", 1, sizeof("error: the operators % & | ^ << >> are defined for integers only, not for floats") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: the operators % & | ^ << >> are defined for integers only, not for floats", sizeof("error: the operators % & | ^ << >> are defined for integers only, not for floats") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -9243,7 +9247,7 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     if (__OC_SEQ(((((__oc_notnull(v))->initializing_var)).len), >, ((size_t)0))) {
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(v))->initializing_var))) {
-    fwrite("security error: variable used in its own initializer (CWE-457)", 1, sizeof("security error: variable used in its own initializer (CWE-457)") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: variable used in its own initializer (CWE-457)", sizeof("security error: variable used in its own initializer (CWE-457)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10526,7 +10530,7 @@ VSnap* vsnap_alloc(Validator* v) {
     size_t size = __OC_SUB(((size_t)((((VSnap*)(64)) + 1))), ((size_t)64));
     VSnap* p = ((VSnap*)(arena_alloc(((__oc_notnull(v))->snaps), size)));
     if (__OC_SEQ(((size_t)(p)), ==, ((size_t)0))) {
-    fwrite("security error: validator capacity exceeded: statements nested too deeply", 1, sizeof("security error: validator capacity exceeded: statements nested too deeply") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator capacity exceeded: statements nested too deeply", sizeof("security error: validator capacity exceeded: statements nested too deeply") - 1);
     ((__oc_notnull(v))->has_error) = true;
     }
     return p;
@@ -10656,7 +10660,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (is_arena_copy) {
-    fwrite("security error: Arena cannot be copied by value (linear resource)", 1, sizeof("security error: Arena cannot be copied by value (linear resource)") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10723,7 +10727,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (__OC_SEQ(((__oc_notnull(v))->vars_count), >=, ((size_t)512))) {
-    fwrite("security error: validator symbol table capacity exceeded", 1, sizeof("security error: validator symbol table capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10799,7 +10803,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (__OC_SEQ(lhs_idx, >=, ((int32_t)0))) {
     if ((!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_mut))) {
-    fwrite("security error: cannot assign to immutable variable", 1, sizeof("security error: cannot assign to immutable variable") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: cannot assign to immutable variable", sizeof("security error: cannot assign to immutable variable") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10818,7 +10822,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (is_arena_assign) {
-    fwrite("security error: Arena cannot be copied by value (linear resource)", 1, sizeof("security error: Arena cannot be copied by value (linear resource)") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -10847,7 +10851,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     int64_t pd = place_mem_depth(v, ((__oc_notnull(stmt))->left));
     if ((__OC_SEQ(pd, ==, ((int64_t)(-(int64_t)1))) || __OC_SEQ(({ __auto_type _v = (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (h_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).scope_depth)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), >, pd))) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    fwrite("error: borrowed pointer escapes enclosing scope", 1, sizeof("error: borrowed pointer escapes enclosing scope") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: borrowed pointer escapes enclosing scope", sizeof("error: borrowed pointer escapes enclosing scope") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -11027,7 +11031,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (ptr_escape) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    fwrite("error: borrowed pointer escapes enclosing scope", 1, sizeof("error: borrowed pointer escapes enclosing scope") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: borrowed pointer escapes enclosing scope", sizeof("error: borrowed pointer escapes enclosing scope") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -11059,7 +11063,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (val_escape) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    fwrite("error: borrowed pointer escapes enclosing scope", 1, sizeof("error: borrowed pointer escapes enclosing scope") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: borrowed pointer escapes enclosing scope", sizeof("error: borrowed pointer escapes enclosing scope") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -11094,7 +11098,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (cesc) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    fwrite("error: borrowed pointer escapes enclosing scope", 1, sizeof("error: borrowed pointer escapes enclosing scope") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: borrowed pointer escapes enclosing scope", sizeof("error: borrowed pointer escapes enclosing scope") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -11281,7 +11285,7 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m
     size_t pi = ((size_t)0);
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((v).vars_count), >=, ((size_t)512))) {
-    fwrite("security error: validator symbol table capacity exceeded", 1, sizeof("security error: validator symbol table capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
     ((v).has_error) = true;
     return false;
     }
@@ -11540,7 +11544,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     prm = ((__oc_notnull(prm))->next);
     }
     if (__OC_SEQ(p_count, >, ((size_t)16))) {
-    fwrite("security error: function parameter limit (16) exceeded", 1, sizeof("security error: function parameter limit (16) exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: function parameter limit (16) exceeded", sizeof("security error: function parameter limit (16) exceeded") - 1);
     arena_deinit((&(fx_arena)));
     return false;
     }
@@ -11568,7 +11572,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     ((__oc_notnull(fx))->count) = __OC_ADD(((__oc_notnull(fx))->count), ((size_t)1));
     }
     else {
-    fwrite("security error: validator function summary capacity (1024) exceeded", 1, sizeof("security error: validator function summary capacity (1024) exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator function summary capacity (1024) exceeded", sizeof("security error: validator function summary capacity (1024) exceeded") - 1);
     arena_deinit((&(fx_arena)));
     return false;
     }
@@ -11621,7 +11625,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     }
     if (((__oc_notnull(fx))->overflow)) {
-    fwrite("security error: validator alias analysis capacity exceeded", 1, sizeof("security error: validator alias analysis capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("security error: validator alias analysis capacity exceeded", sizeof("security error: validator alias analysis capacity exceeded") - 1);
     arena_deinit((&(fx_arena)));
     return false;
     }
@@ -16433,20 +16437,20 @@ void codegen_print(AstNode* node, CodeBuffer* out) {
     AstNode* arg = ((__oc_notnull(node))->left);
     if (__OC_SEQ(arg, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(arg))->tag), ==, NODE_STRING)) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    fwrite("), .len = sizeof("    fwrite(") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_print_bytes("), .len = sizeof("    __oc_print_bytes(") - 1 });
     buf_append_c_literal(out, ((((__oc_notnull(arg))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", 1, sizeof("), .len = sizeof(", 1, sizeof(") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", sizeof("), .len = sizeof(", sizeof(") - 1 });
     buf_append_c_literal(out, ((((__oc_notnull(arg))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(") - 1, stdout); fputc('\134n', stdout);\012"), .len = sizeof(") - 1, stdout); fputc('\134n', stdout);\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(") - 1);\012"), .len = sizeof(") - 1);\012") - 1 });
     return;
     }
     if (__OC_SEQ(((__oc_notnull(arg))->tag), ==, NODE_IDENT)) {
     if (is_u8_array_type(cg_var_type(out, ((((__oc_notnull(arg))->tok)).slice)))) {
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    printf(\042%.*s\134n\042, (int)sizeof("), .len = sizeof("    printf(\042%.*s\134n\042, (int)sizeof(") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    __oc_print_cbuf("), .len = sizeof("    __oc_print_cbuf(") - 1 });
     buf_append_ident(out, ((((__oc_notnull(arg))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("), (const char*)"), .len = sizeof("), (const char*)") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", sizeof("), .len = sizeof(", sizeof(") - 1 });
     buf_append_ident(out, ((((__oc_notnull(arg))->tok)).slice));
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(");\012"), .len = sizeof(");\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("));\012"), .len = sizeof("));\012") - 1 });
     return;
     }
     }
@@ -17026,13 +17030,16 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    const uint8_t* ptr;\012"), .len = sizeof("    const uint8_t* ptr;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    size_t len;\012"), .len = sizeof("    size_t len;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("} oc_string;\012\012"), .len = sizeof("} oc_string;\012\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_str(const char* s) { printf(\042%s\134n\042, s); }\012"), .len = sizeof("static inline void __oc_print_str(const char* s) { printf(\042%s\134n\042, s); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_u8_ptr(uint8_t* s) { printf(\042%s\134n\042, (const char*)s); }\012"), .len = sizeof("static inline void __oc_print_u8_ptr(uint8_t* s) { printf(\042%s\134n\042, (const char*)s); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_const_u8_ptr(const uint8_t* s) { printf(\042%s\134n\042, (const char*)s); }\012"), .len = sizeof("static inline void __oc_print_const_u8_ptr(const uint8_t* s) { printf(\042%s\134n\042, (const char*)s); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_oc_string(oc_string s) { printf(\042%.*s\134n\042, (int)s.len, (const char*)s.ptr); }\012"), .len = sizeof("static inline void __oc_print_oc_string(oc_string s) { printf(\042%.*s\134n\042, (int)s.len, (const char*)s.ptr); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_bool(bool b) { printf(\042%s\134n\042, b \077 \042true\042 : \042false\042); }\012"), .len = sizeof("static inline void __oc_print_bool(bool b) { printf(\042%s\134n\042, b \077 \042true\042 : \042false\042); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_u64(uint64_t u) { printf(\042%llu\134n\042, (unsigned long long)u); }\012"), .len = sizeof("static inline void __oc_print_u64(uint64_t u) { printf(\042%llu\134n\042, (unsigned long long)u); }\012") - 1 });
-    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_i64(int64_t i) { printf(\042%lld\134n\042, (long long)i); }\012\012"), .len = sizeof("static inline void __oc_print_i64(int64_t i) { printf(\042%lld\134n\042, (long long)i); }\012\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012"), .len = sizeof("static inline void __oc_write_out(const char* p, size_t n) { while (n > 0) { int64_t r = sys_write(1, p, n); if (r <= 0) return; p += r; n -= (size_t)r; } }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\042\134n\042, 1); } }\012"), .len = sizeof("static inline void __oc_print_bytes(const char* p, size_t n) { char b[1024]; if (n < sizeof b) { if (n) memcpy(b, p, n); b[n] = '\134n'; __oc_write_out(b, n + 1); } else { __oc_write_out(p, n); __oc_write_out(\042\134n\042, 1); } }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z \077 (size_t)(z - (const char*)p) : cap); }\012"), .len = sizeof("static inline void __oc_print_cbuf(const void* p, size_t cap) { const char* z = (const char*)memchr(p, 0, cap); __oc_print_bytes((const char*)p, z \077 (size_t)(z - (const char*)p) : cap); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\012"), .len = sizeof("static inline void __oc_print_str(const char* s) { __oc_print_bytes(s, strlen(s)); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012"), .len = sizeof("static inline void __oc_print_u8_ptr(uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_const_u8_ptr(const uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012"), .len = sizeof("static inline void __oc_print_const_u8_ptr(const uint8_t* s) { __oc_print_bytes((const char*)s, strlen((const char*)s)); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_oc_string(oc_string s) { __oc_print_bytes((const char*)s.ptr, s.len); }\012"), .len = sizeof("static inline void __oc_print_oc_string(oc_string s) { __oc_print_bytes((const char*)s.ptr, s.len); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_bool(bool b) { if (b) __oc_print_bytes(\042true\042, 4); else __oc_print_bytes(\042false\042, 5); }\012"), .len = sizeof("static inline void __oc_print_bool(bool b) { if (b) __oc_print_bytes(\042true\042, 4); else __oc_print_bytes(\042false\042, 5); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_u64(uint64_t u) { char b[24]; int n = snprintf(b, sizeof b, \042%llu\042, (unsigned long long)u); __oc_print_bytes(b, (size_t)n); }\012"), .len = sizeof("static inline void __oc_print_u64(uint64_t u) { char b[24]; int n = snprintf(b, sizeof b, \042%llu\042, (unsigned long long)u); __oc_print_bytes(b, (size_t)n); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline void __oc_print_i64(int64_t i) { char b[24]; int n = snprintf(b, sizeof b, \042%lld\042, (long long)i); __oc_print_bytes(b, (size_t)n); }\012\012"), .len = sizeof("static inline void __oc_print_i64(int64_t i) { char b[24]; int n = snprintf(b, sizeof b, \042%lld\042, (long long)i); __oc_print_bytes(b, (size_t)n); }\012\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#define __oc_print(x) _Generic((x), \134\012"), .len = sizeof("#define __oc_print(x) _Generic((x), \134\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    char*: __oc_print_str, \134\012"), .len = sizeof("    char*: __oc_print_str, \134\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("    const char*: __oc_print_str, \134\012"), .len = sizeof("    const char*: __oc_print_str, \134\012") - 1 });
@@ -19072,22 +19079,12 @@ void ng_emit_fp_check(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, bool wi
     elf_append_u32(code, ((uint32_t)0));
 }
 
-void ng_emit_stderr_write(NativeGen* ng, CodeBuffer* code, bool is_win) {
+void ng_emit_stderr_write(NativeGen* ng, CodeBuffer* code) {
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)199));
     elf_append_u32(code, ((uint32_t)2));
-    if (is_win) {
-    ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__win_write"), .len = sizeof("__win_write") - 1 });
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)199));
-    buf_append_u8(code, ((uint8_t)192));
-    elf_append_u32(code, ((uint32_t)1));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)5));
-    }
+    ng_emit_write_fd(ng, code);
 }
 
 void ng_emit_store_disp(CodeBuffer* code, uint8_t reg, int32_t width, int32_t disp, bool at_rsp) {
@@ -21002,7 +20999,7 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     }
     if (__OC_SEQ(slot, <, ((int32_t)0))) {
     if ((!((__oc_notnull(ng))->has_error))) {
-    fwrite("native codegen error: not a KERNEL32 import known to the PE emitter:", 1, sizeof("native codegen error: not a KERNEL32 import known to the PE emitter:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: not a KERNEL32 import known to the PE emitter:", sizeof("native codegen error: not a KERNEL32 import known to the PE emitter:") - 1);
     __oc_print(fn_name);
     }
     ((__oc_notnull(ng))->has_error) = true;
@@ -21048,13 +21045,6 @@ void ng_emit_print_lit(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_str
     size_t data_off = ((__oc_notnull(data))->len);
     size_t emitted_len = ng_append_unescaped_str(data, raw);
     buf_append_u8(data, ((uint8_t)10));
-    bool is_win = __OC_SEQ(((__oc_notnull(ng))->target), ==, OC_TARGET_WINDOWS_X86_64);
-    if ((!is_win)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)199));
-    buf_append_u8(code, ((uint8_t)192));
-    elf_append_u32(code, ((uint32_t)1));
-    }
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)199));
@@ -21068,13 +21058,7 @@ void ng_emit_print_lit(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_str
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)194));
     elf_append_u32(code, ({ __auto_type _v = (__OC_ADD(emitted_len, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
-    if (is_win) {
-    ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__win_write"), .len = sizeof("__win_write") - 1 });
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)5));
-    }
+    ng_emit_write_fd(ng, code);
 }
 
 void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* stmt) {
@@ -21778,14 +21762,10 @@ void ng_define_helper(NativeGen* ng, bool* has_offset, oc_string name, size_t of
 void ng_emit_write_fd(NativeGen* ng, CodeBuffer* code) {
     if (__OC_SEQ(((__oc_notnull(ng))->target), ==, OC_TARGET_WINDOWS_X86_64)) {
     ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__win_write"), .len = sizeof("__win_write") - 1 });
-    return;
     }
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)199));
-    buf_append_u8(code, ((uint8_t)192));
-    elf_append_u32(code, ((uint32_t)1));
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)5));
+    else {
+    ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__write_all"), .len = sizeof("__write_all") - 1 });
+    }
 }
 
 void ng_emit_win_runtime(NativeGen* ng, CodeBuffer* code, bool* has_offset) {
@@ -22041,7 +22021,7 @@ bool ng_patch_rip_data_relocs(NativeGen* ng, CodeBuffer* code, size_t text_rva, 
     }
     }
     if ((!form_ok)) {
-    fwrite("native codegen error: unexpected data relocation form", 1, sizeof("native codegen error: unexpected data relocation form") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: unexpected data relocation form", sizeof("native codegen error: unexpected data relocation form") - 1);
     return false;
     }
     uint8_t reg = __OC_SUB(__OC_AT((((__oc_notnull(code))->buffer)), (__OC_SUB(c_pos, ((size_t)1)))), ((uint8_t)184));
@@ -22051,11 +22031,11 @@ bool ng_patch_rip_data_relocs(NativeGen* ng, CodeBuffer* code, size_t text_rva, 
     }
     int64_t rel = __OC_SUB(({ __auto_type _v = (target_rva); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), ({ __auto_type _v = (__OC_ADD(__OC_ADD(text_rva, c_pos), ((size_t)5))); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }));
     if (__OC_SEQ(rel, <, ((int64_t)(-(int64_t)2147483648)))) {
-    fwrite("native codegen error: RIP-relative data displacement out of range", 1, sizeof("native codegen error: RIP-relative data displacement out of range") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: RIP-relative data displacement out of range", sizeof("native codegen error: RIP-relative data displacement out of range") - 1);
     return false;
     }
     if (__OC_SEQ(rel, >, ((int64_t)2147483647))) {
-    fwrite("native codegen error: RIP-relative data displacement out of range", 1, sizeof("native codegen error: RIP-relative data displacement out of range") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: RIP-relative data displacement out of range", sizeof("native codegen error: RIP-relative data displacement out of range") - 1);
     return false;
     }
     __OC_AT((((__oc_notnull(code))->buffer)), (__OC_SUB(c_pos, ((size_t)1)))) = ((uint8_t)141);
@@ -22225,12 +22205,12 @@ bool ng_write_pe(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_string ou
     }
     pe_append_zeros(pe, __OC_SUB(file_size, ((__oc_notnull(pe))->len)));
     if (((__oc_notnull(pe))->overflow)) {
-    fwrite("native codegen error: PE32+ image buffer capacity exceeded", 1, sizeof("native codegen error: PE32+ image buffer capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: PE32+ image buffer capacity exceeded", sizeof("native codegen error: PE32+ image buffer capacity exceeded") - 1);
     buf_deinit(pe);
     return false;
     }
     if (__OC_SEQ(((__oc_notnull(pe))->len), !=, file_size)) {
-    fwrite("native codegen error: PE32+ image size mismatch", 1, sizeof("native codegen error: PE32+ image size mismatch") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: PE32+ image size mismatch", sizeof("native codegen error: PE32+ image size mismatch") - 1);
     buf_deinit(pe);
     return false;
     }
@@ -22647,6 +22627,42 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     if (is_win) {
     ng_emit_win_runtime(ng, code, has_offset);
     }
+    if ((!is_win)) {
+    ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__write_all"), .len = sizeof("__write_all") - 1 }, ((__oc_notnull(code))->len));
+    size_t wa_top = ((__oc_notnull(code))->len);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)210));
+    buf_append_u8(code, ((uint8_t)116));
+    buf_append_u8(code, ((uint8_t)28));
+    size_t wa_retry = ((__oc_notnull(code))->len);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)192));
+    elf_append_u32(code, ((uint32_t)1));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)5));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)131));
+    buf_append_u8(code, ((uint8_t)248));
+    buf_append_u8(code, ((uint8_t)252));
+    buf_append_u8(code, ((uint8_t)116));
+    buf_append_u8(code, ({ __auto_type _v = (__OC_ADD(((int64_t)256), __OC_SUB(({ __auto_type _v = (wa_retry); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), ({ __auto_type _v = (__OC_ADD(((__oc_notnull(code))->len), ((size_t)1))); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; })))); if (_v < 0 || (uint64_t)_v > 255ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint8_t)_v; }));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)133));
+    buf_append_u8(code, ((uint8_t)192));
+    buf_append_u8(code, ((uint8_t)126));
+    buf_append_u8(code, ((uint8_t)8));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)1));
+    buf_append_u8(code, ((uint8_t)198));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)41));
+    buf_append_u8(code, ((uint8_t)194));
+    buf_append_u8(code, ((uint8_t)235));
+    buf_append_u8(code, ({ __auto_type _v = (__OC_ADD(((int64_t)256), __OC_SUB(({ __auto_type _v = (wa_top); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; }), ({ __auto_type _v = (__OC_ADD(((__oc_notnull(code))->len), ((size_t)1))); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; })))); if (_v < 0 || (uint64_t)_v > 255ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint8_t)_v; }));
+    buf_append_u8(code, ((uint8_t)195));
+    }
     ng_define_helper(ng, has_offset, (oc_string){ .ptr = (const uint8_t*)("__print_i64"), .len = sizeof("__print_i64") - 1 }, ((__oc_notnull(code))->len));
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)133));
@@ -22736,12 +22752,6 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     }
     buf_append_u8(code, ((uint8_t)117));
     buf_append_u8(code, ({ __auto_type _v = (__OC_MOD(u8_val, ((uint32_t)256))); if (_v < 0 || (uint64_t)_v > 255ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint8_t)_v; }));
-    if ((!is_win)) {
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)199));
-    buf_append_u8(code, ((uint8_t)192));
-    elf_append_u32(code, ((uint32_t)1));
-    }
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)199));
@@ -22749,13 +22759,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)137));
     buf_append_u8(code, ((uint8_t)202));
-    if (is_win) {
-    ng_emit_call(ng, code, (oc_string){ .ptr = (const uint8_t*)("__win_write"), .len = sizeof("__win_write") - 1 });
-    }
-    else {
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)5));
-    }
+    ng_emit_write_fd(ng, code);
     buf_append_u8(code, ((uint8_t)72));
     buf_append_u8(code, ((uint8_t)137));
     buf_append_u8(code, ((uint8_t)236));
@@ -22848,11 +22852,11 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)194));
     elf_append_u32(code, ({ __auto_type _v = (((tmsg).len)); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     if (with_loc) {
     buf_append_u8(code, ((uint8_t)90));
     buf_append_u8(code, ((uint8_t)94));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     buf_append_u8(code, ((uint8_t)106));
     buf_append_u8(code, ((uint8_t)10));
     buf_append_u8(code, ((uint8_t)106));
@@ -22864,7 +22868,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)194));
     elf_append_u32(code, ((uint32_t)1));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     }
     if (stmt_loc) {
     ng_emit_loc_slot_rdi(ng, code);
@@ -22891,7 +22895,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)194));
     elf_append_u32(code, ((uint32_t)4));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     buf_append_u8(code, ((uint8_t)94));
     buf_append_u8(code, ((uint8_t)94));
     buf_append_u8(code, ((uint8_t)72));
@@ -22901,7 +22905,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)131));
     buf_append_u8(code, ((uint8_t)198));
     buf_append_u8(code, ((uint8_t)8));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     elf_patch_i32(code, jz_pos, ({ __auto_type _v = (__OC_SUB(((__oc_notnull(code))->len), __OC_ADD(jz_pos, ((size_t)4)))); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; }));
     buf_append_u8(code, ((uint8_t)106));
     buf_append_u8(code, ((uint8_t)10));
@@ -22914,7 +22918,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     buf_append_u8(code, ((uint8_t)199));
     buf_append_u8(code, ((uint8_t)194));
     elf_append_u32(code, ((uint32_t)1));
-    ng_emit_stderr_write(ng, code, is_win);
+    ng_emit_stderr_write(ng, code);
     }
     if (is_win) {
     buf_append_u8(code, ((uint8_t)72));
@@ -23111,7 +23115,7 @@ bool ng_write_elf(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, oc_string o
     p = __OC_ADD(p, ((size_t)1));
     }
     if (((__oc_notnull(elf))->overflow)) {
-    fwrite("native codegen error: ELF64 image buffer capacity exceeded", 1, sizeof("native codegen error: ELF64 image buffer capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("native codegen error: ELF64 image buffer capacity exceeded", sizeof("native codegen error: ELF64 image buffer capacity exceeded") - 1);
     buf_deinit(elf);
     return false;
     }
@@ -23390,12 +23394,12 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     }
     }
     if (__OC_SEQ(bytes, <, ((int64_t)0))) {
-    fwrite("error: failed to read file: ", 1, sizeof("error: failed to read file: ") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: failed to read file: ", sizeof("error: failed to read file: ") - 1);
     __oc_print(path);
     return false;
     }
     if (__OC_SEQ(bytes, >=, ((int64_t)2097152))) {
-    fwrite("error: source file exceeds 2 MiB module limit:", 1, sizeof("error: source file exceeds 2 MiB module limit:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: source file exceeds 2 MiB module limit:", sizeof("error: source file exceeds 2 MiB module limit:") - 1);
     __oc_print(path);
     return false;
     }
@@ -23487,7 +23491,7 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     ((__oc_notnull(loader))->lines) = __OC_ADD(((__oc_notnull(loader))->lines), ((uint32_t)1));
     }
     if (__OC_SEQ(__oc_index_str(src, nl), ==, ((uint8_t)0))) {
-    fwrite("error: source file contains a NUL byte:", 1, sizeof("error: source file contains a NUL byte:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: source file contains a NUL byte:", sizeof("error: source file contains a NUL byte:") - 1);
     __oc_print(shown_path);
     return false;
     }
@@ -23589,15 +23593,15 @@ void print_version(void) {
 }
 
 void print_usage(void) {
-    fwrite("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]", 1, sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]") - 1, stdout); fputc('\n', stdout);
-    fwrite("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program", 1, sizeof("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program") - 1, stdout); fputc('\n', stdout);
-    fwrite("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", 1, sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1, stdout); fputc('\n', stdout);
-    fwrite("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)", 1, sizeof("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)") - 1, stdout); fputc('\n', stdout);
-    fwrite("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)", 1, sizeof("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)") - 1, stdout); fputc('\n', stdout);
-    fwrite("       occ install | update | version | help   (also: --version, -v, --help, -h)", 1, sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1, stdout); fputc('\n', stdout);
-    fwrite("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", 1, sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1, stdout); fputc('\n', stdout);
-    fwrite("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", 1, sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1, stdout); fputc('\n', stdout);
-    fwrite("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", 1, sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]", sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]") - 1);
+    __oc_print_bytes("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program", sizeof("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program") - 1);
+    __oc_print_bytes("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1);
+    __oc_print_bytes("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)", sizeof("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)") - 1);
+    __oc_print_bytes("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)", sizeof("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)") - 1);
+    __oc_print_bytes("       occ install | update | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1);
+    __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
+    __oc_print_bytes("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1);
+    __oc_print_bytes("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1);
 }
 
 int32_t run_sys_cmd(oc_string cmd) {
@@ -23605,7 +23609,7 @@ int32_t run_sys_cmd(oc_string cmd) {
     buf_append((&(b)), cmd);
     buf_append_u8((&(b)), ((uint8_t)0));
     if (((b).overflow)) {
-    fwrite("error: command line buffer capacity exceeded", 1, sizeof("error: command line buffer capacity exceeded") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: command line buffer capacity exceeded", sizeof("error: command line buffer capacity exceeded") - 1);
     buf_deinit((&(b)));
     return ((int32_t)1);
     }
@@ -23627,7 +23631,7 @@ oc_string exe_path(Arena* arena, oc_string argv0) {
 
 int32_t handle_update(int32_t host, oc_string repo) {
     CodeBuffer cmd = buf_init(((size_t)8192));
-    fwrite("Updating oC from git...", 1, sizeof("Updating oC from git...") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Updating oC from git...", sizeof("Updating oC from git...") - 1);
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("git "), .len = sizeof("git ") - 1 });
     if (__OC_SEQ(((repo).len), >, ((size_t)0))) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("-C "), .len = sizeof("-C ") - 1 });
@@ -23637,12 +23641,12 @@ int32_t handle_update(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("pull"), .len = sizeof("pull") - 1 });
     int32_t pull_ret = run_sys_cmd(buf_to_string((&(cmd))));
     if (__OC_SEQ(pull_ret, !=, ((int32_t)0))) {
-    fwrite("error: 'git pull' failed. Make sure git is installed and occ lives in <oC checkout>/bin (checkout used:)", 1, sizeof("error: 'git pull' failed. Make sure git is installed and occ lives in <oC checkout>/bin (checkout used:)") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: 'git pull' failed. Make sure git is installed and occ lives in <oC checkout>/bin (checkout used:)", sizeof("error: 'git pull' failed. Make sure git is installed and occ lives in <oC checkout>/bin (checkout used:)") - 1);
     __oc_print(repo);
     buf_deinit((&(cmd)));
     return ((int32_t)1);
     }
-    fwrite("Rebuilding oC compiler...", 1, sizeof("Rebuilding oC compiler...") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Rebuilding oC compiler...", sizeof("Rebuilding oC compiler...") - 1);
     ((cmd).len) = ((size_t)0);
     if (__OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64)) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("if exist "), .len = sizeof("if exist ") - 1 });
@@ -23667,22 +23671,22 @@ int32_t handle_update(int32_t host, oc_string repo) {
     int32_t build_ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
     if (__OC_SEQ(build_ret, !=, ((int32_t)0))) {
-    fwrite("error: failed to rebuild compiler from bootstrap/occ_bootstrap.c", 1, sizeof("error: failed to rebuild compiler from bootstrap/occ_bootstrap.c") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: failed to rebuild compiler from bootstrap/occ_bootstrap.c", sizeof("error: failed to rebuild compiler from bootstrap/occ_bootstrap.c") - 1);
     return ((int32_t)1);
     }
-    fwrite("Successfully updated oC!", 1, sizeof("Successfully updated oC!") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Successfully updated oC!", sizeof("Successfully updated oC!") - 1);
     return ((int32_t)0);
 }
 
 int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
     if ((!is_safe_path(exe, host_is_windows))) {
-    fwrite("error: cannot install: the path of this occ binary has characters that are unsafe on a command line:", 1, sizeof("error: cannot install: the path of this occ binary has characters that are unsafe on a command line:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: cannot install: the path of this occ binary has characters that are unsafe on a command line:", sizeof("error: cannot install: the path of this occ binary has characters that are unsafe on a command line:") - 1);
     __oc_print(exe);
     return ((int32_t)1);
     }
     if ((!is_safe_path(exe_dir, host_is_windows))) {
-    fwrite("error: cannot install: the directory of this occ binary has characters that are unsafe on a command line:", 1, sizeof("error: cannot install: the directory of this occ binary has characters that are unsafe on a command line:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: cannot install: the directory of this occ binary has characters that are unsafe on a command line:", sizeof("error: cannot install: the directory of this occ binary has characters that are unsafe on a command line:") - 1);
     __oc_print(exe_dir);
     return ((int32_t)1);
     }
@@ -23701,14 +23705,14 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     int32_t ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
     if (__OC_SEQ(ret, !=, ((int32_t)0))) {
-    fwrite("error: install failed", 1, sizeof("error: install failed") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: install failed", sizeof("error: install failed") - 1);
     return ((int32_t)1);
     }
     if (host_is_windows) {
-    fwrite("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version", 1, sizeof("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version", sizeof("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version") - 1);
     }
     else {
-    fwrite("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.", 1, sizeof("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.", sizeof("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.") - 1);
     }
     return ((int32_t)0);
 }
@@ -23725,7 +23729,7 @@ int32_t handle_self_cmd(bool is_install, oc_string argv0) {
     ret = handle_install(host, exe, exe_dir);
     }
     else {
-    fwrite("error: cannot install: could not determine the absolute path of this occ binary", 1, sizeof("error: cannot install: could not determine the absolute path of this occ binary") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: cannot install: could not determine the absolute path of this occ binary", sizeof("error: cannot install: could not determine the absolute path of this occ binary") - 1);
     }
     }
     else {
@@ -23851,7 +23855,7 @@ int main(int argc, char** argv) {
     i = __OC_ADD(i, ((int32_t)1));
     }
     else {
-    fwrite("error: --target requires a value", 1, sizeof("error: --target requires a value") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: --target requires a value", sizeof("error: --target requires a value") - 1);
     return ((int32_t)1);
     }
     }
@@ -23892,7 +23896,7 @@ int main(int argc, char** argv) {
     else {
     if (__OC_SEQ(((arg).len), >, ((size_t)0))) {
     if (__OC_SEQ(__oc_index_str(arg, 0), ==, ((uint8_t)45))) {
-    fwrite("error: unknown option:", 1, sizeof("error: unknown option:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: unknown option:", sizeof("error: unknown option:") - 1);
     __oc_print(arg);
     print_usage();
     return ((int32_t)1);
@@ -23923,7 +23927,7 @@ int main(int argc, char** argv) {
     if (target_explicit) {
     target = parse_target_name(target_name);
     if (__OC_SEQ(target, <, ((int32_t)0))) {
-    fwrite("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):", 1, sizeof("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):", sizeof("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):") - 1);
     __oc_print(target_name);
     return ((int32_t)1);
     }
@@ -23933,7 +23937,7 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(target, !=, OC_TARGET_WINDOWS_X86_64)) {
     if (__OC_SEQ(target, !=, OC_TARGET_LINUX_X86_64)) {
     if (target_explicit) {
-    fwrite("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:", 1, sizeof("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:", sizeof("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:") - 1);
     __oc_print(target_name);
     return ((int32_t)1);
     }
@@ -23945,7 +23949,7 @@ int main(int argc, char** argv) {
     if ((!is_native)) {
     cc_cmd = c_compiler_for(target, host);
     if (__OC_SEQ(((cc_cmd).len), ==, ((size_t)0))) {
-    fwrite("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):", 1, sizeof("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):", sizeof("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):") - 1);
     __oc_print(target_name);
     return ((int32_t)1);
     }
@@ -23953,21 +23957,21 @@ int main(int argc, char** argv) {
     if (is_run) {
     if (target_explicit) {
     if (__OC_SEQ(out_target, !=, host)) {
-    fwrite("error: cannot run a binary for another platform on this host; use 'occ build' for target:", 1, sizeof("error: cannot run a binary for another platform on this host; use 'occ build' for target:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: cannot run a binary for another platform on this host; use 'occ build' for target:", sizeof("error: cannot run a binary for another platform on this host; use 'occ build' for target:") - 1);
     __oc_print(target_name);
     return ((int32_t)1);
     }
     }
     }
     if ((!is_safe_path(in_file_str, host_is_windows))) {
-    fwrite("error: unsafe characters in file path", 1, sizeof("error: unsafe characters in file path") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: unsafe characters in file path", sizeof("error: unsafe characters in file path") - 1);
     return ((int32_t)1);
     }
     int32_t ra = run_args_from;
     while ((__OC_SEQ(run_args_from, >, ((int32_t)0)) && __OC_SEQ(ra, <, argc))) {
     oc_string a = cstr_to_string(__OC_AT((argv), (ra)));
     if ((!is_safe_path(a, host_is_windows))) {
-    fwrite("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:", 1, sizeof("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:", sizeof("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:") - 1);
     __oc_print(a);
     return ((int32_t)1);
     }
@@ -23989,7 +23993,7 @@ int main(int argc, char** argv) {
     }
     }
     if ((!is_safe_path(out_file_str, host_is_windows))) {
-    fwrite("error: unsafe characters in file path", 1, sizeof("error: unsafe characters in file path") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: unsafe characters in file path", sizeof("error: unsafe characters in file path") - 1);
     return ((int32_t)1);
     }
     }
@@ -24017,7 +24021,7 @@ int main(int argc, char** argv) {
     if (source_uses_floats(buf_to_string((&(combined_buf))))) {
     bool fmt_ok = load_module_recursive((oc_string){ .ptr = (const uint8_t*)("std/sys/float.oc"), .len = sizeof("std/sys/float.oc") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, std_root, (&(combined_buf)), (&(loader)), (&(arena)));
     if ((!fmt_ok)) {
-    fwrite("error: the float formatter std/sys/float.oc was not found; set OC_HOME to the directory that contains std/", 1, sizeof("error: the float formatter std/sys/float.oc was not found; set OC_HOME to the directory that contains std/") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: the float formatter std/sys/float.oc was not found; set OC_HOME to the directory that contains std/", sizeof("error: the float formatter std/sys/float.oc was not found; set OC_HOME to the directory that contains std/") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24027,7 +24031,7 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(out_target, ==, OC_TARGET_WINDOWS_X86_64)) {
     bool rt_ok = load_module_recursive((oc_string){ .ptr = (const uint8_t*)("std/sys/windows.oc"), .len = sizeof("std/sys/windows.oc") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, std_root, (&(combined_buf)), (&(loader)), (&(arena)));
     if ((!rt_ok)) {
-    fwrite("error: the native Windows runtime std/sys/windows.oc was not found; set OC_HOME to the directory that contains std/", 1, sizeof("error: the native Windows runtime std/sys/windows.oc was not found; set OC_HOME to the directory that contains std/") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: the native Windows runtime std/sys/windows.oc was not found; set OC_HOME to the directory that contains std/", sizeof("error: the native Windows runtime std/sys/windows.oc was not found; set OC_HOME to the directory that contains std/") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24037,7 +24041,7 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(out_target, ==, OC_TARGET_LINUX_X86_64)) {
     bool rt_ok = load_module_recursive((oc_string){ .ptr = (const uint8_t*)("std/sys/linux.oc"), .len = sizeof("std/sys/linux.oc") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, std_root, (&(combined_buf)), (&(loader)), (&(arena)));
     if ((!rt_ok)) {
-    fwrite("error: the native Linux runtime std/sys/linux.oc was not found; set OC_HOME to the directory that contains std/", 1, sizeof("error: the native Linux runtime std/sys/linux.oc was not found; set OC_HOME to the directory that contains std/") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: the native Linux runtime std/sys/linux.oc was not found; set OC_HOME to the directory that contains std/", sizeof("error: the native Linux runtime std/sys/linux.oc was not found; set OC_HOME to the directory that contains std/") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24046,7 +24050,7 @@ int main(int argc, char** argv) {
     }
     }
     if (((combined_buf).overflow)) {
-    fwrite("error: combined source exceeds compiler buffer capacity", 1, sizeof("error: combined source exceeds compiler buffer capacity") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: combined source exceeds compiler buffer capacity", sizeof("error: combined source exceeds compiler buffer capacity") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24059,7 +24063,7 @@ int main(int argc, char** argv) {
     }
     AstNode* prog = parse_program((&(parser)));
     if (((parser).has_error)) {
-    fwrite("compilation aborted due to parse errors", 1, sizeof("compilation aborted due to parse errors") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("compilation aborted due to parse errors", sizeof("compilation aborted due to parse errors") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24090,7 +24094,7 @@ int main(int argc, char** argv) {
     if (need_tmp) {
     tmp_dir = make_private_tmp_dir((&(arena)), host_is_windows);
     if (__OC_SEQ(((tmp_dir).len), ==, ((size_t)0))) {
-    fwrite("error: failed to create a private temporary directory (tried $TMPDIR, $TEMP, /tmp and .)", 1, sizeof("error: failed to create a private temporary directory (tried $TMPDIR, $TEMP, /tmp and .)") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: failed to create a private temporary directory (tried $TMPDIR, $TEMP, /tmp and .)", sizeof("error: failed to create a private temporary directory (tried $TMPDIR, $TEMP, /tmp and .)") - 1);
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24105,7 +24109,7 @@ int main(int argc, char** argv) {
     }
     }
     if ((!is_safe_path(out_file_str, host_is_windows))) {
-    fwrite("error: unsafe characters in output file path", 1, sizeof("error: unsafe characters in output file path") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: unsafe characters in output file path", sizeof("error: unsafe characters in output file path") - 1);
     buf_deinit((&(combined_buf)));
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
@@ -24121,7 +24125,7 @@ int main(int argc, char** argv) {
     }
     buf_deinit((&(combined_buf)));
     if ((!ok_native)) {
-    fwrite("error: native image emission failed", 1, sizeof("error: native image emission failed") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: native image emission failed", sizeof("error: native image emission failed") - 1);
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
     return ((int32_t)1);
@@ -24137,7 +24141,7 @@ int main(int argc, char** argv) {
     codegen_program(prog, (&(out)));
     buf_deinit((&(combined_buf)));
     if (((out).overflow)) {
-    fwrite("error: generated C output exceeds compiler buffer capacity", 1, sizeof("error: generated C output exceeds compiler buffer capacity") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: generated C output exceeds compiler buffer capacity", sizeof("error: generated C output exceeds compiler buffer capacity") - 1);
     buf_deinit((&(out)));
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
@@ -24152,7 +24156,7 @@ int main(int argc, char** argv) {
     }
     bool ok = write_file(stage_c_path, c_code);
     if ((!ok)) {
-    fwrite("error: failed to write temporary C stage file", 1, sizeof("error: failed to write temporary C stage file") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: failed to write temporary C stage file", sizeof("error: failed to write temporary C stage file") - 1);
     buf_deinit((&(out)));
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
@@ -24174,7 +24178,7 @@ int main(int argc, char** argv) {
     buf_append((&(cmd_buf)), out_file_str);
     buf_append_u8((&(cmd_buf)), ((uint8_t)0));
     if (((cmd_buf).overflow)) {
-    fwrite("error: C compiler command exceeds buffer capacity", 1, sizeof("error: C compiler command exceeds buffer capacity") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: C compiler command exceeds buffer capacity", sizeof("error: C compiler command exceeds buffer capacity") - 1);
     buf_deinit((&(cmd_buf)));
     buf_deinit((&(out)));
     unlink_file(stage_c_path);
@@ -24187,7 +24191,7 @@ int main(int argc, char** argv) {
     buf_deinit((&(out)));
     unlink_file(stage_c_path);
     if (__OC_SEQ(ret, !=, ((int32_t)0))) {
-    fwrite("error: C compiler failed:", 1, sizeof("error: C compiler failed:") - 1, stdout); fputc('\n', stdout);
+    __oc_print_bytes("error: C compiler failed:", sizeof("error: C compiler failed:") - 1);
     __oc_print(cc_cmd);
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
@@ -24285,9 +24289,20 @@ size_t fmt_put_fixed6(uint8_t* buf, size_t n, double v) {
     return pos;
 }
 
+void fmt_write_out(uint8_t* p, size_t n) {
+    size_t done = ((size_t)0);
+    while (__OC_SEQ(done, <, n)) {
+    int64_t r = sys_write(((int32_t)1), ((uint8_t*)((p + done))), __OC_SUB(n, done));
+    if (__OC_SEQ(r, <=, ((int64_t)0))) {
+    return;
+    }
+    done = __OC_ADD(done, ({ __auto_type _v = (r); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
+    }
+}
+
 void fmt_print_f64(double x) {
     if ((!(x <= x))) {
-    sys_write(((int32_t)1), (((oc_string){ .ptr = (const uint8_t*)("NaN\012"), .len = sizeof("NaN\012") - 1 }).ptr), ((size_t)4));
+    fmt_write_out((((oc_string){ .ptr = (const uint8_t*)("NaN\012"), .len = sizeof("NaN\012") - 1 }).ptr), ((size_t)4));
     return;
     }
     uint8_t buf[48] = {0};
@@ -24324,7 +24339,7 @@ void fmt_print_f64(double x) {
     }
     }
     __OC_AT((b), (n)) = ((uint8_t)10);
-    sys_write(((int32_t)1), ((uint8_t*)(b)), __OC_ADD(n, ((size_t)1)));
+    fmt_write_out(((uint8_t*)(b)), __OC_ADD(n, ((size_t)1)));
 }
 
 size_t fmt_put_sci(uint8_t* buf, size_t n, double v) {

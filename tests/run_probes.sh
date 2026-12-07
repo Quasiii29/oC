@@ -488,6 +488,35 @@ for t in "$ROOT"/tests/parity/*.oc; do
   rm -f /tmp/oc_parity_c /tmp/oc_parity_native /tmp/oc_parity_c.out /tmp/oc_parity_native.out
 done
 
+echo "=== print finishes a write that a signal interrupts or shortens (#139) ==="
+WORK="$(mktemp -d)"
+for backend in c native; do
+  "$OCC" build "$ROOT/tests/print_writes.oc" -o "$WORK/print_writes" --backend "$backend" >/dev/null
+  "$WORK/print_writes" > "$WORK/want"
+  for mode in eintr short; do
+    TOTAL=$((TOTAL + 1))
+    n=1
+    while :; do
+      rc=0
+      python3 "$ROOT/tests/inject_write.py" "$WORK/print_writes" "$n" "$mode" > "$WORK/got" || rc=$?
+      [ "$rc" = 2 ] && break # the program made fewer than n writes
+      if [ "$rc" != 0 ] || ! cmp -s "$WORK/got" "$WORK/want"; then
+        echo "  [FAIL] print_writes.oc (--backend $backend): write $n with $mode (exit $rc) printed:"
+        cat "$WORK/got"
+        exit 1
+      fi
+      n=$((n + 1))
+    done
+    if [ "$n" -le 7 ]; then
+      echo "  [FAIL] print_writes.oc (--backend $backend): only $((n - 1)) writes injected ($mode)"
+      exit 1
+    fi
+    echo "  [PASS] print_writes.oc (--backend $backend): each of $((n - 1)) writes hit by $mode, all output kept"
+    PASS=$((PASS + 1))
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Standard input: stdin_line, stdin_i64, stdin_all (and the deprecated read_*) ==="
 WORK="$(mktemp -d)"
 { printf '  Ada \r\n-42\n7x\n-2147483649\nabc\r\n\n'; head -c 100000 /dev/zero | tr '\0' x; printf '\ntail1\ntail2'; } > "$WORK/input"
