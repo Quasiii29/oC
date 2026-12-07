@@ -367,6 +367,23 @@ fn is_type_ptr(t: string) -> bool {
     return false;
 }
 
+// T for *T, *mut T, &T and &mut T; "" for anything else. A reference reads like a pointer (#135).
+fn cg_pointee(t: string) -> string {
+    if starts_with(t, "*mut ") || starts_with(t, "&mut ") { return t[5..t.len]; }
+    if starts_with(t, "*") || starts_with(t, "&") { return t[1..t.len]; }
+    return "";
+}
+
+// T for [N]T or []T.
+fn cg_pointee_elem(t: string) -> string {
+    let mut close: usize = 1;
+    while close < t.len {
+        if t[close] == 93 { return t[close + 1..t.len]; }
+        close = close + 1;
+    }
+    return "";
+}
+
 fn is_type_str(t: string) -> bool {
     return str_eq(t, "string");
 }
@@ -395,11 +412,12 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr.tag == NODE_INDEX { elem_of = true; }
     if elem_of { // *p, p[i], a[i]: the element type, which may be a pointer (*mut *S, [4]*S)
         let pt: string = cg_expr_type(expr.left, out);
-        if pt.len > 5 {
-            if str_eq(pt[0..5], "*mut ") { return pt[5..pt.len]; }
+        let to: string = cg_pointee(pt);
+        if to.len > 0 { // through a pointer or reference; p[i] on a *[N]T or &[N]T is an element
+            if expr.tag == NODE_INDEX && starts_with(to, "[") { return cg_pointee_elem(to); }
+            return to;
         }
         if pt.len > 1 {
-            if pt[0] == 42 { return pt[1..pt.len]; }
             if expr.tag == NODE_INDEX {
                 if pt[0] == 91 { // [N]T or []T
                     let mut close: usize = 1;
@@ -425,12 +443,7 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     }
     if expr.tag == NODE_FIELD_ACCESS {
         let mut st: string = cg_expr_type(expr.left, out);
-        if st.len > 5 {
-            if str_eq(st[0..5], "*mut ") { st = st[5..st.len]; }
-        }
-        if st.len > 1 {
-            if st[0] == 42 { st = st[1..st.len]; } // '*'
-        }
+        if cg_pointee(st).len > 0 { st = cg_pointee(st); } // p.f through *S or &S
         if str_eq(st, "string") {
             if str_eq(expr.tok.slice, "len") { return "usize"; }
             if str_eq(expr.tok.slice, "ptr") { return "*u8"; }
@@ -1076,8 +1089,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         // __OC_AT bounds-checks fixed-size arrays ([N]T) against N; raw pointers stay unchecked.
         // Through p: *[N]T, p[i] is element i of the array p points to.
         let base_t: string = cg_expr_type(expr.left, out);
-        let mut via_array_ptr: bool = starts_with(base_t, "*[");
-        if starts_with(base_t, "*mut [") { via_array_ptr = true; }
+        let via_array_ptr: bool = starts_with(cg_pointee(base_t), "["); // also &[N]T (#135)
         buf_append(out, "__OC_AT((");
         if via_array_ptr {
             buf_append(out, "*(__oc_notnull(");
