@@ -1036,21 +1036,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         remove_private_tmp_dir(&mut arena, tmp_dir);
         arena_deinit(&mut arena);
 
-        // POSIX system() returns a wait status; the Windows CRT returns the exit code itself.
-        let mut exit_code: i32 = raw_ret;
-        if !host_is_windows {
-            if raw_ret < 0 {
-                exit_code = 1;
-            } else {
-                let sig: i32 = raw_ret % 128;
-                if sig != 0 {
-                    exit_code = 128 + sig;
-                } else {
-                    exit_code = (raw_ret / 256) % 256;
-                }
-            }
-        }
-        return exit_code;
+        // system() gives the program's exit status on both backends (128 + a signal that ended it).
+        if raw_ret < 0 { return 1; }
+        return raw_ret;
     }
 
     remove_private_tmp_dir(&mut arena, tmp_dir);

@@ -23,6 +23,7 @@ __declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);
 #include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/time.h>
+#include <sys/wait.h>
 #ifdef __linux__
 #include <sys/syscall.h>
 #endif
@@ -53,6 +54,11 @@ __declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);
 #undef ntohl
 #endif
 
+#ifdef _WIN32
+static inline int32_t __oc_system(const void* c) { return system((const char*)c); }
+#else
+static inline int32_t __oc_system(const void* c) { if (!c) return system(NULL) ? 1 : 0; int s = system((const char*)c); if (s == -1) return -1; if (WIFEXITED(s)) return WEXITSTATUS(s); if (WIFSIGNALED(s)) return 128 + WTERMSIG(s); return s; }
+#endif
 static int __oc_argc = 0;
 static char** __oc_argv = 0;
 static inline int32_t sys_argc(void) { return (int32_t)__oc_argc; }
@@ -16293,7 +16299,12 @@ void codegen_expr_node(AstNode* expr, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
     return;
     }
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("system"), .len = sizeof("system") - 1 })) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_system"), .len = sizeof("__oc_system") - 1 });
+    }
+    else {
     buf_append_ident(out, ((((__oc_notnull(expr))->tok)).slice));
+    }
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
     AstNode* arg = ((__oc_notnull(expr))->left);
     while (__OC_SEQ(arg, !=, ((AstNode*)(0)))) {
@@ -16835,6 +16846,7 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/mman.h>\012"), .len = sizeof("#include <sys/mman.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/socket.h>\012"), .len = sizeof("#include <sys/socket.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/time.h>\012"), .len = sizeof("#include <sys/time.h>\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#include <sys/wait.h>\012"), .len = sizeof("#include <sys/wait.h>\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef __linux__\012#include <sys/syscall.h>\012#endif\012"), .len = sizeof("#ifdef __linux__\012#include <sys/syscall.h>\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifndef MAP_ANONYMOUS\012#define MAP_ANONYMOUS MAP_ANON\012#endif\012"), .len = sizeof("#ifndef MAP_ANONYMOUS\012#define MAP_ANONYMOUS MAP_ANON\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifndef MSG_NOSIGNAL\012#define MSG_NOSIGNAL 0\012#endif\012"), .len = sizeof("#ifndef MSG_NOSIGNAL\012#define MSG_NOSIGNAL 0\012#endif\012") - 1 });
@@ -16846,6 +16858,11 @@ void codegen_program(AstNode* root, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef ntohs\012#undef ntohs\012#endif\012"), .len = sizeof("#ifdef ntohs\012#undef ntohs\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef htonl\012#undef htonl\012#endif\012"), .len = sizeof("#ifdef htonl\012#undef htonl\012#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef ntohl\012#undef ntohl\012#endif\012\012"), .len = sizeof("#ifdef ntohl\012#undef ntohl\012#endif\012\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#ifdef _WIN32\012"), .len = sizeof("#ifdef _WIN32\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline int32_t __oc_system(const void* c) { return system((const char*)c); }\012"), .len = sizeof("static inline int32_t __oc_system(const void* c) { return system((const char*)c); }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#else\012"), .len = sizeof("#else\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline int32_t __oc_system(const void* c) { if (!c) return system(NULL) \077 1 : 0; int s = system((const char*)c); if (s == -1) return -1; if (WIFEXITED(s)) return WEXITSTATUS(s); if (WIFSIGNALED(s)) return 128 + WTERMSIG(s); return s; }\012"), .len = sizeof("static inline int32_t __oc_system(const void* c) { if (!c) return system(NULL) \077 1 : 0; int s = system((const char*)c); if (s == -1) return -1; if (WIFEXITED(s)) return WEXITSTATUS(s); if (WIFSIGNALED(s)) return 128 + WTERMSIG(s); return s; }\012") - 1 });
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("#endif\012"), .len = sizeof("#endif\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static int __oc_argc = 0;\012"), .len = sizeof("static int __oc_argc = 0;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static char** __oc_argv = 0;\012"), .len = sizeof("static char** __oc_argv = 0;\012") - 1 });
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("static inline int32_t sys_argc(void) { return (int32_t)__oc_argc; }\012"), .len = sizeof("static inline int32_t sys_argc(void) { return (int32_t)__oc_argc; }\012") - 1 });
@@ -23583,7 +23600,7 @@ int32_t run_sys_cmd(oc_string cmd) {
     buf_deinit((&(b)));
     return ((int32_t)1);
     }
-    int32_t ret = system(((uint8_t*)(((b).buffer))));
+    int32_t ret = __oc_system(((uint8_t*)(((b).buffer))));
     buf_deinit((&(b)));
     return ret;
 }
@@ -24156,7 +24173,7 @@ int main(int argc, char** argv) {
     arena_deinit((&(arena)));
     return ((int32_t)1);
     }
-    int32_t ret = system(((uint8_t*)(((cmd_buf).buffer))));
+    int32_t ret = __oc_system(((uint8_t*)(((cmd_buf).buffer))));
     buf_deinit((&(cmd_buf)));
     buf_deinit((&(out)));
     unlink_file(stage_c_path);
@@ -24202,26 +24219,14 @@ int main(int argc, char** argv) {
     ak = __OC_ADD(ak, ((int32_t)1));
     }
     buf_append_u8((&(run_cmd)), ((uint8_t)0));
-    int32_t raw_ret = system(((uint8_t*)(((run_cmd).buffer))));
+    int32_t raw_ret = __oc_system(((uint8_t*)(((run_cmd).buffer))));
     buf_deinit((&(run_cmd)));
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
-    int32_t exit_code = raw_ret;
-    if ((!host_is_windows)) {
     if (__OC_SEQ(raw_ret, <, ((int32_t)0))) {
-    exit_code = ((int32_t)1);
+    return ((int32_t)1);
     }
-    else {
-    int32_t sig = __OC_MOD(raw_ret, ((int32_t)128));
-    if (__OC_SEQ(sig, !=, ((int32_t)0))) {
-    exit_code = __OC_ADD(((int32_t)128), sig);
-    }
-    else {
-    exit_code = __OC_MOD(__OC_DIV(raw_ret, ((int32_t)256)), ((int32_t)256));
-    }
-    }
-    }
-    return exit_code;
+    return raw_ret;
     }
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));

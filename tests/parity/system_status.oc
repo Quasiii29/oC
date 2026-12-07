@@ -1,0 +1,10 @@
+// system() returns the command's exit status on both backends (#140): the C backend passed
+// libc's raw wait status through (768 for `exit 3`). A signal gives 128 + its number.
+extern fn system(cmd: *u8) -> i32;
+
+fn main() {
+    print(system("exit 3".ptr));
+    print(system("exit 0".ptr));
+    print(system("exit 255".ptr));
+    print(system("kill -9 $$".ptr));
+}
