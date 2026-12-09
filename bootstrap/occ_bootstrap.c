@@ -584,6 +584,8 @@ struct Parser {
     SourceMap* srcmap;
     uint32_t depth;
     bool too_deep;
+    uint32_t err_line;
+    uint32_t err_col;
 };
 
 struct VarInfo {
@@ -3931,6 +3933,11 @@ void parser_error(Parser* p, Token tok, oc_string msg) {
     return;
     }
     }
+    if ((__OC_SEQ(((tok).line), ==, ((__oc_notnull(p))->err_line)) && __OC_SEQ(((tok).col), ==, ((__oc_notnull(p))->err_col)))) {
+    return;
+    }
+    ((__oc_notnull(p))->err_line) = ((tok).line);
+    ((__oc_notnull(p))->err_col) = ((tok).col);
     print_src_loc(((__oc_notnull(p))->srcmap), tok);
     print_str_raw(msg);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(" '"), .len = sizeof(" '") - 1 });
@@ -3950,7 +3957,7 @@ Parser parser_init(oc_string source, Arena* arena) {
     if (__OC_SEQ(((cur).tag), ==, TOK_ERROR)) {
     err = true;
     }
-    return (Parser){ .lex = lex, .current = cur, .arena = arena, .allow_struct_init = true, .has_error = err, .loop_depth = ((int32_t)0), .srcmap = ((SourceMap*)(0)), .depth = ((uint32_t)0), .too_deep = false };
+    return (Parser){ .lex = lex, .current = cur, .arena = arena, .allow_struct_init = true, .has_error = err, .loop_depth = ((int32_t)0), .srcmap = ((SourceMap*)(0)), .depth = ((uint32_t)0), .too_deep = false, .err_line = ((uint32_t)0), .err_col = ((uint32_t)0) };
 }
 
 bool parse_deeper(Parser* p) {
@@ -4602,7 +4609,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool __oc_discard_2918_17 = parse_deeper(p);
+    bool __oc_discard_2925_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -24678,7 +24685,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_19368_9 = unlink_file(out_path);
+    bool __oc_discard_19375_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
     bool first = true;

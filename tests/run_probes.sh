@@ -85,8 +85,11 @@ done
 check_case "rejected program: file:line:col diagnostic, exit 1" 1 "$WORK/bad.oc:3:11: error: undefined variable 'y'" "$OCC" check "$WORK/bad.oc"
 check_case "stdin with --assume-path: reported as that file" 1 "src/app.oc:3:11: error: undefined variable 'y'" sh -c '"$1" check - --assume-path src/app.oc < "$2"' sh "$OCC" "$WORK/bad.oc"
 check_case "stdin without --assume-path is refused" 1 "error: occ check - reads the source from stdin and needs --assume-path <file.oc>: the name it is reported and resolved as" sh -c '"$1" check - < "$2"' sh "$OCC" "$WORK/bad.oc"
+printf 'fn main() {\n    print(1);\n}\nfn broken( {\n' > "$WORK/cascade.oc"
+check_case "one parse error per place, not the cascade recovering from it makes" 1 "$WORK/cascade.oc:4:12: parse error: unexpected '{'
+compilation aborted due to parse errors" "$OCC" check "$WORK/cascade.oc"
 check_case "imports resolve from the --assume-path directory" 1 "$WORK/app.oc:4:11: error: undefined variable 'z'" sh -c 'cd / && "$1" check - --assume-path "$2" < "$2"' sh "$OCC" "$WORK/app.oc"
-if [ "$(ls "$WORK" | tr '\n' ' ')" != "app.oc bad.oc good.oc lib.oc " ]; then
+if [ "$(ls "$WORK" | tr '\n' ' ')" != "app.oc bad.oc cascade.oc good.oc lib.oc " ]; then
   echo "  [FAIL] occ check left files behind: $(ls "$WORK")"
   exit 1
 fi

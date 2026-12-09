@@ -17,6 +17,8 @@ struct Parser {
     srcmap: *SourceMap, // set by the driver before parsing; null prints combined-source lines
     depth: u32,          // nesting of the expression being parsed (see parse_deeper)
     too_deep: bool,      // reported; later parse errors would only be its echoes
+    err_line: u32,       // where the last parse error was reported: one error per place,
+    err_col: u32,        // not the cascade that recovering from it produces there
 }
 
 // The deepest expression accepted (a chain of 1000 operands). Every later pass walks
@@ -46,6 +48,9 @@ fn parser_error(p: *mut Parser, tok: Token, msg: string) {
     if tok.tag == TOK_EOF {
         if p.has_error { return; } // running off the end after an earlier error
     }
+    if tok.line == p.err_line && tok.col == p.err_col { return; }
+    p.err_line = tok.line;
+    p.err_col = tok.col;
     print_src_loc(p.srcmap, tok);
     print_str_raw(msg);
     print_str_raw(" '");
@@ -70,6 +75,8 @@ fn parser_init(source: string, arena: *mut Arena) -> Parser {
         srcmap: (0).as(*SourceMap),
         depth: 0,
         too_deep: false,
+        err_line: 0,
+        err_col: 0,
     };
 }
 
