@@ -32,8 +32,8 @@ jobs:
           printf 'import "std/mem.oc";\nfn main() {\n    let mut a: Arena = arena_init(4096);\n    arena_deinit(&mut a);\n    print("std ok");\n}\n' > t.oc
           test "$(occ run t.oc)" = "std ok"
 
-      - name: The installed occ-lsp launcher serves the scripted LSP client
-        run: OCC_LSP="$HOME/.local/bin/occ-lsp" python3 tests/test_lsp.py
+      - name: The installed occ starts the language server (occ lsp) for the scripted LSP client
+        run: python3 tests/test_lsp.py "$HOME/.local/bin/occ" --occ-lsp
 
       - name: Every example in docs/*.html and README.md builds (or is rejected as documented)
         run: python3 tests/check_docs.py
@@ -128,10 +128,10 @@ jobs:
           printf 'import "std/mem.oc";\nfn main() {\n    let mut a: Arena = arena_init(4096);\n    arena_deinit(&mut a);\n    print("std ok");\n}\n' > t.oc
           test "$(occ run t.oc)" = "std ok"
 
-      - name: Language server, scripted LSP client (directly, then through the installed occ-lsp)
+      - name: Language server, scripted LSP client (directly, then through the installed occ lsp)
         run: |
           python3 tests/test_lsp.py bin/occ
-          OCC_LSP="$HOME/.local/bin/occ-lsp" python3 tests/test_lsp.py
+          python3 tests/test_lsp.py "$HOME/.local/bin/occ" --occ-lsp
 
       - name: Cross-compile a Windows PE32+ from macOS (--backend native)
         run: |
@@ -218,13 +218,12 @@ jobs:
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -notcontains $bin) { Write-Error "user PATH does not contain $bin"; exit 1 }
 
-      - name: Language server, scripted LSP client (Windows Python; occ.exe, then occ-lsp.cmd)
+      - name: Language server, scripted LSP client (Windows Python; directly, then through occ.exe lsp)
         shell: pwsh
         run: |
           python tests\test_lsp.py bin\occ.exe
           if ($LASTEXITCODE -ne 0) { exit 1 }
-          $env:OCC_LSP = (Resolve-Path .\bin\occ-lsp.cmd).Path
-          python tests\test_lsp.py bin\occ.exe
+          python tests\test_lsp.py bin\occ.exe --occ-lsp
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Native PE32+ std runtime (arenas and file I/O on KERNEL32, no C compiler)
