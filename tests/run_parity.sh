@@ -5,7 +5,7 @@
 #
 #   tests/run_parity.sh [path/to/occ]
 #
-# Prints one [PASS] / [SKIP] line per test; exits 1 at the first failure.
+# Prints one [PASS] / [SKIP] / [FAIL] line per test, and exits 1 if any test failed.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -28,6 +28,7 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 pass=0
 skipped=0
+failed=0
 for t in "$ROOT"/tests/parity/*.oc; do
   base="$(basename "$t")"
   reason="$(skip_reason "${base%.oc}")"
@@ -36,8 +37,14 @@ for t in "$ROOT"/tests/parity/*.oc; do
     skipped=$((skipped + 1))
     continue
   fi
+  built=1
   for backend in c native; do
-    "$OCC" build "$t" -o "$WORK/p_$backend" --backend "$backend" >/dev/null
+    if ! "$OCC" build "$t" -o "$WORK/p_$backend" --backend "$backend" >"$WORK/build.log" 2>&1; then
+      echo "  [FAIL] $base does not build with --backend $backend:"
+      cat "$WORK/build.log"
+      built=0
+      break
+    fi
     set +e
     "$WORK/p_$backend$EXE" </dev/null >"$WORK/$backend.raw" 2>&1
     echo "exit $?" >>"$WORK/$backend.raw"
@@ -45,21 +52,28 @@ for t in "$ROOT"/tests/parity/*.oc; do
     # The C backend's stdout is in text mode on Windows (\n is written as \r\n).
     tr -d '\r' <"$WORK/$backend.raw" >"$WORK/$backend.out"
   done
+  if [ "$built" -eq 0 ]; then
+    failed=$((failed + 1))
+    continue
+  fi
   want="${t%.oc}.expected"
   if [ -f "$want" ]; then
     tr -d '\r' <"$want" >"$WORK/want"
     if ! cmp -s "$WORK/c.out" "$WORK/want"; then
       echo "  [FAIL] $base: output differs from $(basename "$want"):"
       diff "$WORK/c.out" "$WORK/want" || true
-      exit 1
+      failed=$((failed + 1))
+      continue
     fi
   fi
   if ! cmp -s "$WORK/c.out" "$WORK/native.out"; then
     echo "  [FAIL] $base: C and native output differ:"
     diff "$WORK/c.out" "$WORK/native.out" || true
-    exit 1
+    failed=$((failed + 1))
+    continue
   fi
   echo "  [PASS] $base (identical output on both backends)"
   pass=$((pass + 1))
 done
-echo "parity: $pass passed, $skipped skipped on $PLATFORM"
+echo "parity: $pass passed, $skipped skipped, $failed failed on $PLATFORM"
+[ "$failed" -eq 0 ]
