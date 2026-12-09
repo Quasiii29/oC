@@ -57,6 +57,86 @@ else
   PASS=$((PASS + 1))
 fi
 
+echo "=== CLI: occ check (front end and checkers, no code) ==="
+WORK="$(mktemp -d)"
+printf 'fn main() {\n    let x: i32 = 1;\n    print(x);\n}\n' > "$WORK/good.oc"
+printf 'fn main() {\n    let x: i32 = 1;\n    print(y);\n}\n' > "$WORK/bad.oc"
+printf 'fn twice(a: i32) -> i32 { return a * 2; }\n' > "$WORK/lib.oc"
+printf 'import "lib.oc";\nfn main() {\n    print(twice(2));\n    print(z);\n}\n' > "$WORK/app.oc"
+# check_case <name> <expected status> <expected output> <command...>
+check_case() {
+  local name="$1" want_rc="$2" want="$3"
+  shift 3
+  TOTAL=$((TOTAL + 1))
+  local got rc=0
+  got="$("$@" 2>&1)" || rc=$?
+  if [ "$rc" = "$want_rc" ] && [ "$got" = "$want" ]; then
+    echo "  [PASS] $name"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $name: exit $rc (want $want_rc), output:"
+    printf '%s\n' "$got"
+    exit 1
+  fi
+}
+for backend in c native; do
+  check_case "accepted program ($backend): exit 0, no output, no files" 0 "" "$OCC" check "$WORK/good.oc" --backend "$backend"
+done
+check_case "rejected program: file:line:col diagnostic, exit 1" 1 "$WORK/bad.oc:3:11: error: undefined variable 'y'" "$OCC" check "$WORK/bad.oc"
+check_case "stdin with --assume-path: reported as that file" 1 "src/app.oc:3:11: error: undefined variable 'y'" sh -c '"$1" check - --assume-path src/app.oc < "$2"' sh "$OCC" "$WORK/bad.oc"
+check_case "stdin without --assume-path is refused" 1 "error: occ check - reads the source from stdin and needs --assume-path <file.oc>: the name it is reported and resolved as" sh -c '"$1" check - < "$2"' sh "$OCC" "$WORK/bad.oc"
+check_case "imports resolve from the --assume-path directory" 1 "$WORK/app.oc:4:11: error: undefined variable 'z'" sh -c 'cd / && "$1" check - --assume-path "$2" < "$2"' sh "$OCC" "$WORK/app.oc"
+if [ "$(ls "$WORK" | tr '\n' ' ')" != "app.oc bad.oc good.oc lib.oc " ]; then
+  echo "  [FAIL] occ check left files behind: $(ls "$WORK")"
+  exit 1
+fi
+# --diagnostics=json: one array, parsed by a real JSON parser.
+TOTAL=$((TOTAL + 1))
+rc=0
+json="$("$OCC" check "$WORK/app.oc" --diagnostics=json)" || rc=$?
+if [ "$rc" = 1 ] && printf '%s' "$json" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert len(d) == 1, d
+e = d[0]
+assert e["file"] == sys.argv[1] and e["line"] == 4 and e["column"] == 11, e
+assert e["severity"] == "error" and e["kind"] == "error", e
+assert e["message"] == "undefined variable '"'"'z'"'"'", e
+assert e["code"].startswith("OC") and len(e["code"]) == 10, e
+' "$WORK/app.oc" && [ "$("$OCC" check "$WORK/good.oc" --diagnostics=json | tr -d '\n')" = "[]" ]; then
+  echo "  [PASS] --diagnostics=json: file, line, column, severity, kind, code, message; [] when accepted"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] --diagnostics=json (exit $rc):"
+  printf '%s\n' "$json"
+  exit 1
+fi
+# Errors about the command line itself are JSON too (line 0: not about a place in the source).
+TOTAL=$((TOTAL + 1))
+if { "$OCC" check "$WORK/good.oc" --target nope --diagnostics=json || true; } | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert len(d) == 1 and d[0]["line"] == 0 and "nope" in d[0]["message"], d
+'; then
+  echo "  [PASS] --diagnostics=json: a command-line error is a JSON diagnostic at line 0"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] --diagnostics=json printed something that is not one JSON diagnostic for --target nope"
+  exit 1
+fi
+# The code is stable: the same diagnostic about another name has the same code; a CWE is its code.
+TOTAL=$((TOTAL + 1))
+code_of() { { "$OCC" check "$1" --diagnostics=json || true; } | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["code"])'; }
+printf 'extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;\nfn main() {\n    let fd: i32 = sys_open("x".ptr, 0, 0);\n    print(fd);\n}\n' > "$WORK/leak.oc"
+if [ "$(code_of "$WORK/bad.oc")" = "$(code_of "$WORK/app.oc")" ] && [ "$(code_of "$WORK/leak.oc")" = "CWE-775" ]; then
+  echo "  [PASS] diagnostic codes: one per kind of diagnostic, CWE-775 for a descriptor leak"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] diagnostic codes: $(code_of "$WORK/bad.oc") $(code_of "$WORK/app.oc") $(code_of "$WORK/leak.oc")"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== Install layout: occ by name, through a symlink, from another directory ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

@@ -54,6 +54,9 @@ struct ModuleLoader {
     visited_count: usize,
     map: SourceMap,  // which file each line of the combined source came from
     lines: u32,      // newlines in the combined source so far
+    // occ check --assume-path P: the main module is main_src (stdin or another file), named P.
+    main_path: string,
+    main_src: string,
 }
 
 fn arena_dup_str(arena: *mut Arena, s: string) -> string {
@@ -157,6 +160,13 @@ fn load_module_recursive(
     let mut bytes: i64 = -1;
     let mut resolved_path: string = path;
     let mut shown_path: string = path; // name used in diagnostics
+    let mut text: *u8 = file_buf.as(*u8);
+    if loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path) {
+        // The text of the file being checked comes from memory (an editor's unsaved buffer);
+        // its imports resolve from P's directory, as for the file itself.
+        text = loader.main_src.ptr;
+        bytes = loader.main_src.len.as(i64);
+    }
 
     if base_dir.len > 0 {
         if path.len > 0 {
@@ -211,13 +221,15 @@ fn load_module_recursive(
     }
 
     if bytes < 0 {
-        print("error: failed to read file: ");
-        print(path);
+        print_str_raw("error: failed to read file '");
+        print_str_raw(path);
+        print("'");
         return false;
     }
     if bytes >= 2097152 {
-        print("error: source file exceeds 2 MiB module limit:");
-        print(path);
+        print_str_raw("error: source file '");
+        print_str_raw(path);
+        print("' exceeds the 2 MiB module limit");
         return false;
     }
 
@@ -243,7 +255,7 @@ fn load_module_recursive(
     let cur_dir: string = dir_of_path(arena, resolved_path);
 
     let src: string = string {
-        ptr: file_buf.as(*u8),
+        ptr: text,
         len: bytes.as(usize),
     };
 
@@ -302,8 +314,9 @@ fn load_module_recursive(
     while nl < src.len {
         if src[nl] == 10 { loader.lines = loader.lines + 1; }
         if src[nl] == 0 {
-            print("error: source file contains a NUL byte:");
-            print(shown_path);
+            print_str_raw("error: source file '");
+            print_str_raw(shown_path);
+            print("' contains a NUL byte");
             return false;
         }
         nl = nl + 1;
@@ -404,10 +417,213 @@ fn print_usage() {
     print("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)");
     print("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)");
     print("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)");
+    print("       occ check <input.oc> [--backend c|native] [--target <target>] [--assume-path <file.oc>] [--diagnostics=json]");
+    print("       check: parse and run every checker, make no code; exit 0 if the program is accepted, 1 with its diagnostics if not");
+    print("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory");
+    print("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}");
     print("       occ install | update | version | help   (also: --version, -v, --help, -h)");
     print("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
     print("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)");
     print("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64");
+}
+
+// JSON text for s: quotes, backslashes and control characters escaped.
+fn print_json_str(s: string) {
+    print_str_raw("\"");
+    let mut start: usize = 0;
+    let mut i: usize = 0;
+    while i < s.len {
+        let c: u8 = s[i];
+        if c == 34 || c == 92 || c < 32 {
+            print_str_raw(s[start..i]);
+            if c == 34 { print_str_raw("\\\""); }
+            else if c == 92 { print_str_raw("\\\\"); }
+            else if c == 10 { print_str_raw("\\n"); }
+            else if c == 9 { print_str_raw("\\t"); }
+            else { print_str_raw(" "); }
+            start = i + 1;
+        }
+        i = i + 1;
+    }
+    print_str_raw(s[start..s.len]);
+    print_str_raw("\"");
+}
+
+fn is_digit_byte(c: u8) -> bool { return c >= 48 && c <= 57; }
+
+// A stable code for a diagnostic: its CWE when it names one ("(CWE-775)"), else "OC" and the
+// FNV-1a hash of the message with each quoted name ('x') replaced by '_', so the same kind of
+// diagnostic has the same code whatever it is about.
+fn print_diag_code(msg: string) {
+    let cwe: i64 = find(msg, "(CWE-");
+    if cwe >= 0 {
+        let a: usize = cwe.as(usize) + 1;
+        let mut b: usize = a + 4;
+        while b < msg.len && is_digit_byte(msg[b]) { b = b + 1; }
+        print_json_str(msg[a..b]);
+        return;
+    }
+    let mut h: u32 = 2166136261;
+    let mut i: usize = 0;
+    let mut quoted: bool = false;
+    while i < msg.len {
+        let c: u8 = msg[i];
+        if c == 39 {
+            quoted = !quoted;
+            h = wrapping_mul(h ^ 95, 16777619); // the whole quoted name hashes as one '_'
+        } else if !quoted {
+            h = wrapping_mul(h ^ c.as(u32), 16777619);
+        }
+        i = i + 1;
+    }
+    let hex: string = "0123456789abcdef";
+    let mut digits: [8]u8 = [0];
+    let mut k: usize = 8;
+    while k > 0 {
+        k = k - 1;
+        digits[k] = hex[(h % 16).as(usize)];
+        h = h / 16;
+    }
+    print_str_raw("\"OC");
+    print_str_raw(string { ptr: (&digits).as(*u8), len: 8 });
+    print_str_raw("\"");
+}
+
+// One diagnostic line ("file:line:col: kind: message", or "error: message" without a place) as a
+// JSON object; anything else (a summary such as "compilation aborted ...") is not a diagnostic.
+fn print_diag_json(line: string, fallback_file: string, first: bool) -> bool {
+    let mut file: string = fallback_file;
+    let mut ln: string = "0";
+    let mut col: string = "0";
+    let mut rest: string = line;
+    // file:line:col: is found from the left, so a drive letter (C:\...) stays in the file name.
+    let mut i: usize = 0;
+    while i < line.len {
+        if line[i] == 58 { // ':'
+            let mut j: usize = i + 1;
+            while j < line.len && is_digit_byte(line[j]) { j = j + 1; }
+            if j > i + 1 && j < line.len && line[j] == 58 {
+                let mut k: usize = j + 1;
+                while k < line.len && is_digit_byte(line[k]) { k = k + 1; }
+                if k > j + 1 && k + 1 < line.len && line[k] == 58 && line[k + 1] == 32 {
+                    file = line[0..i];
+                    ln = line[i + 1..j];
+                    col = line[j + 1..k];
+                    rest = line[k + 2..line.len];
+                    break;
+                }
+            }
+        }
+        i = i + 1;
+    }
+    let mut kind: string = "";
+    let mut severity: string = "error";
+    if starts_with(rest, "security error: ") { kind = "security"; rest = rest[16..rest.len]; }
+    else if starts_with(rest, "parse error: ") { kind = "parse"; rest = rest[13..rest.len]; }
+    else if starts_with(rest, "error: ") { kind = "error"; rest = rest[7..rest.len]; }
+    else if starts_with(rest, "warning: ") { kind = "warning"; severity = "warning"; rest = rest[9..rest.len]; }
+    else if starts_with(rest, "native codegen error: ") { kind = "backend"; rest = rest[22..rest.len]; }
+    if kind.len == 0 { return false; }
+    if !first { print_str_raw(","); }
+    print_str_raw("\n{\"file\":");
+    print_json_str(file);
+    print_str_raw(",\"line\":");
+    print_str_raw(ln);
+    print_str_raw(",\"column\":");
+    print_str_raw(col);
+    print_str_raw(",\"severity\":");
+    print_json_str(severity);
+    print_str_raw(",\"kind\":");
+    print_json_str(kind);
+    print_str_raw(",\"code\":");
+    print_diag_code(rest);
+    print_str_raw(",\"message\":");
+    print_json_str(rest);
+    print_str_raw("}");
+    return true;
+}
+
+// occ check --diagnostics=json: runs the same check in a child occ through the shell (as occ run
+// runs programs), its output in a private temporary file, and prints that output as a JSON array.
+// shortcut: re-running occ keeps the compiler's many diagnostic sites plain text; collect them
+// in-process if a client needs more than one diagnostic per run or an end position.
+fn check_as_json(argv0: string, in_file: string, assume_path: string, is_native: bool, target_name: string, host_is_windows: bool) -> i32 {
+    let mut shown: string = in_file;
+    if assume_path.len > 0 { shown = assume_path; }
+    let mut unsafe_arg: string = "";
+    if !is_safe_path(in_file, host_is_windows) { unsafe_arg = "error: unsafe characters in file path"; }
+    if assume_path.len > 0 && !is_safe_path(assume_path, host_is_windows) { unsafe_arg = "error: unsafe characters in file path"; }
+    if target_name.len > 0 && !is_safe_path(target_name, host_is_windows) { unsafe_arg = "error: unsafe characters in --target"; }
+    if unsafe_arg.len > 0 {
+        print_str_raw("[");
+        print_diag_json(unsafe_arg, shown, true);
+        print("\n]");
+        return 1;
+    }
+    let mut arena: Arena = arena_init(8388608);
+    let tmp: string = make_private_tmp_dir(&mut arena, host_is_windows);
+    if tmp.len == 0 {
+        print_str_raw("[");
+        print_diag_json("error: could not create a private temporary directory", shown, true);
+        print("\n]");
+        arena_deinit(&mut arena);
+        return 1;
+    }
+    let out_path: string = str_concat(&mut arena, tmp, "/diagnostics.txt");
+    // Each value goes into the shell command only inside its is_safe_path check (the taint
+    // checker's barrier): no spaces, quotes or shell characters.
+    let mut cmd: CodeBuffer = buf_init(4096);
+    if is_safe_path(argv0, host_is_windows) {
+        buf_append(&mut cmd, argv0);
+    } else {
+        buf_append(&mut cmd, "occ"); // started from a path the shell cannot take unquoted: use PATH
+    }
+    buf_append(&mut cmd, " check ");
+    if is_safe_path(in_file, host_is_windows) { buf_append(&mut cmd, in_file); }
+    if assume_path.len > 0 {
+        if is_safe_path(assume_path, host_is_windows) {
+            buf_append(&mut cmd, " --assume-path ");
+            buf_append(&mut cmd, assume_path);
+        }
+    }
+    if is_native { buf_append(&mut cmd, " --backend native"); }
+    if target_name.len > 0 {
+        if is_safe_path(target_name, host_is_windows) {
+            buf_append(&mut cmd, " --target ");
+            buf_append(&mut cmd, target_name);
+        }
+    }
+    buf_append(&mut cmd, " > ");
+    buf_append(&mut cmd, out_path);
+    buf_append(&mut cmd, " 2>&1");
+    let rc: i32 = run_sys_cmd(buf_to_string(&mut cmd));
+    buf_deinit(&mut cmd);
+    let buf: *mut u8 = str_alloc(&mut arena, 1048576);
+    let n: i64 = read_file(out_path, buf, 1048576);
+    let _ = unlink_file(out_path);
+    remove_private_tmp_dir(&mut arena, tmp);
+    print_str_raw("[");
+    let mut first: bool = true;
+    if n > 0 {
+        let text: string = string { ptr: buf.as(*u8), len: n.as(usize) };
+        let mut start: usize = 0;
+        let mut i: usize = 0;
+        while i <= text.len {
+            if i == text.len || text[i] == 10 {
+                let mut end: usize = i;
+                if end > start && text[end - 1] == 13 { end = end - 1; } // CRLF on Windows
+                if end > start {
+                    if print_diag_json(text[start..end], shown, first) { first = false; }
+                }
+                start = i + 1;
+            }
+            i = i + 1;
+        }
+    }
+    print("\n]");
+    arena_deinit(&mut arena);
+    if rc == 0 { return 0; }
+    return 1;
 }
 
 fn run_sys_cmd(cmd: string) -> i32 {
@@ -574,6 +790,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
     let mut panic_loc: bool = false;
     let mut target_name: string = "";
     let mut target_explicit: bool = false;
+    let mut is_check: bool = false;     // occ check: front end and checkers, no code
+    let mut assume_path: string = "";
+    let mut diag_json: bool = false;
 
     let mut i: i32 = 1;
     if i < argc {
@@ -598,6 +817,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
             is_run = true;
             i = i + 1;
         } else if str_eq(first, "build") {
+            i = i + 1;
+        } else if str_eq(first, "check") {
+            is_check = true;
             i = i + 1;
         }
     }
@@ -647,6 +869,20 @@ fn main(argc: i32, argv: **u8) -> i32 {
             arena_poison = true;
         } else if str_eq(arg, "--panic-loc") {
             panic_loc = true;
+        } else if is_check && str_eq(arg, "--assume-path") {
+            if i + 1 < argc {
+                assume_path = cstr_to_string(argv[i + 1]);
+                i = i + 1;
+            } else {
+                print("error: --assume-path requires a value");
+                return 1;
+            }
+        } else if is_check && str_eq(arg, "--diagnostics=json") {
+            diag_json = true;
+        } else if is_check && str_eq(arg, "--diagnostics=text") {
+            diag_json = false;
+        } else if is_check && str_eq(arg, "-") {
+            in_file_str = arg;              // the source comes from stdin (needs --assume-path)
         } else if str_eq(arg, "--help") {
             print_usage();
             return 0;
@@ -672,12 +908,16 @@ fn main(argc: i32, argv: **u8) -> i32 {
 
     let host: i32 = sys_host_target();
     let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
+    if is_check && diag_json { // a child occ check reports everything from here on; its output becomes JSON
+        return check_as_json(cstr_to_string(argv[0]), in_file_str, assume_path, is_native, target_name, host_is_windows);
+    }
     let mut target: i32 = host;
     if target_explicit {
         target = parse_target_name(target_name);
         if target < 0 {
-            print("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):");
-            print(target_name);
+            print_str_raw("error: unknown --target '");
+            print_str_raw(target_name);
+            print("' (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64)");
             return 1;
         }
     }
@@ -689,8 +929,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         if target != OC_TARGET_WINDOWS_X86_64 {
             if target != OC_TARGET_LINUX_X86_64 {
                 if target_explicit {
-                    print("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:");
-                    print(target_name);
+                    print_str_raw("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target '");
+                    print_str_raw(target_name);
+                    print("'");
                     return 1;
                 }
                 out_target = OC_TARGET_LINUX_X86_64;
@@ -699,7 +940,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
 
     let mut cc_cmd: string = "";
-    if !is_native {
+    if !is_native && !is_check {
         cc_cmd = c_compiler_for(target, host);
         if cc_cmd.len == 0 {
             print("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):");
@@ -722,6 +963,16 @@ fn main(argc: i32, argv: **u8) -> i32 {
         print("error: unsafe characters in file path");
         return 1;
     }
+    if is_check {
+        if str_eq(in_file_str, "-") && assume_path.len == 0 {
+            print("error: occ check - reads the source from stdin and needs --assume-path <file.oc>: the name it is reported and resolved as");
+            return 1;
+        }
+        if assume_path.len > 0 && !is_safe_path(assume_path, host_is_windows) {
+            print("error: unsafe characters in file path");
+            return 1;
+        }
+    }
     // The program runs through the shell (system), so each argument must be a plain word.
     // shortcut: no quoting; start the program without a shell if arguments with spaces are needed.
     let mut ra: i32 = run_args_from;
@@ -742,6 +993,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             is_temp_out = true;
         }
     }
+    if is_check { is_temp_out = true; } // occ check --backend native: the image is made, then discarded
     if !is_temp_out {
         if out_file_str.len == 0 {
             if out_target == OC_TARGET_WINDOWS_X86_64 {
@@ -777,7 +1029,36 @@ fn main(argc: i32, argv: **u8) -> i32 {
         visited_count: 0,
         map: SourceMap { count: 0, first_line: [0], path: [""] },
         lines: 0,
+        main_path: "",
+        main_src: "",
     };
+    if is_check && assume_path.len > 0 {
+        // `occ check - --assume-path P` reads the text from stdin; `occ check F --assume-path P`
+        // from F. Either way it is checked, and reported, as the file P.
+        if str_eq(in_file_str, "-") {
+            match stdin_all(&mut arena) {
+                Ok(t) => { loader.main_src = t; }
+                Err(_) => {
+                    print("error: could not read the source from stdin");
+                    arena_deinit(&mut arena);
+                    return 1;
+                }
+            }
+        } else {
+            let check_buf: *mut u8 = str_alloc(&mut arena, 2097152);
+            let n: i64 = read_file(in_file_str, check_buf, 2097152);
+            if n < 0 || n >= 2097152 {
+                print_str_raw("error: failed to read file '");
+                print_str_raw(in_file_str);
+                print("'");
+                arena_deinit(&mut arena);
+                return 1;
+            }
+            loader.main_src = string { ptr: check_buf.as(*u8), len: n.as(usize) };
+        }
+        loader.main_path = assume_path;
+        in_file_str = assume_path;
+    }
     let mut combined_buf: CodeBuffer = buf_init(8388608);
 
     let load_ok: bool = load_module_recursive(in_file_str, "", std_root, &mut combined_buf, &mut loader, &mut arena);
@@ -874,6 +1155,11 @@ fn main(argc: i32, argv: **u8) -> i32 {
         arena_deinit(&mut arena);
         return 1;
     }
+    if is_check && !is_native { // everything the compiler checks has passed; no code is made
+        buf_deinit(&mut combined_buf);
+        arena_deinit(&mut arena);
+        return 0;
+    }
 
     // Intermediate files (C stage file, `occ run` binary) live in a private directory.
     let mut tmp_dir: string = "";
@@ -916,6 +1202,11 @@ fn main(argc: i32, argv: **u8) -> i32 {
             remove_private_tmp_dir(&mut arena, tmp_dir);
             arena_deinit(&mut arena);
             return 1;
+        }
+        if is_check { // the native backend's own checks passed too
+            remove_private_tmp_dir(&mut arena, tmp_dir);
+            arena_deinit(&mut arena);
+            return 0;
         }
     } else {
         let mut out: CodeBuffer = buf_init(8388608);

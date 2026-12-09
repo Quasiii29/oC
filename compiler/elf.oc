@@ -119,6 +119,7 @@ struct NativeGen {
     arena_poison: bool, // --arena-poison: sys_arena_poison() returns true
     srcmap: *SourceMap, // source locations for --fp-trap panics
     cur_ret: string, // return type of the function being emitted
+    cur_stmt: *mut AstNode, // the statement (or function) being emitted: where an error is reported
     const_types: *mut string,
     const_names: *mut string,
     const_vals: *mut u64,
@@ -175,6 +176,7 @@ fn ng_imp_slot(name: string) -> i32 {
 
 fn ng_fail(ng: *mut NativeGen, msg: string) {
     if !ng.has_error {
+        if ng.cur_stmt != (0).as(*mut AstNode) { print_src_loc(ng.srcmap, ng.cur_stmt.tok); }
         print(msg);
     }
     ng.has_error = true;
@@ -2865,8 +2867,10 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             }
             if slot < 0 {
                 if !ng.has_error {
-                    print("native codegen error: not a KERNEL32 import known to the PE emitter:");
-                    print(fn_name);
+                    if ng.cur_stmt != (0).as(*mut AstNode) { print_src_loc(ng.srcmap, ng.cur_stmt.tok); }
+                    print_str_raw("native codegen error: '");
+                    print_str_raw(fn_name);
+                    print("' is not a KERNEL32 import known to the PE emitter");
                 }
                 ng.has_error = true;
                 return;
@@ -2928,6 +2932,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng_emit_set_loc(ng, code, data, stmt.tok); // a while sets it before each test instead
     }
     if stmt == (0).as(*mut AstNode) { return; }
+    ng.cur_stmt = stmt;
 
     if stmt.left == (0).as(*mut AstNode) {
         if str_eq(stmt.tok.slice, "break") {
@@ -3959,6 +3964,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         arena_poison: arena_poison,
         srcmap: m,
         cur_ret: "",
+        cur_stmt: (0).as(*mut AstNode),
         const_types: arena_alloc(&mut ng_arena, NG_CONST_CAP * 16).as(*mut string),
         const_names: arena_alloc(&mut ng_arena, NG_CONST_CAP * 16).as(*mut string),
         const_vals: arena_alloc(&mut ng_arena, NG_CONST_CAP * 8).as(*mut u64),
@@ -4275,6 +4281,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     p = p.next;
                 }
 
+                ng.cur_stmt = decl;
                 ng.loc_fn = ng.panic_loc && !in_std_module(ng.srcmap, decl.tok);
                 if ng.loc_fn { // keep the caller's location: mov (slot), %rsi; mov %rsi, off(%rbp)
                     ng.curr_off = ng.curr_off - 8;

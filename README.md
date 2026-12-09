@@ -116,7 +116,7 @@ bin\occ.exe install
 - **Windows:** appends the `bin` directory to your user `PATH` (open a new terminal afterwards).
 - **NixOS / Nix:** `nix profile install .` builds and installs the flake's default package.
 
-After that, `occ build x.oc` works from any directory. `occ` locates `std/` relative to its own real location (`<prefix>/bin/occ` uses `<prefix>/std`), also when started through a symlink. To use a different standard library, set `OC_HOME` to the directory that contains `std/`.
+After that, `occ build x.oc` works from any directory. `occ check x.oc` runs every checker without building (add `--diagnostics=json` for machine-readable output; see [the man page](docs/man-occ.html#check)). `occ` locates `std/` relative to its own real location (`<prefix>/bin/occ` uses `<prefix>/std`), also when started through a symlink. To use a different standard library, set `OC_HOME` to the directory that contains `std/`.
 
 ### Updating oC
 To update an existing installation to the latest commit (from any directory):
