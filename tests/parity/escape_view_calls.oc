@@ -1,0 +1,22 @@
+// A pointer a call returns into one of its arguments (its views summary) points into that
+// argument, so storing a local of the same block through it is fine (found by the escape
+// fuzzer, #146: it was treated as pointing into the function's outermost scope).
+struct FzB { v: *u8 }
+
+fn fz_slot(h: *mut FzB) -> *mut *u8 { return &mut h.v; }
+
+fn main() {
+    let g0: u8 = 1;
+    if true {
+        let x: u8 = 7;
+        let mut bl: FzB = FzB { v: &g0 };
+        let sl: *mut *u8 = fz_slot(&mut bl);
+        *sl = &x;
+        print(bl.v[0]);
+        let y: u8 = 8;
+        let mut s2: *mut *u8 = sl;
+        s2 = fz_slot(&mut bl);
+        *s2 = &y;
+        print(bl.v[0]);
+    }
+}
