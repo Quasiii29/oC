@@ -35,7 +35,8 @@ for ex in "$ROOT"/examples/*.oc; do
       continue
     fi
     set +e
-    (cd "$ROOT" && "$WORK/ex$EXE" "${args[@]}") </dev/null >"$WORK/run.log" 2>&1
+    # ${args[@]+...}: bash 3.2 (macOS) calls an empty array unbound under set -u.
+    (cd "$ROOT" && "$WORK/ex$EXE" ${args[@]+"${args[@]}"}) </dev/null >"$WORK/run.log" 2>&1
     rc=$?
     set -e
     if [ "$rc" -ne 0 ]; then
