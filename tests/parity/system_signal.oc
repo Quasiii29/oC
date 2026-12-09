@@ -1,0 +1,7 @@
+// A command ended by a signal makes system() return 128 + the signal number on both backends
+// (#140), like a POSIX shell's $?. POSIX only: tests/run_parity.sh skips it on Windows.
+extern fn system(cmd: *u8) -> i32;
+
+fn main() {
+    print(system("kill -9 $$".ptr));
+}

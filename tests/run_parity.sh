@@ -20,6 +20,7 @@ esac
 # listed here runs: a skip is a decision, not an omission.
 skip_reason() {
   case "$PLATFORM:$1" in
+    windows:system_signal) echo "a command ended by a POSIX signal: Windows has no signals" ;;
     *) ;;
   esac
 }

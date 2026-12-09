@@ -1,18 +1,25 @@
 // Issue #86: a descriptor closed through a copy or through the struct field it was stored
 // in is closed, not leaked.
+import "std/os.oc";
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
 struct S { fd: i32, n: i32 }
 
+// The null device of the platform the test runs on.
+fn null_dev() -> *u8 {
+    if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    return "/dev/null".ptr;
+}
+
 fn via_copy() {
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    let fd: i32 = sys_open(null_dev(), 0, 0);
     if fd < 0 { return; }
     let g: i32 = fd;
     print(sys_close(g));
 }
 
 fn via_field() {
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    let fd: i32 = sys_open(null_dev(), 0, 0);
     if fd < 0 { return; }
     let s: S = S { fd: fd, n: 1 };
     let t: S = s;
@@ -22,12 +29,12 @@ fn via_field() {
 
 // Issue #93: the same, when the copy is made by assignment.
 fn via_assign() {
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    let fd: i32 = sys_open(null_dev(), 0, 0);
     if fd < 0 { return; }
     let mut g: i32 = 0;
     g = fd;
     print(sys_close(g));
-    let fd2: i32 = sys_open("/dev/null".ptr, 0, 0);
+    let fd2: i32 = sys_open(null_dev(), 0, 0);
     if fd2 < 0 { return; }
     let mut s: S = S { fd: 0, n: 2 };
     s.fd = fd2;

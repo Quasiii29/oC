@@ -1,16 +1,23 @@
 // A failing sys_* call returns -1 on both backends (native used to return the kernel's -errno,
 // e.g. -9 for a bad descriptor; noted in #86).
+import "std/os.oc";
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
 extern fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64;
 extern fn sys_unlink(path: *u8) -> i32;
+
+// The null device of the platform the test runs on.
+fn null_dev() -> *u8 {
+    if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    return "/dev/null".ptr;
+}
 fn main() {
     print(sys_close(12345));
     print(sys_open("/nonexistent/x".ptr, 0, 0));
     let mut b: [4]u8 = [0];
     print(sys_read(-3, (&mut b).as(*mut u8), 4));
     print(sys_unlink("/nonexistent/x".ptr));
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    let fd: i32 = sys_open(null_dev(), 0, 0);
     if fd < 0 { return; }
     print(fd >= 0);
     print(sys_close(fd));
