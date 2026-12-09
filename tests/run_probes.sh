@@ -181,19 +181,16 @@ for pf in probe_native_big_struct_return.oc probe_native_big_struct_copy.oc; do
 done
 rm -rf "$WORK"
 
-echo "=== [3/4] Positive Examples Verification (C & Native Backends) ==="
-for ex in "$ROOT"/examples/*.oc; do
-  base="$(basename "$ex")"
-  if [ "$base" = "math_utils.oc" ] || [ "$base" = "bad_stack_escape.oc" ]; then
-    continue
-  fi
-  for backend in c native; do
-    TOTAL=$((TOTAL + 1))
-    "$OCC" build "$ex" -o /tmp/oc_ex_bin --backend "$backend" >/dev/null
-    rm -f /tmp/oc_ex_bin
-    PASS=$((PASS + 1))
-  done
-done
+echo "=== [3/4] Positive Examples Verification (C & Native Backends): build and run ==="
+examples_log="$(mktemp)"
+if ! "$ROOT/tests/run_examples.sh" "$OCC" | tee "$examples_log"; then
+  rm -f "$examples_log"
+  exit 1
+fi
+n=$(grep -c '\[PASS\]' "$examples_log" || true)
+TOTAL=$((TOTAL + n))
+PASS=$((PASS + n))
+rm -f "$examples_log"
 
 echo "=== Backend Parity: C and Native Output Must Match ==="
 parity_log="$(mktemp)"
