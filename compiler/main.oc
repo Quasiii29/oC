@@ -405,7 +405,7 @@ fn source_uses_floats(src: string) -> bool {
 }
 
 // The release this compiler is. CI checks it against the tag when a v* tag is pushed.
-let OC_VERSION: string = "1.0.6";
+let OC_VERSION: string = "1.0.7";
 
 fn print_version() {
     print_str_raw("oC ");
