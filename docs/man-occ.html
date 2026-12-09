@@ -89,7 +89,7 @@
       <section id="description">
         <h2>DESCRIPTION</h2>
         <p>
-          <strong>occ</strong> is the primary compiler driver for the <code>oC</code> systems programming language. <code>occ</code> compiles entire programs using regional bump arenas, validates lifetime and borrow constraints at compile time via <code>EscapeValidator</code>, and generates either highly-optimized C11 code or standalone <code>x86_64</code> binaries: Linux ELF64 or Windows PE32+. The C backend builds on Linux, macOS, the BSDs and Windows (MSYS2 MinGW64), and cross-compiles with <code>--target</code>.
+          <strong>occ</strong> is the primary compiler driver for the <code>oC</code> systems programming language. <code>occ</code> compiles entire programs using regional bump arenas, validates lifetime and borrow constraints at compile time via <code>EscapeValidator</code>, and generates either highly-optimized C11 code or standalone <code>x86_64</code> binaries: Linux ELF64 or Windows PE32+. The C backend builds on Linux (glibc and musl), macOS, FreeBSD and Windows (MSYS2 MinGW64), the platforms CI tests, and cross-compiles with <code>--target</code>.
         </p>
         <p>
           <code>--backend native</code> emits standalone, zero-libc binaries directly — and self-hosts <code>occ</code> itself bit-for-bit on both Linux <code>x86_64</code> (Static PIE ELF64) and Windows <code>x86_64</code> (PE32+) without any C compiler or linker. See <a href="#native-limits">Native Backend Capabilities &amp; Bounds</a> and <a href="#bootstrap">Bootstrap &amp; Self-Hosting</a>.
