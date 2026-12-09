@@ -424,7 +424,7 @@ fn print_usage() {
     print("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}");
     print("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)");
     print("       occ install | update | version | help   (also: --version, -v, --help, -h)");
-    print("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
+    print("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
     print("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)");
     print("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64");
 }
@@ -711,6 +711,12 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
         buf_append(&mut cmd, "mkdir -p \"$HOME/.local/bin\" && ln -sf ");
         buf_append(&mut cmd, exe);
         buf_append(&mut cmd, " \"$HOME/.local/bin/occ\"");
+        // the language server's launcher, when this occ is in a checkout's bin/ (docs/editors.html)
+        buf_append(&mut cmd, " && if [ -f ");
+        buf_append(&mut cmd, exe_dir);
+        buf_append(&mut cmd, "occ-lsp ]; then ln -sf ");
+        buf_append(&mut cmd, exe_dir);
+        buf_append(&mut cmd, "occ-lsp \"$HOME/.local/bin/occ-lsp\"; fi");
     }
     let ret: i32 = run_sys_cmd(buf_to_string(&mut cmd));
     buf_deinit(&mut cmd);
@@ -721,7 +727,7 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
     if host_is_windows {
         print("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version");
     } else {
-        print("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.");
+        print("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.");
     }
     return 0;
 }

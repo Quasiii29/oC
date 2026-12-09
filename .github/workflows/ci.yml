@@ -32,6 +32,9 @@ jobs:
           printf 'import "std/mem.oc";\nfn main() {\n    let mut a: Arena = arena_init(4096);\n    arena_deinit(&mut a);\n    print("std ok");\n}\n' > t.oc
           test "$(occ run t.oc)" = "std ok"
 
+      - name: The installed occ-lsp launcher serves the scripted LSP client
+        run: OCC_LSP="$HOME/.local/bin/occ-lsp" python3 tests/test_lsp.py
+
       - name: Every example in docs/*.html and README.md builds (or is rejected as documented)
         run: python3 tests/check_docs.py
 

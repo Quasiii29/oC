@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OCC-LSP(1) — the oC language server and editor setup</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <a href="index.html">
+          <span class="brand-title">oC</span>
+          <span class="brand-sub">v1.0 manual &amp; reference</span>
+        </a>
+      </div>
+      <nav>
+        <a href="index.html">OC(7)</a>
+        <a href="tutorial.html">TUTORIAL(7)</a>
+        <a href="syntax.html">OC-LANG(7)</a>
+        <a href="stdlib.html">OC-STD(3)</a>
+        <a href="man-occ.html">OCC(1)</a>
+        <a href="security.html">OC-SECURITY(7)</a>
+        <a href="checkers.html">OC-CHECKERS(7)</a>
+        <a href="editors.html" class="active">OCC-LSP(1)</a>
+        <a href="https://github.com/Quasiii29/oC" target="_blank" rel="noopener" class="repo-link">git</a>
+      </nav>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-group">
+        <div class="sidebar-title">OCC-LSP(1) Sections</div>
+        <a href="#name" class="sidebar-link active">NAME</a>
+        <a href="#description" class="sidebar-link">DESCRIPTION</a>
+        <a href="#install" class="sidebar-link">INSTALL</a>
+        <a href="#vscode" class="sidebar-link">VS Code</a>
+        <a href="#neovim" class="sidebar-link">Neovim</a>
+        <a href="#geany" class="sidebar-link">Geany</a>
+        <a href="#limits" class="sidebar-link">LIMITS</a>
+        <a href="#see-also" class="sidebar-link">SEE ALSO</a>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Manual Pages</div>
+        <a href="index.html" class="sidebar-link">OC(7) Overview</a>
+        <a href="tutorial.html" class="sidebar-link">TUTORIAL(7) Guide</a>
+        <a href="syntax.html" class="sidebar-link">OC-LANG(7) Syntax</a>
+        <a href="stdlib.html" class="sidebar-link">OC-STD(3) &amp; SYSCALLS(2)</a>
+        <a href="man-occ.html" class="sidebar-link">OCC(1) Compiler CLI</a>
+        <a href="security.html" class="sidebar-link">OC-SECURITY(7) CWEs</a>
+        <a href="checkers.html" class="sidebar-link">OC-CHECKERS(7) Rules</a>
+        <a href="editors.html" class="sidebar-link active">OCC-LSP(1) Editors</a>
+      </div>
+    </aside>
+    <main class="content">
+      <div class="man-header">
+        <span>OCC-LSP(1)</span>
+        <span>oC Programmer's Manual</span>
+        <span>OCC-LSP(1)</span>
+      </div>
+      <section id="name">
+        <h2>NAME</h2>
+        <p><code>occ-lsp</code> &mdash; the oC language server: compiler diagnostics, navigation and completion in any editor that speaks the Language Server Protocol.</p>
+      </section>
+      <section id="description">
+        <h2>DESCRIPTION</h2>
+        <p><code>occ-lsp</code> talks LSP over standard input and output. It is <code>tools/lsp/occ_lsp.py</code> (Python 3, standard library only); it has no parser of its own and asks <code>occ</code> for everything, so the editor shows exactly what <code>occ build</code> would.</p>
+        <ul>
+          <li><strong>Diagnostics:</strong> each open file is checked when it is opened, saved, and 0.3 s after you stop typing. The unsaved text is checked (<code>occ check - --assume-path</code>), imports resolve as for a build, and an error in an imported file is shown on that file. The compiler stops at its first error, so there is at most one diagnostic at a time.</li>
+          <li><strong>Navigation:</strong> the outline of a file, go to definition (also from an <code>import</code> line to the file), find references and hover with the declared type or the function's signature. They use the compiler's symbol index (<code>occ check --symbols</code>), which resolves names by the compiler's own scope rules: <code>p.x</code> goes to the field <code>x</code> of the struct <code>p</code> has.</li>
+          <li><strong>Completion:</strong> the keywords and the names in scope at the cursor; after <code>x.</code> the fields of its struct (also <code>x.y.</code>); after <code>Enum.</code> its variants; in an <code>import</code> the <code>std/</code> modules and the <code>.oc</code> files next to yours. <strong>Signature help</strong> shows the parameters of the call you are typing.</li>
+        </ul>
+        <p>While a half-typed line does not parse, navigation and completion use the index of the last text that did.</p>
+      </section>
+      <section id="install">
+        <h2>INSTALL</h2>
+        <p>Build <code>occ</code> as in the README, then:</p>
+        <pre><code>$ ./bin/occ install</code></pre>
+        <p>On Linux, macOS and the BSDs this links both <code>occ</code> and <code>occ-lsp</code> into <code>~/.local/bin</code>. On Windows it adds the checkout's <code>bin</code> directory to your user <code>PATH</code>, which holds <code>occ-lsp.cmd</code>; it needs <code>python</code> on <code>PATH</code>. The launcher starts the server with the <code>occ</code> next to it. To check that it runs, start <code>occ-lsp</code> in a terminal: it waits for a client (end it with Ctrl-C).</p>
+      </section>
+      <section id="vscode">
+        <h2>VS Code</h2>
+        <p>VS Code needs two pieces: the oC language (<code>.oc</code> files, comments, brackets and syntax colors) from <code>editors/vscode</code> in the repository, and a generic LSP client to start <code>occ-lsp</code>.</p>
+        <p>1. Install the language. Link the folder into VS Code's extensions directory and restart VS Code:</p>
+        <pre><code># Linux, macOS
+$ ln -s "$PWD/editors/vscode" ~/.vscode/extensions/oc-lang.oc-language-0.1.0
+
+# Windows (PowerShell, in the checkout)
+&gt; New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\oc-lang.oc-language-0.1.0" -Target "$PWD\editors\vscode"</code></pre>
+        <p>Or package it with Node and install the package: <code>cd editors/vscode &amp;&amp; npx @vscode/vsce package</code>, then <code>code --install-extension oc-language-0.1.0.vsix</code>.</p>
+        <p>2. Install the <em>Generic LSP Client</em> extension (<code>llllvvuu.llllvvuu-glspc</code>) and add to your settings (<code>settings.json</code>):</p>
+        <pre><code>{
+  "glspc.serverCommand": "occ-lsp",
+  "glspc.languageId": "oc"
+}</code></pre>
+        <p>On Windows the command is <code>occ-lsp.cmd</code>. If VS Code was started from a desktop launcher and does not see <code>~/.local/bin</code>, give the full path of the launcher.</p>
+      </section>
+      <section id="neovim">
+        <h2>Neovim</h2>
+        <p>Neovim's built-in LSP client is enough. In <code>init.lua</code>, for Neovim 0.11 and later:</p>
+        <pre><code>vim.filetype.add({ extension = { oc = "oc" } })
+vim.lsp.config("occ", {
+  cmd = { "occ-lsp" },
+  filetypes = { "oc" },
+  root_markers = { ".git" },
+})
+vim.lsp.enable("occ")</code></pre>
+        <p>For Neovim 0.8 to 0.10:</p>
+        <pre><code>vim.filetype.add({ extension = { oc = "oc" } })
+vim.api.nvim_create_autocmd("FileType", {
+  pattern = "oc",
+  callback = function(args)
+    local file = vim.api.nvim_buf_get_name(args.buf)
+    local git = vim.fs.find({ ".git" }, { upward = true, path = vim.fs.dirname(file) })[1]
+    vim.lsp.start({ name = "occ", cmd = { "occ-lsp" }, root_dir = git and vim.fs.dirname(git) or vim.fs.dirname(file) })
+  end,
+})</code></pre>
+        <p>The C syntax is a close fit for colors: add <code>vim.cmd("autocmd FileType oc setlocal syntax=c")</code>.</p>
+      </section>
+      <section id="geany">
+        <h2>Geany</h2>
+        <p>Geany 2.1 and later has an LSP client plugin (<em>LSP Client</em>, in geany-plugins; enable it under Tools &gt; Plugin Manager).</p>
+        <p>1. Give Geany an oC filetype: copy <code>editors/geany/filetypes.oC.conf</code> from the repository to <code>~/.config/geany/filedefs/</code>, and in Tools &gt; Configuration Files &gt; <code>filetype_extensions.conf</code> add under <code>[Extensions]</code>:</p>
+        <pre><code>oC=*.oc;</code></pre>
+        <p>The filetype colors oC with the C lexer and adds Check, Build and Run to the Build menu.</p>
+        <p>2. In Tools &gt; LSP Client &gt; User Configuration, add a section for it:</p>
+        <pre><code>[oC]
+cmd=occ-lsp
+use_without_project=true
+use_outside_project_dir=true</code></pre>
+      </section>
+      <section id="limits">
+        <h2>LIMITS</h2>
+        <ul>
+          <li>One diagnostic at a time: <code>occ</code> stops at its first error.</li>
+          <li>Each check runs the whole program through every checker, because the checkers follow values across functions. It takes about 15 ms for a small program, 150 ms for one that imports <code>std/</code>, and 2 s for the 18,000 lines of the compiler itself, so on a large program diagnostics lag a moment behind typing.</li>
+          <li>References are found in the program of the open file (the file and what it imports), not in other files that import it.</li>
+          <li>Unsaved changes are seen in the file being checked, not in the files it imports: those are read from disk.</li>
+          <li>Completion after <code>.</code> follows variables and fields, not the results of calls (<code>make().</code> offers nothing).</li>
+        </ul>
+      </section>
+      <section id="see-also">
+        <h2>SEE ALSO</h2>
+        <p><a href="man-occ.html#check">OCC(1)</a> (<code>occ check</code>, <code>--diagnostics=json</code> and <code>--symbols</code>, which other tools can use directly), <code>tests/test_lsp.py</code> in the repository (a scripted client that drives the server through every feature above).</p>
+      </section>
+      <footer>
+        oC v1.0.6 Manual Reference &bull; Language Server &bull; Editor Setup
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
