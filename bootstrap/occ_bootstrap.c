@@ -1125,6 +1125,7 @@ bool arena_list_deeper(Validator* v, oc_string list, uint32_t depth);
 oc_string v_arena_arg_name(Validator* v, AstNode* arg);
 bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool allow_ret_taint, AstNode* n);
 oc_string fx_bare_name(AstNode* arg);
+bool fx_is_fd_value(FnEffects* fx, AstNode* e, size_t depth);
 bool fx_add_out_allocs(FnEffects* fx, size_t k, uint32_t bits);
 oc_string get_arena_source(Validator* v, AstNode* expr);
 oc_string get_expr_arena_borrow(Validator* v, AstNode* expr);
@@ -6696,8 +6697,8 @@ bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool all
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_RETURN)) {
     if (__OC_SEQ(((__oc_notnull(cur))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(cur))->left)))->tag), ==, NODE_CALL)) {
-    if (fx_fd_returns(fx, ((((__oc_notnull(((__oc_notnull(cur))->left)))->tok)).slice))) {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(cur))->left)))->tag), !=, NODE_STRUCT_INIT)) {
+    if (fx_is_fd_value(fx, ((__oc_notnull(cur))->left), ((size_t)0))) {
     if ((!__OC_AT((((__oc_notnull(fx))->fd_returns)), (slot)))) {
     __OC_AT((((__oc_notnull(fx))->fd_returns)), (slot)) = true;
     changed = true;
@@ -6705,24 +6706,18 @@ bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool all
     }
     }
     else {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(cur))->left)))->tag), ==, NODE_STRUCT_INIT)) {
     if (starts_with(((((__oc_notnull(((__oc_notnull(cur))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__ErrorUnion"), .len = sizeof("__ErrorUnion") - 1 })) {
     AstNode* fl = ((__oc_notnull(((__oc_notnull(cur))->left)))->left);
     while (__OC_SEQ(fl, !=, ((AstNode*)(0)))) {
     if (str_eq(((((__oc_notnull(fl))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("value"), .len = sizeof("value") - 1 })) {
-    if (__OC_SEQ(((__oc_notnull(fl))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(fl))->left)))->tag), ==, NODE_CALL)) {
-    if (fx_fd_returns(fx, ((((__oc_notnull(((__oc_notnull(fl))->left)))->tok)).slice))) {
+    if (fx_is_fd_value(fx, ((__oc_notnull(fl))->left), ((size_t)0))) {
     if ((!__OC_AT((((__oc_notnull(fx))->fd_returns)), (slot)))) {
     __OC_AT((((__oc_notnull(fx))->fd_returns)), (slot)) = true;
     changed = true;
     }
     }
     }
-    }
-    }
     fl = ((__oc_notnull(fl))->next);
-    }
     }
     }
     }
@@ -6792,6 +6787,29 @@ oc_string fx_bare_name(AstNode* arg) {
     return ((((__oc_notnull(x))->tok)).slice);
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+}
+
+bool fx_is_fd_value(FnEffects* fx, AstNode* e, size_t depth) {
+    AstNode* x = e;
+    while ((__OC_SEQ(x, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_CAST))) {
+    x = ((__oc_notnull(x))->left);
+    }
+    if (__OC_SEQ(x, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_CALL)) {
+    return fx_fd_returns(fx, ((((__oc_notnull(x))->tok)).slice));
+    }
+    if ((__OC_SEQ(depth, >=, ((size_t)4)) || __OC_SEQ(((__oc_notnull(fx))->cur_fn), ==, ((AstNode*)(0))))) {
+    return false;
+    }
+    if ((__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_FIELD_ACCESS) && str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("value"), .len = sizeof("value") - 1 }))) {
+    return fx_is_fd_value(fx, ((__oc_notnull(x))->left), __OC_ADD(depth, ((size_t)1)));
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), !=, NODE_IDENT)) {
+    return false;
+    }
+    return fx_is_fd_value(fx, fx_let_init(((__oc_notnull(((__oc_notnull(fx))->cur_fn)))->right), ((((__oc_notnull(x))->tok)).slice)), __OC_ADD(depth, ((size_t)1)));
 }
 
 bool fx_add_out_allocs(FnEffects* fx, size_t k, uint32_t bits) {

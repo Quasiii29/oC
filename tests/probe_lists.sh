@@ -178,6 +178,8 @@ COMPILE_REJECT=(
   "probe_scope_redeclare.oc|error: 'x' is already declared in this block"
   "probe_discard_read.oc|error: '_' discards a value and cannot be read"
   "probe_discard_fd_leak.oc|file descriptor '_' leaked at end of scope"
+  "probe_fd_leak_wrapped_open.oc|file descriptor 'd' leaked at end of scope"
+  "probe_fd_leak_opener_var.oc|file descriptor 'd' leaked at end of scope"
   "probe_taint_cmd_inject.oc|tainted external input passed to command sink 'system'"
   "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"
   "probe_taint_read_unlink.oc|tainted path passed to syscall 'sys_unlink'"
