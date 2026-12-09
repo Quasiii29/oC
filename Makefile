@@ -6,12 +6,14 @@ bin/occ: bootstrap/occ_bootstrap.c
 	mkdir -p bin
 	$(CC) -O2 $< -o $@
 
-# Fuzzer (tools/fuzz, issue #68): FUZZ_BUDGET random programs per mode (arena lifetimes and
-# C-vs-native arithmetic), from FUZZ_SEED (random if unset; it is printed). Findings are
-# minimized into fuzz-findings/. About a minute on 4 cores at the default budget.
+# Fuzzer (tools/fuzz, issues #68 and #146): FUZZ_BUDGET random programs per mode (arena
+# lifetimes, C-vs-native arithmetic, stack escapes, file descriptors, taint, stack depth; the
+# descriptor and stack modes on Linux x86_64 only), from FUZZ_SEED (random if unset; it is
+# printed). FUZZ_MODE picks modes (comma-separated). Findings are minimized into
+# fuzz-findings/. About four minutes on 4 cores at the default budget.
 FUZZ_BUDGET ?= 1000
 fuzz: bin/occ
-	python3 tools/fuzz/run.py --budget $(FUZZ_BUDGET) $(if $(FUZZ_SEED),--seed $(FUZZ_SEED))
+	python3 tools/fuzz/run.py --budget $(FUZZ_BUDGET) $(if $(FUZZ_SEED),--seed $(FUZZ_SEED)) $(if $(FUZZ_MODE),--mode $(FUZZ_MODE))
 
 .PHONY: fuzz
 
