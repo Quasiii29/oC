@@ -1,0 +1,12 @@
+// A struct field holding a descriptor (s.fd) is the descriptor: reading it after it was closed
+// is a use after close (found by the fd fuzzer, #146). Its other fields stay usable.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct FzFd { fd: i32, n: i32 }
+fn main() {
+    let d: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if d < 0 { return; }
+    let s: FzFd = FzFd { fd: d, n: 1 };
+    let _ = sys_close(s.fd);
+    print(s.fd >= 0);
+}

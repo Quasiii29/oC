@@ -180,6 +180,8 @@ COMPILE_REJECT=(
   "probe_discard_fd_leak.oc|file descriptor '_' leaked at end of scope"
   "probe_fd_leak_wrapped_open.oc|file descriptor 'd' leaked at end of scope"
   "probe_fd_leak_opener_var.oc|file descriptor 'd' leaked at end of scope"
+  "probe_fd_field_use_after_close.oc|file descriptor 's.fd' used after sys_close"
+  "probe_fd_field_use_after_owner_close.oc|file descriptor 's.fd' used after sys_close"
   "probe_taint_cmd_inject.oc|tainted external input passed to command sink 'system'"
   "probe_taint_raw_open.oc|tainted path passed to syscall 'sys_open'"
   "probe_taint_read_unlink.oc|tainted path passed to syscall 'sys_unlink'"
