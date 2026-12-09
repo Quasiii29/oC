@@ -25309,7 +25309,7 @@ void print_usage(void) {
     __oc_print_bytes("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}", sizeof("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}") - 1);
     __oc_print_bytes("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)", sizeof("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)") - 1);
     __oc_print_bytes("       occ install | update | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1);
-    __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
+    __oc_print_bytes("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
     __oc_print_bytes("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1);
     __oc_print_bytes("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1);
 }
@@ -25637,6 +25637,11 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("mkdir -p \042$HOME/.local/bin\042 && ln -sf "), .len = sizeof("mkdir -p \042$HOME/.local/bin\042 && ln -sf ") - 1 });
     buf_append((&(cmd)), exe);
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" \042$HOME/.local/bin/occ\042"), .len = sizeof(" \042$HOME/.local/bin/occ\042") - 1 });
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" && if [ -f "), .len = sizeof(" && if [ -f ") - 1 });
+    buf_append((&(cmd)), exe_dir);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("occ-lsp ]; then ln -sf "), .len = sizeof("occ-lsp ]; then ln -sf ") - 1 });
+    buf_append((&(cmd)), exe_dir);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("occ-lsp \042$HOME/.local/bin/occ-lsp\042; fi"), .len = sizeof("occ-lsp \042$HOME/.local/bin/occ-lsp\042; fi") - 1 });
     }
     int32_t ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
@@ -25648,7 +25653,7 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     __oc_print_bytes("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version", sizeof("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version") - 1);
     }
     else {
-    __oc_print_bytes("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.", sizeof("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.") - 1);
+    __oc_print_bytes("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.", sizeof("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.") - 1);
     }
     return ((int32_t)0);
 }

@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Scripted LSP client: starts tools/lsp/occ_lsp.py, opens and edits documents, and checks the
-diagnostics it publishes. Usage: test_lsp.py [path/to/occ]"""
+diagnostics, navigation and completion it answers with. Usage: test_lsp.py [path/to/occ]
+With $OCC_LSP set, the server is started by that launcher instead (bin/occ-lsp, as editors do)."""
 import json
 import os
 import queue
@@ -19,8 +20,10 @@ PASS = 0
 
 class Client:
     def __init__(self):
-        self.proc = subprocess.Popen([sys.executable, str(ROOT / "tools" / "lsp" / "occ_lsp.py"), "--occ", OCC],
-                                     stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        cmd = [sys.executable, str(ROOT / "tools" / "lsp" / "occ_lsp.py"), "--occ", OCC]
+        if os.environ.get("OCC_LSP"):
+            cmd = [os.environ["OCC_LSP"]]
+        self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.inbox = queue.Queue()
         self.next_id = 0
         threading.Thread(target=self.read, daemon=True).start()

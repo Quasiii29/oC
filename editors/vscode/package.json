@@ -1,0 +1,23 @@
+{
+  "name": "oc-language",
+  "displayName": "oC",
+  "description": "The oC language (.oc): syntax highlighting, comments and brackets. Diagnostics, navigation and completion come from occ-lsp through an LSP client.",
+  "version": "0.1.0",
+  "publisher": "oc-lang",
+  "license": "MIT OR Apache-2.0",
+  "engines": { "vscode": "^1.75.0" },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "oc",
+        "aliases": ["oC"],
+        "extensions": [".oc"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      { "language": "oc", "scopeName": "source.oc", "path": "./syntaxes/oc.tmLanguage.json" }
+    ]
+  }
+}

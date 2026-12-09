@@ -118,6 +118,9 @@ bin\occ.exe install
 
 After that, `occ build x.oc` works from any directory. `occ check x.oc` runs every checker without building (add `--diagnostics=json` for machine-readable output; see [the man page](docs/man-occ.html#check)). `occ` locates `std/` relative to its own real location (`<prefix>/bin/occ` uses `<prefix>/std`), also when started through a symlink. To use a different standard library, set `OC_HOME` to the directory that contains `std/`.
 
+### 6. Editor support (optional)
+`occ install` also puts `occ-lsp` on your PATH: a language server with the compiler's diagnostics, go to definition, references, hover and completion. Setup for VS Code, Neovim and Geany is in [OCC-LSP(1)](docs/editors.html).
+
 ### Updating oC
 To update an existing installation to the latest commit (from any directory):
 ```bash
