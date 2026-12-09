@@ -4457,6 +4457,26 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
 }
 
 fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
+    if expr.tag == NODE_FIELD_ACCESS && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_IDENT {
+        // s.fd of a struct that holds a descriptor in fd, after it was closed (through s.fd, the
+        // descriptor itself or a copy): the struct's other fields stay usable (#146).
+        let si: i32 = validator_find_var(v, expr.left.tok.slice);
+        if si >= 0 {
+            let owner: usize = v.vars[si.as(usize)].fd_owner;
+            if owner > 0 && str_eq(v.vars[si.as(usize)].fd_field, expr.tok.slice) {
+                if v.vars[owner - 1].fd_closed {
+                    print_src_loc(v.srcmap, expr.tok);
+                    print_str_raw("security error: file descriptor '");
+                    print_str_raw(expr.left.tok.slice);
+                    print_str_raw(".");
+                    print_str_raw(expr.tok.slice);
+                    print_str_raw("' used after sys_close (CWE-416)\n");
+                    v.has_error = true;
+                    return false;
+                }
+            }
+        }
+    }
     if expr.tag == NODE_IDENT {
         if v.initializing_var.len > 0 {
             if str_eq(expr.tok.slice, v.initializing_var) {
