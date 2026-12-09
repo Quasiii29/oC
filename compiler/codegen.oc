@@ -715,7 +715,95 @@ fn codegen_expr(expr: *mut AstNode, out: *mut CodeBuffer) {
     codegen_expr_node(expr, out);
 }
 
+// A left-deep chain of integer + - * (or of && ||) at least this long is emitted as one
+// statement expression updating a temporary, instead of nested macros: Apple clang overflows its
+// own stack on 1000 nested statement expressions (#145, macOS on Intel). Same order, same checks.
+let CG_FLAT_CHAIN: usize = 32;
+
+fn cg_chain_link(e: *mut AstNode, logical: bool) -> bool {
+    if e.tag != NODE_BINARY { return false; }
+    if logical { return is_logical_tok(e.tok.tag); }
+    let mut arith: bool = e.tok.tag == TOK_PLUS;
+    if e.tok.tag == TOK_MINUS { arith = true; }
+    if e.tok.tag == TOK_STAR { arith = true; }
+    return arith;
+}
+
+// The oC integer type of an arithmetic chain operand that is a variable, "" for an untyped
+// literal, "?" for anything else (then the chain keeps the nested form).
+fn cg_chain_operand_type(e: *mut AstNode, out: *mut CodeBuffer) -> string {
+    if is_untyped_int(e) { return ""; }
+    if e.tag == NODE_IDENT {
+        let t: string = cg_var_type(out, e.tok.slice);
+        if is_int_type_name(t) { return t; }
+    }
+    return "?";
+}
+
+fn cg_chain_flat(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
+    let logical: bool = is_logical_tok(expr.tok.tag);
+    if !cg_chain_link(expr, logical) { return false; }
+    let mut spine: [1024]*mut AstNode = [(0).as(*mut AstNode)];
+    let mut n: usize = 0;
+    let mut cur: *mut AstNode = expr;
+    while n < 1024 && cg_chain_link(cur, logical) {
+        spine[n] = cur;
+        n = n + 1;
+        cur = cur.left;
+    }
+    if n < CG_FLAT_CHAIN || cg_chain_link(cur, logical) { return false; } // short, or too long to hold
+    let mut t: string = "bool";
+    if !logical {
+        // Every operand a variable of one integer type T, or an untyped literal (taking T):
+        // then each step is T op T, as in the nested form.
+        let mut ot: string = cg_chain_operand_type(cur, out);
+        let mut k2: usize = 0;
+        while k2 < n {
+            let rt: string = cg_chain_operand_type(spine[k2].right, out);
+            if str_eq(rt, "?") || str_eq(ot, "?") { return false; }
+            if rt.len > 0 {
+                if ot.len > 0 && !str_eq(ot, rt) { return false; }
+                ot = rt;
+            }
+            k2 = k2 + 1;
+        }
+        if ot.len == 0 { return false; }
+        t = to_c_type(ot);
+    }
+    buf_append(out, "({ ");
+    buf_append(out, t);
+    buf_append(out, " __oc_chain = (");
+    buf_append(out, t);
+    buf_append(out, ")(");
+    codegen_expr(cur, out);
+    buf_append(out, "); ");
+    let mut k: usize = n;
+    while k > 0 {
+        k = k - 1;
+        let node: *mut AstNode = spine[k];
+        buf_append(out, "__oc_chain = ");
+        if logical {
+            buf_append(out, "__oc_chain ");
+            buf_append(out, node.tok.slice);
+            buf_append(out, " (");
+            codegen_expr(node.right, out);
+            buf_append(out, "); ");
+        } else {
+            if node.tok.tag == TOK_PLUS { buf_append(out, "__OC_ADD(__oc_chain, ("); }
+            if node.tok.tag == TOK_MINUS { buf_append(out, "__OC_SUB(__oc_chain, ("); }
+            if node.tok.tag == TOK_STAR { buf_append(out, "__OC_MUL(__oc_chain, ("); }
+            buf_append(out, t);
+            buf_append(out, ")(");
+            codegen_expr(node.right, out);
+            buf_append(out, ")); ");
+        }
+    }
+    buf_append(out, "__oc_chain; })");
+    return true;
+}
+
 fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
+    if cg_chain_flat(expr, out) { return; }
     if is_logical_tok(expr.tok.tag) {
         buf_append(out, "(");
         codegen_expr(expr.left, out);
