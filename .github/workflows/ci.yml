@@ -115,18 +115,13 @@ jobs:
       - name: Parity suite, C and native backends (skips are listed with reasons in tests/run_parity.sh)
         run: tests/run_parity.sh bin/occ.exe
 
-      - name: Native PE32+ backend (no C compiler, no linker) + runtime trap probes
+      - name: Probe suite, C and native backends (compile-time rejections and runtime traps)
+        run: tests/run_probe_lists.sh bin/occ.exe
+
+      - name: Native PE32+ backend (no C compiler, no linker), --fp-trap and --panic-loc
         run: |
           ./bin/occ.exe build examples/hello.oc -o build/hello_native --backend native --target windows-x86_64
           test "$(./build/hello_native.exe)" = "Hello World!"
-          for p in overflow_i32 overflow_u8 overflow_mul_u64 overflow_mul_i32 overflow_neg_i32 underflow_usize div_zero slice_bounds array_bounds array_slice_bounds cast_narrow_i8 cast_neg_u64; do
-            ./bin/occ.exe build "tests/probes/probe_$p.oc" -o build/trap --backend native
-            if ./build/trap.exe; then
-              echo "probe_$p.oc exited 0 without trapping"
-              exit 1
-            fi
-            echo "probe_$p.oc trapped as expected"
-          done
           ./bin/occ.exe build tests/parity/many_args.oc -o build/many_args --backend native
           test "$(./build/many_args.exe | tr -d '\r')" = "$(head -n -1 tests/parity/many_args.expected | tr -d '\r')"
           echo "many_args.oc: arguments past the sixth word arrive intact"
