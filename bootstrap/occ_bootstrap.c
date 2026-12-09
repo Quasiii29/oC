@@ -9632,6 +9632,24 @@ bool check_binary_use(Validator* v, AstNode* expr) {
 }
 
 bool check_expr_use_node(Validator* v, AstNode* expr) {
+    if (((__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS) && __OC_SEQ(((__oc_notnull(expr))->left), !=, ((AstNode*)(0)))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(expr))->left)))->tag), ==, NODE_IDENT))) {
+    int32_t si = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(expr))->left)))->tok)).slice));
+    if (__OC_SEQ(si, >=, ((int32_t)0))) {
+    size_t owner = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (si); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_owner);
+    if ((__OC_SEQ(owner, >, ((size_t)0)) && str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (si); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).fd_field), ((((__oc_notnull(expr))->tok)).slice)))) {
+    if (((__OC_AT((((__oc_notnull(v))->vars)), (__OC_SUB(owner, ((size_t)1))))).fd_closed)) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: file descriptor '"), .len = sizeof("security error: file descriptor '") - 1 });
+    print_str_raw(((((__oc_notnull(((__oc_notnull(expr))->left)))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("."), .len = sizeof(".") - 1 });
+    print_str_raw(((((__oc_notnull(expr))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' used after sys_close (CWE-416)\012"), .len = sizeof("' used after sys_close (CWE-416)\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    }
+    }
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     if (__OC_SEQ(((((__oc_notnull(v))->initializing_var)).len), >, ((size_t)0))) {
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(v))->initializing_var))) {
