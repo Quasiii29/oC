@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Scripted LSP client: starts tools/lsp/occ_lsp.py, opens and edits documents, and checks the
-diagnostics, navigation and completion it answers with. Usage: test_lsp.py [path/to/occ]
-With $OCC_LSP set, the server is started by that launcher instead (bin/occ-lsp, as editors do)."""
+diagnostics, navigation and completion it answers with. Usage: test_lsp.py [path/to/occ] [--occ-lsp]
+With --occ-lsp the server is started as editors start it, by `occ lsp`."""
 import json
 import os
 import queue
@@ -13,7 +13,9 @@ import threading
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-OCC = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else str(ROOT / "bin" / ("occ.exe" if os.name == "nt" else "occ"))
+ARGS = [a for a in sys.argv[1:] if a != "--occ-lsp"]
+VIA_OCC_LSP = "--occ-lsp" in sys.argv[1:]
+OCC = os.path.abspath(ARGS[0]) if ARGS else str(ROOT / "bin" / ("occ.exe" if os.name == "nt" else "occ"))
 TIMEOUT = 60
 PASS = 0
 
@@ -21,8 +23,8 @@ PASS = 0
 class Client:
     def __init__(self):
         cmd = [sys.executable, str(ROOT / "tools" / "lsp" / "occ_lsp.py"), "--occ", OCC]
-        if os.environ.get("OCC_LSP"):
-            cmd = [os.environ["OCC_LSP"]]
+        if VIA_OCC_LSP:
+            cmd = [OCC, "lsp"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.inbox = queue.Queue()
         self.next_id = 0

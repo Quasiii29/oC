@@ -423,8 +423,9 @@ fn print_usage() {
     print("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory");
     print("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}");
     print("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)");
-    print("       occ install | update | version | help   (also: --version, -v, --help, -h)");
-    print("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
+    print("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)");
+    print("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
+    print("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)");
     print("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)");
     print("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64");
 }
@@ -711,12 +712,6 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
         buf_append(&mut cmd, "mkdir -p \"$HOME/.local/bin\" && ln -sf ");
         buf_append(&mut cmd, exe);
         buf_append(&mut cmd, " \"$HOME/.local/bin/occ\"");
-        // the language server's launcher, when this occ is in a checkout's bin/ (docs/editors.html)
-        buf_append(&mut cmd, " && if [ -f ");
-        buf_append(&mut cmd, exe_dir);
-        buf_append(&mut cmd, "occ-lsp ]; then ln -sf ");
-        buf_append(&mut cmd, exe_dir);
-        buf_append(&mut cmd, "occ-lsp \"$HOME/.local/bin/occ-lsp\"; fi");
     }
     let ret: i32 = run_sys_cmd(buf_to_string(&mut cmd));
     buf_deinit(&mut cmd);
@@ -727,20 +722,61 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
     if host_is_windows {
         print("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version");
     } else {
-        print("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.");
+        print("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.");
     }
     return 0;
 }
 
 // `occ install` / `occ update`: both act on the install this binary belongs to.
-fn handle_self_cmd(is_install: bool, argv0: string) -> i32 {
+// A message on standard error: under `occ lsp`, standard output is the protocol's channel.
+fn print_stderr(s: string) {
+    let _ = stderr_write(s);
+    let _ = stderr_write("\n");
+}
+
+// `occ lsp`: the language server (tools/lsp/occ_lsp.py of the checkout this binary is in) on
+// standard input and output, so every editor starts it the same way: `occ lsp`.
+fn handle_lsp(host: i32, exe: string, exe_dir: string, arena: *mut Arena) -> i32 {
+    let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
+    let mut rel: string = "../tools/lsp/occ_lsp.py";
+    let mut python: string = "python3";
+    if host_is_windows {
+        rel = "..\\tools\\lsp\\occ_lsp.py";
+        python = "python";
+    }
+    let script: string = str_concat(arena, exe_dir, rel);
+    let probe: *mut u8 = str_alloc(arena, 16);
+    if !is_abs_path(exe) || read_file(script, probe, 16) <= 0 {
+        print_stderr("error: occ lsp: the language server (tools/lsp/occ_lsp.py) is not next to this occ; it runs from an oC checkout's bin/ directory");
+        return 1;
+    }
+    if !is_safe_path(exe, host_is_windows) || !is_safe_path(script, host_is_windows) {
+        print_stderr("error: occ lsp: the path of this occ has characters that are unsafe on a command line (spaces, quotes or shell characters)");
+        return 1;
+    }
+    let mut cmd: CodeBuffer = buf_init(4096);
+    buf_append(&mut cmd, python);
+    buf_append(&mut cmd, " ");
+    buf_append(&mut cmd, script);
+    buf_append(&mut cmd, " --occ ");
+    buf_append(&mut cmd, exe);
+    let ret: i32 = run_sys_cmd(buf_to_string(&mut cmd));
+    buf_deinit(&mut cmd);
+    if ret != 0 { return 1; }
+    return 0;
+}
+
+// `occ install`, `occ update` and `occ lsp`: they act on the install this binary belongs to.
+fn handle_self_cmd(what: string, argv0: string) -> i32 {
     let host: i32 = sys_host_target();
     let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
     let mut arena: Arena = arena_init(65536);
     let exe: string = exe_path(&mut arena, argv0);
     let exe_dir: string = dir_of_path(&mut arena, exe);
     let mut ret: i32 = 1;
-    if is_install {
+    if str_eq(what, "lsp") {
+        ret = handle_lsp(host, exe, exe_dir, &mut arena);
+    } else if str_eq(what, "install") {
         if is_abs_path(exe) {
             ret = handle_install(host, exe, exe_dir);
         } else {
@@ -799,10 +835,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
         } else if str_eq(first, "help") {
             print_usage();
             return 0;
-        } else if str_eq(first, "update") {
-            return handle_self_cmd(false, cstr_to_string(argv[0]));
-        } else if str_eq(first, "install") {
-            return handle_self_cmd(true, cstr_to_string(argv[0]));
+        } else if str_eq(first, "update") || str_eq(first, "install") || str_eq(first, "lsp") {
+            return handle_self_cmd(first, cstr_to_string(argv[0]));
         } else if str_eq(first, "run") {
             is_run = true;
             i = i + 1;
