@@ -1,0 +1,45 @@
+// Descriptors from a function that opens into a local and returns it, as Ok(fd) or plainly, are
+// tracked through catch, match and try (#146): closed on every path here, so accepted;
+// tests/probes/probe_fd_leak_wrapped_open and probe_fd_leak_opener_var are the leaks.
+import "std/os.oc";
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+enum OpenErr { Fail }
+
+fn null_dev() -> *u8 {
+    if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    return "/dev/null".ptr;
+}
+
+fn open_null(ok: bool) -> i32!OpenErr {
+    if !ok { return Err(OpenErr.Fail); }
+    let fd: i32 = sys_open(null_dev(), 0, 0);
+    if fd < 0 { return Err(OpenErr.Fail); }
+    return Ok(fd);
+}
+
+fn opener() -> i32 {
+    let fd: i32 = sys_open(null_dev(), 0, 0);
+    return fd;
+}
+
+fn with_try() -> i32!OpenErr {
+    let fd: i32 = try open_null(true);
+    print(sys_close(fd));
+    return Ok(1);
+}
+
+fn main() {
+    let a: i32 = open_null(true) catch -1;
+    if a >= 0 { print(sys_close(a)); }
+    let b: i32 = open_null(false) catch -1; // fails at run time, but statically it may not
+    if b >= 0 { print(sys_close(b)); } else { print(b); }
+    match open_null(true) {
+        Ok(c) => { print(sys_close(c)); }
+        Err(_) => { print("no"); }
+    }
+    print(with_try() catch 0);
+    let d: i32 = opener();
+    if d < 0 { return; }
+    print(sys_close(d));
+}

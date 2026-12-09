@@ -2397,26 +2397,22 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
         }
         if cur.tag == NODE_RETURN {
             if cur.left != (0).as(*mut AstNode) {
-                if cur.left.tag == NODE_CALL {
-                    if fx_fd_returns(fx, cur.left.tok.slice) {
+                if cur.left.tag != NODE_STRUCT_INIT {
+                    if fx_is_fd_value(fx, cur.left, 0) {
                         if !fx.fd_returns[slot] {
                             fx.fd_returns[slot] = true;
                             changed = true;
                         }
                     }
-                } else if cur.left.tag == NODE_STRUCT_INIT {
+                } else {
                     if starts_with(cur.left.tok.slice, "__ErrorUnion") {
                         let mut fl: *mut AstNode = cur.left.left;
                         while fl != (0).as(*mut AstNode) {
                             if str_eq(fl.tok.slice, "value") {
-                                if fl.left != (0).as(*mut AstNode) {
-                                    if fl.left.tag == NODE_CALL {
-                                        if fx_fd_returns(fx, fl.left.tok.slice) {
-                                            if !fx.fd_returns[slot] {
-                                                fx.fd_returns[slot] = true;
-                                                changed = true;
-                                            }
-                                        }
+                                if fx_is_fd_value(fx, fl.left, 0) {
+                                    if !fx.fd_returns[slot] {
+                                        fx.fd_returns[slot] = true;
+                                        changed = true;
                                     }
                                 }
                             }
@@ -2477,6 +2473,22 @@ fn fx_bare_name(arg: *mut AstNode) -> string {
     if x == (0).as(*mut AstNode) { return ""; }
     if x.tag == NODE_IDENT { return x.tok.slice; }
     return "";
+}
+
+// True if e is a descriptor the function being summarized acquired: a call that returns one, or
+// a local holding one (`let fd = sys_open(...); return fd;`, also through the temporaries of
+// try and catch: `__errN.value`), followed up to 4 lets (#146).
+fn fx_is_fd_value(fx: *mut FnEffects, e: *mut AstNode, depth: usize) -> bool {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL { return fx_fd_returns(fx, x.tok.slice); }
+    if depth >= 4 || fx.cur_fn == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, "value") {
+        return fx_is_fd_value(fx, x.left, depth + 1);
+    }
+    if x.tag != NODE_IDENT { return false; }
+    return fx_is_fd_value(fx, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);
 }
 
 fn fx_add_out_allocs(fx: *mut FnEffects, k: usize, bits: u32) -> bool {
