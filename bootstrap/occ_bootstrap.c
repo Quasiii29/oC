@@ -1601,7 +1601,9 @@ int32_t run_sys_cmd(oc_string cmd);
 oc_string exe_path(Arena* arena, oc_string argv0);
 int32_t handle_update(int32_t host, oc_string repo);
 int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir);
-int32_t handle_self_cmd(bool is_install, oc_string argv0);
+void print_stderr(oc_string s);
+int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena);
+int32_t handle_self_cmd(oc_string what, oc_string argv0);
 int main(int argc, char** argv);
 size_t fmt_put_u64(uint8_t* buf, size_t n, uint64_t v);
 size_t fmt_put_fixed6(uint8_t* buf, size_t n, double v);
@@ -25308,8 +25310,9 @@ void print_usage(void) {
     __oc_print_bytes("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory", sizeof("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory") - 1);
     __oc_print_bytes("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}", sizeof("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}") - 1);
     __oc_print_bytes("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)", sizeof("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)") - 1);
-    __oc_print_bytes("       occ install | update | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1);
-    __oc_print_bytes("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' and 'occ-lsp' runnable by name (symlinks in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
+    __oc_print_bytes("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)") - 1);
+    __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
+    __oc_print_bytes("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)", sizeof("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)") - 1);
     __oc_print_bytes("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1);
     __oc_print_bytes("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1);
 }
@@ -25527,7 +25530,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20041_9 = unlink_file(out_path);
+    bool __oc_discard_20042_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -25637,11 +25640,6 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("mkdir -p \042$HOME/.local/bin\042 && ln -sf "), .len = sizeof("mkdir -p \042$HOME/.local/bin\042 && ln -sf ") - 1 });
     buf_append((&(cmd)), exe);
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" \042$HOME/.local/bin/occ\042"), .len = sizeof(" \042$HOME/.local/bin/occ\042") - 1 });
-    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" && if [ -f "), .len = sizeof(" && if [ -f ") - 1 });
-    buf_append((&(cmd)), exe_dir);
-    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("occ-lsp ]; then ln -sf "), .len = sizeof("occ-lsp ]; then ln -sf ") - 1 });
-    buf_append((&(cmd)), exe_dir);
-    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("occ-lsp \042$HOME/.local/bin/occ-lsp\042; fi"), .len = sizeof("occ-lsp \042$HOME/.local/bin/occ-lsp\042; fi") - 1 });
     }
     int32_t ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
@@ -25653,19 +25651,60 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
     __oc_print_bytes("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version", sizeof("Added the oC bin directory to your user PATH. Open a new terminal, then run: occ --version") - 1);
     }
     else {
-    __oc_print_bytes("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.", sizeof("Linked ~/.local/bin/occ (and occ-lsp, the language server). If 'occ' is not found, add ~/.local/bin to your PATH.") - 1);
+    __oc_print_bytes("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.", sizeof("Linked ~/.local/bin/occ. If 'occ' is not found, add ~/.local/bin to your PATH.") - 1);
     }
     return ((int32_t)0);
 }
 
-int32_t handle_self_cmd(bool is_install, oc_string argv0) {
+void print_stderr(oc_string s) {
+    __auto_type __oc_discard_20171_9 = stderr_write(s);
+    __auto_type __oc_discard_20172_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+}
+
+int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
+    bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
+    oc_string rel = (oc_string){ .ptr = (const uint8_t*)("../tools/lsp/occ_lsp.py"), .len = sizeof("../tools/lsp/occ_lsp.py") - 1 };
+    oc_string python = (oc_string){ .ptr = (const uint8_t*)("python3"), .len = sizeof("python3") - 1 };
+    if (host_is_windows) {
+    rel = (oc_string){ .ptr = (const uint8_t*)("..\134tools\134lsp\134occ_lsp.py"), .len = sizeof("..\134tools\134lsp\134occ_lsp.py") - 1 };
+    python = (oc_string){ .ptr = (const uint8_t*)("python"), .len = sizeof("python") - 1 };
+    }
+    oc_string script = str_concat(arena, exe_dir, rel);
+    uint8_t* probe = str_alloc(arena, ((size_t)16));
+    if (((!is_abs_path(exe)) || __OC_SEQ(read_file(script, probe, ((size_t)16)), <=, ((int64_t)0)))) {
+    print_stderr((oc_string){ .ptr = (const uint8_t*)("error: occ lsp: the language server (tools/lsp/occ_lsp.py) is not next to this occ; it runs from an oC checkout's bin/ directory"), .len = sizeof("error: occ lsp: the language server (tools/lsp/occ_lsp.py) is not next to this occ; it runs from an oC checkout's bin/ directory") - 1 });
+    return ((int32_t)1);
+    }
+    if (((!is_safe_path(exe, host_is_windows)) || (!is_safe_path(script, host_is_windows)))) {
+    print_stderr((oc_string){ .ptr = (const uint8_t*)("error: occ lsp: the path of this occ has characters that are unsafe on a command line (spaces, quotes or shell characters)"), .len = sizeof("error: occ lsp: the path of this occ has characters that are unsafe on a command line (spaces, quotes or shell characters)") - 1 });
+    return ((int32_t)1);
+    }
+    CodeBuffer cmd = buf_init(((size_t)4096));
+    buf_append((&(cmd)), python);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append((&(cmd)), script);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --occ "), .len = sizeof(" --occ ") - 1 });
+    buf_append((&(cmd)), exe);
+    int32_t ret = run_sys_cmd(buf_to_string((&(cmd))));
+    buf_deinit((&(cmd)));
+    if (__OC_SEQ(ret, !=, ((int32_t)0))) {
+    return ((int32_t)1);
+    }
+    return ((int32_t)0);
+}
+
+int32_t handle_self_cmd(oc_string what, oc_string argv0) {
     int32_t host = sys_host_target();
     bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
     Arena arena = arena_init(((size_t)65536));
     oc_string exe = exe_path((&(arena)), argv0);
     oc_string exe_dir = dir_of_path((&(arena)), exe);
     int32_t ret = ((int32_t)1);
-    if (is_install) {
+    if (str_eq(what, (oc_string){ .ptr = (const uint8_t*)("lsp"), .len = sizeof("lsp") - 1 })) {
+    ret = handle_lsp(host, exe, exe_dir, (&(arena)));
+    }
+    else {
+    if (str_eq(what, (oc_string){ .ptr = (const uint8_t*)("install"), .len = sizeof("install") - 1 })) {
     if (is_abs_path(exe)) {
     ret = handle_install(host, exe, exe_dir);
     }
@@ -25686,6 +25725,7 @@ int32_t handle_self_cmd(bool is_install, oc_string argv0) {
     }
     }
     ret = handle_update(host, repo);
+    }
     }
     arena_deinit((&(arena)));
     return ret;
@@ -25740,12 +25780,8 @@ int main(int argc, char** argv) {
     return ((int32_t)0);
     }
     else {
-    if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("update"), .len = sizeof("update") - 1 })) {
-    return handle_self_cmd(false, cstr_to_string(__OC_AT((argv), (0))));
-    }
-    else {
-    if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("install"), .len = sizeof("install") - 1 })) {
-    return handle_self_cmd(true, cstr_to_string(__OC_AT((argv), (0))));
+    if (((str_eq(first, (oc_string){ .ptr = (const uint8_t*)("update"), .len = sizeof("update") - 1 }) || str_eq(first, (oc_string){ .ptr = (const uint8_t*)("install"), .len = sizeof("install") - 1 })) || str_eq(first, (oc_string){ .ptr = (const uint8_t*)("lsp"), .len = sizeof("lsp") - 1 }))) {
+    return handle_self_cmd(first, cstr_to_string(__OC_AT((argv), (0))));
     }
     else {
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("run"), .len = sizeof("run") - 1 })) {
@@ -25760,7 +25796,6 @@ int main(int argc, char** argv) {
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("check"), .len = sizeof("check") - 1 })) {
     is_check = true;
     i = __OC_ADD(i, ((int32_t)1));
-    }
     }
     }
     }

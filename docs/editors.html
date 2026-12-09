@@ -61,11 +61,11 @@
       </div>
       <section id="name">
         <h2>NAME</h2>
-        <p><code>occ-lsp</code> &mdash; the oC language server: compiler diagnostics, navigation and completion in any editor that speaks the Language Server Protocol.</p>
+        <p><code>occ lsp</code> &mdash; the oC language server: compiler diagnostics, navigation and completion in any editor that speaks the Language Server Protocol.</p>
       </section>
       <section id="description">
         <h2>DESCRIPTION</h2>
-        <p><code>occ-lsp</code> talks LSP over standard input and output. It is <code>tools/lsp/occ_lsp.py</code> (Python 3, standard library only); it has no parser of its own and asks <code>occ</code> for everything, so the editor shows exactly what <code>occ build</code> would.</p>
+        <p><code>occ lsp</code> talks LSP over standard input and output; editors start it themselves. It runs <code>tools/lsp/occ_lsp.py</code> from the checkout <code>occ</code> belongs to, with Python 3 (<code>python3</code>, or <code>python</code> on Windows; standard library only). The server it has no parser of its own and asks <code>occ</code> for everything, so the editor shows exactly what <code>occ build</code> would.</p>
         <ul>
           <li><strong>Diagnostics:</strong> each open file is checked when it is opened, saved, and 0.3 s after you stop typing. The unsaved text is checked (<code>occ check - --assume-path</code>), imports resolve as for a build, and an error in an imported file is shown on that file. The compiler stops at its first error, so there is at most one diagnostic at a time.</li>
           <li><strong>Navigation:</strong> the outline of a file, go to definition (also from an <code>import</code> line to the file), find references and hover with the declared type or the function's signature. They use the compiler's symbol index (<code>occ check --symbols</code>), which resolves names by the compiler's own scope rules: <code>p.x</code> goes to the field <code>x</code> of the struct <code>p</code> has.</li>
@@ -77,23 +77,17 @@
         <h2>INSTALL</h2>
         <p>Build <code>occ</code> as in the README, then:</p>
         <pre><code>$ ./bin/occ install</code></pre>
-        <p>On Linux, macOS and FreeBSD this links both <code>occ</code> and <code>occ-lsp</code> into <code>~/.local/bin</code>. On Windows it adds the checkout's <code>bin</code> directory to your user <code>PATH</code>, which holds <code>occ-lsp.cmd</code>; it needs <code>python</code> on <code>PATH</code>. Editors on Windows start a server without a shell, which does not run <code>.cmd</code> files, so each editor below is given <code>python</code> and the server script instead (the <strong>Windows</strong> lines). The launcher starts the server with the <code>occ</code> next to it. To check that it runs, start <code>occ-lsp</code> in a terminal: it waits for a client (end it with Ctrl-C).</p>
+        <p>This puts <code>occ</code> on your <code>PATH</code> (a link in <code>~/.local/bin</code> on Linux, macOS and FreeBSD; the checkout's <code>bin</code> directory on Windows), and with it the server: every editor below starts it as <code>occ lsp</code>, on every system. To check that it runs, start <code>occ lsp</code> in a terminal: it waits for a client (end it with Ctrl-C). An editor that was started from a desktop launcher may not see <code>~/.local/bin</code>; give it the full path of <code>occ</code> then.</p>
       </section>
       <section id="vscode">
         <h2>VS Code</h2>
-        <p>VS Code needs two pieces: the oC language (<code>.oc</code> files, comments, brackets and syntax colors) from <code>editors/vscode</code> in the repository, and a generic LSP client to start <code>occ-lsp</code>.</p>
+        <p>VS Code needs two pieces: the oC language (<code>.oc</code> files, comments, brackets and syntax colors) from <code>editors/vscode</code> in the repository, and a generic LSP client to start <code>occ lsp</code>.</p>
         <p>1. Install the language. In VS Code, run <strong>Developer: Install Extension from Location…</strong> (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the <code>editors/vscode</code> folder of your checkout and reload the window. The status bar then shows <strong>oC</strong> for <code>.oc</code> files. (A folder linked or copied into <code>~/.vscode/extensions</code> by hand is not enough: VS Code keeps its own list of installed extensions and ignores it.)</p>
         <p>Or package it with Node and install the package: <code>cd editors/vscode &amp;&amp; npx @vscode/vsce package</code>, then <code>code --install-extension oc-language-0.1.0.vsix</code>.</p>
         <p>2. Install the <em>Generic LSP Client</em> extension (<code>llllvvuu.llllvvuu-glspc</code>) and add to your settings (<code>settings.json</code>):</p>
         <pre><code>{
-  "glspc.serverCommand": "occ-lsp",
-  "glspc.languageId": "oc"
-}</code></pre>
-        <p>If VS Code was started from a desktop launcher and does not see <code>~/.local/bin</code>, give the full path of the launcher.</p>
-        <p><strong>Windows:</strong> VS Code refuses to start <code>.cmd</code> files without a shell, so start the server through Python, with your checkout's path (forward slashes work and need no escaping):</p>
-        <pre><code>{
-  "glspc.serverCommand": "python",
-  "glspc.serverCommandArguments": ["C:/path/to/oC/tools/lsp/occ_lsp.py", "--occ", "C:/path/to/oC/bin/occ.exe"],
+  "glspc.serverCommand": "occ",
+  "glspc.serverCommandArguments": ["lsp"],
   "glspc.languageId": "oc"
 }</code></pre>
       </section>
@@ -102,7 +96,7 @@
         <p>Neovim's built-in LSP client is enough. In <code>init.lua</code>, for Neovim 0.11 and later:</p>
         <pre><code>vim.filetype.add({ extension = { oc = "oc" } })
 vim.lsp.config("occ", {
-  cmd = { "occ-lsp" },
+  cmd = { "occ", "lsp" },
   filetypes = { "oc" },
   root_markers = { ".git" },
 })
@@ -114,10 +108,9 @@ vim.api.nvim_create_autocmd("FileType", {
   callback = function(args)
     local file = vim.api.nvim_buf_get_name(args.buf)
     local git = vim.fs.find({ ".git" }, { upward = true, path = vim.fs.dirname(file) })[1]
-    vim.lsp.start({ name = "occ", cmd = { "occ-lsp" }, root_dir = git and vim.fs.dirname(git) or vim.fs.dirname(file) })
+    vim.lsp.start({ name = "occ", cmd = { "occ", "lsp" }, root_dir = git and vim.fs.dirname(git) or vim.fs.dirname(file) })
   end,
 })</code></pre>
-        <p><strong>Windows:</strong> in either form, use <code>cmd = { "python", "C:/path/to/oC/tools/lsp/occ_lsp.py", "--occ", "C:/path/to/oC/bin/occ.exe" }</code>.</p>
         <p>The C syntax is a close fit for colors: add <code>vim.cmd("autocmd FileType oc setlocal syntax=c")</code>.</p>
       </section>
       <section id="geany">
@@ -128,10 +121,9 @@ vim.api.nvim_create_autocmd("FileType", {
         <p>The filetype colors oC with the C lexer and adds Check, Build and Run to the Build menu.</p>
         <p>2. In Tools &gt; LSP Client &gt; User Configuration, add a section for it:</p>
         <pre><code>[oC]
-cmd=occ-lsp
+cmd=occ lsp
 use_without_project=true
 use_outside_project_dir=true</code></pre>
-        <p><strong>Windows:</strong> <code>cmd=python C:/path/to/oC/tools/lsp/occ_lsp.py --occ C:/path/to/oC/bin/occ.exe</code> (forward slashes: Geany reads backslashes in this line as escapes).</p>
       </section>
       <section id="limits">
         <h2>LIMITS</h2>

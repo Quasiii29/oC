@@ -82,7 +82,8 @@
         <h2>SYNOPSIS</h2>
         <pre><code><strong>occ</strong> &lt;<strong>build</strong>|<strong>run</strong>&gt; <em>input.oc</em> [<strong>-o</strong> <em>output</em>] [<strong>-O1</strong>|<strong>-O2</strong>|<strong>-O3</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>] [<strong>--emit-c</strong> <em>file.c</em>]
 <strong>occ</strong> <strong>run</strong> <em>input.oc</em> [<em>options</em>] <strong>--</strong> <em>args...</em>
-<strong>occ</strong> <strong>check</strong> &lt;<em>input.oc</em>|<strong>-</strong>&gt; [<strong>--assume-path</strong> <em>file.oc</em>] [<strong>--diagnostics=json</strong>|<strong>--symbols</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>]</code></pre>
+<strong>occ</strong> <strong>check</strong> &lt;<em>input.oc</em>|<strong>-</strong>&gt; [<strong>--assume-path</strong> <em>file.oc</em>] [<strong>--diagnostics=json</strong>|<strong>--symbols</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>]
+<strong>occ</strong> <strong>lsp</strong></code></pre>
       </section>
 
       <!-- Section 3: DESCRIPTION -->
@@ -148,7 +149,7 @@
       <section id="commands">
         <h2>COMMANDS</h2>
         <p>
-          <code>occ</code> accepts one of three primary subcommands:
+          <code>occ</code> accepts one of four primary subcommands:
         </p>
 
         <h3><code>build &lt;input.oc&gt;</code></h3>
@@ -204,6 +205,11 @@ All 4 suites completed successfully.</code></pre>
           </div>
           <div class="explanation-box"><strong>Convenience:</strong> Ideal for test suites, scripts, and continuous integration workflows.</div>
         </div>
+
+        <h3 id="lsp"><code>lsp</code></h3>
+        <p>
+          The language server for editors, on standard input and output: diagnostics, go to definition, references, hover and completion, from <code>check</code> and <code>check --symbols</code> below. It runs <code>tools/lsp/occ_lsp.py</code> from the checkout this <code>occ</code> belongs to, with Python 3. Editor setup is in <a href="editors.html">OCC-LSP(1)</a>.
+        </p>
 
         <h3 id="check"><code>check &lt;input.oc&gt;</code></h3>
         <p>
