@@ -27,6 +27,12 @@ fd: descriptors opened, moved and closed along many paths (tools/fuzz/fd.py), la
     accepted + safe, but at run time (tools/fuzz/syscount.py, ptrace) the opens and closes do
     not balance, a close fails or the exit status is not 0, on a backend -> runtime-imbalance
   Linux x86_64 only (the oracle traces syscalls).
+taint: input passed through copies, views, fields, arrays, out parameters and helpers to a
+  command or path sink, maybe behind is_safe_path (tools/fuzz/taint.py), labeled by the model.
+  Compiled, not run.
+    accepted + tainted      -> hole (hole-alias, through a pointer alias, is known: out of scope)
+    rejected + safe         -> false-positive (false-positive-struct-field, a clean field of a
+                               struct that also holds input, is known: conservative)
 
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
@@ -49,6 +55,7 @@ import escape      # noqa: E402
 import fd as fdgen # noqa: E402
 import lifetime    # noqa: E402
 import syscount    # noqa: E402
+import taint       # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
@@ -62,7 +69,9 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # A callee that stores through a pointer it reads from memory is assumed to keep the reference
 # anywhere (docs/checkers.html, escape checker, conservative).
 # A helper that closes its descriptor in every branch of an if does not take ownership (F3).
-KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches"}
+KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches",
+         # docs/checkers.html, taint: a struct is tainted as a whole; aliases are not followed.
+         "false-positive-struct-field", "hole-alias"}
 FD_WORDS = ("file descriptor", "double close")
 ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through")
 
@@ -319,6 +328,35 @@ def fd_job(args):
     return {"mode": "fd", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
 
 
+# ---------------------------------------------------------------------------------------
+# taint mode
+# ---------------------------------------------------------------------------------------
+
+def taint_verdict(eps, work):
+    """(category or None, details, label, compile_ok)."""
+    lab, expect_reject = taint.label(eps)
+    src = taint.render(eps)
+    path = os.path.join(work, "tt")
+    ok, msg = build(src, path, "native")
+    if not ok:
+        if "tainted" not in msg:
+            return "gen-error", first_error(msg), lab, ok
+        if lab == taint.SAFE:
+            return ("false-positive-struct-field" if expect_reject else "false-positive"), first_error(msg), lab, ok
+        return None, "", lab, ok
+    if lab == taint.TAINTED:
+        return ("hole-alias" if not expect_reject else "hole"), "accepted input reaching a sink", lab, ok
+    return None, "", lab, ok
+
+
+def taint_job(args):
+    seed, = args
+    eps = taint.generate(seed)
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = taint_verdict(eps, work)
+    return {"mode": "taint", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
 def minimize_actions(acts, verdict, category, work):
     """Drops whole actions while the same finding reproduces (escape, fd modes)."""
     changed = True
@@ -334,7 +372,7 @@ def minimize_actions(acts, verdict, category, work):
 
 # ---------------------------------------------------------------------------------------
 
-MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job}
+MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -397,6 +435,8 @@ def main():
                     src = escape.render(minimize_actions(escape.generate(r["seed"]), escape_verdict, cat, work))
                 elif mode == "fd":
                     src = fdgen.render(minimize_actions(fdgen.generate(r["seed"]), fd_verdict, cat, work))
+                elif mode == "taint":
+                    src = taint.render(minimize_actions(taint.generate(r["seed"]), taint_verdict, cat, work))
                 else:
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
