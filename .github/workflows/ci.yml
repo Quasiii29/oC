@@ -89,6 +89,7 @@ jobs:
             bash tests/run_probe_lists.sh bin/occ c
             bash tests/run_parity.sh bin/occ c
             bash tests/run_examples.sh bin/occ c
+            python3 tests/test_lsp.py bin/occ
 
   macos:
     name: macOS ${{ matrix.arch }} (Apple clang)
@@ -126,6 +127,11 @@ jobs:
           cd "$(mktemp -d)"
           printf 'import "std/mem.oc";\nfn main() {\n    let mut a: Arena = arena_init(4096);\n    arena_deinit(&mut a);\n    print("std ok");\n}\n' > t.oc
           test "$(occ run t.oc)" = "std ok"
+
+      - name: Language server, scripted LSP client (directly, then through the installed occ-lsp)
+        run: |
+          python3 tests/test_lsp.py bin/occ
+          OCC_LSP="$HOME/.local/bin/occ-lsp" python3 tests/test_lsp.py
 
       - name: Cross-compile a Windows PE32+ from macOS (--backend native)
         run: |
@@ -211,6 +217,15 @@ jobs:
           $bin = (Resolve-Path .\bin).Path
           $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
           if (($userPath -split ';') -notcontains $bin) { Write-Error "user PATH does not contain $bin"; exit 1 }
+
+      - name: Language server, scripted LSP client (Windows Python; occ.exe, then occ-lsp.cmd)
+        shell: pwsh
+        run: |
+          python tests\test_lsp.py bin\occ.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          $env:OCC_LSP = (Resolve-Path .\bin\occ-lsp.cmd).Path
+          python tests\test_lsp.py bin\occ.exe
+          if ($LASTEXITCODE -ne 0) { exit 1 }
 
       - name: Native PE32+ std runtime (arenas and file I/O on KERNEL32, no C compiler)
         run: |
