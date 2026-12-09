@@ -1,0 +1,187 @@
+"""Random descriptor programs for the fd tracker (#146 phase 3), with their ground truth.
+
+A program is a list of independent episodes. Each opens one descriptor and does something
+with it: opened directly, through a helper that returns it, through `catch -1`, a `match`, a
+`try` in a helper, or a socket from tcp_listen; then maybe copied or stored in a struct field,
+maybe returned from early, and closed directly, through a copy or field, by a helper that
+always closes (directly, chained, in a defer), by one that closes only sometimes, in a defer,
+twice, or not at all, maybe used after the close; some episodes run in a loop.
+
+Ground truth is the model's, over every path (conditions are not evaluated, as in the
+checker; loops run 0, 1 or 2 times):
+  LEAK     a path ends with the descriptor open;
+  DOUBLE   a path closes it twice;
+  UAC      a path uses it after closing it;
+  SAFE     none of these. Then the run-time oracle (tools/fuzz/syscount.py) must see as many
+           successful closes as opens, and no failed close, on both backends.
+A helper that closes in both branches of an if is safe, but by the documented rule it does not
+take ownership (docs/checkers.html, F3): such programs are marked conservative.
+"""
+
+import random
+
+SAFE, LEAK, DOUBLE, UAC = "safe", "leak", "double", "use-after-close"
+
+PRELUDE = '''import "std/net.oc";
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+enum FzErr { Fail }
+struct FzFd { fd: i32, n: i32 }
+
+fn fz_null() -> *u8 { return "/dev/null".ptr; }
+
+// A descriptor, or an error without one.
+fn fz_open(ok: bool) -> i32!FzErr {
+    if !ok { return Err(FzErr.Fail); }
+    let fd: i32 = sys_open(fz_null(), 0, 0);
+    if fd < 0 { return Err(FzErr.Fail); }
+    return Ok(fd);
+}
+
+fn fz_opener() -> i32 { return sys_open(fz_null(), 0, 0); }
+
+fn fz_closer(fd: i32) { let _ = sys_close(fd); }
+
+fn fz_closer2(fd: i32) {
+    let _ = fd + 1;
+    fz_closer(fd);
+}
+
+fn fz_close_defer(fd: i32) {
+    defer { let _ = sys_close(fd); }
+    let _ = fd + 1;
+}
+
+fn fz_maybe_close(fd: i32, c: bool) {
+    if c { let _ = sys_close(fd); }
+}
+
+fn fz_close_both(fd: i32, c: bool) {
+    if c { let _ = sys_close(fd); } else { let _ = sys_close(fd); }
+}
+'''
+
+OPENS = ["direct", "opener", "catch", "match", "try", "socket"]
+CLOSES = ["direct", "helper", "chain", "defer_helper", "maybe", "both", "none", "twice", "defer"]
+
+
+class Episode:
+    def __init__(self, lines, funcs, label, conservative):
+        self.lines, self.funcs, self.label, self.conservative = lines, funcs, label, conservative
+
+
+class Gen:
+    def __init__(self, rng):
+        self.rng = rng
+        self.n = 0
+
+    def episode(self):
+        rng = self.rng
+        self.n += 1
+        k = self.n
+        opening = rng.choice(OPENS)
+        closing = rng.choices(CLOSES, weights=[4, 3, 2, 2, 1, 1, 1, 1, 3])[0]
+        alias = rng.choice(["none", "none", "copy", "field"])
+        early = rng.random() < 0.25
+        use_after = rng.random() < 0.15
+        in_loop = rng.random() < 0.2
+        cond = rng.choice(["true", "false"])
+        ret = "return Ok(0);" if opening == "try" else "return;"
+
+        d = "d%d" % k
+        body = []
+        h = d                              # the name the descriptor is closed through
+        if alias == "copy":
+            body.append("let c%d: i32 = %s;" % (k, d))
+            h = "c%d" % k
+        elif alias == "field":
+            body.append("let s%d: FzFd = FzFd { fd: %s, n: 1 };" % (k, d))
+            h = "s%d.fd" % k
+        if closing == "defer":
+            body.append("defer { let _ = sys_close(%s); }" % h)
+        if early:
+            body.append("if %s { %s }" % (cond, ret))
+        explicit = {
+            "direct": ["let _ = sys_close(%s);" % h],
+            "helper": ["fz_closer(%s);" % h],
+            "chain": ["fz_closer2(%s);" % h],
+            "defer_helper": ["fz_close_defer(%s);" % h],
+            "maybe": ["fz_maybe_close(%s, %s);" % (h, cond)],
+            "both": ["fz_close_both(%s, %s);" % (h, cond)],
+            "none": [],
+            "twice": ["let _ = sys_close(%s);" % h, "let _ = sys_close(%s);" % h],
+            "defer": [],
+        }[closing]
+        body += explicit
+        if use_after:
+            body.append("print(%s >= 0);" % h)
+
+        # The label, over every path.
+        closes_always = closing in ("direct", "helper", "chain", "defer_helper", "both", "twice", "defer")
+        leak = (not closes_always) or (early and closing != "defer")
+        double = closing == "twice"
+        uac = use_after and closing not in ("none", "defer", "maybe")
+        if use_after and closing == "maybe":
+            uac = True                     # the path where it did close
+        label = SAFE
+        if leak:
+            label = LEAK
+        if double:
+            label = DOUBLE
+        if uac:
+            label = UAC
+        conservative = closing == "both" and label == SAFE
+
+        funcs = []
+        if opening in ("direct", "opener", "socket", "catch"):
+            if opening == "direct":
+                head = ["let %s: i32 = sys_open(fz_null(), 0, 0);" % d]
+            elif opening == "opener":
+                head = ["let %s: i32 = fz_opener();" % d]
+            elif opening == "socket":
+                head = ["let %s: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;" % d]
+            else:
+                head = ["let %s: i32 = fz_open(%s) catch -1;" % (d, rng.choice(["true", "false"]))]
+            if opening in ("direct", "opener"):
+                lines = head + ["if %s < 0 { return; }" % d] + body
+            else:
+                lines = head + ["if %s >= 0 {" % d] + ["    " + l for l in body] + ["}"]
+        elif opening == "match":
+            lines = ["match fz_open(%s) {" % rng.choice(["true", "false"]),
+                     "    Ok(%s) => {" % d] + ["        " + l for l in body] + ["    }", "    Err(_) => {}", "}"]
+        else:  # try, in a helper of its own
+            name = "fz_ep%d" % k
+            funcs.append("fn %s() -> i32!FzErr {\n    let %s: i32 = try fz_open(true);\n%s    return Ok(0);\n}"
+                         % (name, d, "".join("    %s\n" % l for l in body)))
+            lines = ["let _ = %s() catch 0;" % name]
+        if in_loop:
+            n = rng.choice([0, 1, 2])
+            lines = ["let mut i%d: i32 = 0;" % k, "while i%d < %d {" % (k, n)] + ["    " + l for l in lines] + \
+                    ["    i%d = i%d + 1;" % (k, k), "}"]
+        return Episode(lines, funcs, label, conservative)
+
+    def program(self):
+        return [self.episode() for _ in range(self.rng.randrange(1, 5))]
+
+
+def label(eps):
+    """(label, conservative): the first bad episode's label, else SAFE."""
+    for e in eps:
+        if e.label != SAFE:
+            return e.label, False
+    return SAFE, any(e.conservative for e in eps)
+
+
+def render(eps):
+    out = [PRELUDE]
+    for e in eps:
+        out += e.funcs
+    out.append("fn main() {")
+    for e in eps:
+        out += ["    " + l for l in e.lines]
+    out.append("}")
+    return "\n".join(out) + "\n"
+
+
+def generate(seed):
+    return Gen(random.Random(seed)).program()
