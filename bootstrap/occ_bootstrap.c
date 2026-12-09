@@ -1203,6 +1203,7 @@ bool expr_is_tainted(Validator* v, AstNode* expr, bool for_cmd_sink);
 uint32_t var_taint(VarInfo vi, bool for_cmd_sink);
 uint32_t expr_taint(Validator* v, AstNode* expr, bool for_cmd_sink);
 uint32_t call_args_taint(Validator* v, AstNode* args, bool for_cmd_sink, uint32_t params);
+oc_string view_call_origin(Validator* v, AstNode* e);
 bool is_bytes_view_call(AstNode* e);
 bool check_expr_use(Validator* v, AstNode* expr);
 bool check_binary_use(Validator* v, AstNode* expr);
@@ -9377,6 +9378,38 @@ uint32_t call_args_taint(Validator* v, AstNode* args, bool for_cmd_sink, uint32_
     return t;
 }
 
+oc_string view_call_origin(Validator* v, AstNode* e) {
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
+    return view_call_origin(v, ((__oc_notnull(e))->left));
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_CALL)) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    oc_string best = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    uint32_t best_depth = ((uint32_t)0);
+    AstNode* a = ((__oc_notnull(e))->left);
+    size_t ai = ((size_t)0);
+    while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
+    if (fx_param_views(((__oc_notnull(v))->fx), ((((__oc_notnull(e))->tok)).slice), ai)) {
+    oc_string o = contains_stack_ref(v, a);
+    int32_t oi = validator_find_var(v, o);
+    if (__OC_SEQ(oi, >=, ((int32_t)0))) {
+    uint32_t d = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (oi); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).scope_depth);
+    if ((__OC_SEQ(((best).len), ==, ((size_t)0)) || __OC_SEQ(d, <, best_depth))) {
+    best = o;
+    best_depth = d;
+    }
+    }
+    }
+    a = ((__oc_notnull(a))->next);
+    ai = __OC_ADD(ai, ((size_t)1));
+    }
+    return best;
+}
+
 bool is_bytes_view_call(AstNode* e) {
     if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
     return false;
@@ -11088,6 +11121,9 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     if (is_bytes_view_call(((__oc_notnull(stmt))->left))) {
     var_source = contains_stack_ref(v, ((__oc_notnull(stmt))->left));
     }
+    else {
+    var_source = view_call_origin(v, ((__oc_notnull(stmt))->left));
+    }
     }
     }
     }
@@ -11378,10 +11414,15 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     new_var_borrow = get_ident_name(((__oc_notnull(((__oc_notnull(stmt))->right)))->left));
     }
     else {
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->right)))->tag), ==, NODE_CALL)) {
+    new_var_borrow = view_call_origin(v, ((__oc_notnull(stmt))->right));
+    }
+    else {
     if (__OC_SEQ(((val_ident).len), >, ((size_t)0))) {
     int32_t vi = validator_find_var(v, val_ident);
     if (__OC_SEQ(vi, >=, ((int32_t)0))) {
     new_var_borrow = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (vi); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_var);
+    }
     }
     }
     }

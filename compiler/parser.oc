@@ -4274,6 +4274,36 @@ fn call_args_taint(v: *mut Validator, args: *mut AstNode, for_cmd_sink: bool, pa
     return t;
 }
 
+// For a call whose result points into what an argument points to (fz_slot(&mut b) returning
+// &mut b.v: the callee's views summary), the local that argument is rooted in, so the result's
+// pointee lives as long as that local. With several, the one in the outermost scope (the
+// longest-lived target is the safe guess). "" if no viewed argument is rooted in a local.
+fn view_call_origin(v: *mut Validator, e: *mut AstNode) -> string {
+    if e == (0).as(*mut AstNode) { return ""; }
+    if e.tag == NODE_CAST { return view_call_origin(v, e.left); }
+    if e.tag != NODE_CALL { return ""; }
+    let mut best: string = "";
+    let mut best_depth: u32 = 0;
+    let mut a: *mut AstNode = e.left;
+    let mut ai: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        if fx_param_views(v.fx, e.tok.slice, ai) {
+            let o: string = contains_stack_ref(v, a);
+            let oi: i32 = validator_find_var(v, o);
+            if oi >= 0 {
+                let d: u32 = v.vars[oi.as(usize)].scope_depth;
+                if best.len == 0 || d < best_depth {
+                    best = o;
+                    best_depth = d;
+                }
+            }
+        }
+        a = a.next;
+        ai = ai + 1;
+    }
+    return best;
+}
+
 fn is_bytes_view_call(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) { return false; }
     if e.tag != NODE_CALL { return false; }
@@ -5662,6 +5692,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 if points_to_local {
                     if is_bytes_view_call(stmt.left) {
                         var_source = contains_stack_ref(v, stmt.left);
+                    } else {
+                        var_source = view_call_origin(v, stmt.left);
                     }
                 }
             }
@@ -5954,6 +5986,8 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 if stmt.right != (0).as(*mut AstNode) {
                     if stmt.right.tag == NODE_ADDRESS_OF {
                         new_var_borrow = get_ident_name(stmt.right.left);
+                    } else if stmt.right.tag == NODE_CALL {
+                        new_var_borrow = view_call_origin(v, stmt.right);
                     } else if val_ident.len > 0 {
                         let vi: i32 = validator_find_var(v, val_ident);
                         if vi >= 0 {

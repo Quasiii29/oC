@@ -1,0 +1,14 @@
+// A store through a pointer a call returned into an argument (fz_slot(&mut b) returns &mut b.v)
+// is a store into that argument: from an inner block into an outer b it escapes (#146).
+struct FzB { v: *u8 }
+fn fz_slot(h: *mut FzB) -> *mut *u8 { return &mut h.v; }
+fn main() {
+    let g0: u8 = 1;
+    let mut b: FzB = FzB { v: &g0 };
+    if true {
+        let x: u8 = 7;
+        let sl: *mut *u8 = fz_slot(&mut b);
+        *sl = &x;
+    }
+    print(b.v[0]);
+}

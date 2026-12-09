@@ -206,6 +206,7 @@ COMPILE_REJECT=(
   "probe_escape_returned_ptr.oc|probe_escape_returned_ptr.oc:12:72: error: borrowed argument 'buf' does not live long enough (escapes into 'b')"
   "probe_escape_holder_value.oc|probe_escape_holder_value.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
   "probe_escape_holder_ptr.oc|probe_escape_holder_ptr.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
+  "probe_escape_returned_ptr_caller.oc|probe_escape_returned_ptr_caller.oc:11:13: error: borrowed pointer escapes enclosing scope"
 )
 
 RUNTIME_TRAP=(
