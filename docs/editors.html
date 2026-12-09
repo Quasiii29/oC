@@ -82,12 +82,7 @@
       <section id="vscode">
         <h2>VS Code</h2>
         <p>VS Code needs two pieces: the oC language (<code>.oc</code> files, comments, brackets and syntax colors) from <code>editors/vscode</code> in the repository, and a generic LSP client to start <code>occ-lsp</code>.</p>
-        <p>1. Install the language. Link the folder into VS Code's extensions directory and restart VS Code:</p>
-        <pre><code># Linux, macOS
-$ ln -s "$PWD/editors/vscode" ~/.vscode/extensions/oc-lang.oc-language-0.1.0
-
-# Windows (PowerShell, in the checkout)
-&gt; New-Item -ItemType Junction -Path "$env:USERPROFILE\.vscode\extensions\oc-lang.oc-language-0.1.0" -Target "$PWD\editors\vscode"</code></pre>
+        <p>1. Install the language. In VS Code, run <strong>Developer: Install Extension from Location…</strong> (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the <code>editors/vscode</code> folder of your checkout and reload the window. The status bar then shows <strong>oC</strong> for <code>.oc</code> files. (A folder linked or copied into <code>~/.vscode/extensions</code> by hand is not enough: VS Code keeps its own list of installed extensions and ignores it.)</p>
         <p>Or package it with Node and install the package: <code>cd editors/vscode &amp;&amp; npx @vscode/vsce package</code>, then <code>code --install-extension oc-language-0.1.0.vsix</code>.</p>
         <p>2. Install the <em>Generic LSP Client</em> extension (<code>llllvvuu.llllvvuu-glspc</code>) and add to your settings (<code>settings.json</code>):</p>
         <pre><code>{
