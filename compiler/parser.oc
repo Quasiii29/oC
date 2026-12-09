@@ -1204,6 +1204,10 @@ struct FnEffects {
     // storing a pointer to *n. fx.addr selects them while they are computed.
     views_addr: [16384]bool,
     outs_addr: [16384]u32,
+    // out_allocs[f * 16 + m]: bit n set if f stores, through its pointer parameter m, memory
+    // allocated from the arena behind its parameter n (`*out = arena_alloc(a, 8)`), so the
+    // caller's target for m then borrows that arena (#146).
+    out_allocs: [16384]u32,
     addr: bool,
     // esc[f]: bit n set if f may store a view of its parameter n where no pointer parameter
     // names the memory (through a pointer read from memory, a pointer held in a struct, or a
@@ -1514,6 +1518,13 @@ fn fx_param_outs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
     return fx.outs[f.as(usize) * 16 + idx];
+}
+
+fn fx_param_out_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+    if idx >= 16 { return 0; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.out_allocs[f.as(usize) * 16 + idx];
 }
 
 fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
@@ -2028,6 +2039,33 @@ fn fx_alias_root(fx: *mut FnEffects, name: string) -> string {
     return cur;
 }
 
+// Bit n set if e is memory allocated from the arena behind parameter n of the function being
+// summarized: a call that allocates from it (arena_alloc(a, 8), or a function whose summary
+// says so), or a local initialized with one (followed up to 4 lets).
+fn fx_alloc_params(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, depth: usize) -> u32 {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return 0; }
+    if x.tag == NODE_IDENT {
+        if depth >= 4 || fx.cur_fn == (0).as(*mut AstNode) { return 0; }
+        return fx_alloc_params(fx, params, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);
+    }
+    if x.tag != NODE_CALL { return 0; }
+    let mut bits: u32 = 0;
+    let mut arg: *mut AstNode = x.left;
+    let mut ai: usize = 0;
+    while arg != (0).as(*mut AstNode) {
+        if fx_param_borrows(fx, x.tok.slice, ai) {
+            let n: i32 = fx_param_index(params, fx_alias_root(fx, fx_bare_name(arg)));
+            let one: u32 = 1;
+            if n >= 0 { bits = bits | (one << n.as(u32)); }
+        }
+        arg = arg.next;
+        ai = ai + 1;
+    }
+    return bits;
+}
+
 fn fx_param_index(params: *mut AstNode, name: string) -> i32 {
     let mut p: *mut AstNode = params;
     let mut i: i32 = 0;
@@ -2203,6 +2241,28 @@ fn get_arena_arg_name(arg: *mut AstNode) -> string {
 // The arena an argument stands for: `&mut a`, or a local pointer that holds `&mut a`
 // (`let ap: *mut Arena = &mut a;`), so memory allocated or reset through the alias is
 // attributed to `a` itself.
+// True if one of the arenas in a comma-separated list is a local declared in a scope deeper
+// than `depth`, so it ends before something at that depth.
+fn arena_list_deeper(v: *mut Validator, list: string, depth: u32) -> bool {
+    let mut start: usize = 0;
+    let mut k: usize = 0;
+    while k <= list.len {
+        let mut at_end: bool = k == list.len;
+        if !at_end { at_end = list[k] == 44; } // ','
+        if at_end {
+            if k > start {
+                let a_idx: i32 = validator_find_var(v, list[start..k]);
+                if a_idx >= 0 {
+                    if v.vars[a_idx.as(usize)].scope_depth > depth { return true; }
+                }
+            }
+            start = k + 1;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
 fn v_arena_arg_name(v: *mut Validator, arg: *mut AstNode) -> string {
     let name: string = get_arena_arg_name(arg);
     if get_underlying_address_of(arg).len > 0 { return name; }
@@ -2296,11 +2356,63 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                 }
             }
         }
+        // *out = <memory of parameter n's arena>, directly or through a callee: out_allocs (#146).
+        if cur.tag == NODE_ASSIGN && cur.left != (0).as(*mut AstNode) {
+            if cur.left.tag != NODE_IDENT {
+                let m: i32 = fx_param_index(params, fx_alias_root(fx, fx_root_name(cur.left)));
+                if m >= 0 {
+                    if fx_add_out_allocs(fx, slot * 16 + m.as(usize), fx_alloc_params(fx, params, cur.right, 0)) { changed = true; }
+                }
+            }
+        }
+        if cur.tag == NODE_CALL {
+            let mut oa: *mut AstNode = cur.left;
+            let mut oi: usize = 0;
+            while oa != (0).as(*mut AstNode) {
+                let b: u32 = fx_param_out_allocs(fx, cur.tok.slice, oi);
+                if b != 0 {
+                    let m: i32 = fx_param_index(params, fx_alias_root(fx, fx_root_name(oa)));
+                    if m >= 0 {
+                        let mut aj: *mut AstNode = cur.left;
+                        let mut j: u32 = 0;
+                        let mut bits: u32 = 0;
+                        while aj != (0).as(*mut AstNode) && j < 16 {
+                            if ((b >> j) & 1) != 0 {
+                                let n: i32 = fx_param_index(params, fx_alias_root(fx, fx_bare_name(aj)));
+                                let one: u32 = 1;
+                                if n >= 0 { bits = bits | (one << n.as(u32)); }
+                            }
+                            aj = aj.next;
+                            j = j + 1;
+                        }
+                        if fx_add_out_allocs(fx, slot * 16 + m.as(usize), bits) { changed = true; }
+                    }
+                }
+                oa = oa.next;
+                oi = oi + 1;
+            }
+        }
         if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.left) { changed = true; }
         if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.right) { changed = true; }
         cur = cur.next;
     }
     return changed;
+}
+
+// The name an arena argument is when it is a plain variable (`a`, not `b.arena` or `&mut s.a`):
+// only then does a parameter of the callee stand for the arena itself. "" otherwise.
+fn fx_bare_name(arg: *mut AstNode) -> string {
+    let mut x: *mut AstNode = arg;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return ""; }
+    if x.tag == NODE_IDENT { return x.tok.slice; }
+    return "";
+}
+
+fn fx_add_out_allocs(fx: *mut FnEffects, k: usize, bits: u32) -> bool {
+    if (fx.out_allocs[k] | bits) == fx.out_allocs[k] { return false; }
+    fx.out_allocs[k] = fx.out_allocs[k] | bits;
+    return true;
 }
 
 // Arena a call result points into: arena_alloc(&mut a, n) directly, or any function whose
@@ -2375,12 +2487,18 @@ fn get_expr_arena_borrow(v: *mut Validator, expr: *mut AstNode) -> string {
     }
     let mut is_load: bool = expr.tag == NODE_INDEX;
     if expr.tag == NODE_FIELD_ACCESS { is_load = true; }
+    if expr.tag == NODE_DEREF { is_load = true; }
     if is_load {
         // A pointer, string or struct read out of a local array or struct (ptrs[0], h.p)
-        // inherits what the aggregate borrows. Scalars (s.len, bytes[i]) carry no pointer.
-        let loaded_t: string = validator_stack_place_type(v, expr);
+        // inherits what the aggregate borrows, and one read through a pointer (*slot, q[i],
+        // h.p with h a pointer) what the pointer leads to (#146). Scalars (s.len, bytes[i])
+        // carry no pointer.
+        let mut loaded_t: string = validator_stack_place_type(v, expr);
+        if loaded_t.len == 0 { loaded_t = validator_expr_type(v, expr); }
         if loaded_t.len == 0 { return ""; }
         if is_scalar_value_type(loaded_t) { return ""; }
+        if is_float_type_name(loaded_t) { return ""; }
+        if str_eq(loaded_t, "bool") { return ""; }
         let root_idx: i32 = validator_find_var(v, get_ident_name(expr));
         if root_idx < 0 { return ""; }
         return v.vars[root_idx.as(usize)].borrowed_from_arena;
@@ -4438,6 +4556,32 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
             out_arg = out_arg.next;
             oi = oi + 1;
         }
+        // put(&mut slot, &mut a), where put stores memory of a's arena through its first
+        // parameter: slot now borrows a (#146).
+        let mut aa: *mut AstNode = expr.left;
+        let mut ai2: usize = 0;
+        while aa != (0).as(*mut AstNode) {
+            let b: u32 = fx_param_out_allocs(v.fx, expr.tok.slice, ai2);
+            if b != 0 {
+                let t_idx: i32 = validator_find_var(v, fx_root_name(aa));
+                if t_idx >= 0 {
+                    let mut aj: *mut AstNode = expr.left;
+                    let mut j: u32 = 0;
+                    while aj != (0).as(*mut AstNode) && j < 16 {
+                        if ((b >> j) & 1) != 0 {
+                            let a_name: string = v_arena_arg_name(v, aj);
+                            if a_name.len > 0 {
+                                v.vars[t_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[t_idx.as(usize)].borrowed_from_arena, a_name);
+                            }
+                        }
+                        aj = aj.next;
+                        j = j + 1;
+                    }
+                }
+            }
+            aa = aa.next;
+            ai2 = ai2 + 1;
+        }
         // A call may store one argument into what another points to (keep(b, v) doing
         // b.v = v): a stack reference stored that way must not outlive its frame or block.
         // Defined functions say which pointer parameters they store through (fx_param_outs).
@@ -4505,14 +4649,13 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                                 if v.vars[o_idx.as(usize)].scope_depth.as(i64) > tgt_depth { escapes = true; }
                             }
                         } else if is_mut_ref && tgt_idx >= 0 {
-                            // a pointer into an arena that ends with an inner block
+                            // a pointer into an arena that ends with an inner block: what counts is
+                            // where the arena lives, not the variable holding the pointer (#146)
                             origin = get_ident_name(src);
                             if src.tag == NODE_ADDRESS_OF { origin = get_ident_name(src.left); }
                             let s_idx: i32 = validator_find_var(v, origin);
                             if s_idx >= 0 {
-                                if v.vars[s_idx.as(usize)].borrowed_from_arena.len > 0 {
-                                    escapes = v.vars[s_idx.as(usize)].scope_depth > v.vars[tgt_idx.as(usize)].scope_depth;
-                                }
+                                escapes = arena_list_deeper(v, v.vars[s_idx.as(usize)].borrowed_from_arena, v.vars[tgt_idx.as(usize)].scope_depth);
                             }
                         }
                         if escapes {
@@ -5668,14 +5811,15 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
 
         if !is_direct_ident {
             // ptrs[i] = arena_alloc(...) or h.p = ...: storing an arena pointer into a local
-            // array or struct makes the whole aggregate borrow from that arena.
+            // array or struct makes the whole aggregate borrow from that arena. Storing it
+            // through a pointer (*slot = p, q[i] = p, h.f = p with h a pointer) does the same
+            // for the pointer: what it leads to now holds p, so after p's arena is reset, reading
+            // through it is a use after free (#146).
             if rhs_arena.len > 0 {
-                if validator_stack_place_type(v, stmt.left).len > 0 {
-                    let agg_idx: i32 = validator_find_var(v, tgt_opt);
-                    if agg_idx >= 0 {
-                        // It keeps borrowing from what it held before: other elements still point there.
-                        v.vars[agg_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[agg_idx.as(usize)].borrowed_from_arena, rhs_arena);
-                    }
+                let agg_idx: i32 = validator_find_var(v, tgt_opt);
+                if agg_idx >= 0 {
+                    // It keeps borrowing from what it held before: other elements still point there.
+                    v.vars[agg_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[agg_idx.as(usize)].borrowed_from_arena, rhs_arena);
                 }
             }
         }
