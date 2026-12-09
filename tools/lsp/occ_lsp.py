@@ -48,10 +48,10 @@ SYMBOL_KIND = {"function": 12, "struct": 23, "field": 8, "enum": 10, "variant": 
 
 
 def find_occ(argv):
-    if "--occ" in argv:
-        return argv[argv.index("--occ") + 1]
-    if os.environ.get("OCC"):
-        return os.environ["OCC"]
+    occ = argv[argv.index("--occ") + 1] if "--occ" in argv else os.environ.get("OCC")
+    if occ:
+        # occ runs in each document's directory: a relative path must not depend on it
+        return os.path.abspath(occ) if os.path.dirname(occ) else occ
     on_path = shutil.which("occ")
     if on_path:
         return on_path
