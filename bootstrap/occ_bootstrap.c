@@ -1101,6 +1101,8 @@ uint8_t fx_place_walk(FnEffects* fx, AstNode* e, oc_string root_t, oc_string* t_
 oc_string fx_field_type(FnEffects* fx, oc_string s_name, oc_string f_name);
 oc_string fx_name_type(FnEffects* fx, AstNode* params, oc_string name);
 oc_string fx_let_type(AstNode* n, oc_string name);
+AstNode* fx_let_init(AstNode* n, oc_string name);
+oc_string fx_alias_root(FnEffects* fx, oc_string name);
 int32_t fx_param_index(AstNode* params, oc_string name);
 bool fx_param_is_ptr(AstNode* params, size_t m);
 bool fx_names_have(FnEffects* fx, size_t list, oc_string name);
@@ -1111,6 +1113,7 @@ bool fx_param_summary(FnEffects* fx, size_t slot, AstNode* f, size_t n, bool ret
 oc_string fx_param_name(AstNode* f, size_t n);
 bool fx_views(FnEffects* fx, size_t slot, AstNode* f, bool ret_ptr);
 oc_string get_arena_arg_name(AstNode* arg);
+oc_string v_arena_arg_name(Validator* v, AstNode* arg);
 bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool allow_ret_taint, AstNode* n);
 oc_string get_arena_source(Validator* v, AstNode* expr);
 oc_string get_expr_arena_borrow(Validator* v, AstNode* expr);
@@ -6188,6 +6191,48 @@ oc_string fx_let_type(AstNode* n, oc_string name) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
+AstNode* fx_let_init(AstNode* n, oc_string name) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_LET) && str_eq(((((__oc_notnull(cur))->tok)).slice), name))) {
+    return ((__oc_notnull(cur))->left);
+    }
+    AstNode* l = fx_let_init(((__oc_notnull(cur))->left), name);
+    if (__OC_SEQ(l, !=, ((AstNode*)(0)))) {
+    return l;
+    }
+    AstNode* r = fx_let_init(((__oc_notnull(cur))->right), name);
+    if (__OC_SEQ(r, !=, ((AstNode*)(0)))) {
+    return r;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return ((AstNode*)(0));
+}
+
+oc_string fx_alias_root(FnEffects* fx, oc_string name) {
+    oc_string cur = name;
+    size_t depth = ((size_t)0);
+    while (__OC_SEQ(depth, <, ((size_t)8))) {
+    if (__OC_SEQ(((__oc_notnull(fx))->cur_fn), ==, ((AstNode*)(0)))) {
+    return cur;
+    }
+    AstNode* e = fx_let_init(((__oc_notnull(((__oc_notnull(fx))->cur_fn)))->right), cur);
+    while ((__OC_SEQ(e, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST))) {
+    e = ((__oc_notnull(e))->left);
+    }
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return cur;
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_IDENT)) {
+    return cur;
+    }
+    cur = ((((__oc_notnull(e))->tok)).slice);
+    depth = __OC_ADD(depth, ((size_t)1));
+    }
+    return cur;
+}
+
 int32_t fx_param_index(AstNode* params, oc_string name) {
     AstNode* p = params;
     int32_t i = ((int32_t)0);
@@ -6409,6 +6454,20 @@ oc_string get_arena_arg_name(AstNode* arg) {
     return get_ident_name(arg);
 }
 
+oc_string v_arena_arg_name(Validator* v, AstNode* arg) {
+    oc_string name = get_arena_arg_name(arg);
+    if (__OC_SEQ(((get_underlying_address_of(arg)).len), >, ((size_t)0))) {
+    return name;
+    }
+    int32_t idx = validator_find_var(v, name);
+    if (__OC_SEQ(idx, >=, ((int32_t)0))) {
+    if (__OC_SEQ(((((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_var)).len), >, ((size_t)0))) {
+    return ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_var);
+    }
+    }
+    return name;
+}
+
 bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool allow_ret_taint, AstNode* n) {
     bool changed = false;
     AstNode* cur = n;
@@ -6427,7 +6486,7 @@ bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool all
     relevant = true;
     }
     if (relevant) {
-    oc_string name = get_arena_arg_name(arg);
+    oc_string name = fx_alias_root(fx, get_arena_arg_name(arg));
     AstNode* prm = params;
     size_t pi = ((size_t)0);
     while (__OC_SEQ(prm, !=, ((AstNode*)(0)))) {
@@ -6516,7 +6575,7 @@ oc_string get_arena_source(Validator* v, AstNode* expr) {
     size_t ai = ((size_t)0);
     while (__OC_SEQ(arg, !=, ((AstNode*)(0)))) {
     if (fx_param_borrows(((__oc_notnull(v))->fx), ((((__oc_notnull(expr))->tok)).slice), ai)) {
-    oc_string name = get_arena_arg_name(arg);
+    oc_string name = v_arena_arg_name(v, arg);
     if (__OC_SEQ(((name).len), >, ((size_t)0))) {
     all = arena_list_union(v, all, name);
     }
@@ -9649,7 +9708,7 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     while (__OC_SEQ(ea, !=, ((AstNode*)(0)))) {
     uint8_t eff = fx_param_effect(((__oc_notnull(v))->fx), ((((__oc_notnull(expr))->tok)).slice), ei);
     if (__OC_SEQ(eff, >, ((uint8_t)0))) {
-    oc_string a_name = get_arena_arg_name(ea);
+    oc_string a_name = v_arena_arg_name(v, ea);
     if (__OC_SEQ(((a_name).len), >, ((size_t)0))) {
     if (__OC_SEQ(eff, ==, ((uint8_t)2))) {
     if ((!validator_mark_deinit(v, a_name))) {
@@ -11186,7 +11245,12 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     oc_string one = __oc_slice_str(arena_name, start, k);
     int32_t a_idx = validator_find_var(v, one);
     if (__OC_SEQ(a_idx, >=, ((int32_t)0))) {
-    if (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (a_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_stack_local)) {
+    oc_string a_ty = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (a_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).type_name);
+    bool holds_arena = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (a_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_stack_local);
+    if ((__OC_SEQ(((a_ty).len), >, ((size_t)0)) && (__OC_SEQ(__oc_index_str(a_ty, 0), ==, ((uint8_t)42)) || __OC_SEQ(__oc_index_str(a_ty, 0), ==, ((uint8_t)38))))) {
+    holds_arena = false;
+    }
+    if (holds_arena) {
     print_err_ret_arena(one);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11641,6 +11705,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     allow_ret_taint = false;
     }
     }
+    ((__oc_notnull(fx))->cur_fn) = decl;
     if (fx_scan(fx, slot, ((__oc_notnull(decl))->left), ret_ptr, allow_ret_taint, ((__oc_notnull(decl))->right))) {
     changed = true;
     }

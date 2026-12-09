@@ -1,0 +1,11 @@
+// A helper that allocates through a local copy of its arena pointer returns memory of that
+// arena (#146).
+import "std/mem.oc";
+fn grab(a: *mut Arena) -> *mut u8 { let b: *mut Arena = a; return arena_alloc(b, 8); }
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut u8 = grab(&mut a);
+    arena_reset(&mut a);
+    p[0] = 1;
+    arena_deinit(&mut a);
+}

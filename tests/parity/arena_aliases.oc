@@ -1,0 +1,26 @@
+// Arenas used through aliases (#146): memory allocated or reset through `let ap = &mut a`, or
+// through a helper's local copy of its arena pointer, is attributed to the arena itself. Correct
+// uses are accepted; tests/probes/probe_arena_*alias* are the uses after a reset.
+import "std/mem.oc";
+
+fn grab(a: *mut Arena) -> *mut u8 {
+    let b: *mut Arena = a; // a local pointer to the caller's arena: returning its memory is fine
+    return arena_alloc(b, 8);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let ap: *mut Arena = &mut a;
+    let ap2: *mut Arena = ap;
+    let p: *mut u8 = arena_alloc(ap2, 8);
+    p[0] = 1;
+    print(p[0]);
+    arena_reset(ap);
+    let q: *mut u8 = arena_alloc(ap, 8);
+    q[0] = 2;
+    print(q[0]);
+    let r: *mut u8 = grab(ap);
+    r[0] = 3;
+    print(r[0]);
+    arena_deinit(ap);
+}
