@@ -460,33 +460,15 @@ for ex in "$ROOT"/examples/*.oc; do
 done
 
 echo "=== Backend Parity: C and Native Output Must Match ==="
-for t in "$ROOT"/tests/parity/*.oc; do
-  base="$(basename "$t")"
-  TOTAL=$((TOTAL + 1))
-  for backend in c native; do
-    "$OCC" build "$t" -o "/tmp/oc_parity_$backend" --backend "$backend" >/dev/null
-    set +e
-    "/tmp/oc_parity_$backend" >"/tmp/oc_parity_$backend.out" 2>&1
-    echo "exit $?" >>"/tmp/oc_parity_$backend.out"
-    set -e
-  done
-  # A <name>.expected file next to the test holds independently computed results.
-  want="${t%.oc}.expected"
-  if [ -f "$want" ] && ! cmp -s /tmp/oc_parity_c.out "$want"; then
-    echo "  [FAIL] $base: output differs from $(basename "$want"):"
-    diff /tmp/oc_parity_c.out "$want" || true
-    exit 1
-  fi
-  if cmp -s /tmp/oc_parity_c.out /tmp/oc_parity_native.out; then
-    echo "  [PASS] $base (identical output on both backends)"
-    PASS=$((PASS + 1))
-  else
-    echo "  [FAIL] $base: C and native output differ:"
-    diff /tmp/oc_parity_c.out /tmp/oc_parity_native.out || true
-    exit 1
-  fi
-  rm -f /tmp/oc_parity_c /tmp/oc_parity_native /tmp/oc_parity_c.out /tmp/oc_parity_native.out
-done
+parity_log="$(mktemp)"
+if ! "$ROOT/tests/run_parity.sh" "$OCC" | tee "$parity_log"; then
+  rm -f "$parity_log"
+  exit 1
+fi
+n=$(grep -c '\[PASS\]' "$parity_log" || true)
+TOTAL=$((TOTAL + n))
+PASS=$((PASS + n))
+rm -f "$parity_log"
 
 echo "=== print finishes a write that a signal interrupts or shortens (#139) ==="
 WORK="$(mktemp -d)"
