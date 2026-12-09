@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """oC fuzzer (issue #68).
 
-  python3 tools/fuzz/run.py [--budget N] [--seed S] [--mode lifetime|arith|both] [--jobs J]
+  python3 tools/fuzz/run.py [--budget N] [--seed S] [--mode MODES] [--jobs J]
                             [--out DIR] [--occ PATH]
 
 lifetime: random arena programs (tools/fuzz/lifetime.py) with a known ground truth. The
@@ -13,6 +13,12 @@ lifetime: random arena programs (tools/fuzz/lifetime.py) with a known ground tru
     accepted + safe, but faults / prints something else -> fault-on-safe / wrong-output
 arith: random expressions (tools/fuzz/arith.py); C and native must agree on stdout, stderr
   and exit status.
+escape: stack borrows stored along many paths (tools/fuzz/escape.py), labeled by the model.
+    accepted + escape       -> hole
+    rejected + safe         -> false-positive (false-positive-nested-holder is a known,
+                               documented conservative case)
+    accepted + safe, but prints something else than the model on a backend -> wrong-output /
+                               backend-mismatch
 
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
@@ -31,6 +37,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arith       # noqa: E402
+import escape      # noqa: E402
 import lifetime    # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -42,7 +49,10 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # Reported, but not a failure: the validator tracks a local array or struct as a whole, so
 # after one arena's reset every element of an aggregate that also held its pointers counts as
 # dangling (conservative, documented). The generator names aggregates h<N> and r<N>.
-KNOWN = {"false-positive-aggregate"}
+# A callee that stores through a pointer it reads from memory is assumed to keep the reference
+# anywhere (docs/checkers.html, escape checker, conservative).
+KNOWN = {"false-positive-aggregate", "false-positive-nested-holder"}
+ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through")
 
 
 def build(src, path, backend):
@@ -221,13 +231,70 @@ def minimize_arith(decls, stmts, category, work):
 
 
 # ---------------------------------------------------------------------------------------
+# escape mode
+# ---------------------------------------------------------------------------------------
+
+def escape_verdict(acts, work):
+    """(category or None, details, label, compile_ok)."""
+    lab, want, nested = escape.label(acts)
+    src = escape.render(acts)
+    path = os.path.join(work, "es")
+    ok, msg = build(src, path, "native")
+    if not ok:
+        if not any(w in msg for w in ESCAPE_WORDS):
+            return "gen-error", first_error(msg), lab, ok
+        if lab == escape.SAFE:
+            return ("false-positive-nested-holder" if nested else "false-positive"), first_error(msg), lab, ok
+        return None, "", lab, ok
+    if lab == escape.ESCAPE:
+        rc, out, err = execute(path)
+        return "hole", "accepted; running it: exit %s, printed %r" % (rc, out[:200]), lab, ok
+    want_s = "".join(line + "\n" for line in want)
+    rc, out, err = execute(path)
+    if (rc, out) != (0, want_s):
+        return "wrong-output", "native: exit %s, printed %r, expected %r" % (rc, out[:200], want_s[:200]), lab, ok
+    ok_c, msg_c = build(src, path + "_c", "c")
+    if not ok_c:
+        return "backend-mismatch", "native accepts, C backend: " + first_error(msg_c), lab, ok
+    rc_c, out_c, _ = execute(path + "_c")
+    if (rc_c, out_c) != (0, want_s):
+        return "backend-mismatch", "C backend: exit %s, printed %r" % (rc_c, out_c[:200]), lab, ok
+    return None, "", lab, ok
+
+
+def escape_job(args):
+    seed, = args
+    acts = escape.generate(seed)
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = escape_verdict(acts, work)
+    return {"mode": "escape", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+def minimize_actions(acts, verdict, category, work):
+    """Drops whole actions while the same finding reproduces (escape, fd modes)."""
+    changed = True
+    while changed:
+        changed = False
+        for i in reversed(range(len(acts))):
+            trial = acts[:i] + acts[i + 1:]
+            if trial and verdict(trial, work)[0] == category:
+                acts, changed = trial, True
+                break
+    return acts
+
+
+# ---------------------------------------------------------------------------------------
+
+MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job}
+
 
 def main():
     global OCC
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--budget", type=int, default=2000, help="programs per mode")
     ap.add_argument("--seed", type=int, default=None, help="first seed (default: random)")
-    ap.add_argument("--mode", choices=["lifetime", "arith", "both"], default="both")
+    ap.add_argument("--mode", default="all",
+                    help="comma-separated modes (%s), 'both' (lifetime,arith) or 'all'" % ",".join(MODES))
     ap.add_argument("--jobs", type=int, default=min(2 if os.name == "nt" else 4, os.cpu_count() or 2))
     ap.add_argument("--out", default=os.path.join(ROOT, "fuzz-findings"))
     ap.add_argument("--occ", default=OCC)
@@ -237,11 +304,13 @@ def main():
     seed0 = a.seed if a.seed is not None else random.randrange(1, 2**31)
     print("oC fuzz: seed %d, budget %d per mode, %d jobs" % (seed0, a.budget, a.jobs), flush=True)
 
+    modes = {"all": list(MODES), "both": ["lifetime", "arith"]}.get(a.mode, a.mode.split(","))
+    for m in modes:
+        if m not in MODES:
+            ap.error("unknown mode %r (modes: %s)" % (m, ", ".join(MODES)))
     jobs = []
-    if a.mode in ("lifetime", "both"):
-        jobs += [(lifetime_job, (seed0 + i,)) for i in range(a.budget)]
-    if a.mode in ("arith", "both"):
-        jobs += [(arith_job, (seed0 + i,)) for i in range(a.budget)]
+    for m in modes:
+        jobs += [(MODES[m], (seed0 + i,)) for i in range(a.budget)]
     start = time.time()
     with multiprocessing.Pool(a.jobs) as pool:
         results = pool.map(run_job, jobs, chunksize=8)
@@ -249,7 +318,7 @@ def main():
     stats = {}
     findings = [r for r in results if r["category"]]
     for r in results:
-        key = (r["mode"], r.get("label", "-"), "accepted" if r.get("accepted") else ("-" if r["mode"] == "arith" else "rejected"))
+        key = (r["mode"], r.get("label", "-"), "accepted" if r.get("accepted") else ("-" if "accepted" not in r else "rejected"))
         stats[key] = stats.get(key, 0) + 1
     print("%d programs in %.1f s" % (len(results), time.time() - start))
     for key in sorted(stats):
@@ -269,6 +338,8 @@ def main():
                 if mode == "lifetime":
                     body, _, _ = lifetime.generate(r["seed"], r["phase"])
                     src = minimize_lifetime(body, cat, work)
+                elif mode == "escape":
+                    src = escape.render(minimize_actions(escape.generate(r["seed"]), escape_verdict, cat, work))
                 else:
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
