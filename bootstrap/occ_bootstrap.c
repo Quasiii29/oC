@@ -1083,6 +1083,11 @@ uint32_t fx_param_outs(FnEffects* fx, oc_string fn_name, size_t idx);
 uint32_t fx_param_out_allocs(FnEffects* fx, oc_string fn_name, size_t idx);
 bool fx_fd_returns(FnEffects* fx, oc_string fn_name);
 bool fx_fd_closes(FnEffects* fx, oc_string fn_name, size_t idx);
+bool fx_stmt_returns(AstNode* s);
+bool fx_list_returns(AstNode* n);
+bool fx_expr_closes(FnEffects* fx, AstNode* e, oc_string p);
+bool fx_stmt_closes(FnEffects* fx, AstNode* s, oc_string p);
+bool fx_block_closes(FnEffects* fx, AstNode* first, oc_string p);
 bool fx_ret_tainted(FnEffects* fx, oc_string fn_name);
 bool is_taint_source(oc_string fn_name);
 bool in_std_module(SourceMap* m, Token tok);
@@ -5558,6 +5563,98 @@ bool fx_fd_closes(FnEffects* fx, oc_string fn_name, size_t idx) {
     return false;
     }
     return __OC_AT((((__oc_notnull(fx))->fd_closes)), (__OC_ADD(__OC_MUL(({ __auto_type _v = (f); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)16)), idx)));
+}
+
+bool fx_stmt_returns(AstNode* s) {
+    if (__OC_SEQ(s, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_RETURN)) {
+    return true;
+    }
+    return (fx_list_returns(((__oc_notnull(s))->left)) || fx_list_returns(((__oc_notnull(s))->right)));
+}
+
+bool fx_list_returns(AstNode* n) {
+    AstNode* cur = n;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if (fx_stmt_returns(cur)) {
+    return true;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return false;
+}
+
+bool fx_expr_closes(FnEffects* fx, AstNode* e, oc_string p) {
+    AstNode* x = e;
+    while ((__OC_SEQ(x, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_CAST))) {
+    x = ((__oc_notnull(x))->left);
+    }
+    if (__OC_SEQ(x, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_CALL)) {
+    AstNode* a = ((__oc_notnull(x))->left);
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
+    if ((str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, ((((__oc_notnull(x))->tok)).slice), i))) {
+    return true;
+    }
+    if (fx_expr_closes(fx, a, p)) {
+    return true;
+    }
+    a = ((__oc_notnull(a))->next);
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_BINARY)) {
+    if (fx_expr_closes(fx, ((__oc_notnull(x))->left), p)) {
+    return true;
+    }
+    if ((str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("&&"), .len = sizeof("&&") - 1 }) || str_eq(((((__oc_notnull(x))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("||"), .len = sizeof("||") - 1 }))) {
+    return false;
+    }
+    return fx_expr_closes(fx, ((__oc_notnull(x))->right), p);
+    }
+    if (__OC_SEQ(((__oc_notnull(x))->tag), ==, NODE_UNARY)) {
+    return fx_expr_closes(fx, ((__oc_notnull(x))->left), p);
+    }
+    return false;
+}
+
+bool fx_stmt_closes(FnEffects* fx, AstNode* s, oc_string p) {
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
+    return fx_block_closes(fx, ((__oc_notnull(s))->left), p);
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_DEFER)) {
+    if (__OC_SEQ(((__oc_notnull(s))->left), ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    return fx_block_closes(fx, ((__oc_notnull(((__oc_notnull(s))->left)))->left), p);
+    }
+    if ((__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_LET) || __OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_PRINT))) {
+    return fx_expr_closes(fx, ((__oc_notnull(s))->left), p);
+    }
+    if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_ASSIGN)) {
+    return fx_expr_closes(fx, ((__oc_notnull(s))->right), p);
+    }
+    return fx_expr_closes(fx, s, p);
+}
+
+bool fx_block_closes(FnEffects* fx, AstNode* first, oc_string p) {
+    AstNode* cur = first;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if (fx_stmt_closes(fx, cur, p)) {
+    return true;
+    }
+    if (fx_stmt_returns(cur)) {
+    return false;
+    }
+    cur = ((__oc_notnull(cur))->next);
+    }
+    return false;
 }
 
 bool fx_ret_tainted(FnEffects* fx, oc_string fn_name) {
@@ -11878,6 +11975,18 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     ((__oc_notnull(fx))->cur_fn) = decl;
     if (fx_scan(fx, slot, ((__oc_notnull(decl))->left), ret_ptr, allow_ret_taint, ((__oc_notnull(decl))->right))) {
     changed = true;
+    }
+    AstNode* cp = ((__oc_notnull(decl))->left);
+    size_t cpi = ((size_t)0);
+    while ((__OC_SEQ(cp, !=, ((AstNode*)(0))) && __OC_SEQ(cpi, <, ((size_t)16)))) {
+    if ((!__OC_AT((((__oc_notnull(fx))->fd_closes)), (__OC_ADD(__OC_MUL(slot, ((size_t)16)), cpi))))) {
+    if (fx_block_closes(fx, ((__oc_notnull(((__oc_notnull(decl))->right)))->left), ((((__oc_notnull(cp))->tok)).slice))) {
+    __OC_AT((((__oc_notnull(fx))->fd_closes)), (__OC_ADD(__OC_MUL(slot, ((size_t)16)), cpi))) = true;
+    changed = true;
+    }
+    }
+    cp = ((__oc_notnull(cp))->next);
+    cpi = __OC_ADD(cpi, ((size_t)1));
     }
     if (fx_views(fx, slot, decl, ret_ptr)) {
     changed = true;
