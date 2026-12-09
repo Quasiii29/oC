@@ -1,0 +1,16 @@
+// expect: run
+// Fuzzer finding (escape mode, false positive): storing a local through a pointer that a call
+// returned into a holder of the same block was "borrowed pointer escapes enclosing scope".
+struct FzB { v: *u8 }
+
+fn fz_slot(h: *mut FzB) -> *mut *u8 { return &mut h.v; }
+
+fn main() {
+    let g0: u8 = 1;
+    if true {
+        let x3: u8 = 171;
+        let mut bl3: FzB = FzB { v: &g0 };
+        let sl3: *mut *u8 = fz_slot(&mut bl3); *sl3 = &x3;
+        print(bl3.v[0]);
+    }
+}

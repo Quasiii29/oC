@@ -1,0 +1,19 @@
+// expect: reject file descriptor 's1.fd' used after sys_close
+// Fuzzer finding (fd mode, hole): reading a struct's descriptor field after closing it through
+// that field was accepted.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct FzFd { fd: i32, n: i32 }
+
+fn main() {
+    let mut i1: i32 = 0;
+    while i1 < 1 {
+        let d1: i32 = sys_open("/dev/null".ptr, 0, 0);
+        if d1 >= 0 {
+            let s1: FzFd = FzFd { fd: d1, n: 1 };
+            let _ = sys_close(s1.fd);
+            print(s1.fd >= 0);
+        }
+        i1 = i1 + 1;
+    }
+}

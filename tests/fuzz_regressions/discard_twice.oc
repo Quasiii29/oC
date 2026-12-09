@@ -1,0 +1,14 @@
+// expect: run
+// Fuzzer finding (escape mode): `let _ = ...;` twice in one block made the C backend declare two
+// C variables named _, which C rejects (redefinition of '_'). A discard may now repeat.
+fn fz_smash() -> u64 {
+    let mut junk: [64]u8 = [0];
+    junk[3] = 238;
+    return junk[3].as(u64);
+}
+
+fn main() {
+    let _ = fz_smash();
+    let _ = fz_smash();
+    print(1);
+}

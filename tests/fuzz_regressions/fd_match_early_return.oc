@@ -1,0 +1,25 @@
+// expect: reject file descriptor 'd2' leaked before return
+// Fuzzer finding (fd mode, hole): a descriptor from a function that returns Ok(fd) of a local was
+// not tracked, so an early return before the close in the Ok arm leaked it unnoticed.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+enum FzErr { Fail }
+
+fn fz_open(ok: bool) -> i32!FzErr {
+    if !ok { return Err(FzErr.Fail); }
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    if fd < 0 { return Err(FzErr.Fail); }
+    return Ok(fd);
+}
+
+fn fz_closer(fd: i32) { let _ = sys_close(fd); }
+
+fn main() {
+    match fz_open(false) {
+        Ok(d2) => {
+            if false { return; }
+            fz_closer(d2);
+        }
+        Err(_) => {}
+    }
+}
