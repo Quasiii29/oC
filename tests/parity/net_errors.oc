@@ -1,0 +1,69 @@
+// The error returns of the network calls, the same on both backends and on every platform
+// (#145 phase 4; on Windows they go through Winsock): -1 from sys_net_read and sys_net_write on
+// a number that is no socket and on a closed socket, an error from tcp_connect to a loopback
+// port nobody listens on, and UnexpectedEof from net_recv_exact once the peer has closed.
+import "std/net.oc";
+import "std/mem.oc";
+
+fn listen_in(lo: u32, first: u16, last: u16, out_port: *mut u16) -> i32!NetError {
+    let mut p: u16 = first;
+    while p <= last {
+        match tcp_listen(lo, p, 4) {
+            Ok(fd) => {
+                *out_port = p;
+                return Ok(fd);
+            }
+            Err(_) => {}
+        }
+        p = p + 1;
+    }
+    return Err(NetError.BindFailed);
+}
+
+fn run() -> i32!NetError {
+    let mut a: Arena = arena_init(4096);
+    defer { arena_deinit(&mut a); }
+    let lo: u32 = ipv4_addr(127, 0, 0, 1);
+    let mut b: [8]u8 = [0];
+
+    // No socket at all.
+    print(sys_net_read(-1, (&mut b).as(*mut u8), 8));
+    print(sys_net_write(-1, "x".ptr, 1));
+
+    // A closed socket, reached through a number the checker does not take for its descriptor.
+    let s: i32 = sys_socket(2, 1, 0);
+    if s < 0 { return Err(NetError.SocketFailed); }
+    let stale: i32 = s + 0;
+    net_close(s);
+    print(sys_net_read(stale, (&mut b).as(*mut u8), 8));
+    print(sys_net_write(stale, "x".ptr, 1));
+
+    // A port that was bound and closed: nobody listens there now.
+    let mut port: u16 = 0;
+    let l: i32 = try listen_in(lo, 39611, 39640, &mut port);
+    net_close(l);
+    match tcp_connect(lo, port, 2000) {
+        Ok(c) => {
+            net_close(c);
+            print("connected");
+        }
+        Err(_) => { print("refused"); }
+    }
+
+    // The peer closed without sending: a read of a fixed size ends early.
+    let l2: i32 = try listen_in(lo, 39641, 39670, &mut port);
+    defer { net_close(l2); }
+    let c2: i32 = try tcp_connect(lo, port, 3000);
+    defer { net_close(c2); }
+    let s2: i32 = try tcp_accept(l2);
+    net_close(s2);
+    match net_recv_exact(c2, arena_bytes(&mut a, 4)) {
+        Ok(_) => { print("read"); }
+        Err(e) => { print(e == NetError.UnexpectedEof); }
+    }
+    return Ok(0);
+}
+
+fn main() -> i32 {
+    return run() catch 1;
+}
