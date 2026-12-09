@@ -137,6 +137,18 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Language server (tools/lsp/occ_lsp.py) driven by a scripted client ==="
+lsp_log="$(mktemp)"
+if python3 "$ROOT/tests/test_lsp.py" "$OCC" | tee "$lsp_log"; then
+  n="$(grep -c '\[PASS\]' "$lsp_log")"
+  TOTAL=$((TOTAL + n))
+  PASS=$((PASS + n))
+  rm -f "$lsp_log"
+else
+  rm -f "$lsp_log"
+  exit 1
+fi
+
 echo "=== Install layout: occ by name, through a symlink, from another directory ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
