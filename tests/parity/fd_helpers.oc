@@ -1,0 +1,37 @@
+// A function that closes its descriptor parameter on every path takes ownership of it (#146):
+// directly, through another such function, or in a defer. The caller must not close it again
+// (tests/probes/probe_fd_helper_*).
+import "std/os.oc";
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+fn null_dev() -> *u8 {
+    if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    return "/dev/null".ptr;
+}
+
+fn closer(fd: i32) {
+    print(sys_close(fd));
+}
+
+fn closer_chain(fd: i32) {
+    print(fd >= 0);
+    closer(fd);
+}
+
+fn closer_defer(fd: i32) {
+    defer { print(sys_close(fd)); }
+    print(fd >= 0);
+}
+
+fn main() {
+    let a: i32 = sys_open(null_dev(), 0, 0);
+    if a < 0 { return; }
+    closer(a);
+    let b: i32 = sys_open(null_dev(), 0, 0);
+    if b < 0 { return; }
+    closer_chain(b);
+    let c: i32 = sys_open(null_dev(), 0, 0);
+    if c < 0 { return; }
+    closer_defer(c);
+}
