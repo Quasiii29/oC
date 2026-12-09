@@ -77,7 +77,7 @@
         <h2>INSTALL</h2>
         <p>Build <code>occ</code> as in the README, then:</p>
         <pre><code>$ ./bin/occ install</code></pre>
-        <p>On Linux, macOS and FreeBSD this links both <code>occ</code> and <code>occ-lsp</code> into <code>~/.local/bin</code>. On Windows it adds the checkout's <code>bin</code> directory to your user <code>PATH</code>, which holds <code>occ-lsp.cmd</code>; it needs <code>python</code> on <code>PATH</code>. The launcher starts the server with the <code>occ</code> next to it. To check that it runs, start <code>occ-lsp</code> in a terminal: it waits for a client (end it with Ctrl-C).</p>
+        <p>On Linux, macOS and FreeBSD this links both <code>occ</code> and <code>occ-lsp</code> into <code>~/.local/bin</code>. On Windows it adds the checkout's <code>bin</code> directory to your user <code>PATH</code>, which holds <code>occ-lsp.cmd</code>; it needs <code>python</code> on <code>PATH</code>. Editors on Windows start a server without a shell, which does not run <code>.cmd</code> files, so each editor below is given <code>python</code> and the server script instead (the <strong>Windows</strong> lines). The launcher starts the server with the <code>occ</code> next to it. To check that it runs, start <code>occ-lsp</code> in a terminal: it waits for a client (end it with Ctrl-C).</p>
       </section>
       <section id="vscode">
         <h2>VS Code</h2>
@@ -94,7 +94,13 @@ $ ln -s "$PWD/editors/vscode" ~/.vscode/extensions/oc-lang.oc-language-0.1.0
   "glspc.serverCommand": "occ-lsp",
   "glspc.languageId": "oc"
 }</code></pre>
-        <p>On Windows the command is <code>occ-lsp.cmd</code>. If VS Code was started from a desktop launcher and does not see <code>~/.local/bin</code>, give the full path of the launcher.</p>
+        <p>If VS Code was started from a desktop launcher and does not see <code>~/.local/bin</code>, give the full path of the launcher.</p>
+        <p><strong>Windows:</strong> VS Code refuses to start <code>.cmd</code> files without a shell, so start the server through Python, with your checkout's path (forward slashes work and need no escaping):</p>
+        <pre><code>{
+  "glspc.serverCommand": "python",
+  "glspc.serverCommandArguments": ["C:/path/to/oC/tools/lsp/occ_lsp.py", "--occ", "C:/path/to/oC/bin/occ.exe"],
+  "glspc.languageId": "oc"
+}</code></pre>
       </section>
       <section id="neovim">
         <h2>Neovim</h2>
@@ -116,12 +122,13 @@ vim.api.nvim_create_autocmd("FileType", {
     vim.lsp.start({ name = "occ", cmd = { "occ-lsp" }, root_dir = git and vim.fs.dirname(git) or vim.fs.dirname(file) })
   end,
 })</code></pre>
+        <p><strong>Windows:</strong> in either form, use <code>cmd = { "python", "C:/path/to/oC/tools/lsp/occ_lsp.py", "--occ", "C:/path/to/oC/bin/occ.exe" }</code>.</p>
         <p>The C syntax is a close fit for colors: add <code>vim.cmd("autocmd FileType oc setlocal syntax=c")</code>.</p>
       </section>
       <section id="geany">
         <h2>Geany</h2>
         <p>Geany 2.1 and later has an LSP client plugin (<em>LSP Client</em>, in geany-plugins; enable it under Tools &gt; Plugin Manager).</p>
-        <p>1. Give Geany an oC filetype: copy <code>editors/geany/filetypes.oC.conf</code> from the repository to <code>~/.config/geany/filedefs/</code>, and in Tools &gt; Configuration Files &gt; <code>filetype_extensions.conf</code> add under <code>[Extensions]</code>:</p>
+        <p>1. Give Geany an oC filetype: copy <code>editors/geany/filetypes.oC.conf</code> from the repository to <code>~/.config/geany/filedefs/</code> (on Windows <code>%APPDATA%\geany\filedefs\</code>), and in Tools &gt; Configuration Files &gt; <code>filetype_extensions.conf</code> add under <code>[Extensions]</code>:</p>
         <pre><code>oC=*.oc;</code></pre>
         <p>The filetype colors oC with the C lexer and adds Check, Build and Run to the Build menu.</p>
         <p>2. In Tools &gt; LSP Client &gt; User Configuration, add a section for it:</p>
@@ -129,6 +136,7 @@ vim.api.nvim_create_autocmd("FileType", {
 cmd=occ-lsp
 use_without_project=true
 use_outside_project_dir=true</code></pre>
+        <p><strong>Windows:</strong> <code>cmd=python C:/path/to/oC/tools/lsp/occ_lsp.py --occ C:/path/to/oC/bin/occ.exe</code> (forward slashes: Geany reads backslashes in this line as escapes).</p>
       </section>
       <section id="limits">
         <h2>LIMITS</h2>
