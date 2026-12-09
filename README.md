@@ -53,7 +53,7 @@ The compiler (`occ`) is written in oC and provides two backends:
 
 | Backend | Output | Use Case |
 |:---|:---|:---|
-| **C Backend** (`--backend c`, default) | C11 source compiled via host C compiler (`cc`, `gcc`, `clang`) | Portability across Linux, macOS, BSDs, and Windows. Enables full optimizer passes (`-O1`, `-O2`, `-O3`). |
+| **C Backend** (`--backend c`, default) | C11 source compiled via host C compiler (`cc`, `gcc`, `clang`) | Portability across Linux, macOS, FreeBSD, and Windows. Enables full optimizer passes (`-O1`, `-O2`, `-O3`). |
 | **Native Backend** (`--backend native`) | Direct machine code and object format emission | Self-contained, dependency-free binaries without an external C compiler or linker. Emits static ELF64 on Linux and PE32+ on Windows. |
 
 ### Target Selection (`--target`)
@@ -66,6 +66,22 @@ The `--target` option controls the target platform (defaults to host):
 | `windows-x86_64` | Windows x86_64 (PE32+ console executable) | `--backend c`, `--backend native` |
 | `macos-x86_64` | macOS x86_64 | `--backend c` |
 | `macos-aarch64` | macOS Apple Silicon (ARM64) | `--backend c` |
+
+### Platforms and What CI Checks
+
+Every push runs these jobs (`.github/workflows/ci.yml`). A platform is supported to the extent of its row: what is not listed is not tested there.
+
+| Platform (CI runner) | C backend | Native backend | Checked on every push |
+|:---|:---|:---|:---|
+| Linux x86_64, glibc (Ubuntu, latest) | yes | yes (static PIE ELF64) | Self-host fixed point; probes, parity and examples on both backends; docs examples; ELF W^X layout; PE32+ cross-compile; `occ install`; language server |
+| Linux x86_64, glibc 2.35 (Ubuntu 22.04) | yes | yes | `make test`: fixed point, probes, parity and examples on both backends, docs examples, language server |
+| Linux x86_64, musl (Alpine 3.20) | yes | yes | `make test`, as above |
+| Windows x86_64 (MSYS2 MinGW64 GCC) | yes | yes (PE32+) | Self-host fixed point; probes and parity on both backends (Winsock error paths included); examples; native PE runtime (arenas, file I/O, `--fp-trap`, `--panic-loc`); PE header checks; `occ install`; language server |
+| macOS arm64, Apple silicon (Apple clang) | yes | cross only | Probes, parity and every example on the C backend; `occ install`; PE32+ cross-compile; language server |
+| macOS x86_64, Intel (Apple clang) | yes | cross only | As macOS arm64 |
+| FreeBSD x86_64 (VM) | yes | cross only | Probes, parity and every example on the C backend; language server |
+
+"Cross only": the native backend emits Linux ELF64 and Windows PE32+ from any host, but not binaries for that platform. Other BSDs and other architectures are not tested. The fuzzers (`make fuzz`) run nightly on Linux.
 
 ---
 
