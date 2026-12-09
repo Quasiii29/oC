@@ -11,6 +11,10 @@ Navigation (outline, go to definition, find references, hover) uses `occ check -
 declaration of the document's program and every use of each name, resolved by the compiler. It
 needs only a parse; while the text does not parse, the last index is kept.
 
+Completion offers the names in scope at the cursor and the keywords, the fields of a struct after
+`x.` or `x.y.`, the variants of an enum after `Enum.`, and std/ and nearby modules in an import.
+Signature help shows the parameters of the function whose call the cursor is in.
+
 Usage: occ_lsp.py [--occ PATH]
 The compiler is --occ, else $OCC, else `occ` on PATH, else bin/occ of the checkout this file is in.
 """
@@ -28,6 +32,15 @@ from urllib.parse import unquote, urlparse
 DEBOUNCE = 0.3  # seconds without an edit before a changed document is checked
 CHECK_TIMEOUT = 120
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]*)"')
+IMPORT_PREFIX_RE = re.compile(r'^\s*import\s+"([^"]*)$')
+MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
+TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_]\w*)")
+KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
+            "if", "import", "in", "let", "match", "mut", "packed", "print", "return", "struct", "true",
+            "try", "while"]
+# LSP CompletionItemKind of each kind of oC symbol
+COMPLETION_KIND = {"function": 3, "struct": 22, "field": 5, "enum": 13, "variant": 20, "constant": 21,
+                   "parameter": 6, "variable": 6, "type_parameter": 25}
 
 # LSP SymbolKind of each kind of oC symbol
 SYMBOL_KIND = {"function": 12, "struct": 23, "field": 8, "enum": 10, "variant": 22, "constant": 14,
@@ -64,6 +77,16 @@ def utf16_len(s):
 def utf16_col(line_text, byte_col):
     """0-based UTF-16 column of the 1-based byte column byte_col."""
     return utf16_len(line_text.encode("utf-8")[:max(byte_col - 1, 0)].decode("utf-8", "replace"))
+
+
+def str_index(line_text, character):
+    """Index into line_text of the 0-based UTF-16 column character."""
+    units = 0
+    for i, ch in enumerate(line_text):
+        if units >= character:
+            return i
+        units += 2 if ord(ch) > 0xFFFF else 1
+    return len(line_text)
 
 
 def byte_col(line_text, character):
@@ -116,8 +139,11 @@ class Index:
         self.refs = {}                          # norm(path) -> [(line, column, symbol)]
         self.uses = [[] for _ in self.syms]     # symbol -> [(path, line, column)]
         self.kids = {}                          # symbol -> its fields, variants, parameters...
+        self.globals = {}                       # name -> function, struct, enum or constant
         for s, sym in enumerate(self.syms):
             self.kids.setdefault(sym["parent"], []).append(s)
+            if sym["parent"] == -1:
+                self.globals.setdefault(sym["name"], s)
         for s, f, line, col in data["refs"]:
             path = self.files[f]
             self.refs.setdefault(norm(path), []).append((line, col, s))
@@ -141,6 +167,25 @@ class Index:
 
     def children(self, s, kind):
         return [i for i in self.kids.get(s, ()) if self.syms[i]["kind"] == kind]
+
+    def visible(self, path, line, col):
+        """name -> symbol for what a name at byte column col of line means: the innermost local in
+        scope there, else the global."""
+        key, here, out = norm(path), (line, col), {}
+        for s, sym in enumerate(self.syms):  # globals first, then locals in declaration order
+            end = sym.get("scope_end")
+            if end is None:
+                if sym["parent"] == -1:
+                    out[sym["name"]] = s
+            elif (sym["at"][1], sym["at"][2]) < here < (end[1], end[2]) and norm(self.files[sym["at"][0]]) == key:
+                out[sym["name"]] = s
+        return out
+
+    def struct_of(self, typ):
+        """The struct a type is about, past pointers, references and array brackets."""
+        m = TYPE_NAME_RE.match(typ or "")
+        s = self.globals.get(m.group(1)) if m else None
+        return s if s is not None and self.syms[s]["kind"] == "struct" else None
 
     def signature(self, s):
         sym = self.syms[s]
@@ -211,6 +256,8 @@ class Server:
                     "definitionProvider": True,
                     "referencesProvider": True,
                     "hoverProvider": True,
+                    "completionProvider": {"triggerCharacters": [".", "\"", "/"]},
+                    "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
                 },
                 "serverInfo": {"name": "occ-lsp"},
             })
@@ -245,6 +292,10 @@ class Server:
             self.reply(msg["id"], self.references(params))
         elif method == "textDocument/hover":
             self.reply(msg["id"], self.hover(params))
+        elif method == "textDocument/completion":
+            self.reply(msg["id"], self.completion(params))
+        elif method == "textDocument/signatureHelp":
+            self.reply(msg["id"], self.signature_help(params))
         elif "id" in msg:
             self.send({"jsonrpc": "2.0", "id": msg["id"],
                        "error": {"code": -32601, "message": "method not supported: %s" % method}})
@@ -431,6 +482,101 @@ class Server:
                 it["children"] += [item(c) for c in index.children(s, kind)]
             result.append(it)
         return result
+
+    # --- completion --------------------------------------------------------------------------
+    def std_root(self):
+        if os.environ.get("OC_HOME"):
+            return os.path.join(os.environ["OC_HOME"], "std")
+        exe = shutil.which(self.occ) or self.occ  # occ finds std/ next to its real bin/ directory
+        return str(Path(exe).resolve().parent.parent / "std")
+
+    def import_items(self, uri, typed):
+        names = set()
+        std = self.std_root()
+        for dirpath, _, files in os.walk(std):
+            for f in files:
+                if f.endswith(".oc"):
+                    names.add("std/" + os.path.relpath(os.path.join(dirpath, f), std).replace(os.sep, "/"))
+        here = os.path.dirname(uri_to_path(uri))
+        try:
+            for f in os.listdir(here):
+                if f.endswith(".oc") and norm(os.path.join(here, f)) != norm(uri_to_path(uri)):
+                    names.add(f)
+        except OSError:
+            pass
+        return [{"label": n, "kind": 17} for n in sorted(names) if n.startswith(typed)]
+
+    def item(self, index, s):
+        sym = index.syms[s]
+        return {"label": sym["name"], "kind": COMPLETION_KIND.get(sym["kind"], 6), "detail": index.signature(s)}
+
+    def completion(self, params):
+        uri, pos = params["textDocument"]["uri"], params["position"]
+        with self.cv:
+            index, text = self.index.get(uri), self.docs.get(uri, "")
+        line_text = self.line(text, pos["line"])
+        prefix = line_text[:str_index(line_text, pos["character"])]
+        m = IMPORT_PREFIX_RE.match(prefix)
+        if m:
+            return self.import_items(uri, m.group(1))
+        keywords = [{"label": k, "kind": 14} for k in KEYWORDS]
+        if index is None:
+            return keywords
+        visible = index.visible(uri_to_path(uri), pos["line"] + 1, len(prefix.encode("utf-8")) + 1)
+        m = MEMBER_RE.search(prefix)
+        if m is None:
+            return keywords + [self.item(index, s) for s in visible.values()]
+        chain = m.group(1).split(".")
+        s = visible.get(chain[0])
+        if s is None:
+            return []
+        if index.syms[s]["kind"] == "enum":
+            return [self.item(index, v) for v in index.children(s, "variant")] if len(chain) == 1 else []
+        st = index.struct_of(index.syms[s]["type"])
+        for name in chain[1:]:
+            fields = [f for f in index.children(st, "field") if index.syms[f]["name"] == name] if st is not None else []
+            st = index.struct_of(index.syms[fields[0]]["type"]) if fields else None
+        return [self.item(index, f) for f in index.children(st, "field")] if st is not None else []
+
+    def signature_help(self, params):
+        uri, pos = params["textDocument"]["uri"], params["position"]
+        with self.cv:
+            index, text = self.index.get(uri), self.docs.get(uri, "")
+        if index is None:
+            return None
+        lines = text.split("\n")
+        line_text = self.line(text, pos["line"])
+        before = "\n".join(lines[max(0, pos["line"] - 20):pos["line"]] + [line_text[:str_index(line_text, pos["character"])]])
+        # shortcut: parentheses and commas inside string literals are counted too; tokenize the
+        # text if calls with such strings need correct help.
+        parens = braces = commas = 0
+        for i in range(len(before) - 1, -1, -1):
+            ch = before[i]
+            if ch == ")":
+                parens += 1
+            elif ch == "(":
+                if parens > 0:
+                    parens -= 1
+                    continue
+                m = re.search(r"([A-Za-z_]\w*)\s*(?:<[^<>()]*>)?\s*$", before[:i])
+                s = index.globals.get(m.group(1)) if m else None
+                if s is None or index.syms[s]["kind"] != "function":
+                    return None
+                ps = index.children(s, "parameter")
+                return {"signatures": [{"label": index.signature(s), "parameters": [
+                    {"label": "%s: %s" % (index.syms[p]["name"], index.syms[p]["type"])} for p in ps]}],
+                    "activeSignature": 0, "activeParameter": min(commas, max(len(ps) - 1, 0))}
+            elif ch == "}":
+                braces += 1
+            elif ch == "{":
+                if braces == 0:
+                    return None  # the start of a block: not inside a call
+                braces -= 1
+            elif ch == ";" and parens == 0 and braces == 0:
+                return None
+            elif ch == "," and parens == 0 and braces == 0:
+                commas += 1
+        return None
 
 
 def main():
