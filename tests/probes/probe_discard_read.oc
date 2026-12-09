@@ -1,0 +1,5 @@
+// `let _ = e;` discards e: there is no variable to read.
+fn main() {
+    let _ = 3;
+    print(_);
+}

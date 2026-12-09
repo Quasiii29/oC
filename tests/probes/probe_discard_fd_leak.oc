@@ -1,0 +1,5 @@
+// A discarded descriptor is still a descriptor: it leaks unless closed.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+fn main() {
+    let _ = sys_open("x".ptr, 0, 0);
+}

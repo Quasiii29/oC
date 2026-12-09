@@ -1,0 +1,7 @@
+// A name is declared once per block (docs/syntax.html, scope rules): the C backend failed with
+// a C compiler error and native silently took the second declaration.
+fn main() {
+    let x: i32 = 1;
+    let x: i32 = 2;
+    print(x);
+}

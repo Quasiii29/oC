@@ -4423,6 +4423,12 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 return false;
             }
         }
+        if str_eq(expr.tok.slice, "_") {
+            print_src_loc(v.srcmap, expr.tok);
+            print_str_raw("error: '_' discards a value and cannot be read\n");
+            v.has_error = true;
+            return false;
+        }
         let idx: i32 = validator_find_var(v, expr.tok.slice);
         if idx < 0 {
             if program_find_global(v.program, expr.tok.slice) == (0).as(*mut AstNode) {
@@ -5658,6 +5664,23 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                         var_source = contains_stack_ref(v, stmt.left);
                     }
                 }
+            }
+        }
+
+        // A name is declared once per block (docs/syntax.html, scope rules); `let _ = e;`
+        // discards e and may repeat.
+        if !str_eq(stmt.tok.slice, "_") {
+            let mut dk: usize = 0;
+            while dk < v.vars_count {
+                if v.vars[dk].scope_depth == v.scope_depth && str_eq(v.vars[dk].name, stmt.tok.slice) {
+                    print_src_loc(v.srcmap, stmt.tok);
+                    print_str_raw("error: '");
+                    print_str_raw(stmt.tok.slice);
+                    print_str_raw("' is already declared in this block; a name cannot be declared twice in one scope\n");
+                    v.has_error = true;
+                    return false;
+                }
+                dk = dk + 1;
             }
         }
 
