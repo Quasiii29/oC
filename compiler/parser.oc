@@ -1996,6 +1996,38 @@ fn fx_let_type(n: *mut AstNode, name: string) -> string {
     return "";
 }
 
+// The initializer of local `name` in statements n ("null" if there is no such let).
+fn fx_let_init(n: *mut AstNode, name: string) -> *mut AstNode {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_LET && str_eq(cur.tok.slice, name) { return cur.left; }
+        let l: *mut AstNode = fx_let_init(cur.left, name);
+        if l != (0).as(*mut AstNode) { return l; }
+        let r: *mut AstNode = fx_let_init(cur.right, name);
+        if r != (0).as(*mut AstNode) { return r; }
+        cur = cur.next;
+    }
+    return (0).as(*mut AstNode);
+}
+
+// A local of the function being summarized that is a copy of another name
+// (`let b: *mut Arena = a;`) stands for it, so resetting through b resets a. Followed up to
+// 8 copies; a later reassignment of b is ignored, which can only add effects (conservative).
+fn fx_alias_root(fx: *mut FnEffects, name: string) -> string {
+    let mut cur: string = name;
+    let mut depth: usize = 0;
+    while depth < 8 {
+        if fx.cur_fn == (0).as(*mut AstNode) { return cur; }
+        let mut e: *mut AstNode = fx_let_init(fx.cur_fn.right, cur);
+        while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+        if e == (0).as(*mut AstNode) { return cur; }
+        if e.tag != NODE_IDENT { return cur; }
+        cur = e.tok.slice;
+        depth = depth + 1;
+    }
+    return cur;
+}
+
 fn fx_param_index(params: *mut AstNode, name: string) -> i32 {
     let mut p: *mut AstNode = params;
     let mut i: i32 = 0;
@@ -2168,6 +2200,19 @@ fn get_arena_arg_name(arg: *mut AstNode) -> string {
     return get_ident_name(arg);
 }
 
+// The arena an argument stands for: `&mut a`, or a local pointer that holds `&mut a`
+// (`let ap: *mut Arena = &mut a;`), so memory allocated or reset through the alias is
+// attributed to `a` itself.
+fn v_arena_arg_name(v: *mut Validator, arg: *mut AstNode) -> string {
+    let name: string = get_arena_arg_name(arg);
+    if get_underlying_address_of(arg).len > 0 { return name; }
+    let idx: i32 = validator_find_var(v, name);
+    if idx >= 0 {
+        if v.vars[idx.as(usize)].borrowed_from_var.len > 0 { return v.vars[idx.as(usize)].borrowed_from_var; }
+    }
+    return name;
+}
+
 // Folds the effects of every call under `n` into the summary of function `slot` when the
 // affected argument is one of its own parameters. Returns true if the summary grew.
 // `ret_ptr` says the function returns something that can hold a pointer (not a scalar, not
@@ -2186,7 +2231,7 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                 let mut relevant: bool = eff > 0;
                 if allocs { relevant = true; }
                 if relevant {
-                    let name: string = get_arena_arg_name(arg);
+                    let name: string = fx_alias_root(fx, get_arena_arg_name(arg));
                     let mut prm: *mut AstNode = params;
                     let mut pi: usize = 0;
                     while prm != (0).as(*mut AstNode) {
@@ -2268,7 +2313,7 @@ fn get_arena_source(v: *mut Validator, expr: *mut AstNode) -> string {
         let mut ai: usize = 0;
         while arg != (0).as(*mut AstNode) {
             if fx_param_borrows(v.fx, expr.tok.slice, ai) {
-                let name: string = get_arena_arg_name(arg);
+                let name: string = v_arena_arg_name(v, arg);
                 if name.len > 0 { all = arena_list_union(v, all, name); }
             }
             arg = arg.next;
@@ -4523,7 +4568,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         while ea != (0).as(*mut AstNode) {
             let eff: u8 = fx_param_effect(v.fx, expr.tok.slice, ei);
             if eff > 0 {
-                let a_name: string = get_arena_arg_name(ea);
+                let a_name: string = v_arena_arg_name(v, ea);
                 if a_name.len > 0 {
                     if eff == 2 {
                         if !validator_mark_deinit(v, a_name) { return false; }
@@ -5803,7 +5848,12 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                             let one: string = arena_name[start..k];
                             let a_idx: i32 = validator_find_var(v, one);
                             if a_idx >= 0 {
-                                if v.vars[a_idx.as(usize)].is_stack_local {
+                                // A local pointer to an arena (`let b: *mut Arena = a;`) is not
+                                // a local arena: what it points to lives elsewhere.
+                                let a_ty: string = v.vars[a_idx.as(usize)].type_name;
+                                let mut holds_arena: bool = v.vars[a_idx.as(usize)].is_stack_local;
+                                if a_ty.len > 0 && (a_ty[0] == 42 || a_ty[0] == 38) { holds_arena = false; } // '*', '&'
+                                if holds_arena {
                                     print_err_ret_arena(one);
                                     v.has_error = true;
                                     return false;
@@ -6202,6 +6252,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
                             if fn_has_call_named(decl.right, "is_safe_path") { allow_ret_taint = false; }
                             if fn_has_call_named(decl.right, "sanitize_path") { allow_ret_taint = false; }
                         }
+                        fx.cur_fn = decl;
                         if fx_scan(fx, slot, decl.left, ret_ptr, allow_ret_taint, decl.right) { changed = true; }
                         if fx_views(fx, slot, decl, ret_ptr) { changed = true; }
                     }
