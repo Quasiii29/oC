@@ -24,6 +24,7 @@
         <a href="stdlib.html">OC-STD(3)</a>
         <a href="man-occ.html">OCC(1)</a>
         <a href="security.html" class="active">OC-SECURITY(7)</a>
+        <a href="checkers.html">OC-CHECKERS(7)</a>
         <a href="https://github.com/Quasiii29/oC" target="_blank" rel="noopener" class="repo-link">git</a>
       </nav>
     </div>
@@ -67,6 +68,7 @@
         <a href="stdlib.html" class="sidebar-link">OC-STD(3) & SYSCALLS(2)</a>
         <a href="man-occ.html" class="sidebar-link">OCC(1) Compiler CLI</a>
         <a href="security.html" class="sidebar-link active">OC-SECURITY(7) CWEs</a>
+        <a href="checkers.html" class="sidebar-link">OC-CHECKERS(7) Rules</a>
       </div>
     </aside>
 
@@ -129,15 +131,15 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
           
           <h3>2. Regional Escape Analyzer</h3>
           <p>
-            Implemented in <code>compiler/parser.oc</code> through the <code>EscapeValidator</code> pass:
+            Implemented in <code>compiler/parser.oc</code> through the <code>EscapeValidator</code> pass. The exact rules, with an accepted and a rejected program for each and what is deliberately conservative or out of scope, are in <a href="checkers.html">OC-CHECKERS(7)</a>.
           </p>
           <ul>
             <li><strong>Stack Address Escape Prevention (CWE-562):</strong> The AST walker recursively tracks the lexical declaration depth of every binding. If a return statement or enclosing outer scope attempts to store or return an address to an inner stack variable, compilation halts immediately with an explanatory error.</li>
             <li><strong>Integer-Cast Laundering Detection (CWE-843):</strong> Casting a local pointer to <code>usize</code> and subsequently casting it back to <code>&amp;T</code> retains its provenance metadata; <code>contains_stack_local_ref</code> detects laundered pointers and forbids returning them.</li>
-            <li><strong>Regional Arena Lifetime Tracking (CWE-416):</strong> Pointers allocated via <code>arena_alloc(&amp;mut arena, size)</code> are bound to that specific arena's lifetime. When <code>arena_deinit</code> or <code>arena_reset</code> is encountered in the AST, all associated pointers are permanently invalidated in the validator's symbol table. Any subsequent dereference or store produces a compile-time Use-After-Free rejection. The check follows paths: each branch of an <code>if</code> starts from the state before it, and afterwards a pointer is stale if it is stale on <em>either</em> path (reassigning it in only one branch does not make it valid again); a loop body is checked as if it ran zero, one or two times. A local array or struct borrows from every arena whose pointers it holds and is tracked as a whole, so after one of those arenas is reset none of its elements can be read (conservative: writing a fresh pointer into an element is allowed, reading any element is not). A call's result borrows what its arguments' memory belongs to when the function returns a view of them (<code>trim(s)</code>, <code>substr</code>, or any function that returns part of a parameter), and an out parameter that receives views (<code>split_once(line, "=", &amp;mut kv)</code>) borrows them too; a copy into another arena does not. These rules are tested by a fuzzer (<code>tools/fuzz</code>) that runs every accepted program with <code>--arena-poison</code>.</li>
+            <li><strong>Regional Arena Lifetime Tracking (CWE-416):</strong> Pointers allocated via <code>arena_alloc(&amp;mut arena, size)</code> are bound to that specific arena's lifetime. When <code>arena_deinit</code> or <code>arena_reset</code> is encountered in the AST, all associated pointers are permanently invalidated in the validator's symbol table. Any subsequent dereference or store produces a compile-time Use-After-Free rejection. The check follows paths: each branch of an <code>if</code> starts from the state before it, and afterwards a pointer is stale if it is stale on <em>either</em> path (reassigning it in only one branch does not make it valid again); a loop body is checked as if it ran zero, one or two times. A local array or struct borrows from every arena whose pointers it holds, and so does a pointer that arena memory was stored through (<code>*slot = p</code>, or a helper's out parameter); both are tracked as a whole, so after one of those arenas is reset none of its elements can be read (conservative: writing a fresh pointer into an element is allowed, reading any element is not). A call's result borrows what its arguments' memory belongs to when the function returns a view of them (<code>trim(s)</code>, <code>substr</code>, or any function that returns part of a parameter), and an out parameter that receives views (<code>split_once(line, "=", &amp;mut kv)</code>) borrows them too; a copy into another arena does not. These rules are tested by a fuzzer (<code>tools/fuzz</code>) that runs every accepted program with <code>--arena-poison</code>.</li>
             <li><strong>Cross-Arena Escape Prevention:</strong> Writing a pointer allocated from a short-lived local arena into a longer-lived container arena or parent structure is blocked at compile time.</li>
             <li><strong>Collection Mutation Invalidation:</strong> Borrowing an element from an array or vector (<code>&amp;vec.data[0]</code>) creates an active borrow lock; invoking a mutating method (such as <code>append(&amp;mut vec, val)</code>) statically invalidates the previous borrow.</li>
-            <li><strong>Linear File Descriptor &amp; Socket Tracking (CWE-404 / CWE-775 / CWE-415 / CWE-675):</strong> Implemented in <code>EscapeValidator</code>: descriptors and sockets returned by <code>sys_open</code>, <code>sys_socket</code>, <code>sys_accept</code>, <code>tcp_listen</code>, <code>tcp_accept</code>, and <code>tcp_connect</code> are tracked linearly across scopes, calls, <code>if</code>/<code>else</code> branches, and <code>defer</code> cleanups. Leaving a scope or returning without closing an open descriptor rejects compilation as a leak, and reusing or closing a closed descriptor is rejected at compile time. A copy (<code>let g = fd;</code> or <code>g = fd;</code>) and a struct field the descriptor is stored in (<code>S { fd: fd }</code> or <code>s.fd = fd;</code>) name the same descriptor: closing any of them closes it. A descriptor from an error-union result (<code>try</code>, <code>catch</code>, <code>match</code>) moves into the variable it is stored in, and a fallback such as <code>catch -1</code> is not a descriptor, so <code>let l = tcp_listen(a, p, 4) catch -1; if l &gt;= 0 { net_close(l); }</code> is accepted. This tracking is local to a function and follows plain copies; a descriptor passed through pointers, arrays, or a struct holding two descriptors is not followed.</li>
+            <li><strong>Linear File Descriptor &amp; Socket Tracking (CWE-404 / CWE-775 / CWE-415 / CWE-675):</strong> Implemented in <code>EscapeValidator</code>: descriptors and sockets returned by <code>sys_open</code>, <code>sys_socket</code>, <code>sys_accept</code>, <code>tcp_listen</code>, <code>tcp_accept</code>, and <code>tcp_connect</code> are tracked linearly across scopes, calls, <code>if</code>/<code>else</code> branches, and <code>defer</code> cleanups. Leaving a scope or returning without closing an open descriptor rejects compilation as a leak, and reusing or closing a closed descriptor is rejected at compile time. A copy (<code>let g = fd;</code> or <code>g = fd;</code>) and a struct field the descriptor is stored in (<code>S { fd: fd }</code> or <code>s.fd = fd;</code>) name the same descriptor: closing any of them closes it. A descriptor from an error-union result (<code>try</code>, <code>catch</code>, <code>match</code>) moves into the variable it is stored in, and a fallback such as <code>catch -1</code> is not a descriptor, so <code>let l = tcp_listen(a, p, 4) catch -1; if l &gt;= 0 { net_close(l); }</code> is accepted. Passing a descriptor to a function that always closes its parameter (a close at the top level of its body, before any return, or in a <code>defer</code>) hands it over. This tracking follows plain copies and such calls; a descriptor passed through pointers, arrays, or a struct holding two descriptors is not followed.</li>
           </ul>
         </div>
 
@@ -146,7 +148,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
           
           <h3>3. Static Taint Tracking</h3>
           <p>
-            Implemented in <code>EscapeValidator</code> (<code>compiler/parser.oc</code>) with zero runtime overhead:
+            Implemented in <code>EscapeValidator</code> (<code>compiler/parser.oc</code>) with zero runtime overhead; its rules are in <a href="checkers.html#taint">OC-CHECKERS(7)</a>:
           </p>
           <ul>
             <li><strong>Tainted Input Sources (CWE-20):</strong> Values originating from untrusted external interfaces (<code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and helpers returning them) carry a static taint bit.</li>
@@ -897,6 +899,7 @@ fn main() {
           <a href="stdlib.html"><strong>OC-STD(3) &amp; OC-SYSCALLS(2)</strong></a> &mdash; Regional Arena Allocators &amp; Direct Linux Intrinsics<br>
           <a href="syntax.html"><strong>OC-LANG(7)</strong></a> &mdash; Grammar Specification, Slices, Structs &amp; Types<br>
           <a href="man-occ.html"><strong>OCC(1)</strong></a> &mdash; Self-Hosted Compiler Toolchain &amp; Machine Code Generator<br>
+          <a href="checkers.html"><strong>OC-CHECKERS(7)</strong></a> &mdash; The Rules of the Escape, Arena, Descriptor &amp; Taint Checkers<br>
           <a href="tutorial.html"><strong>oC Tutorial</strong></a> &mdash; Hands-on Systems Programming Guide
         </p>
       </section>
