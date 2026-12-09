@@ -1,0 +1,9 @@
+// A helper that closes its descriptor closes it: closing it again is a double close (#146).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+fn closer(fd: i32) { let _ = sys_close(fd); }
+fn main() {
+    let fd: i32 = sys_open("x\0".ptr, 0, 0);
+    closer(fd);
+    let _ = sys_close(fd);
+}

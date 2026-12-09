@@ -1,0 +1,8 @@
+// A return before the close is a path where the helper does not close (#146).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+fn early(fd: i32, c: bool) { if c { return; } let _ = sys_close(fd); }
+fn main() {
+    let fd: i32 = sys_open("x\0".ptr, 0, 0);
+    early(fd, false);
+}
