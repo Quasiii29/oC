@@ -1,0 +1,10 @@
+// A helper that resets its arena through a local copy of the pointer still resets it (#146).
+import "std/mem.oc";
+fn clear(a: *mut Arena) { let b: *mut Arena = a; arena_reset(b); }
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut u8 = arena_alloc(&mut a, 8);
+    clear(&mut a);
+    p[0] = 1;
+    arena_deinit(&mut a);
+}

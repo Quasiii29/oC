@@ -1,0 +1,12 @@
+// Memory allocated through an alias of an arena belongs to that arena: resetting it makes
+// the memory stale (found while writing down the checker rules, #146).
+import "std/mem.oc";
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let ap: *mut Arena = &mut a;
+    let p: *mut u8 = arena_alloc(ap, 8);
+    arena_reset(&mut a);
+    p[0] = 1;
+    print(p[0]);
+    arena_deinit(&mut a);
+}
