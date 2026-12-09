@@ -56,8 +56,8 @@ jobs:
           - name: Alpine, musl
             image: alpine:3.20
             setup: apk add --no-cache build-base python3 bash
-          - name: Debian 11, glibc 2.31
-            image: debian:11
+          - name: Ubuntu 22.04, glibc 2.35
+            image: ubuntu:22.04
             setup: apt-get update && apt-get install -y --no-install-recommends build-essential python3 ca-certificates
     steps:
       - name: Install the C toolchain, bash and Python
