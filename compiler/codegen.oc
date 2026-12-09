@@ -1295,6 +1295,19 @@ fn is_u8_array_type(t: string) -> bool {
     return t[t.len - 1] == 56;                // '8'
 }
 
+// The C name a let declares. `let _ = e;` discards e and may be repeated in one block, so
+// each one gets its own name (from its position: deterministic, unlike a counter per run).
+fn cg_let_name(out: *mut CodeBuffer, tok: Token) {
+    if str_eq(tok.slice, "_") {
+        buf_append(out, "__oc_discard_");
+        buf_append_u32(out, tok.line);
+        buf_append(out, "_");
+        buf_append_u32(out, tok.col);
+        return;
+    }
+    buf_append_ident(out, tok.slice);
+}
+
 fn codegen_print(node: *mut AstNode, out: *mut CodeBuffer) {
     let arg: *mut AstNode = node.left;
     if arg != (0).as(*mut AstNode) {
@@ -1409,7 +1422,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
                 let elem_str: string = stmt.type_name[close_idx + 1..stmt.type_name.len];
                 emit_c_type(elem_str, out);
                 buf_append(out, " ");
-                buf_append_ident(out, stmt.tok.slice);
+                cg_let_name(out, stmt.tok);
                 buf_append(out, "[");
                 buf_append(out, sz_str);
                 let mut use_zero_init: bool = true;
@@ -1442,7 +1455,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
                 if copy_from != (0).as(*mut AstNode) {
                     // let b: [N]T = a (or = *p): C cannot initialize an array from another.
                     buf_append(out, "]; memcpy(");
-                    buf_append_ident(out, stmt.tok.slice);
+                    cg_let_name(out, stmt.tok);
                     buf_append(out, ", ");
                     if copy_from.tag == NODE_DEREF {
                         buf_append(out, "__oc_notnull(");
@@ -1452,7 +1465,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
                         codegen_expr(copy_from, out);
                     }
                     buf_append(out, ", sizeof ");
-                    buf_append_ident(out, stmt.tok.slice);
+                    cg_let_name(out, stmt.tok);
                     buf_append(out, ");\n");
                 } else if use_zero_init {
                     buf_append(out, "] = {0};\n");
@@ -1468,7 +1481,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, "__auto_type");
         }
         buf_append(out, " ");
-        buf_append_ident(out, stmt.tok.slice);
+        cg_let_name(out, stmt.tok);
         buf_append(out, " = ");
         codegen_expr(stmt.left, out);
         buf_append(out, ";\n");
