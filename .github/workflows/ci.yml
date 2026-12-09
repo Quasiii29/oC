@@ -45,6 +45,48 @@ jobs:
           ./bin/occ build examples/hello.oc -o /tmp/hello_win --backend native --target windows-x86_64
           python3 tests/check_pe.py /tmp/hello_win.exe
 
+  linux-variants:
+    name: Linux ${{ matrix.name }} (make test)
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Alpine, musl
+            image: alpine:3.20
+            setup: apk add --no-cache build-base python3 bash
+          - name: Debian 11, glibc 2.31
+            image: debian:11
+            setup: apt-get update && apt-get install -y --no-install-recommends build-essential python3 ca-certificates
+    steps:
+      - name: Install the C toolchain, bash and Python
+        run: ${{ matrix.setup }}
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Bootstrap occ, then the full suite (fixed point, probes, parity, examples, docs)
+        run: make test
+
+  freebsd:
+    name: FreeBSD (C backend)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Probes, parity and examples on the C backend, in a FreeBSD VM
+        uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg install -y bash python3
+          run: |
+            cc -O2 bootstrap/occ_bootstrap.c -o bin/occ
+            bash tests/run_probe_lists.sh bin/occ c
+            bash tests/run_parity.sh bin/occ c
+            bash tests/run_examples.sh bin/occ c
+
   macos:
     name: macOS ${{ matrix.arch }} (Apple clang)
     runs-on: ${{ matrix.os }}
