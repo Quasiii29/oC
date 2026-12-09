@@ -1,0 +1,13 @@
+// A helper (and its caller) that stores memory of an arena parameter through a pointer
+// parameter: the target borrows that arena (#146).
+import "std/mem.oc";
+fn put(out: *mut *mut u8, a: *mut Arena) { let p: *mut u8 = arena_alloc(a, 8); *out = p; }
+fn put2(out: *mut *mut u8, a: *mut Arena) { put(out, a); }
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut slot: *mut u8 = (0).as(*mut u8);
+    put2(&mut slot, &mut a);
+    arena_reset(&mut a);
+    slot[0] = 1;
+    arena_deinit(&mut a);
+}
