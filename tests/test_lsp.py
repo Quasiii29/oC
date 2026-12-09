@@ -143,6 +143,7 @@ def run(work):
     check("didClose clears its diagnostics", ds == [], ds)
 
     navigation(c, d)
+    completion(c, d)
 
     c.request("shutdown", None)
     c.notify("exit", None)
@@ -159,6 +160,10 @@ enum Shape { Dot, Line }
 fn make(x: i32) -> Point {
     return Point { x: x, y: 2 };
 }
+fn add(a: i32, b: i32) -> i32 {
+    return a + b;
+}
+struct Seg { from: Point, to: Point }
 """
 NAV = """import "geo.oc";
 struct Box { w: i32 }
@@ -219,6 +224,48 @@ def navigation(c, d):
     loc = c.request("textDocument/definition", at(nav, 3, 19))
     check("navigation keeps the last index while the text does not parse",
           loc is not None and place(loc) == ("geo.oc", 5, 3), loc)
+
+
+def labels(items):
+    return {i["label"] for i in (items["items"] if isinstance(items, dict) else items)}
+
+
+def completion(c, d):
+    nav = (d / "nav.oc").as_uri()
+    c.notify("textDocument/didChange", {"textDocument": {"uri": nav, "version": 3}, "contentChanges": [{"text": NAV}]})
+    check("navigation program checks clean again", c.diagnostics(nav) == [], "diagnostics")
+
+    got = labels(c.request("textDocument/completion", at(nav, 5, 12)))
+    check("completion after p.: the fields of p's struct", got == {"x", "y"}, got)
+    got = labels(c.request("textDocument/completion", at(nav, 4, 25)))
+    check("completion after Shape.: the enum's variants", got == {"Dot", "Line"}, got)
+    got = labels(c.request("textDocument/completion", at(nav, 5, 10)))
+    check("completion of a name: locals in scope, globals and keywords",
+          {"p", "s", "make", "add", "main", "Point", "Box", "Shape", "let", "while"} <= got, got)
+    check("completion of a name: not another function's parameters, not fields",
+          not ({"x", "a", "b", "w"} & got), got)
+    got = labels(c.request("textDocument/completion", at(nav, 0, 8)))
+    check("completion in an import: std modules and files next to the document",
+          {"std/mem.oc", "std/str.oc", "geo.oc"} <= got and "nav.oc" not in got, got)
+
+    sig = c.request("textDocument/signatureHelp", at(nav, 3, 24))
+    check("signature help in make(: its signature, first parameter",
+          sig and sig["signatures"][0]["label"] == "fn make(x: i32) -> Point" and sig["activeParameter"] == 0, sig)
+    # Typing an unfinished call: the text does not parse, the last index answers.
+    typing = NAV.replace("    print(p.x + p.y);", "    print(add(p.x, ")
+    c.notify("textDocument/didChange", {"textDocument": {"uri": nav, "version": 4}, "contentChanges": [{"text": typing}]})
+    c.diagnostics(nav)
+    sig = c.request("textDocument/signatureHelp", at(nav, 5, 19))
+    check("signature help after a comma: the second parameter",
+          sig and sig["signatures"][0]["label"] == "fn add(a: i32, b: i32) -> i32" and sig["activeParameter"] == 1, sig)
+    got = labels(c.request("textDocument/completion", at(nav, 5, 16)))
+    check("completion after p. while the text does not parse", got == {"x", "y"}, got)
+
+    chain = NAV.replace("    print(p.x + p.y);", "    let g: Seg = Seg { from: p, to: p };\n    print(g.from.x);")
+    c.notify("textDocument/didChange", {"textDocument": {"uri": nav, "version": 5}, "contentChanges": [{"text": chain}]})
+    check("a struct holding structs checks clean", c.diagnostics(nav) == [], "diagnostics")
+    got = labels(c.request("textDocument/completion", at(nav, 6, 17)))
+    check("completion after g.from.: through the field's type", got == {"x", "y"}, got)
 
 
 if __name__ == "__main__":
