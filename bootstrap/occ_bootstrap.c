@@ -820,6 +820,7 @@ struct NativeGen {
     bool arena_poison;
     SourceMap* srcmap;
     oc_string cur_ret;
+    AstNode* cur_stmt;
     oc_string* const_types;
     oc_string* const_names;
     uint64_t* const_vals;
@@ -842,6 +843,8 @@ struct ModuleLoader {
     size_t visited_count;
     SourceMap map;
     uint32_t lines;
+    oc_string main_path;
+    oc_string main_src;
 };
 
 struct __Slice__string {
@@ -1523,6 +1526,11 @@ void remove_private_tmp_dir(Arena* arena, oc_string dir);
 bool source_uses_floats(oc_string src);
 void print_version(void);
 void print_usage(void);
+void print_json_str(oc_string s);
+bool is_digit_byte(uint8_t c);
+void print_diag_code(oc_string msg);
+bool print_diag_json(oc_string line, oc_string fallback_file, bool first);
+int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path, bool is_native, oc_string target_name, bool host_is_windows);
 int32_t run_sys_cmd(oc_string cmd);
 oc_string exe_path(Arena* arena, oc_string argv0);
 int32_t handle_update(int32_t host, oc_string repo);
@@ -4915,6 +4923,7 @@ AstNode* parse_stmt(Parser* p) {
     parser_advance(p);
     parser_expect(p, TOK_SEMICOLON);
     if (__OC_SEQ(((__oc_notnull(p))->loop_depth), <=, ((int32_t)0))) {
+    print_src_loc(((__oc_notnull(p))->srcmap), tok);
     __oc_print_bytes("parse error: 'break' outside of loop", sizeof("parse error: 'break' outside of loop") - 1);
     ((__oc_notnull(p))->has_error) = true;
     }
@@ -4925,6 +4934,7 @@ AstNode* parse_stmt(Parser* p) {
     parser_advance(p);
     parser_expect(p, TOK_SEMICOLON);
     if (__OC_SEQ(((__oc_notnull(p))->loop_depth), <=, ((int32_t)0))) {
+    print_src_loc(((__oc_notnull(p))->srcmap), tok);
     __oc_print_bytes("parse error: 'continue' outside of loop", sizeof("parse error: 'continue' outside of loop") - 1);
     ((__oc_notnull(p))->has_error) = true;
     }
@@ -7902,6 +7912,7 @@ bool validator_check_no_float_to_int(Validator* v, oc_string target, AstNode* va
     if ((!validator_is_float(v, value))) {
     return true;
     }
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(value))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: implicit conversion from float to integer in "), .len = sizeof("error: implicit conversion from float to integer in ") - 1 });
     print_str_raw(place);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("; write .as("), .len = sizeof("; write .as(") - 1 });
@@ -9576,6 +9587,7 @@ bool check_binary_use(Validator* v, AstNode* expr) {
     is_equality = true;
     }
     if (is_equality) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     __oc_print_bytes("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN", sizeof("error: == and != are not allowed on floats: rounding makes exact equality unreliable (0.1 + 0.2 is not 0.3). Compare with approx_eq(a, b, eps), or use is_nan(x) to test for NaN") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -9597,6 +9609,7 @@ bool check_binary_use(Validator* v, AstNode* expr) {
     int_only = true;
     }
     if (int_only) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     __oc_print_bytes("error: the operators % & | ^ << >> are defined for integers only, not for floats", sizeof("error: the operators % & | ^ << >> are defined for integers only, not for floats") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -9657,6 +9670,7 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     if (__OC_SEQ(((((__oc_notnull(v))->initializing_var)).len), >, ((size_t)0))) {
     if (str_eq(((((__oc_notnull(expr))->tok)).slice), ((__oc_notnull(v))->initializing_var))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     __oc_print_bytes("security error: variable used in its own initializer (CWE-457)", sizeof("security error: variable used in its own initializer (CWE-457)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -9697,16 +9711,19 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     }
     if (((__OC_AT((((__oc_notnull(v))->vars)), (i))).is_invalidated)) {
     if (__OC_SEQ(((((__OC_AT((((__oc_notnull(v))->vars)), (i))).borrowed_from_var)).len), >, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_err_ref_invalidated(((((__oc_notnull(expr))->tok)).slice), ((__OC_AT((((__oc_notnull(v))->vars)), (i))).borrowed_from_var));
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_err_uaf_reset(((((__oc_notnull(expr))->tok)).slice), ((__OC_AT((((__oc_notnull(v))->vars)), (i))).borrowed_from_arena));
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
     oc_string dead = arena_list_deinit(v, ((__OC_AT((((__oc_notnull(v))->vars)), (i))).borrowed_from_arena));
     if (__OC_SEQ(((dead).len), >, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_err_uaf_deinit(((((__oc_notnull(expr))->tok)).slice), dead);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -10185,6 +10202,7 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     is_raw_ptr = true;
     }
     if (is_raw_ptr) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(((__oc_notnull(expr))->left)))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: cannot slice raw pointer '"), .len = sizeof("error: cannot slice raw pointer '") - 1 });
     print_str_raw(((((__oc_notnull(((__oc_notnull(expr))->left)))->tok)).slice));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("': it has no length (slice a string or a [N]T array)\012"), .len = sizeof("': it has no length (slice a string or a [N]T array)\012") - 1 });
@@ -11098,6 +11116,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (is_arena_copy) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11182,6 +11201,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (__OC_SEQ(((__oc_notnull(v))->vars_count), >=, ((size_t)512))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11258,6 +11278,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (__OC_SEQ(lhs_idx, >=, ((int32_t)0))) {
     if ((!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_mut))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     __oc_print_bytes("security error: cannot assign to immutable variable", sizeof("security error: cannot assign to immutable variable") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11277,6 +11298,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (is_arena_assign) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11356,6 +11378,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (cross_escape) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     print_err_cross_arena(one, tgt_opt);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11596,6 +11619,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     }
     if (__OC_SEQ(((src_name).len), >, ((size_t)0))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     print_err_ret_local(src_name);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11620,6 +11644,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     holds_arena = false;
     }
     if (holds_arena) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
     print_err_ret_arena(one);
     ((__oc_notnull(v))->has_error) = true;
     return false;
@@ -11748,6 +11773,7 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m
     size_t pi = ((size_t)0);
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((v).vars_count), >=, ((size_t)512))) {
+    print_src_loc(((v).srcmap), ((__oc_notnull(p))->tok));
     __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
     ((v).has_error) = true;
     return false;
@@ -12007,6 +12033,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     prm = ((__oc_notnull(prm))->next);
     }
     if (__OC_SEQ(p_count, >, ((size_t)16))) {
+    print_src_loc(m, ((__oc_notnull(decl))->tok));
     __oc_print_bytes("security error: function parameter limit (16) exceeded", sizeof("security error: function parameter limit (16) exceeded") - 1);
     arena_deinit((&(fx_arena)));
     return false;
@@ -12035,6 +12062,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     ((__oc_notnull(fx))->count) = __OC_ADD(((__oc_notnull(fx))->count), ((size_t)1));
     }
     else {
+    print_src_loc(m, ((__oc_notnull(decl))->tok));
     __oc_print_bytes("security error: validator function summary capacity (1024) exceeded", sizeof("security error: validator function summary capacity (1024) exceeded") - 1);
     arena_deinit((&(fx_arena)));
     return false;
@@ -18080,6 +18108,9 @@ int32_t ng_imp_slot(oc_string name) {
 
 void ng_fail(NativeGen* ng, oc_string msg) {
     if ((!((__oc_notnull(ng))->has_error))) {
+    if (__OC_SEQ(((__oc_notnull(ng))->cur_stmt), !=, ((AstNode*)(0)))) {
+    print_src_loc(((__oc_notnull(ng))->srcmap), ((__oc_notnull(((__oc_notnull(ng))->cur_stmt)))->tok));
+    }
     __oc_print(msg);
     }
     ((__oc_notnull(ng))->has_error) = true;
@@ -21711,8 +21742,12 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     }
     if (__OC_SEQ(slot, <, ((int32_t)0))) {
     if ((!((__oc_notnull(ng))->has_error))) {
-    __oc_print_bytes("native codegen error: not a KERNEL32 import known to the PE emitter:", sizeof("native codegen error: not a KERNEL32 import known to the PE emitter:") - 1);
-    __oc_print(fn_name);
+    if (__OC_SEQ(((__oc_notnull(ng))->cur_stmt), !=, ((AstNode*)(0)))) {
+    print_src_loc(((__oc_notnull(ng))->srcmap), ((__oc_notnull(((__oc_notnull(ng))->cur_stmt)))->tok));
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("native codegen error: '"), .len = sizeof("native codegen error: '") - 1 });
+    print_str_raw(fn_name);
+    __oc_print_bytes("' is not a KERNEL32 import known to the PE emitter", sizeof("' is not a KERNEL32 import known to the PE emitter") - 1);
     }
     ((__oc_notnull(ng))->has_error) = true;
     return;
@@ -21780,6 +21815,7 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     if (__OC_SEQ(stmt, ==, ((AstNode*)(0)))) {
     return;
     }
+    ((__oc_notnull(ng))->cur_stmt) = stmt;
     if (__OC_SEQ(((__oc_notnull(stmt))->left), ==, ((AstNode*)(0)))) {
     if (str_eq(((((__oc_notnull(stmt))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("break"), .len = sizeof("break") - 1 })) {
     buf_append_u8(code, ((uint8_t)233));
@@ -22959,7 +22995,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     CodeBuffer* code = (&(code_buf));
     CodeBuffer* data = (&(data_buf));
     Arena ng_arena = arena_init(((size_t)33554432));
-    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_count = ((size_t)0), .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_aligns = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .panic_loc = panic_loc, .loc_fn = false, .loc_save_off = ((int32_t)0), .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_inits = ((AstNode**)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
+    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_count = ((size_t)0), .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_aligns = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .panic_loc = panic_loc, .loc_fn = false, .loc_save_off = ((int32_t)0), .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt = ((AstNode*)(0)), .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_inits = ((AstNode**)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
     NativeGen* ng = (&(ng_state));
     bool is_win = __OC_SEQ(target, ==, OC_TARGET_WINDOWS_X86_64);
     AstNode* scan = ((__oc_notnull(root))->left);
@@ -23314,6 +23350,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     p_var_idx = __OC_ADD(p_var_idx, ((size_t)1));
     p = ((__oc_notnull(p))->next);
     }
+    ((__oc_notnull(ng))->cur_stmt) = decl;
     ((__oc_notnull(ng))->loc_fn) = (((__oc_notnull(ng))->panic_loc) && (!in_std_module(((__oc_notnull(ng))->srcmap), ((__oc_notnull(decl))->tok))));
     if (((__oc_notnull(ng))->loc_fn)) {
     ((__oc_notnull(ng))->curr_off) = __OC_SUB(((__oc_notnull(ng))->curr_off), ((int32_t)8));
@@ -24143,6 +24180,11 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     int64_t bytes = ((int64_t)(-(int64_t)1));
     oc_string resolved_path = path;
     oc_string shown_path = path;
+    uint8_t* text = ((uint8_t*)(file_buf));
+    if (((__OC_SEQ(((((__oc_notnull(loader))->main_path)).len), >, ((size_t)0)) && __OC_SEQ(((base_dir).len), ==, ((size_t)0))) && str_eq(path, ((__oc_notnull(loader))->main_path)))) {
+    text = ((((__oc_notnull(loader))->main_src)).ptr);
+    bytes = ({ __auto_type _v = (((((__oc_notnull(loader))->main_src)).len)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; });
+    }
     if (__OC_SEQ(((base_dir).len), >, ((size_t)0))) {
     if (__OC_SEQ(((path).len), >, ((size_t)0))) {
     if ((!is_abs_path(path))) {
@@ -24191,13 +24233,15 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     }
     }
     if (__OC_SEQ(bytes, <, ((int64_t)0))) {
-    __oc_print_bytes("error: failed to read file: ", sizeof("error: failed to read file: ") - 1);
-    __oc_print(path);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: failed to read file '"), .len = sizeof("error: failed to read file '") - 1 });
+    print_str_raw(path);
+    __oc_print_bytes("'", sizeof("'") - 1);
     return false;
     }
     if (__OC_SEQ(bytes, >=, ((int64_t)2097152))) {
-    __oc_print_bytes("error: source file exceeds 2 MiB module limit:", sizeof("error: source file exceeds 2 MiB module limit:") - 1);
-    __oc_print(path);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: source file '"), .len = sizeof("error: source file '") - 1 });
+    print_str_raw(path);
+    __oc_print_bytes("' exceeds the 2 MiB module limit", sizeof("' exceeds the 2 MiB module limit") - 1);
     return false;
     }
     i = ((size_t)0);
@@ -24218,7 +24262,7 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     }
     }
     oc_string cur_dir = dir_of_path(arena, resolved_path);
-    oc_string src = (oc_string){ .ptr = ((uint8_t*)(file_buf)), .len = ({ __auto_type _v = (bytes); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }) };
+    oc_string src = (oc_string){ .ptr = text, .len = ({ __auto_type _v = (bytes); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }) };
     Lexer lex = lexer_init(src);
     bool scanning = true;
     while (scanning) {
@@ -24288,8 +24332,9 @@ bool load_module_recursive(oc_string path, oc_string base_dir, oc_string exe_dir
     ((__oc_notnull(loader))->lines) = __OC_ADD(((__oc_notnull(loader))->lines), ((uint32_t)1));
     }
     if (__OC_SEQ(__oc_index_str(src, nl), ==, ((uint8_t)0))) {
-    __oc_print_bytes("error: source file contains a NUL byte:", sizeof("error: source file contains a NUL byte:") - 1);
-    __oc_print(shown_path);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: source file '"), .len = sizeof("error: source file '") - 1 });
+    print_str_raw(shown_path);
+    __oc_print_bytes("' contains a NUL byte", sizeof("' contains a NUL byte") - 1);
     return false;
     }
     nl = __OC_ADD(nl, ((size_t)1));
@@ -24395,10 +24440,274 @@ void print_usage(void) {
     __oc_print_bytes("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1);
     __oc_print_bytes("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)", sizeof("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)") - 1);
     __oc_print_bytes("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)", sizeof("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)") - 1);
+    __oc_print_bytes("       occ check <input.oc> [--backend c|native] [--target <target>] [--assume-path <file.oc>] [--diagnostics=json]", sizeof("       occ check <input.oc> [--backend c|native] [--target <target>] [--assume-path <file.oc>] [--diagnostics=json]") - 1);
+    __oc_print_bytes("       check: parse and run every checker, make no code; exit 0 if the program is accepted, 1 with its diagnostics if not", sizeof("       check: parse and run every checker, make no code; exit 0 if the program is accepted, 1 with its diagnostics if not") - 1);
+    __oc_print_bytes("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory", sizeof("       --assume-path P: check the text of <input.oc> (or of stdin, for -) as if it were the file P: diagnostics name P, imports resolve from P's directory") - 1);
+    __oc_print_bytes("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}", sizeof("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}") - 1);
     __oc_print_bytes("       occ install | update | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | version | help   (also: --version, -v, --help, -h)") - 1);
     __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
     __oc_print_bytes("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1);
     __oc_print_bytes("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1);
+}
+
+void print_json_str(oc_string s) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\042"), .len = sizeof("\042") - 1 });
+    size_t start = ((size_t)0);
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, ((s).len))) {
+    uint8_t c = __oc_index_str(s, i);
+    if (((__OC_SEQ(c, ==, ((uint8_t)34)) || __OC_SEQ(c, ==, ((uint8_t)92))) || __OC_SEQ(c, <, ((uint8_t)32)))) {
+    print_str_raw(__oc_slice_str(s, start, i));
+    if (__OC_SEQ(c, ==, ((uint8_t)34))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\134\042"), .len = sizeof("\134\042") - 1 });
+    }
+    else {
+    if (__OC_SEQ(c, ==, ((uint8_t)92))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\134\134"), .len = sizeof("\134\134") - 1 });
+    }
+    else {
+    if (__OC_SEQ(c, ==, ((uint8_t)10))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\134n"), .len = sizeof("\134n") - 1 });
+    }
+    else {
+    if (__OC_SEQ(c, ==, ((uint8_t)9))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\134t"), .len = sizeof("\134t") - 1 });
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    }
+    }
+    }
+    }
+    start = __OC_ADD(i, ((size_t)1));
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    print_str_raw(__oc_slice_str(s, start, ((s).len)));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\042"), .len = sizeof("\042") - 1 });
+}
+
+bool is_digit_byte(uint8_t c) {
+    return (__OC_SEQ(c, >=, ((uint8_t)48)) && __OC_SEQ(c, <=, ((uint8_t)57)));
+}
+
+void print_diag_code(oc_string msg) {
+    int64_t cwe = find(msg, (oc_string){ .ptr = (const uint8_t*)("(CWE-"), .len = sizeof("(CWE-") - 1 });
+    if (__OC_SEQ(cwe, >=, ((int64_t)0))) {
+    size_t a = __OC_ADD(({ __auto_type _v = (cwe); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1));
+    size_t b = __OC_ADD(a, ((size_t)4));
+    while ((__OC_SEQ(b, <, ((msg).len)) && is_digit_byte(__oc_index_str(msg, b)))) {
+    b = __OC_ADD(b, ((size_t)1));
+    }
+    print_json_str(__oc_slice_str(msg, a, b));
+    return;
+    }
+    uint32_t h = ((uint32_t)2166136261);
+    size_t i = ((size_t)0);
+    bool quoted = false;
+    while (__OC_SEQ(i, <, ((msg).len))) {
+    uint8_t c = __oc_index_str(msg, i);
+    if (__OC_SEQ(c, ==, ((uint8_t)39))) {
+    quoted = (!quoted);
+    h = __OC_WRAP(mul, (__OC_BIT(h, ^, ((uint32_t)95))), (((uint32_t)16777619)));
+    }
+    else {
+    if ((!quoted)) {
+    h = __OC_WRAP(mul, (__OC_BIT(h, ^, ({ __auto_type _v = (c); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }))), (((uint32_t)16777619)));
+    }
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    oc_string hex = (oc_string){ .ptr = (const uint8_t*)("0123456789abcdef"), .len = sizeof("0123456789abcdef") - 1 };
+    uint8_t digits[8] = {0};
+    size_t k = ((size_t)8);
+    while (__OC_SEQ(k, >, ((size_t)0))) {
+    k = __OC_SUB(k, ((size_t)1));
+    __OC_AT((digits), (k)) = __oc_index_str(hex, ({ __auto_type _v = (__OC_MOD(h, ((uint32_t)16))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
+    h = __OC_DIV(h, ((uint32_t)16));
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\042OC"), .len = sizeof("\042OC") - 1 });
+    print_str_raw((oc_string){ .ptr = ((uint8_t*)((&(digits)))), .len = ((size_t)8) });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\042"), .len = sizeof("\042") - 1 });
+}
+
+bool print_diag_json(oc_string line, oc_string fallback_file, bool first) {
+    oc_string file = fallback_file;
+    oc_string ln = (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 };
+    oc_string col = (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 };
+    oc_string rest = line;
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, ((line).len))) {
+    if (__OC_SEQ(__oc_index_str(line, i), ==, ((uint8_t)58))) {
+    size_t j = __OC_ADD(i, ((size_t)1));
+    while ((__OC_SEQ(j, <, ((line).len)) && is_digit_byte(__oc_index_str(line, j)))) {
+    j = __OC_ADD(j, ((size_t)1));
+    }
+    if (((__OC_SEQ(j, >, __OC_ADD(i, ((size_t)1))) && __OC_SEQ(j, <, ((line).len))) && __OC_SEQ(__oc_index_str(line, j), ==, ((uint8_t)58)))) {
+    size_t k = __OC_ADD(j, ((size_t)1));
+    while ((__OC_SEQ(k, <, ((line).len)) && is_digit_byte(__oc_index_str(line, k)))) {
+    k = __OC_ADD(k, ((size_t)1));
+    }
+    if ((((__OC_SEQ(k, >, __OC_ADD(j, ((size_t)1))) && __OC_SEQ(__OC_ADD(k, ((size_t)1)), <, ((line).len))) && __OC_SEQ(__oc_index_str(line, k), ==, ((uint8_t)58))) && __OC_SEQ(__oc_index_str(line, __OC_ADD(k, ((size_t)1))), ==, ((uint8_t)32)))) {
+    file = __oc_slice_str(line, 0, i);
+    ln = __oc_slice_str(line, __OC_ADD(i, ((size_t)1)), j);
+    col = __oc_slice_str(line, __OC_ADD(j, ((size_t)1)), k);
+    rest = __oc_slice_str(line, __OC_ADD(k, ((size_t)2)), ((line).len));
+    break;
+    }
+    }
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    oc_string kind = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    oc_string severity = (oc_string){ .ptr = (const uint8_t*)("error"), .len = sizeof("error") - 1 };
+    if (starts_with(rest, (oc_string){ .ptr = (const uint8_t*)("security error: "), .len = sizeof("security error: ") - 1 })) {
+    kind = (oc_string){ .ptr = (const uint8_t*)("security"), .len = sizeof("security") - 1 };
+    rest = __oc_slice_str(rest, 16, ((rest).len));
+    }
+    else {
+    if (starts_with(rest, (oc_string){ .ptr = (const uint8_t*)("parse error: "), .len = sizeof("parse error: ") - 1 })) {
+    kind = (oc_string){ .ptr = (const uint8_t*)("parse"), .len = sizeof("parse") - 1 };
+    rest = __oc_slice_str(rest, 13, ((rest).len));
+    }
+    else {
+    if (starts_with(rest, (oc_string){ .ptr = (const uint8_t*)("error: "), .len = sizeof("error: ") - 1 })) {
+    kind = (oc_string){ .ptr = (const uint8_t*)("error"), .len = sizeof("error") - 1 };
+    rest = __oc_slice_str(rest, 7, ((rest).len));
+    }
+    else {
+    if (starts_with(rest, (oc_string){ .ptr = (const uint8_t*)("warning: "), .len = sizeof("warning: ") - 1 })) {
+    kind = (oc_string){ .ptr = (const uint8_t*)("warning"), .len = sizeof("warning") - 1 };
+    severity = (oc_string){ .ptr = (const uint8_t*)("warning"), .len = sizeof("warning") - 1 };
+    rest = __oc_slice_str(rest, 9, ((rest).len));
+    }
+    else {
+    if (starts_with(rest, (oc_string){ .ptr = (const uint8_t*)("native codegen error: "), .len = sizeof("native codegen error: ") - 1 })) {
+    kind = (oc_string){ .ptr = (const uint8_t*)("backend"), .len = sizeof("backend") - 1 };
+    rest = __oc_slice_str(rest, 22, ((rest).len));
+    }
+    }
+    }
+    }
+    }
+    if (__OC_SEQ(((kind).len), ==, ((size_t)0))) {
+    return false;
+    }
+    if ((!first)) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(","), .len = sizeof(",") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012{\042file\042:"), .len = sizeof("\012{\042file\042:") - 1 });
+    print_json_str(file);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042line\042:"), .len = sizeof(",\042line\042:") - 1 });
+    print_str_raw(ln);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042column\042:"), .len = sizeof(",\042column\042:") - 1 });
+    print_str_raw(col);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042severity\042:"), .len = sizeof(",\042severity\042:") - 1 });
+    print_json_str(severity);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042kind\042:"), .len = sizeof(",\042kind\042:") - 1 });
+    print_json_str(kind);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042code\042:"), .len = sizeof(",\042code\042:") - 1 });
+    print_diag_code(rest);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(",\042message\042:"), .len = sizeof(",\042message\042:") - 1 });
+    print_json_str(rest);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("}"), .len = sizeof("}") - 1 });
+    return true;
+}
+
+int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path, bool is_native, oc_string target_name, bool host_is_windows) {
+    oc_string shown = in_file;
+    if (__OC_SEQ(((assume_path).len), >, ((size_t)0))) {
+    shown = assume_path;
+    }
+    oc_string unsafe_arg = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if ((!is_safe_path(in_file, host_is_windows))) {
+    unsafe_arg = (oc_string){ .ptr = (const uint8_t*)("error: unsafe characters in file path"), .len = sizeof("error: unsafe characters in file path") - 1 };
+    }
+    if ((__OC_SEQ(((assume_path).len), >, ((size_t)0)) && (!is_safe_path(assume_path, host_is_windows)))) {
+    unsafe_arg = (oc_string){ .ptr = (const uint8_t*)("error: unsafe characters in file path"), .len = sizeof("error: unsafe characters in file path") - 1 };
+    }
+    if ((__OC_SEQ(((target_name).len), >, ((size_t)0)) && (!is_safe_path(target_name, host_is_windows)))) {
+    unsafe_arg = (oc_string){ .ptr = (const uint8_t*)("error: unsafe characters in --target"), .len = sizeof("error: unsafe characters in --target") - 1 };
+    }
+    if (__OC_SEQ(((unsafe_arg).len), >, ((size_t)0))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
+    print_diag_json(unsafe_arg, shown, true);
+    __oc_print_bytes("\012]", sizeof("\012]") - 1);
+    return ((int32_t)1);
+    }
+    Arena arena = arena_init(((size_t)8388608));
+    oc_string tmp = make_private_tmp_dir((&(arena)), host_is_windows);
+    if (__OC_SEQ(((tmp).len), ==, ((size_t)0))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
+    print_diag_json((oc_string){ .ptr = (const uint8_t*)("error: could not create a private temporary directory"), .len = sizeof("error: could not create a private temporary directory") - 1 }, shown, true);
+    __oc_print_bytes("\012]", sizeof("\012]") - 1);
+    arena_deinit((&(arena)));
+    return ((int32_t)1);
+    }
+    oc_string out_path = str_concat((&(arena)), tmp, (oc_string){ .ptr = (const uint8_t*)("/diagnostics.txt"), .len = sizeof("/diagnostics.txt") - 1 });
+    CodeBuffer cmd = buf_init(((size_t)4096));
+    if (is_safe_path(argv0, host_is_windows)) {
+    buf_append((&(cmd)), argv0);
+    }
+    else {
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)("occ"), .len = sizeof("occ") - 1 });
+    }
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" check "), .len = sizeof(" check ") - 1 });
+    if (is_safe_path(in_file, host_is_windows)) {
+    buf_append((&(cmd)), in_file);
+    }
+    if (__OC_SEQ(((assume_path).len), >, ((size_t)0))) {
+    if (is_safe_path(assume_path, host_is_windows)) {
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --assume-path "), .len = sizeof(" --assume-path ") - 1 });
+    buf_append((&(cmd)), assume_path);
+    }
+    }
+    if (is_native) {
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --backend native"), .len = sizeof(" --backend native") - 1 });
+    }
+    if (__OC_SEQ(((target_name).len), >, ((size_t)0))) {
+    if (is_safe_path(target_name, host_is_windows)) {
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --target "), .len = sizeof(" --target ") - 1 });
+    buf_append((&(cmd)), target_name);
+    }
+    }
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" > "), .len = sizeof(" > ") - 1 });
+    buf_append((&(cmd)), out_path);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" 2>&1"), .len = sizeof(" 2>&1") - 1 });
+    int32_t rc = run_sys_cmd(buf_to_string((&(cmd))));
+    buf_deinit((&(cmd)));
+    uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
+    int64_t n = read_file(out_path, buf, ((size_t)1048576));
+    bool __oc_discard_19368_9 = unlink_file(out_path);
+    remove_private_tmp_dir((&(arena)), tmp);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
+    bool first = true;
+    if (__OC_SEQ(n, >, ((int64_t)0))) {
+    oc_string text = (oc_string){ .ptr = ((uint8_t*)(buf)), .len = ({ __auto_type _v = (n); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }) };
+    size_t start = ((size_t)0);
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <=, ((text).len))) {
+    if ((__OC_SEQ(i, ==, ((text).len)) || __OC_SEQ(__oc_index_str(text, i), ==, ((uint8_t)10)))) {
+    size_t end = i;
+    if ((__OC_SEQ(end, >, start) && __OC_SEQ(__oc_index_str(text, __OC_SUB(end, ((size_t)1))), ==, ((uint8_t)13)))) {
+    end = __OC_SUB(end, ((size_t)1));
+    }
+    if (__OC_SEQ(end, >, start)) {
+    if (print_diag_json(__oc_slice_str(text, start, end), shown, first)) {
+    first = false;
+    }
+    }
+    start = __OC_ADD(i, ((size_t)1));
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    }
+    __oc_print_bytes("\012]", sizeof("\012]") - 1);
+    arena_deinit((&(arena)));
+    if (__OC_SEQ(rc, ==, ((int32_t)0))) {
+    return ((int32_t)0);
+    }
+    return ((int32_t)1);
 }
 
 int32_t run_sys_cmd(oc_string cmd) {
@@ -24569,6 +24878,9 @@ int main(int argc, char** argv) {
     bool panic_loc = false;
     oc_string target_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     bool target_explicit = false;
+    bool is_check = false;
+    oc_string assume_path = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    bool diag_json = false;
     int32_t i = ((int32_t)1);
     if (__OC_SEQ(i, <, argc)) {
     oc_string first = cstr_to_string(__OC_AT((argv), (i)));
@@ -24607,6 +24919,12 @@ int main(int argc, char** argv) {
     else {
     if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("build"), .len = sizeof("build") - 1 })) {
     i = __OC_ADD(i, ((int32_t)1));
+    }
+    else {
+    if (str_eq(first, (oc_string){ .ptr = (const uint8_t*)("check"), .len = sizeof("check") - 1 })) {
+    is_check = true;
+    i = __OC_ADD(i, ((int32_t)1));
+    }
     }
     }
     }
@@ -24682,6 +25000,29 @@ int main(int argc, char** argv) {
     panic_loc = true;
     }
     else {
+    if ((is_check && str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("--assume-path"), .len = sizeof("--assume-path") - 1 }))) {
+    if (__OC_SEQ(__OC_ADD(i, ((int32_t)1)), <, argc)) {
+    assume_path = cstr_to_string(__OC_AT((argv), (__OC_ADD(i, ((int32_t)1)))));
+    i = __OC_ADD(i, ((int32_t)1));
+    }
+    else {
+    __oc_print_bytes("error: --assume-path requires a value", sizeof("error: --assume-path requires a value") - 1);
+    return ((int32_t)1);
+    }
+    }
+    else {
+    if ((is_check && str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("--diagnostics=json"), .len = sizeof("--diagnostics=json") - 1 }))) {
+    diag_json = true;
+    }
+    else {
+    if ((is_check && str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("--diagnostics=text"), .len = sizeof("--diagnostics=text") - 1 }))) {
+    diag_json = false;
+    }
+    else {
+    if ((is_check && str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 }))) {
+    in_file_str = arg;
+    }
+    else {
     if (str_eq(arg, (oc_string){ .ptr = (const uint8_t*)("--help"), .len = sizeof("--help") - 1 })) {
     print_usage();
     return ((int32_t)0);
@@ -24713,6 +25054,10 @@ int main(int argc, char** argv) {
     }
     }
     }
+    }
+    }
+    }
+    }
     i = __OC_ADD(i, ((int32_t)1));
     }
     if (__OC_SEQ(((in_file_str).len), ==, ((size_t)0))) {
@@ -24721,12 +25066,16 @@ int main(int argc, char** argv) {
     }
     int32_t host = sys_host_target();
     bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
+    if ((is_check && diag_json)) {
+    return check_as_json(cstr_to_string(__OC_AT((argv), (0))), in_file_str, assume_path, is_native, target_name, host_is_windows);
+    }
     int32_t target = host;
     if (target_explicit) {
     target = parse_target_name(target_name);
     if (__OC_SEQ(target, <, ((int32_t)0))) {
-    __oc_print_bytes("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):", sizeof("error: unknown --target (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64):") - 1);
-    __oc_print(target_name);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: unknown --target '"), .len = sizeof("error: unknown --target '") - 1 });
+    print_str_raw(target_name);
+    __oc_print_bytes("' (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64)", sizeof("' (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64)") - 1);
     return ((int32_t)1);
     }
     }
@@ -24735,8 +25084,9 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(target, !=, OC_TARGET_WINDOWS_X86_64)) {
     if (__OC_SEQ(target, !=, OC_TARGET_LINUX_X86_64)) {
     if (target_explicit) {
-    __oc_print_bytes("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:", sizeof("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target:") - 1);
-    __oc_print(target_name);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target '"), .len = sizeof("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target '") - 1 });
+    print_str_raw(target_name);
+    __oc_print_bytes("'", sizeof("'") - 1);
     return ((int32_t)1);
     }
     out_target = OC_TARGET_LINUX_X86_64;
@@ -24744,7 +25094,7 @@ int main(int argc, char** argv) {
     }
     }
     oc_string cc_cmd = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-    if ((!is_native)) {
+    if (((!is_native) && (!is_check))) {
     cc_cmd = c_compiler_for(target, host);
     if (__OC_SEQ(((cc_cmd).len), ==, ((size_t)0))) {
     __oc_print_bytes("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):", sizeof("error: no C cross-compiler convention for this host and target (macOS targets need a macOS host):") - 1);
@@ -24765,6 +25115,16 @@ int main(int argc, char** argv) {
     __oc_print_bytes("error: unsafe characters in file path", sizeof("error: unsafe characters in file path") - 1);
     return ((int32_t)1);
     }
+    if (is_check) {
+    if ((str_eq(in_file_str, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 }) && __OC_SEQ(((assume_path).len), ==, ((size_t)0)))) {
+    __oc_print_bytes("error: occ check - reads the source from stdin and needs --assume-path <file.oc>: the name it is reported and resolved as", sizeof("error: occ check - reads the source from stdin and needs --assume-path <file.oc>: the name it is reported and resolved as") - 1);
+    return ((int32_t)1);
+    }
+    if ((__OC_SEQ(((assume_path).len), >, ((size_t)0)) && (!is_safe_path(assume_path, host_is_windows)))) {
+    __oc_print_bytes("error: unsafe characters in file path", sizeof("error: unsafe characters in file path") - 1);
+    return ((int32_t)1);
+    }
+    }
     int32_t ra = run_args_from;
     while ((__OC_SEQ(run_args_from, >, ((int32_t)0)) && __OC_SEQ(ra, <, argc))) {
     oc_string a = cstr_to_string(__OC_AT((argv), (ra)));
@@ -24780,6 +25140,9 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(((out_file_str).len), ==, ((size_t)0))) {
     is_temp_out = true;
     }
+    }
+    if (is_check) {
+    is_temp_out = true;
     }
     if ((!is_temp_out)) {
     if (__OC_SEQ(((out_file_str).len), ==, ((size_t)0))) {
@@ -24808,7 +25171,35 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(((oc_home).len), >, ((size_t)0))) {
     std_root = str_concat((&(arena)), oc_home, (oc_string){ .ptr = (const uint8_t*)("/"), .len = sizeof("/") - 1 });
     }
-    ModuleLoader loader = (ModuleLoader){ .visited = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .visited_count = ((size_t)0), .map = (SourceMap){ .count = ((size_t)0), .first_line = { ((uint32_t)0) }, .path = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } } }, .lines = ((uint32_t)0) };
+    ModuleLoader loader = (ModuleLoader){ .visited = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .visited_count = ((size_t)0), .map = (SourceMap){ .count = ((size_t)0), .first_line = { ((uint32_t)0) }, .path = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } } }, .lines = ((uint32_t)0), .main_path = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .main_src = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } };
+    if ((is_check && __OC_SEQ(((assume_path).len), >, ((size_t)0)))) {
+    if (str_eq(in_file_str, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 })) {
+    __ErrorUnion__string__u32 __err33 = stdin_all((&(arena)));
+    if (__OC_SEQ(((__err33).code), ==, ((uint64_t)0))) {
+    oc_string t = ((__err33).value);
+    ((loader).main_src) = t;
+    }
+    else {
+    __oc_print_bytes("error: could not read the source from stdin", sizeof("error: could not read the source from stdin") - 1);
+    arena_deinit((&(arena)));
+    return ((int32_t)1);
+    }
+    }
+    else {
+    uint8_t* check_buf = str_alloc((&(arena)), ((size_t)2097152));
+    int64_t n = read_file(in_file_str, check_buf, ((size_t)2097152));
+    if ((__OC_SEQ(n, <, ((int64_t)0)) || __OC_SEQ(n, >=, ((int64_t)2097152)))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: failed to read file '"), .len = sizeof("error: failed to read file '") - 1 });
+    print_str_raw(in_file_str);
+    __oc_print_bytes("'", sizeof("'") - 1);
+    arena_deinit((&(arena)));
+    return ((int32_t)1);
+    }
+    ((loader).main_src) = (oc_string){ .ptr = ((uint8_t*)(check_buf)), .len = ({ __auto_type _v = (n); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }) };
+    }
+    ((loader).main_path) = assume_path;
+    in_file_str = assume_path;
+    }
     CodeBuffer combined_buf = buf_init(((size_t)8388608));
     bool load_ok = load_module_recursive(in_file_str, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, std_root, (&(combined_buf)), (&(loader)), (&(arena)));
     if ((!load_ok)) {
@@ -24884,6 +25275,11 @@ int main(int argc, char** argv) {
     arena_deinit((&(arena)));
     return ((int32_t)1);
     }
+    if ((is_check && (!is_native))) {
+    buf_deinit((&(combined_buf)));
+    arena_deinit((&(arena)));
+    return ((int32_t)0);
+    }
     oc_string tmp_dir = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     bool need_tmp = is_temp_out;
     if ((!is_native)) {
@@ -24927,6 +25323,11 @@ int main(int argc, char** argv) {
     remove_private_tmp_dir((&(arena)), tmp_dir);
     arena_deinit((&(arena)));
     return ((int32_t)1);
+    }
+    if (is_check) {
+    remove_private_tmp_dir((&(arena)), tmp_dir);
+    arena_deinit((&(arena)));
+    return ((int32_t)0);
     }
     }
     else {
