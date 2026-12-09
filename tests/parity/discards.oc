@@ -1,0 +1,18 @@
+// `let _ = e;` evaluates e and discards it, and may be repeated in one block (the C backend
+// declared a C variable named _ each time, which C rejects; found by the escape fuzzer, #146).
+fn noisy(n: i32) -> i32 {
+    print(n);
+    return n * 2;
+}
+
+fn main() {
+    let _ = noisy(1);
+    let _ = noisy(2);
+    let _: [2]u8 = [1, 2];
+    if true {
+        let _ = noisy(3);
+        let _ = noisy(4);
+    }
+    let x: i32 = noisy(5);
+    print(x);
+}

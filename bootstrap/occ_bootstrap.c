@@ -1387,6 +1387,7 @@ bool is_bool_expr(AstNode* expr);
 void cg_note_var(CodeBuffer* out, oc_string name, oc_string t);
 oc_string cg_var_type(CodeBuffer* out, oc_string name);
 bool is_u8_array_type(oc_string t);
+void cg_let_name(CodeBuffer* out, Token tok);
 void codegen_print(AstNode* node, CodeBuffer* out);
 void codegen_stmt(AstNode* stmt, CodeBuffer* out);
 bool is_builtin_c_fn(oc_string fn_name);
@@ -4587,7 +4588,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool _ = parse_deeper(p);
+    bool __oc_discard_2918_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -9588,6 +9589,12 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     return false;
     }
     }
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("_"), .len = sizeof("_") - 1 })) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '_' discards a value and cannot be read\012"), .len = sizeof("error: '_' discards a value and cannot be read\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     int32_t idx = validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice));
     if (__OC_SEQ(idx, <, ((int32_t)0))) {
     if (__OC_SEQ(program_find_global(((__oc_notnull(v))->program), ((((__oc_notnull(expr))->tok)).slice)), ==, ((AstNode*)(0)))) {
@@ -11082,6 +11089,20 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     var_source = contains_stack_ref(v, ((__oc_notnull(stmt))->left));
     }
     }
+    }
+    }
+    if ((!str_eq(((((__oc_notnull(stmt))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("_"), .len = sizeof("_") - 1 }))) {
+    size_t dk = ((size_t)0);
+    while (__OC_SEQ(dk, <, ((__oc_notnull(v))->vars_count))) {
+    if ((__OC_SEQ(((__OC_AT((((__oc_notnull(v))->vars)), (dk))).scope_depth), ==, ((__oc_notnull(v))->scope_depth)) && str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (dk))).name), ((((__oc_notnull(stmt))->tok)).slice)))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(((((__oc_notnull(stmt))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is already declared in this block; a name cannot be declared twice in one scope\012"), .len = sizeof("' is already declared in this block; a name cannot be declared twice in one scope\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
+    dk = __OC_ADD(dk, ((size_t)1));
     }
     }
     if (__OC_SEQ(((__oc_notnull(v))->vars_count), >=, ((size_t)512))) {
@@ -16807,6 +16828,17 @@ bool is_u8_array_type(oc_string t) {
     return __OC_SEQ(__oc_index_str(t, __OC_SUB(((t).len), ((size_t)1))), ==, ((uint8_t)56));
 }
 
+void cg_let_name(CodeBuffer* out, Token tok) {
+    if (str_eq(((tok).slice), (oc_string){ .ptr = (const uint8_t*)("_"), .len = sizeof("_") - 1 })) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_discard_"), .len = sizeof("__oc_discard_") - 1 });
+    buf_append_u32(out, ((tok).line));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("_"), .len = sizeof("_") - 1 });
+    buf_append_u32(out, ((tok).col));
+    return;
+    }
+    buf_append_ident(out, ((tok).slice));
+}
+
 void codegen_print(AstNode* node, CodeBuffer* out) {
     AstNode* arg = ((__oc_notnull(node))->left);
     if (__OC_SEQ(arg, !=, ((AstNode*)(0)))) {
@@ -16927,7 +16959,7 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     oc_string elem_str = __oc_slice_str(((__oc_notnull(stmt))->type_name), __OC_ADD(close_idx, ((size_t)1)), ((((__oc_notnull(stmt))->type_name)).len));
     emit_c_type(elem_str, out);
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    buf_append_ident(out, ((((__oc_notnull(stmt))->tok)).slice));
+    cg_let_name(out, ((__oc_notnull(stmt))->tok));
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 });
     buf_append(out, sz_str);
     bool use_zero_init = true;
@@ -16974,7 +17006,7 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     }
     if (__OC_SEQ(copy_from, !=, ((AstNode*)(0)))) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("]; memcpy("), .len = sizeof("]; memcpy(") - 1 });
-    buf_append_ident(out, ((((__oc_notnull(stmt))->tok)).slice));
+    cg_let_name(out, ((__oc_notnull(stmt))->tok));
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
     if (__OC_SEQ(((__oc_notnull(copy_from))->tag), ==, NODE_DEREF)) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_notnull("), .len = sizeof("__oc_notnull(") - 1 });
@@ -16985,7 +17017,7 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     codegen_expr(copy_from, out);
     }
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(", sizeof "), .len = sizeof(", sizeof ") - 1 });
-    buf_append_ident(out, ((((__oc_notnull(stmt))->tok)).slice));
+    cg_let_name(out, ((__oc_notnull(stmt))->tok));
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(");\012"), .len = sizeof(");\012") - 1 });
     }
     else {
@@ -17006,7 +17038,7 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__auto_type"), .len = sizeof("__auto_type") - 1 });
     }
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
-    buf_append_ident(out, ((((__oc_notnull(stmt))->tok)).slice));
+    cg_let_name(out, ((__oc_notnull(stmt))->tok));
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" = "), .len = sizeof(" = ") - 1 });
     codegen_expr(((__oc_notnull(stmt))->left), out);
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)(";\012"), .len = sizeof(";\012") - 1 });
