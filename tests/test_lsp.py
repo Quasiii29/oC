@@ -142,11 +142,83 @@ def run(work):
     ds = c.diagnostics(lib_uri)
     check("didClose clears its diagnostics", ds == [], ds)
 
+    navigation(c, d)
+
     c.request("shutdown", None)
     c.notify("exit", None)
     rc = c.proc.wait(timeout=TIMEOUT)
     check("shutdown + exit: status 0", rc == 0, rc)
     print("%d LSP checks passed" % PASS)
+
+
+GEO = """struct Point {
+    x: i32,
+    y: i32,
+}
+enum Shape { Dot, Line }
+fn make(x: i32) -> Point {
+    return Point { x: x, y: 2 };
+}
+"""
+NAV = """import "geo.oc";
+struct Box { w: i32 }
+fn main() {
+    let p: Point = make(3);
+    let s: Shape = Shape.Dot;
+    print(p.x + p.y);
+}
+"""
+
+
+def at(uri, line, character):
+    return {"textDocument": {"uri": uri}, "position": {"line": line, "character": character}}
+
+
+def place(loc):
+    return (Path(loc["uri"]).name if "://" not in loc["uri"] else loc["uri"].rsplit("/", 1)[1],
+            loc["range"]["start"]["line"], loc["range"]["start"]["character"])
+
+
+def navigation(c, d):
+    (d / "geo.oc").write_text(GEO)
+    nav = (d / "nav.oc").as_uri()
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": nav, "languageId": "oc", "version": 1, "text": NAV}})
+    check("navigation program checks clean", c.diagnostics(nav) == [], "diagnostics")
+
+    outline = c.request("textDocument/documentSymbol", {"textDocument": {"uri": nav}})
+    check("documentSymbol: this file's declarations, fields as children",
+          [(s["name"], s["kind"], [k["name"] for k in s["children"]]) for s in outline]
+          == [("Box", 23, ["w"]), ("main", 12, [])], outline)
+
+    cases = [
+        ("definition of a function in an imported file", (3, 19), ("geo.oc", 5, 3)),
+        ("definition of a struct named in a type", (3, 11), ("geo.oc", 0, 7)),
+        ("definition of a local", (5, 10), ("nav.oc", 3, 8)),
+        ("definition of a field through a variable's type", (5, 12), ("geo.oc", 1, 4)),
+        ("definition of an enum variant", (4, 25), ("geo.oc", 4, 13)),
+    ]
+    for name, (line, ch), want in cases:
+        loc = c.request("textDocument/definition", at(nav, line, ch))
+        check(name, loc is not None and place(loc) == want, loc)
+
+    loc = c.request("textDocument/definition", at(nav, 0, 10))
+    check("definition of an import: the file", loc is not None and loc["uri"].endswith("/geo.oc"), loc)
+
+    refs = c.request("textDocument/references", dict(at(nav, 5, 12), context={"includeDeclaration": True}))
+    got = sorted(place(r) for r in refs)
+    check("references of Point.x: declaration, struct literal, p.x (not the parameter x)",
+          got == [("geo.oc", 1, 4), ("geo.oc", 6, 19), ("nav.oc", 5, 12)], got)
+
+    hover = c.request("textDocument/hover", at(nav, 3, 19))
+    check("hover shows the signature", hover and "fn make(x: i32) -> Point" in hover["contents"]["value"], hover)
+
+    # While the text does not parse, the last index still answers.
+    c.notify("textDocument/didChange", {"textDocument": {"uri": nav, "version": 2},
+                                        "contentChanges": [{"text": NAV + "fn broken( {\n"}]})
+    check("a parse error is reported", len(c.diagnostics(nav)) == 1, "diagnostics")
+    loc = c.request("textDocument/definition", at(nav, 3, 19))
+    check("navigation keeps the last index while the text does not parse",
+          loc is not None and place(loc) == ("geo.oc", 5, 3), loc)
 
 
 if __name__ == "__main__":
