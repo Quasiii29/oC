@@ -19,6 +19,14 @@ escape: stack borrows stored along many paths (tools/fuzz/escape.py), labeled by
                                documented conservative case)
     accepted + safe, but prints something else than the model on a backend -> wrong-output /
                                backend-mismatch
+fd: descriptors opened, moved and closed along many paths (tools/fuzz/fd.py), labeled by the
+  model (leak, double close, use after close, or safe).
+    accepted + not safe     -> hole
+    rejected + safe         -> false-positive (false-positive-close-in-branches is a known,
+                               documented conservative case)
+    accepted + safe, but at run time (tools/fuzz/syscount.py, ptrace) the opens and closes do
+    not balance, a close fails or the exit status is not 0, on a backend -> runtime-imbalance
+  Linux x86_64 only (the oracle traces syscalls).
 
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
@@ -38,7 +46,9 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arith       # noqa: E402
 import escape      # noqa: E402
+import fd as fdgen # noqa: E402
 import lifetime    # noqa: E402
+import syscount    # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
@@ -51,7 +61,9 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # dangling (conservative, documented). The generator names aggregates h<N> and r<N>.
 # A callee that stores through a pointer it reads from memory is assumed to keep the reference
 # anywhere (docs/checkers.html, escape checker, conservative).
-KNOWN = {"false-positive-aggregate", "false-positive-nested-holder"}
+# A helper that closes its descriptor in every branch of an if does not take ownership (F3).
+KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches"}
+FD_WORDS = ("file descriptor", "double close")
 ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through")
 
 
@@ -270,6 +282,43 @@ def escape_job(args):
     return {"mode": "escape", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
 
 
+# ---------------------------------------------------------------------------------------
+# fd mode
+# ---------------------------------------------------------------------------------------
+
+def fd_verdict(eps, work):
+    """(category or None, details, label, compile_ok)."""
+    lab, conservative = fdgen.label(eps)
+    src = fdgen.render(eps)
+    path = os.path.join(work, "fd")
+    ok, msg = build(src, path, "native")
+    if not ok:
+        if not any(w in msg for w in FD_WORDS):
+            return "gen-error", first_error(msg), lab, ok
+        if lab == fdgen.SAFE:
+            return ("false-positive-close-in-branches" if conservative else "false-positive"), first_error(msg), lab, ok
+        return None, "", lab, ok
+    if lab != fdgen.SAFE:
+        o, c, b, e = syscount.count(path)
+        return "hole", "accepted a %s; at run time: opened %d closed %d badclose %d exit %s" % (lab, o, c, b, e), lab, ok
+    ok_c, msg_c = build(src, path + "_c", "c")
+    if not ok_c:
+        return "backend-mismatch", "native accepts, C backend: " + first_error(msg_c), lab, ok
+    for backend, exe in (("native", path), ("c", path + "_c")):
+        o, c, b, e = syscount.count(exe)
+        if o != c or b != 0 or e != 0:
+            return "runtime-imbalance", "%s: opened %d closed %d badclose %d exit %s" % (backend, o, c, b, e), lab, ok
+    return None, "", lab, ok
+
+
+def fd_job(args):
+    seed, = args
+    eps = fdgen.generate(seed)
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = fd_verdict(eps, work)
+    return {"mode": "fd", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
 def minimize_actions(acts, verdict, category, work):
     """Drops whole actions while the same finding reproduces (escape, fd modes)."""
     changed = True
@@ -285,7 +334,10 @@ def minimize_actions(acts, verdict, category, work):
 
 # ---------------------------------------------------------------------------------------
 
-MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job}
+MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job}
+# Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
+LINUX_ONLY = {"fd"}
+ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
 
 
 def main():
@@ -304,10 +356,13 @@ def main():
     seed0 = a.seed if a.seed is not None else random.randrange(1, 2**31)
     print("oC fuzz: seed %d, budget %d per mode, %d jobs" % (seed0, a.budget, a.jobs), flush=True)
 
-    modes = {"all": list(MODES), "both": ["lifetime", "arith"]}.get(a.mode, a.mode.split(","))
+    everything = [m for m in MODES if ON_LINUX_X86_64 or m not in LINUX_ONLY]
+    modes = {"all": everything, "both": ["lifetime", "arith"]}.get(a.mode, a.mode.split(","))
     for m in modes:
         if m not in MODES:
             ap.error("unknown mode %r (modes: %s)" % (m, ", ".join(MODES)))
+        if m in LINUX_ONLY and not ON_LINUX_X86_64:
+            ap.error("mode %r needs Linux x86_64 (its oracle traces syscalls)" % m)
     jobs = []
     for m in modes:
         jobs += [(MODES[m], (seed0 + i,)) for i in range(a.budget)]
@@ -340,6 +395,8 @@ def main():
                     src = minimize_lifetime(body, cat, work)
                 elif mode == "escape":
                     src = escape.render(minimize_actions(escape.generate(r["seed"]), escape_verdict, cat, work))
+                elif mode == "fd":
+                    src = fdgen.render(minimize_actions(fdgen.generate(r["seed"]), fd_verdict, cat, work))
                 else:
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
