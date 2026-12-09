@@ -1,0 +1,12 @@
+// The same for a plain i32: `let fd = sys_open(...); return fd;` returns a descriptor (#146).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+
+fn opener() -> i32 {
+    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+    return fd;
+}
+
+fn main() {
+    let d: i32 = opener();
+    print(d >= 0);
+}
