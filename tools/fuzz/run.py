@@ -30,6 +30,11 @@ fd: descriptors opened, moved and closed along many paths (tools/fuzz/fd.py), la
 taint: input passed through copies, views, fields, arrays, out parameters and helpers to a
   command or path sink, maybe behind is_safe_path (tools/fuzz/taint.py), labeled by the model.
   Compiled, not run.
+stack: chains of functions with frames up to more than the stack, recursing to a random depth
+  or without end (tools/fuzz/stack.py), run with an 8 MiB stack limit on both backends.
+    fits (<= 2 MiB)         -> must exit 0 and print the model's checksum, else wrong-output
+    overflow (>= 32 MiB)    -> must exit 1 with "panic: stack overflow", else no-panic
+  Linux x86_64 only.
     accepted + tainted      -> hole (hole-alias, through a pointer alias, is known: out of scope)
     rejected + safe         -> false-positive (false-positive-struct-field, a clean field of a
                                struct that also holds input, is known: conservative)
@@ -55,6 +60,7 @@ import escape      # noqa: E402
 import fd as fdgen # noqa: E402
 import lifetime    # noqa: E402
 import syscount    # noqa: E402
+import stack       # noqa: E402
 import taint       # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -357,6 +363,42 @@ def taint_job(args):
     return {"mode": "taint", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
 
 
+# ---------------------------------------------------------------------------------------
+# stack mode
+# ---------------------------------------------------------------------------------------
+
+def stack_limits():
+    import resource
+    resource.setrlimit(resource.RLIMIT_STACK, (stack.LIMIT, stack.LIMIT))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+
+
+def stack_job(args):
+    seed, = args
+    fns, depth, lab, want = stack.generate(seed)
+    src = stack.render(fns, depth)
+    cat, details = None, ""
+    with tempfile.TemporaryDirectory() as work:
+        for backend in ("native", "c"):
+            path = os.path.join(work, "st_" + backend)
+            ok, msg = build(src, path, backend)
+            if not ok:
+                cat, details = "gen-error", "%s: %s" % (backend, first_error(msg))
+                break
+            try:
+                p = subprocess.run([path], capture_output=True, text=True, timeout=60, preexec_fn=stack_limits)
+                rc, out, err = p.returncode, p.stdout, p.stderr
+            except subprocess.TimeoutExpired:
+                rc, out, err = "timeout", "", ""
+            if lab == stack.FITS and (rc, out) != (0, want):
+                cat, details = "wrong-output", "%s: exit %s, printed %r, expected %r" % (backend, rc, out[:80], want)
+                break
+            if lab == stack.OVERFLOW and (rc != 1 or out != "" or not err.startswith("panic: stack overflow")):
+                cat, details = "no-panic", "%s: exit %s, printed %r, stderr %r" % (backend, rc, out[:80], err[:120])
+                break
+    return {"mode": "stack", "seed": seed, "label": lab, "category": cat, "details": details}
+
+
 def minimize_actions(acts, verdict, category, work):
     """Drops whole actions while the same finding reproduces (escape, fd modes)."""
     changed = True
@@ -372,9 +414,10 @@ def minimize_actions(acts, verdict, category, work):
 
 # ---------------------------------------------------------------------------------------
 
-MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job}
+MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
+         "stack": stack_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
-LINUX_ONLY = {"fd"}
+LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
 
 
@@ -437,6 +480,9 @@ def main():
                     src = fdgen.render(minimize_actions(fdgen.generate(r["seed"]), fd_verdict, cat, work))
                 elif mode == "taint":
                     src = taint.render(minimize_actions(taint.generate(r["seed"]), taint_verdict, cat, work))
+                elif mode == "stack":
+                    fns, depth, _, _ = stack.generate(r["seed"])
+                    src = stack.render(fns, depth)   # small already: one chain
                 else:
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
