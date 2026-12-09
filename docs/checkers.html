@@ -1,0 +1,538 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OC-CHECKERS(7) — The rules of the escape, arena, descriptor and taint checkers</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <a href="index.html">
+          <span class="brand-title">oC</span>
+          <span class="brand-sub">v1.0 manual &amp; reference</span>
+        </a>
+      </div>
+      <nav>
+        <a href="index.html">OC(7)</a>
+        <a href="tutorial.html">TUTORIAL(7)</a>
+        <a href="syntax.html">OC-LANG(7)</a>
+        <a href="stdlib.html">OC-STD(3)</a>
+        <a href="man-occ.html">OCC(1)</a>
+        <a href="security.html">OC-SECURITY(7)</a>
+        <a href="checkers.html" class="active">OC-CHECKERS(7)</a>
+        <a href="https://github.com/Quasiii29/oC" target="_blank" rel="noopener" class="repo-link">git</a>
+      </nav>
+    </div>
+  </header>
+  <div class="layout">
+    <aside class="sidebar">
+      <div class="sidebar-group">
+        <div class="sidebar-title">OC-CHECKERS(7) Sections</div>
+        <a href="#name" class="sidebar-link active">NAME</a>
+        <a href="#description" class="sidebar-link">DESCRIPTION</a>
+        <a href="#escape" class="sidebar-link">Stack escapes</a>
+        <a href="#arena" class="sidebar-link">Arena lifetimes</a>
+        <a href="#fd" class="sidebar-link">File descriptors</a>
+        <a href="#taint" class="sidebar-link">Taint</a>
+        <a href="#see-also" class="sidebar-link">SEE ALSO</a>
+      </div>
+      <div class="sidebar-group">
+        <div class="sidebar-title">Manual Pages</div>
+        <a href="index.html" class="sidebar-link">OC(7) Overview</a>
+        <a href="tutorial.html" class="sidebar-link">TUTORIAL(7) Guide</a>
+        <a href="syntax.html" class="sidebar-link">OC-LANG(7) Syntax</a>
+        <a href="stdlib.html" class="sidebar-link">OC-STD(3) &amp; SYSCALLS(2)</a>
+        <a href="man-occ.html" class="sidebar-link">OCC(1) Compiler CLI</a>
+        <a href="security.html" class="sidebar-link">OC-SECURITY(7) CWEs</a>
+        <a href="checkers.html" class="sidebar-link active">OC-CHECKERS(7) Rules</a>
+      </div>
+    </aside>
+    <main class="content">
+      <div class="man-header">
+        <span>OC-CHECKERS(7)</span>
+        <span>oC Programmer's Manual</span>
+        <span>OC-CHECKERS(7)</span>
+      </div>
+      <section id="name">
+        <h2>NAME</h2>
+        <p><code>oc-checkers</code> &mdash; what the four compile-time checkers of <code>occ</code> track, reject and leave out: stack escapes, arena lifetimes, file descriptors and taint.</p>
+      </section>
+      <section id="description">
+        <h2>DESCRIPTION</h2>
+        <p>The checkers run in <code>compiler/parser.oc</code> after type checking, on every build and on both backends. Each one is a static analysis: it decides from the source, never at run time. This page states their rules. For each rule there is one program the checker accepts and one it rejects, with the exact message. <code>tests/check_docs.py</code> compiles every example on this page as part of <code>make test</code> and requires each rejection to print its message, so the page cannot drift from the compiler. The named probe and parity tests cover the same rule in the test suite.</p>
+        <p>Each checker also lists what it does <strong>conservatively</strong> (programs that are safe but rejected, because telling them apart needs more than the checker tracks) and what is <strong>out of scope</strong> (unsafe programs it accepts, because it does not follow that kind of flow). Out-of-scope means unchecked, not allowed: such code is correct only if you make it so. The fuzzers in <code>tools/fuzz</code> generate programs against these rules and report holes and false positives.</p>
+        <p>Common to all four: functions are checked callees first, and each leaves a <em>summary</em> (which parameters it resets, closes, stores through or passes to a sink, and what its result points into). A call uses the callee's summary, so a rule holds through helper functions without seeing their bodies again. Conditions are not evaluated: both branches of an <code>if</code> are possible, and a loop may run zero, one or more times.</p>
+      </section>
+      <section id="escape">
+        <h2>1. Stack escapes (borrows of locals)</h2>
+        <p><strong>Tracked:</strong> the address of a local variable (<code>&amp;x</code>, <code>&amp;mut x</code>, a slice of a local array, a struct literal holding one), its copies, its integer casts, and what a function stores through its pointer parameters (its summary, including through local aliases, returned pointers and holder structs).</p>
+        <div class="example-card" id="e1">
+          <div class="example-header"><span class="example-title">E1. A reference to a local is not returned</span></div>
+          <p>A function cannot return the address of one of its locals, or a slice of a local array: the frame is gone when the caller uses it. Returning the value itself is fine.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>fn get() -&gt; u8 {
+    let x: u8 = 7;
+    return x;
+}
+
+fn main() {
+    print(get());
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: cannot return reference to local stack variable &#x27;x&#x27;</span></div><pre data-occ-rejects="cannot return reference to local stack variable &#x27;x&#x27;"><code>fn get() -&gt; *u8 {
+    let x: u8 = 7;
+    return &amp;x;
+}
+
+fn main() {
+    print(get()[0]);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_param_escape</code>, <code>probe_slice_escape</code>, <code>probe_array_slice_escape</code>, <code>probe_field_slice_escape</code></p>
+        </div>
+        <div class="example-card" id="e2">
+          <div class="example-header"><span class="example-title">E2. A reference is not stored where it outlives the local</span></div>
+          <p>A reference may be kept in anything that ends no later than the local: a variable of the same or an inner block, or a function that only reads it. Storing it into a variable of an outer block, or into something a call stores it into (a holder passed by pointer), is rejected.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>struct B { v: *u8 }
+
+fn sum(p: *u8) -&gt; u8 { return p[0] + p[1]; }
+
+fn main() {
+    let buf: [2]u8 = [3, 4];
+    let b: B = B { v: (&amp;buf).as(*u8) };
+    print(sum(b.v));
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)</span></div><pre data-occ-rejects="borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)"><code>struct B { v: *u8 }
+
+fn keep(b: *mut B, v: *u8) { b.v = v; }
+
+fn main() {
+    let mut b: B = B { v: (0).as(*u8) };
+    if true {
+        let x: u8 = 7;
+        keep(&amp;mut b, &amp;x);
+    }
+    print(1);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_escape_param_store</code>, <code>probe_escape_inner_block</code>, <code>probe_escape_local_alias</code>, <code>probe_escape_slice_param</code>; parity <code>borrow_stores</code>, <code>store_paths</code></p>
+        </div>
+        <div class="example-card" id="e3">
+          <div class="example-header"><span class="example-title">E3. Stores through aliases and holders inside callees count</span></div>
+          <p>A callee's summary includes stores made through a local copy of a parameter, through a pointer it returns, and through a struct reached from a parameter. The caller is checked against all of them: a reference may go where the callee puts it only if that outlives the local.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>struct B { v: *u8 }
+
+fn put(b: *mut B, v: *u8) {
+    let c: *mut B = b;
+    c.v = v;
+}
+
+fn main() {
+    let x: u8 = 7;
+    let mut b: B = B { v: (0).as(*u8) };
+    put(&amp;mut b, &amp;x);
+    print(b.v[0]);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)</span></div><pre data-occ-rejects="borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)"><code>struct B { v: *u8 }
+
+fn put(b: *mut B, v: *u8) {
+    let c: *mut B = b;
+    c.v = v;
+}
+
+fn main() {
+    let mut b: B = B { v: (0).as(*u8) };
+    if true {
+        let x: u8 = 7;
+        put(&amp;mut b, &amp;x);
+    }
+    print(1);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_escape_callee_alias</code>, <code>probe_escape_returned_ptr</code>, <code>probe_escape_holder_value</code>, <code>probe_escape_holder_ptr</code>, <code>probe_escape_ptr_ptr</code>; parity <code>store_paths</code></p>
+        </div>
+        <div class="example-card" id="e4">
+          <div class="example-header"><span class="example-title">E4. Casting an address to an integer keeps where it points</span></div>
+          <p>An address converted to <code>usize</code> and back is still the local's address.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: cannot return reference to local stack variable &#x27;raw&#x27;</span></div><pre data-occ-rejects="cannot return reference to local stack variable &#x27;raw&#x27;"><code>fn f() -&gt; *u8 {
+    let x: u8 = 7;
+    let raw: usize = (&amp;x).as(usize);
+    return raw.as(*u8);
+}
+
+fn main() {
+    print(f()[0]);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: security.html exploit #7 (<code>launder_escape</code>)</p>
+        </div>
+        <h3>Conservative (safe, but rejected)</h3>
+        <ul>
+          <li><strong>Flow-insensitive.</strong> A store counts even if the condition guarding it is never true at run time: <code>if c { p = &amp;x; }</code> into an outer <code>p</code> is rejected whatever <code>c</code> is, and a callee that stores only under a condition is treated as storing.</li>
+          <li><strong>A store in a loop body</strong> into an outer target is rejected even when the loop exits before the target is used.</li>
+          <li><strong>Stores through a pointer read out of memory.</strong> A callee that stores an argument through a pointer it loads from a parameter (<code>h.b.v = v</code>, a holder of a holder) may put it anywhere, so passing it any stack reference is rejected ("may store it through a pointer that outlives it"), whatever the lifetimes.</li>
+        </ul>
+        <h3>Out of scope (unsafe, but not caught)</h3>
+        <ul>
+          <li>A stack address read out of an argument's memory by a callee and stored where no parameter names it (for example into a global structure reached through a raw pointer the callee computes).</li>
+          <li>Addresses that come back from C functions declared with <code>extern fn</code>: the checker does not know what they point to.</li>
+        </ul>
+      </section>
+      <section id="arena">
+        <h2>2. Arena lifetimes (use after reset or deinit)</h2>
+        <p><strong>Tracked:</strong> memory allocated from an arena (<code>arena_alloc</code>, and any function whose summary says its result points into an argument's arena), views of it (<code>trim</code>, <code>substr</code>, slicing), copies, values stored in local arrays and structs, values stored through pointers and through out parameters, and arenas named directly, inside a struct (<code>&amp;mut c.a</code>) or through a pointer alias (<code>let ap = &amp;mut a</code>).</p>
+        <div class="example-card" id="a1">
+          <div class="example-header"><span class="example-title">A1. Memory is not used after its arena is reset or deinitialized</span></div>
+          <p>After <code>arena_reset(&amp;mut a)</code> or <code>arena_deinit(&amp;mut a)</code>, any later mention of a variable that holds memory of <code>a</code> is an error. Allocating again after the reset is fine.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    arena_reset(&amp;mut a);
+    p = arena_alloc(&amp;mut a, 8);
+    p[0] = 1;
+    print(p[0]);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    arena_reset(&amp;mut a);
+    p[0] = 1;
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_cond_uaf</code>, <code>probe_str_after_reset</code>, <code>probe_mutbytes_uaf</code>, <code>probe_arena_slice_uaf</code></p>
+        </div>
+        <div class="example-card" id="a2">
+          <div class="example-header"><span class="example-title">A2. Every path counts</span></div>
+          <p>Each branch of an <code>if</code> starts from the state before it; afterwards a variable is stale if it is stale on <em>either</em> path, so reallocating it in only one branch does not make it valid. A loop body is checked as if it ran zero, one and two times (a use in one iteration after a reset in the previous one).</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let c: bool = true;
+    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    arena_reset(&amp;mut a);
+    if c { p = arena_alloc(&amp;mut a, 8); } else { p = arena_alloc(&amp;mut a, 8); }
+    p[0] = 1;
+    print(p[0]);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let c: bool = true;
+    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    arena_reset(&amp;mut a);
+    if c { p = arena_alloc(&amp;mut a, 8); }
+    p[0] = 1;
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_cond_uaf</code>, <code>probe_loop_uaf</code>, <code>probe_while_3stage_uaf</code>; fuzz regressions <code>if_refresh_*</code>, <code>loop_refresh_zero_iterations</code></p>
+        </div>
+        <div class="example-card" id="a3">
+          <div class="example-header"><span class="example-title">A3. Calls reset what their summaries say</span></div>
+          <p>A function that resets or deinitializes an arena parameter, directly, through a callee, or through a local copy of the pointer, does so for its callers.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+
+fn clear(a: *mut Arena) { arena_reset(a); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    clear(&amp;mut a);
+    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    p[0] = 1;
+    print(p[0]);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
+
+fn clear(a: *mut Arena) {
+    let b: *mut Arena = a;
+    arena_reset(b);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    clear(&amp;mut a);
+    p[0] = 1;
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_indirect_reset_uaf</code>, <code>probe_indirect_deinit_uaf</code>, <code>probe_arena_helper_alias_reset</code>, <code>probe_arena_alias_alloc</code>; parity <code>arena_aliases</code></p>
+        </div>
+        <div class="example-card" id="a4">
+          <div class="example-header"><span class="example-title">A4. A view borrows; a copy into another arena does not</span></div>
+          <p>A view of arena memory (<code>trim(s)</code>, <code>substr</code>, <code>s[i..j]</code>, or any function whose result is part of a parameter) is stale when that memory's arena is reset. A copy made in another arena is not.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+import &quot;std/str.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    let s: string = str_concat(&amp;mut a, &quot;  hi&quot;, &quot;  &quot;);
+    let t: string = str_concat(&amp;mut b, trim(s), &quot;&quot;);
+    arena_reset(&amp;mut a);
+    print(t);
+    arena_deinit(&amp;mut a);
+    arena_deinit(&amp;mut b);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;t&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;t&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
+import &quot;std/str.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let s: string = str_concat(&amp;mut a, &quot;  hi&quot;, &quot;  &quot;);
+    let t: string = trim(s);
+    arena_reset(&amp;mut a);
+    print(t);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_str2_split_after_reset</code>, <code>probe_readline_after_reset</code>, <code>probe_for_slice_uaf</code>; fuzz regression <code>view_after_reset</code></p>
+        </div>
+        <div class="example-card" id="a5">
+          <div class="example-header"><span class="example-title">A5. Holders borrow what is stored in them</span></div>
+          <p>Storing arena memory into a local array or struct, or through a pointer (<code>*slot = p</code>, <code>q[i] = p</code>, <code>h.f = p</code>), makes the holder borrow from that arena; a value read back out of it inherits that. A helper that stores arena memory through an out parameter makes the caller's variable borrow it too.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+
+fn put(out: *mut *mut u8, a: *mut Arena) { *out = arena_alloc(a, 8); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut p: *mut u8 = (0).as(*mut u8);
+    put(&amp;mut p, &amp;mut a);
+    p[0] = 5;
+    print(p[0]);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;slot&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;slot&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    let slot: *mut *mut u8 = arena_alloc(&amp;mut b, 8).as(*mut *mut u8);
+    *slot = arena_alloc(&amp;mut a, 8);
+    arena_reset(&amp;mut a);
+    let q: *mut u8 = *slot;
+    q[0] = 1;
+    arena_deinit(&amp;mut a);
+    arena_deinit(&amp;mut b);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_array_ptr_uaf</code>, <code>probe_struct_wrap_uaf</code>, <code>probe_arena_store_through_ptr</code>, <code>probe_arena_load_through_ptr</code>, <code>probe_arena_out_param_alloc</code>; parity <code>arena_through_pointers</code></p>
+        </div>
+        <div class="example-card" id="a6">
+          <div class="example-header"><span class="example-title">A6. Arena memory does not outlive its arena's scope</span></div>
+          <p>Memory of an arena local to a function cannot be returned, and memory of an arena declared in an inner block cannot be stored into something that outlives that block. What counts is where the arena lives, not the variable holding the pointer.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+
+struct Keep { p: *mut u8 }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut keep: Keep = Keep { p: (0).as(*mut u8) };
+    if true {
+        let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+        keep.p = p;
+    }
+    keep.p[0] = 9;
+    print(keep.p[0]);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: cannot return reference to locally allocated arena &#x27;local&#x27;</span></div><pre data-occ-rejects="cannot return reference to locally allocated arena &#x27;local&#x27;"><code>import &quot;std/mem.oc&quot;;
+
+fn make() -&gt; *mut u8 {
+    let mut local: Arena = arena_init(64);
+    return arena_alloc(&amp;mut local, 8);
+}
+
+fn main() {
+    print(make()[0]);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_ret_multi_arena_escape</code>, <code>probe_ret_local_arena_alias</code>, <code>probe_arena_inner_escape</code></p>
+        </div>
+        <h3>Conservative (safe, but rejected)</h3>
+        <ul>
+          <li><strong>Holders are tracked as a whole.</strong> A local array or struct, or a pointer, that holds memory of several arenas is stale as soon as one of them is reset: reading any element is rejected, including one that belongs to an arena still alive (the fuzzer's known <code>false-positive-aggregate</code>). Writing a fresh pointer into it is allowed.</li>
+          <li><strong>Conditions are not evaluated</strong> (rule A2): a use on a path that never runs is still rejected.</li>
+        </ul>
+        <h3>Out of scope (unsafe, but not caught)</h3>
+        <ul>
+          <li>An arena reached through a pointer field (for example the arena behind a <code>StrBuf</code>) when a helper stores its memory through an out parameter: the caller cannot name that arena.</li>
+          <li>Memory freed or reused by C code (<code>extern fn</code>), and pointers built from integers that never were arena addresses.</li>
+        </ul>
+      </section>
+      <section id="fd">
+        <h2>3. File descriptors (leaks, double close, use after close)</h2>
+        <p><strong>Tracked:</strong> descriptors and sockets returned by <code>sys_open</code>, <code>sys_socket</code>, <code>sys_accept</code>, <code>tcp_listen</code>, <code>tcp_accept</code>, <code>tcp_connect</code> and any function that returns one; their copies and the struct field one is stored in; the value of a <code>try</code>, <code>catch</code> or <code>match</code> on such a call. Closing means <code>sys_close</code>, <code>sys_net_close</code>, <code>net_close</code>, or a function that always closes its parameter.</p>
+        <div class="example-card" id="f1">
+          <div class="example-header"><span class="example-title">F1. Every descriptor is closed before its scope ends</span></div>
+          <p>Leaving a block or returning while a descriptor is open is a leak. A <code>defer</code> that closes it counts on every exit after it. A failed open needs no close: after <code>if fd &lt; 0 { return; }</code>, and in the error path of <code>try</code>, <code>catch</code> and <code>match</code>, there is no descriptor.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    if fd &lt; 0 { return; }
+    defer { let _ = sys_close(fd); }
+    print(fd &gt;= 0);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: file descriptor &#x27;fd&#x27; leaked at end of scope</span></div><pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked at end of scope"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    print(fd);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_fd_leak_scope</code>, <code>probe_fd_leak_return</code>, <code>probe_fd_branch_leak</code>, <code>probe_fd_leak_catch</code>; parity <code>fd_catch</code>, <code>fd_and_taint_clean</code></p>
+        </div>
+        <div class="example-card" id="f2">
+          <div class="example-header"><span class="example-title">F2. A descriptor is closed once and not used after</span></div>
+          <p>Closing it twice, or passing it to anything after closing it, is rejected, through any copy.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    if fd &lt; 0 { return; }
+    let g: i32 = fd;
+    print(sys_close(g));
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: double close of file descriptor &#x27;g&#x27;</span></div><pre data-occ-rejects="double close of file descriptor &#x27;g&#x27;"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    if fd &lt; 0 { return; }
+    let g: i32 = fd;
+    let _ = sys_close(fd);
+    let _ = sys_close(g);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_fd_double_close</code>, <code>probe_fd_double_close_copy</code>, <code>probe_fd_double_close_field</code>, <code>probe_fd_use_after_close</code>; parity <code>fd_copies</code></p>
+        </div>
+        <div class="example-card" id="f3">
+          <div class="example-header"><span class="example-title">F3. Ownership moves to the caller or to a closing helper</span></div>
+          <p>Returning a descriptor moves it to the caller, who must close it. Passing it to a function that closes its parameter on every path (a close at the top level of its body before any return, directly, through another such function, or in a <code>defer</code>) moves it to that function. A helper that closes only on some paths does not take it.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn closer(fd: i32) { let _ = sys_close(fd); }
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    if fd &lt; 0 { return; }
+    closer(fd);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: file descriptor &#x27;fd&#x27; leaked at end of scope</span></div><pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked at end of scope"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
+extern fn sys_close(fd: i32) -&gt; i32;
+
+fn maybe_close(fd: i32, c: bool) {
+    if c { let _ = sys_close(fd); }
+}
+
+fn main() {
+    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+    maybe_close(fd, true);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_fd_helper_maybe_close</code>, <code>probe_fd_helper_early_return</code>, <code>probe_fd_helper_andand_close</code>, <code>probe_fd_helper_double_close</code>, <code>probe_fd_helper_use_after_close</code>; parity <code>fd_helpers</code></p>
+        </div>
+        <h3>Conservative (safe, but rejected)</h3>
+        <ul>
+          <li>A helper that closes inside an <code>if</code> or loop does not take ownership, even when every branch closes.</li>
+          <li>A descriptor opened in a loop body must be closed in the same iteration.</li>
+        </ul>
+        <h3>Out of scope (unsafe, but not caught)</h3>
+        <ul>
+          <li>Descriptors stored in arrays, written through pointers (<code>*slot = sys_open(...)</code>), or held by a struct together with a second descriptor are not followed: whatever happens to them is unchecked.</li>
+          <li>Descriptors handed to C code (<code>extern fn</code>) other than the closers above.</li>
+        </ul>
+      </section>
+      <section id="taint">
+        <h2>4. Taint (external input reaching a command or a path)</h2>
+        <p><strong>Sources:</strong> <code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_read</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and functions that return what they read. <strong>Sinks:</strong> <code>system</code> (command), and <code>sys_open</code>, <code>sys_unlink</code>, <code>sys_chmod</code>, <code>sys_rmdir</code> (path), and functions that pass a parameter to one. The file functions of <code>std/fs</code> are the sanctioned path API and are not sinks.</p>
+        <div class="example-card" id="t1">
+          <div class="example-header"><span class="example-title">T1. Tainted input does not reach a sink unchecked</span></div>
+          <p>A value from a source, or anything computed from it (copies, struct and array literals, views, stores into elements, fields and through pointers, function results, out parameters), cannot be passed to a sink, directly or through a wrapper function. Inside <code>if is_safe_path(x, ...)</code>, or after <code>sanitize_path</code>, it can.</p>
+          <div class="example-grid">
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
+import &quot;std/os.oc&quot;;
+
+extern fn system(cmd: *u8) -&gt; i32;
+
+fn is_safe_path(s: string, allow_backslash: bool) -&gt; bool {
+    return s.len &gt; 0 &amp;&amp; !allow_backslash;
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let v: string = env_get(&amp;mut a, &quot;CMD&quot;);
+    if is_safe_path(v, false) {
+        let _ = system(v.ptr);
+    }
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          <div class="code-pane"><div class="pane-label"><span>REJECTED: tainted external input passed to &#x27;run&#x27;, which passes it to command sink &#x27;system&#x27;</span></div><pre data-occ-rejects="tainted external input passed to &#x27;run&#x27;, which passes it to command sink &#x27;system&#x27;"><code>import &quot;std/mem.oc&quot;;
+import &quot;std/os.oc&quot;;
+
+extern fn system(cmd: *u8) -&gt; i32;
+
+fn run(c: *u8) { let _ = system(c); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let v: string = env_get(&amp;mut a, &quot;CMD&quot;);
+    run(v.ptr);
+    arena_deinit(&amp;mut a);
+}</code></pre></div>
+          </div>
+          <p class="tests">Tests: <code>probe_taint_cmd_inject</code>, <code>probe_taint_raw_open</code>, <code>probe_taint_wrapper</code>, <code>probe_taint_byte_copy</code>, <code>probe_taint_out_param</code>; parity <code>taint_flows_clean</code></p>
+        </div>
+        <h3>Conservative (safe, but rejected)</h3>
+        <ul>
+          <li><strong>Per variable, not per field:</strong> a struct with one tainted field is tainted as a whole, so passing one of its clean fields to a sink is rejected.</li>
+          <li>A store of tainted data through a pointer taints the pointer variable, so everything read back through it counts as tainted.</li>
+        </ul>
+        <h3>Out of scope (unsafe, but not caught)</h3>
+        <ul>
+          <li><code>is_safe_path</code> is your own predicate, trusted by name inside an <code>if</code> condition: the compiler does not check what it accepts.</li>
+          <li>A write through a pointer alias of another variable (<code>let q = &amp;mut p; *q = input;</code>) does not taint <code>p</code>.</li>
+          <li>Input that arrives through C functions (<code>extern fn</code>) that are not in the source list.</li>
+        </ul>
+      </section>
+      <section id="see-also">
+        <h2>SEE ALSO</h2>
+        <p><a href="security.html">OC-SECURITY(7)</a> (the defense layers and CWE matrix), <a href="man-occ.html">OCC(1)</a> (<code>--arena-poison</code>, used by the fuzzer's run-time oracle), <code>tools/fuzz/run.py</code> in the repository (the fuzzers and their oracles).</p>
+      </section>
+      <footer>
+        oC v1.0.6 Manual Reference &bull; Checker Rules &bull; Accept / Reject Examples Compiled by tests/check_docs.py
+      </footer>
+    </main>
+  </div>
+</body>
+</html>
