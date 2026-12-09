@@ -1,0 +1,6 @@
+// A long flattened chain is still checked at every step: i8 overflows at the 13th y (#145).
+fn main() {
+    let y: i8 = 10;
+    let s: i8 = y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y + y;
+    print(s);
+}

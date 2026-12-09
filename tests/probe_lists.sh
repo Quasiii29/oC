@@ -214,6 +214,7 @@ COMPILE_REJECT=(
 )
 
 RUNTIME_TRAP=(
+  "probe_chain_overflow.oc"
   "probe_str_substr_bounds.oc"
   "probe_str_arena_oom.oc"
   "probe_overflow_i32.oc"

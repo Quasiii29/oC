@@ -439,6 +439,7 @@ static const uint32_t NODE_FOR = 37;
 static const uint32_t NODE_BREAK = 27;
 static const uint32_t NODE_CONTINUE = 28;
 static const uint32_t PARSE_MAX_DEPTH = 1000;
+static const size_t CG_FLAT_CHAIN = 32;
 static const size_t NG_FN_CAP = 4096;
 static const size_t NG_FIXUP_CAP = 65536;
 static const size_t NG_RELOC_CAP = 262144;
@@ -1380,6 +1381,9 @@ oc_string wrapping_op(oc_string fn_name);
 bool cg_int_literal_too_big(oc_string text);
 oc_string cg_int_c_type(AstNode* expr);
 void codegen_expr(AstNode* expr, CodeBuffer* out);
+bool cg_chain_link(AstNode* e, bool logical);
+oc_string cg_chain_operand_type(AstNode* e, CodeBuffer* out);
+bool cg_chain_flat(AstNode* expr, CodeBuffer* out);
 void codegen_binary(AstNode* expr, CodeBuffer* out);
 void codegen_expr_node(AstNode* expr, CodeBuffer* out);
 bool is_logical_tok(uint32_t tag);
@@ -16214,7 +16218,117 @@ void codegen_expr(AstNode* expr, CodeBuffer* out) {
     codegen_expr_node(expr, out);
 }
 
+bool cg_chain_link(AstNode* e, bool logical) {
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_BINARY)) {
+    return false;
+    }
+    if (logical) {
+    return is_logical_tok(((((__oc_notnull(e))->tok)).tag));
+    }
+    bool arith = __OC_SEQ(((((__oc_notnull(e))->tok)).tag), ==, TOK_PLUS);
+    if (__OC_SEQ(((((__oc_notnull(e))->tok)).tag), ==, TOK_MINUS)) {
+    arith = true;
+    }
+    if (__OC_SEQ(((((__oc_notnull(e))->tok)).tag), ==, TOK_STAR)) {
+    arith = true;
+    }
+    return arith;
+}
+
+oc_string cg_chain_operand_type(AstNode* e, CodeBuffer* out) {
+    if (is_untyped_int(e)) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT)) {
+    oc_string t = cg_var_type(out, ((((__oc_notnull(e))->tok)).slice));
+    if (is_int_type_name(t)) {
+    return t;
+    }
+    }
+    return (oc_string){ .ptr = (const uint8_t*)("\077"), .len = sizeof("\077") - 1 };
+}
+
+bool cg_chain_flat(AstNode* expr, CodeBuffer* out) {
+    bool logical = is_logical_tok(((((__oc_notnull(expr))->tok)).tag));
+    if ((!cg_chain_link(expr, logical))) {
+    return false;
+    }
+    AstNode* spine[1024] = { ((AstNode*)(0)) };
+    size_t n = ((size_t)0);
+    AstNode* cur = expr;
+    while ((__OC_SEQ(n, <, ((size_t)1024)) && cg_chain_link(cur, logical))) {
+    __OC_AT((spine), (n)) = cur;
+    n = __OC_ADD(n, ((size_t)1));
+    cur = ((__oc_notnull(cur))->left);
+    }
+    if ((__OC_SEQ(n, <, CG_FLAT_CHAIN) || cg_chain_link(cur, logical))) {
+    return false;
+    }
+    oc_string t = (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 };
+    if ((!logical)) {
+    oc_string ot = cg_chain_operand_type(cur, out);
+    size_t k2 = ((size_t)0);
+    while (__OC_SEQ(k2, <, n)) {
+    oc_string rt = cg_chain_operand_type(((__oc_notnull(__OC_AT((spine), (k2))))->right), out);
+    if ((str_eq(rt, (oc_string){ .ptr = (const uint8_t*)("\077"), .len = sizeof("\077") - 1 }) || str_eq(ot, (oc_string){ .ptr = (const uint8_t*)("\077"), .len = sizeof("\077") - 1 }))) {
+    return false;
+    }
+    if (__OC_SEQ(((rt).len), >, ((size_t)0))) {
+    if ((__OC_SEQ(((ot).len), >, ((size_t)0)) && (!str_eq(ot, rt)))) {
+    return false;
+    }
+    ot = rt;
+    }
+    k2 = __OC_ADD(k2, ((size_t)1));
+    }
+    if (__OC_SEQ(((ot).len), ==, ((size_t)0))) {
+    return false;
+    }
+    t = to_c_type(ot);
+    }
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("({ "), .len = sizeof("({ ") - 1 });
+    buf_append(out, t);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" __oc_chain = ("), .len = sizeof(" __oc_chain = (") - 1 });
+    buf_append(out, t);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")("), .len = sizeof(")(") - 1 });
+    codegen_expr(cur, out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("); "), .len = sizeof("); ") - 1 });
+    size_t k = n;
+    while (__OC_SEQ(k, >, ((size_t)0))) {
+    k = __OC_SUB(k, ((size_t)1));
+    AstNode* node = __OC_AT((spine), (k));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_chain = "), .len = sizeof("__oc_chain = ") - 1 });
+    if (logical) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_chain "), .len = sizeof("__oc_chain ") - 1 });
+    buf_append(out, ((((__oc_notnull(node))->tok)).slice));
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(" ("), .len = sizeof(" (") - 1 });
+    codegen_expr(((__oc_notnull(node))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("); "), .len = sizeof("); ") - 1 });
+    }
+    else {
+    if (__OC_SEQ(((((__oc_notnull(node))->tok)).tag), ==, TOK_PLUS)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_ADD(__oc_chain, ("), .len = sizeof("__OC_ADD(__oc_chain, (") - 1 });
+    }
+    if (__OC_SEQ(((((__oc_notnull(node))->tok)).tag), ==, TOK_MINUS)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SUB(__oc_chain, ("), .len = sizeof("__OC_SUB(__oc_chain, (") - 1 });
+    }
+    if (__OC_SEQ(((((__oc_notnull(node))->tok)).tag), ==, TOK_STAR)) {
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__OC_MUL(__oc_chain, ("), .len = sizeof("__OC_MUL(__oc_chain, (") - 1 });
+    }
+    buf_append(out, t);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")("), .len = sizeof(")(") - 1 });
+    codegen_expr(((__oc_notnull(node))->right), out);
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)(")); "), .len = sizeof(")); ") - 1 });
+    }
+    }
+    buf_append(out, (oc_string){ .ptr = (const uint8_t*)("__oc_chain; })"), .len = sizeof("__oc_chain; })") - 1 });
+    return true;
+}
+
 void codegen_binary(AstNode* expr, CodeBuffer* out) {
+    if (cg_chain_flat(expr, out)) {
+    return;
+    }
     if (is_logical_tok(((((__oc_notnull(expr))->tok)).tag))) {
     buf_append(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
     codegen_expr(((__oc_notnull(expr))->left), out);

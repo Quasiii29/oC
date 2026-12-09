@@ -1,0 +1,25 @@
+// Long left-deep chains (#103) are emitted as one statement expression updating a temporary
+// on the C backend (#145: Apple clang overflowed its own stack on 1000 nested macros). The
+// result keeps the operands' type (u8 here, not int), every step is still overflow-checked,
+// and && and || still stop at the first operand that decides.
+fn boom(n: i32) -> bool {
+    print("evaluated");
+    return n == 0;
+}
+
+fn main() {
+    let x: u8 = 6;
+    let r: u8 = x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x + x;
+    print(r);
+    let a: i64 = 2;
+    let b: i64 = 3;
+    let c: i64 = 1;
+    let m: i64 = ((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((a + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c) + b) - a) * c);
+    print(m);
+    let t: bool = true;
+    let f: bool = false;
+    let l: bool = t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t && t || f && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0) && boom(0);
+    print(l);
+    let l2: bool = f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || f || boom(0) || boom(1) || boom(1) || boom(1) || boom(1) || boom(1);
+    print(l2);
+}
