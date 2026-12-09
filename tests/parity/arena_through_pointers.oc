@@ -1,0 +1,54 @@
+// Arena pointers stored through pointers and out parameters (#146): correct uses stay
+// accepted; tests/probes/probe_arena_*_through_ptr and probe_arena_out_param_alloc are the
+// uses after a reset.
+import "std/mem.oc";
+
+struct B { v: *mut u8 }
+
+fn put(out: *mut *mut u8, a: *mut Arena) {
+    let p: *mut u8 = arena_alloc(a, 8);
+    *out = p;
+}
+
+fn put2(out: *mut *mut u8, a: *mut Arena) { put(out, a); }
+
+// Writes a byte read from arena memory: the buffer itself does not borrow the arena.
+fn fill(buf: *mut u8, a: *mut Arena) {
+    let t: *mut u8 = arena_alloc(a, 8);
+    t[0] = 3;
+    buf[0] = t[0];
+}
+
+fn keep(b: *mut B, p: *mut u8) { b.v = p; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    let slot: *mut *mut u8 = arena_alloc(&mut b, 8).as(*mut *mut u8);
+    *slot = arena_alloc(&mut a, 8);
+    let q: *mut u8 = *slot;
+    q[0] = 4;
+    print(q[0]);
+
+    let mut out: *mut u8 = (0).as(*mut u8);
+    put2(&mut out, &mut a);
+    out[0] = 6;
+    print(out[0]);
+
+    let mut bytes: [1]u8 = [0];
+    fill((&mut bytes).as(*mut u8), &mut a);
+
+    // The pointer variable ends with the block, its arena does not: keeping it is fine.
+    let mut h: B = B { v: (0).as(*mut u8) };
+    if true {
+        let p: *mut u8 = arena_alloc(&mut a, 8);
+        keep(&mut h, p);
+    }
+    h.v[0] = 9;
+    print(h.v[0]);
+
+    arena_reset(&mut a);
+    print(bytes[0]);
+    arena_deinit(&mut a);
+    arena_deinit(&mut b);
+}
