@@ -24,7 +24,7 @@ class ParameterInformation { constructor(label) { this.label = label; } }
 const uriOf = (href) => ({ href, fsPath: fileURLToPath(href), toString: () => href });
 const Uri = { file: (p) => uriOf(pathToFileURL(p).href), parse: (s) => uriOf(s) };
 
-const listeners = { open: [], change: [], save: [], close: [] };
+const listeners = { open: [], change: [], save: [], close: [], trust: [] };
 const providers = {};
 const published = new Map(); // uri -> diagnostics
 const docs = [];
@@ -39,6 +39,8 @@ const vscode = {
     showErrorMessage: (m) => { throw new Error("showErrorMessage: " + m); },
   },
   workspace: {
+    isTrusted: false, // the test grants trust after activation, as clicking "Trust" does
+    onDidGrantWorkspaceTrust: (f) => (listeners.trust.push(f), { dispose() {} }),
     textDocuments: docs,
     getConfiguration: () => ({ get: (key, def) => (key === "occ" ? OCC : def) }),
     onDidOpenTextDocument: (f) => (listeners.open.push(f), { dispose() {} }),
@@ -95,8 +97,12 @@ async function main() {
     docs.push(doc);
 
     const ext = require(path.join(ROOT, "editors", "vscode", "extension.js"));
-    const first = nextPublish(uri);
     await ext.activate({ subscriptions: [] });
+    const untrusted = await providers.hover.provideHover(doc, pos(2, 20));
+    check("Restricted Mode: no server runs until the folder is trusted", untrusted === null && published.size === 0, untrusted);
+    const first = nextPublish(uri);
+    vscode.workspace.isTrusted = true;
+    listeners.trust.forEach((f) => f());
     let ds = await first;
     check("an open .oc document gets the compiler's error", ds.length === 1 && ds[0].message === "undefined variable 'nope'", ds);
     check("at the right place, as an error from occ", ds[0].range.start.line === 3 && ds[0].range.start.character === 16

@@ -166,7 +166,12 @@ function activate(context) {
     L.registerSignatureHelpProvider(sel, { provideSignatureHelp: (doc, pos) => request("textDocument/signatureHelp", at(doc, pos))
       .then((h) => h && toSignatureHelp(h)) }, "(", ",")
   );
-  return startServer(context);
+  if (vscode.workspace.isTrusted) return startServer(context);
+  // Restricted Mode: syntax colors only. The server starts when the folder is trusted, since
+  // oc.occ names a program to run and an untrusted folder's settings must not choose it.
+  output.appendLine("Restricted Mode: the language server starts when this folder is trusted.");
+  context.subscriptions.push(vscode.workspace.onDidGrantWorkspaceTrust(() => startServer(context)));
+  return undefined;
 }
 
 function deactivate() {
