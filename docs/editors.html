@@ -86,6 +86,7 @@
         <p>To install it by hand, run <strong>Developer: Install Extension from Location…</strong> (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the <code>editors/vscode</code> folder of your checkout and reload the window. The status bar then shows <strong>oC</strong> for <code>.oc</code> files, and the server's messages are in the Output panel under <strong>oC</strong>. (A folder linked or copied into <code>~/.vscode/extensions</code> by hand is not enough: VS Code keeps its own list of installed extensions and ignores it.)</p>
         <p>Without a checkout, download <code>oc-language-&lt;version&gt;.vsix</code> from a release on GitHub and run <strong>Extensions: Install from VSIX…</strong> on it (the extension still needs <code>occ</code> on your <code>PATH</code>).</p>
         <p>If VS Code cannot start <code>occ</code> (it was started from a desktop launcher that does not see <code>~/.local/bin</code>, say), set <code>oc.occ</code> in the settings to the full path of <code>occ</code> and reload. If you set up the <em>Generic LSP Client</em> for oC before, remove its <code>glspc.*</code> settings: two servers would report everything twice.</p>
+        <p>In a folder VS Code does not trust yet (<strong>Restricted Mode</strong> in the status bar), <code>.oc</code> files get syntax colors only; the language server starts as soon as you trust the folder.</p>
       </section>
       <section id="neovim">
         <h2>Neovim</h2>
