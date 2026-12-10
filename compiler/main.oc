@@ -424,7 +424,7 @@ fn print_usage() {
     print("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}");
     print("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)");
     print("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)");
-    print("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.");
+    print("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows), and with VS Code's 'code' on PATH install the oC extension. update: git pull + rebuild this install (and the extension).");
     print("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)");
     print("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)");
     print("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64");
@@ -727,7 +727,6 @@ fn handle_install(host: i32, exe: string, exe_dir: string) -> i32 {
     return 0;
 }
 
-// `occ install` / `occ update`: both act on the install this binary belongs to.
 // A message on standard error: under `occ lsp`, standard output is the protocol's channel.
 fn print_stderr(s: string) {
     let _ = stderr_write(s);
@@ -766,6 +765,50 @@ fn handle_lsp(host: i32, exe: string, exe_dir: string, arena: *mut Arena) -> i32
     return 0;
 }
 
+// With VS Code's `code` command on PATH, install the oC extension (editors/vscode, packaged by
+// tools/vsix.py) so that .oc files get the language server with no setup. `repo` is the checkout,
+// ending in a separator.
+fn install_vscode_extension(host: i32, repo: string) {
+    let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
+    let mut probe: string = "command -v code >/dev/null 2>&1";
+    let mut python: string = "python3";
+    let mut script: string = "tools/vsix.py ";
+    if host_is_windows {
+        probe = "where code >nul 2>&1";
+        python = "python";
+        script = "tools\\vsix.py ";
+    }
+    if run_sys_cmd(probe) != 0 {
+        print("VS Code's 'code' command is not on PATH, so its oC extension was not installed (see docs/editors.html).");
+        return;
+    }
+    let mut arena: Arena = arena_init(65536);
+    let tmp: string = make_private_tmp_dir(&mut arena, host_is_windows);
+    let mut ret: i32 = 1;
+    if tmp.len > 0 && is_safe_path(repo, host_is_windows) {
+        let vsix: string = str_concat(&mut arena, tmp, "/oc-language.vsix");
+        let mut cmd: CodeBuffer = buf_init(4096);
+        buf_append(&mut cmd, python);
+        buf_append(&mut cmd, " ");
+        buf_append(&mut cmd, repo);
+        buf_append(&mut cmd, script);
+        buf_append(&mut cmd, vsix);
+        buf_append(&mut cmd, " && code --install-extension ");
+        buf_append(&mut cmd, vsix);
+        buf_append(&mut cmd, " --force");
+        ret = run_sys_cmd(buf_to_string(&mut cmd));
+        buf_deinit(&mut cmd);
+        let _ = unlink_file(vsix);
+        remove_private_tmp_dir(&mut arena, tmp);
+    }
+    arena_deinit(&mut arena);
+    if ret == 0 {
+        print("Installed the oC extension in VS Code: .oc files get errors as you type, navigation and completion (reload open VS Code windows).");
+    } else {
+        print("warning: could not install the oC extension in VS Code (it needs Python 3); see docs/editors.html");
+    }
+}
+
 // `occ install`, `occ update` and `occ lsp`: they act on the install this binary belongs to.
 fn handle_self_cmd(what: string, argv0: string) -> i32 {
     let host: i32 = sys_host_target();
@@ -773,6 +816,14 @@ fn handle_self_cmd(what: string, argv0: string) -> i32 {
     let mut arena: Arena = arena_init(65536);
     let exe: string = exe_path(&mut arena, argv0);
     let exe_dir: string = dir_of_path(&mut arena, exe);
+    // occ lives in <repo>/bin; an unresolvable or shell-unsafe path leaves "" (the current directory).
+    let mut up: string = "../";
+    if host_is_windows { up = "..\\"; }
+    let cand: string = str_concat(&mut arena, exe_dir, up);
+    let mut repo: string = "";
+    if is_abs_path(exe) {
+        if is_safe_path(cand, host_is_windows) { repo = cand; }
+    }
     let mut ret: i32 = 1;
     if str_eq(what, "lsp") {
         ret = handle_lsp(host, exe, exe_dir, &mut arena);
@@ -783,16 +834,10 @@ fn handle_self_cmd(what: string, argv0: string) -> i32 {
             print("error: cannot install: could not determine the absolute path of this occ binary");
         }
     } else {
-        // occ lives in <repo>/bin; an unresolvable or shell-unsafe path falls back to the current directory.
-        let mut up: string = "../";
-        if host_is_windows { up = "..\\"; }
-        let cand: string = str_concat(&mut arena, exe_dir, up);
-        let mut repo: string = "";
-        if is_abs_path(exe) {
-            if is_safe_path(cand, host_is_windows) { repo = cand; }
-        }
         ret = handle_update(host, repo);
     }
+    // install and update also (re)install the VS Code extension of this checkout
+    if ret == 0 && repo.len > 0 && !str_eq(what, "lsp") { install_vscode_extension(host, repo); }
     arena_deinit(&mut arena);
     return ret;
 }

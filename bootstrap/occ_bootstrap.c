@@ -1603,6 +1603,7 @@ int32_t handle_update(int32_t host, oc_string repo);
 int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir);
 void print_stderr(oc_string s);
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena);
+void install_vscode_extension(int32_t host, oc_string repo);
 int32_t handle_self_cmd(oc_string what, oc_string argv0);
 int main(int argc, char** argv);
 size_t fmt_put_u64(uint8_t* buf, size_t n, uint64_t v);
@@ -25311,7 +25312,7 @@ void print_usage(void) {
     __oc_print_bytes("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}", sizeof("       --diagnostics=json: print the diagnostics as one JSON array of {file, line, column, severity, kind, code, message}") - 1);
     __oc_print_bytes("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)", sizeof("       --symbols: print the program's symbols and every use of each as JSON instead (needs only a parse, for editors)") - 1);
     __oc_print_bytes("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)", sizeof("       occ install | update | lsp | version | help   (also: --version, -v, --help, -h)") - 1);
-    __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows). update: git pull + rebuild this install.") - 1);
+    __oc_print_bytes("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows), and with VS Code's 'code' on PATH install the oC extension. update: git pull + rebuild this install (and the extension).", sizeof("install: make 'occ' runnable by name (symlink in ~/.local/bin; user PATH on Windows), and with VS Code's 'code' on PATH install the oC extension. update: git pull + rebuild this install (and the extension).") - 1);
     __oc_print_bytes("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)", sizeof("lsp: the language server for editors, on standard input and output (needs Python 3; see docs/editors.html)") - 1);
     __oc_print_bytes("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)", sizeof("Environment: OC_HOME = directory containing std/ (default: next to the occ binary's bin/ directory)") - 1);
     __oc_print_bytes("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64", sizeof("Targets (default: host): linux-x86_64, windows-x86_64 (alias: windows), macos-x86_64, macos-aarch64") - 1);
@@ -25657,8 +25658,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20171_9 = stderr_write(s);
-    __auto_type __oc_discard_20172_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20170_9 = stderr_write(s);
+    __auto_type __oc_discard_20171_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -25693,12 +25694,65 @@ int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena)
     return ((int32_t)0);
 }
 
+void install_vscode_extension(int32_t host, oc_string repo) {
+    bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
+    oc_string probe = (oc_string){ .ptr = (const uint8_t*)("command -v code >/dev/null 2>&1"), .len = sizeof("command -v code >/dev/null 2>&1") - 1 };
+    oc_string python = (oc_string){ .ptr = (const uint8_t*)("python3"), .len = sizeof("python3") - 1 };
+    oc_string script = (oc_string){ .ptr = (const uint8_t*)("tools/vsix.py "), .len = sizeof("tools/vsix.py ") - 1 };
+    if (host_is_windows) {
+    probe = (oc_string){ .ptr = (const uint8_t*)("where code >nul 2>&1"), .len = sizeof("where code >nul 2>&1") - 1 };
+    python = (oc_string){ .ptr = (const uint8_t*)("python"), .len = sizeof("python") - 1 };
+    script = (oc_string){ .ptr = (const uint8_t*)("tools\134vsix.py "), .len = sizeof("tools\134vsix.py ") - 1 };
+    }
+    if (__OC_SEQ(run_sys_cmd(probe), !=, ((int32_t)0))) {
+    __oc_print_bytes("VS Code's 'code' command is not on PATH, so its oC extension was not installed (see docs/editors.html).", sizeof("VS Code's 'code' command is not on PATH, so its oC extension was not installed (see docs/editors.html).") - 1);
+    return;
+    }
+    Arena arena = arena_init(((size_t)65536));
+    oc_string tmp = make_private_tmp_dir((&(arena)), host_is_windows);
+    int32_t ret = ((int32_t)1);
+    if ((__OC_SEQ(((tmp).len), >, ((size_t)0)) && is_safe_path(repo, host_is_windows))) {
+    oc_string vsix = str_concat((&(arena)), tmp, (oc_string){ .ptr = (const uint8_t*)("/oc-language.vsix"), .len = sizeof("/oc-language.vsix") - 1 });
+    CodeBuffer cmd = buf_init(((size_t)4096));
+    buf_append((&(cmd)), python);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append((&(cmd)), repo);
+    buf_append((&(cmd)), script);
+    buf_append((&(cmd)), vsix);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" && code --install-extension "), .len = sizeof(" && code --install-extension ") - 1 });
+    buf_append((&(cmd)), vsix);
+    buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
+    ret = run_sys_cmd(buf_to_string((&(cmd))));
+    buf_deinit((&(cmd)));
+    bool __oc_discard_20239_13 = unlink_file(vsix);
+    remove_private_tmp_dir((&(arena)), tmp);
+    }
+    arena_deinit((&(arena)));
+    if (__OC_SEQ(ret, ==, ((int32_t)0))) {
+    __oc_print_bytes("Installed the oC extension in VS Code: .oc files get errors as you type, navigation and completion (reload open VS Code windows).", sizeof("Installed the oC extension in VS Code: .oc files get errors as you type, navigation and completion (reload open VS Code windows).") - 1);
+    }
+    else {
+    __oc_print_bytes("warning: could not install the oC extension in VS Code (it needs Python 3); see docs/editors.html", sizeof("warning: could not install the oC extension in VS Code (it needs Python 3); see docs/editors.html") - 1);
+    }
+}
+
 int32_t handle_self_cmd(oc_string what, oc_string argv0) {
     int32_t host = sys_host_target();
     bool host_is_windows = __OC_SEQ(host, ==, OC_TARGET_WINDOWS_X86_64);
     Arena arena = arena_init(((size_t)65536));
     oc_string exe = exe_path((&(arena)), argv0);
     oc_string exe_dir = dir_of_path((&(arena)), exe);
+    oc_string up = (oc_string){ .ptr = (const uint8_t*)("../"), .len = sizeof("../") - 1 };
+    if (host_is_windows) {
+    up = (oc_string){ .ptr = (const uint8_t*)("..\134"), .len = sizeof("..\134") - 1 };
+    }
+    oc_string cand = str_concat((&(arena)), exe_dir, up);
+    oc_string repo = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    if (is_abs_path(exe)) {
+    if (is_safe_path(cand, host_is_windows)) {
+    repo = cand;
+    }
+    }
     int32_t ret = ((int32_t)1);
     if (str_eq(what, (oc_string){ .ptr = (const uint8_t*)("lsp"), .len = sizeof("lsp") - 1 })) {
     ret = handle_lsp(host, exe, exe_dir, (&(arena)));
@@ -25713,19 +25767,11 @@ int32_t handle_self_cmd(oc_string what, oc_string argv0) {
     }
     }
     else {
-    oc_string up = (oc_string){ .ptr = (const uint8_t*)("../"), .len = sizeof("../") - 1 };
-    if (host_is_windows) {
-    up = (oc_string){ .ptr = (const uint8_t*)("..\134"), .len = sizeof("..\134") - 1 };
-    }
-    oc_string cand = str_concat((&(arena)), exe_dir, up);
-    oc_string repo = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
-    if (is_abs_path(exe)) {
-    if (is_safe_path(cand, host_is_windows)) {
-    repo = cand;
-    }
-    }
     ret = handle_update(host, repo);
     }
+    }
+    if (((__OC_SEQ(ret, ==, ((int32_t)0)) && __OC_SEQ(((repo).len), >, ((size_t)0))) && (!str_eq(what, (oc_string){ .ptr = (const uint8_t*)("lsp"), .len = sizeof("lsp") - 1 })))) {
+    install_vscode_extension(host, repo);
     }
     arena_deinit((&(arena)));
     return ret;

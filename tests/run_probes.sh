@@ -168,6 +168,29 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== occ install: links occ, and installs the VS Code extension when 'code' is on PATH ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+mkdir -p "$WORK/home" "$WORK/fakebin"
+# A stand-in for VS Code's CLI: it records the call and checks the package it is given.
+cat > "$WORK/fakebin/code" <<'EOF'
+#!/bin/sh
+echo "code $*" >> "$CODE_LOG"
+python3 -c 'import sys, zipfile, json; z = zipfile.ZipFile(sys.argv[1]); p = json.loads(z.read("extension/package.json")); assert "extension/extension.js" in z.namelist(); print("vsix", p["publisher"] + "." + p["name"])' "$2" >> "$CODE_LOG"
+EOF
+chmod +x "$WORK/fakebin/code"
+if CODE_LOG="$WORK/log" HOME="$WORK/home" PATH="$WORK/fakebin:$PATH" "$OCC" install >/dev/null \
+   && [ -L "$WORK/home/.local/bin/occ" ] && grep -q "^code --install-extension .*oc-language.vsix --force$" "$WORK/log" \
+   && grep -q "^vsix oc-lang.oc-language$" "$WORK/log"; then
+  echo "  [PASS] occ install links occ and gives 'code --install-extension' a valid oC package"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] occ install with 'code' on PATH; code was called with:"
+  cat "$WORK/log" 2>/dev/null
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== [1/4] + [2/4] Compile-Time Rejection and Runtime Trap Probes (C & Native Backends) ==="
 probe_log="$(mktemp)"
 if ! "$ROOT/tests/run_probe_lists.sh" "$OCC" | tee "$probe_log"; then
