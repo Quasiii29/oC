@@ -81,15 +81,9 @@
       </section>
       <section id="vscode">
         <h2>VS Code</h2>
-        <p>VS Code needs two pieces: the oC language (<code>.oc</code> files, comments, brackets and syntax colors) from <code>editors/vscode</code> in the repository, and a generic LSP client to start <code>occ lsp</code>.</p>
-        <p>1. Install the language. In VS Code, run <strong>Developer: Install Extension from Location…</strong> (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the <code>editors/vscode</code> folder of your checkout and reload the window. The status bar then shows <strong>oC</strong> for <code>.oc</code> files. (A folder linked or copied into <code>~/.vscode/extensions</code> by hand is not enough: VS Code keeps its own list of installed extensions and ignores it.)</p>
-        <p>Or package it with Node and install the package: <code>cd editors/vscode &amp;&amp; npx @vscode/vsce package</code>, then <code>code --install-extension oc-language-0.1.0.vsix</code>.</p>
-        <p>2. Install the <em>Generic LSP Client</em> extension (<code>llllvvuu.llllvvuu-glspc</code>) and add to your settings (<code>settings.json</code>):</p>
-        <pre><code>{
-  "glspc.serverCommand": "occ",
-  "glspc.serverCommandArguments": ["lsp"],
-  "glspc.languageId": "oc"
-}</code></pre>
+        <p>The oC extension in <code>editors/vscode</code> is all VS Code needs: it gives <code>.oc</code> files their language (syntax colors, comments, brackets) and starts <code>occ lsp</code> itself, with no other extension and no settings.</p>
+        <p>To install it, run <strong>Developer: Install Extension from Location…</strong> (Ctrl+Shift+P, or Cmd+Shift+P on macOS), choose the <code>editors/vscode</code> folder of your checkout and reload the window. The status bar then shows <strong>oC</strong> for <code>.oc</code> files, and the server's messages are in the Output panel under <strong>oC</strong>. (A folder linked or copied into <code>~/.vscode/extensions</code> by hand is not enough: VS Code keeps its own list of installed extensions and ignores it.)</p>
+        <p>If VS Code cannot start <code>occ</code> (it was started from a desktop launcher that does not see <code>~/.local/bin</code>, say), set <code>oc.occ</code> in the settings to the full path of <code>occ</code> and reload. If you set up the <em>Generic LSP Client</em> for oC before, remove its <code>glspc.*</code> settings: two servers would report everything twice.</p>
       </section>
       <section id="neovim">
         <h2>Neovim</h2>

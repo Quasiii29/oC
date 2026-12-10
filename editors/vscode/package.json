@@ -1,12 +1,14 @@
 {
   "name": "oc-language",
   "displayName": "oC",
-  "description": "The oC language (.oc): syntax highlighting, comments and brackets. Diagnostics, navigation and completion come from occ-lsp through an LSP client.",
-  "version": "0.1.0",
+  "description": "The oC language (.oc): syntax highlighting, and diagnostics, go to definition, references, hover and completion from the oC compiler's language server (occ lsp).",
+  "version": "0.2.0",
   "publisher": "oc-lang",
   "license": "MIT OR Apache-2.0",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
+  "main": "./extension.js",
+  "activationEvents": ["onLanguage:oc"],
   "contributes": {
     "languages": [
       {
@@ -18,6 +20,16 @@
     ],
     "grammars": [
       { "language": "oc", "scopeName": "source.oc", "path": "./syntaxes/oc.tmLanguage.json" }
-    ]
+    ],
+    "configuration": {
+      "title": "oC",
+      "properties": {
+        "oc.occ": {
+          "type": "string",
+          "default": "occ",
+          "description": "The occ that starts the language server (`occ lsp`). The default finds it on PATH after `occ install`; set the full path if VS Code does not see it. Reload the window after a change."
+        }
+      }
+    }
   }
 }
