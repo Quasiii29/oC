@@ -2,13 +2,20 @@
   "name": "oc-language",
   "displayName": "oC",
   "description": "The oC language (.oc): syntax highlighting, and diagnostics, go to definition, references, hover and completion from the oC compiler's language server (occ lsp).",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "publisher": "oc-lang",
   "license": "MIT OR Apache-2.0",
   "engines": { "vscode": "^1.75.0" },
   "categories": ["Programming Languages"],
   "main": "./extension.js",
   "activationEvents": ["onLanguage:oc"],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, .oc files get syntax colors only; the language server (occ lsp) starts once the folder is trusted.",
+      "restrictedConfigurations": ["oc.occ"]
+    }
+  },
   "contributes": {
     "languages": [
       {
