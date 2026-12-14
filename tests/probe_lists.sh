@@ -94,7 +94,7 @@ COMPILE_REJECT=(
   "probe_while_3stage_uaf.oc|use-after-free: variable 'p3' used after arena 'a' was reset"
   "probe_ret_multi_arena_escape.oc|cannot return reference to locally allocated arena 'local'"
   "probe_if_var_borrow_uaf.oc|reference 'r' invalidated by mutable operation on 'x'"
-  "probe_fn_param_limit.oc|security error: function parameter limit (16) exceeded"
+  "probe_fn_param_limit.oc|error: compiler limit: a function takes at most 16 parameters"
   "probe_multi_arena_call_uaf.oc|use-after-free: variable 'p' used after arena 'b' was deinitialized"
   "probe_arena_slice_uaf.oc|use-after-free: variable 'xs' used after arena 'a' was reset"
   "probe_arena_try_alloc_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"

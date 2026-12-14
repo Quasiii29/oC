@@ -62,7 +62,6 @@ fn elf_patch_i32(buf: *mut CodeBuffer, offset: usize, v: i32) {
     elf_patch_u32(buf, offset, uv.as(u32));
 }
 
-let NG_FN_CAP: usize = 4096;
 let NG_FIXUP_CAP: usize = 65536;
 let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
@@ -77,6 +76,7 @@ struct NativeGen {
     fn_offsets: *mut usize,
     fn_ret_types: *mut string,
     fn_count: usize,
+    fn_cap: usize,   // rows of the function tables: the program's functions and the runtime's helpers
 
     fixup_offsets: *mut usize,
     fixup_names: *mut string,
@@ -3520,13 +3520,13 @@ fn ng_emit_store_param(code: *mut CodeBuffer, reg_idx: usize, total: usize, off:
 }
 
 fn ng_define_helper(ng: *mut NativeGen, has_offset: *mut bool, name: string, off: usize) {
-    if ng.fn_count < NG_FN_CAP {
+    if ng.fn_count < ng.fn_cap {
         ng.fn_names[ng.fn_count] = name;
         has_offset[ng.fn_count] = true;
         ng.fn_offsets[ng.fn_count] = off;
         ng.fn_count = ng.fn_count + 1;
     } else {
-        ng_fail(ng, "native codegen error: too many functions (4096)");
+        ng_fail(ng, "native codegen error: the function table is full");
     }
 }
 
@@ -3921,13 +3921,21 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     let mut data_buf: CodeBuffer = buf_init(2097152);
     let code: *mut CodeBuffer = &mut code_buf;
     let data: *mut CodeBuffer = &mut data_buf;
-    let mut ng_arena: Arena = arena_init(33554432);
+    // The function tables are sized to the program (#155); 256 rows are for the runtime's helpers.
+    let mut fn_cap: usize = 256;
+    let mut fn_scan: *mut AstNode = root.left;
+    while fn_scan != (0).as(*mut AstNode) {
+        if fn_scan.tag == NODE_FN { fn_cap = fn_cap + 1; }
+        fn_scan = fn_scan.next;
+    }
+    let mut ng_arena: Arena = arena_init(33554432 + fn_cap * 48);
 
     let mut ng_state: NativeGen = NativeGen {
-        fn_names: arena_alloc(&mut ng_arena, NG_FN_CAP * 16).as(*mut string),
-        fn_offsets: arena_alloc(&mut ng_arena, NG_FN_CAP * 8).as(*mut usize),
-        fn_ret_types: arena_alloc(&mut ng_arena, NG_FN_CAP * 16).as(*mut string),
+        fn_names: arena_alloc(&mut ng_arena, fn_cap * 16).as(*mut string),
+        fn_offsets: arena_alloc(&mut ng_arena, fn_cap * 8).as(*mut usize),
+        fn_ret_types: arena_alloc(&mut ng_arena, fn_cap * 16).as(*mut string),
         fn_count: 0,
+        fn_cap: fn_cap,
         fixup_offsets: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut usize),
         fixup_names: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 16).as(*mut string),
         fixup_is_6byte: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut bool),
@@ -4063,21 +4071,21 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 }
             }
         } else if scan.tag == NODE_FN {
-            if ng.fn_count < NG_FN_CAP {
+            if ng.fn_count < ng.fn_cap {
                 ng.fn_names[ng.fn_count] = scan.tok.slice;
                 ng.fn_offsets[ng.fn_count] = 0;
                 ng.fn_ret_types[ng.fn_count] = scan.type_name;
                 ng.fn_count = ng.fn_count + 1;
             } else {
-                ng_fail(ng, "native codegen error: too many functions (4096)");
+                ng_fail(ng, "native codegen error: the function table is full");
             }
         }
         scan = scan.next;
     }
 
-    let fn_has_offset: *mut bool = arena_alloc(&mut ng_arena, NG_FN_CAP * 8).as(*mut bool);
+    let fn_has_offset: *mut bool = arena_alloc(&mut ng_arena, ng.fn_cap * 8).as(*mut bool);
     let mut fz: usize = 0;
-    while fz < NG_FN_CAP {
+    while fz < ng.fn_cap {
         fn_has_offset[fz] = false;
         fz = fz + 1;
     }
@@ -4144,7 +4152,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     fi_idx = fi_idx + 1;
                 }
                 if !found_fn {
-                    if ng.fn_count < NG_FN_CAP {
+                    if ng.fn_count < ng.fn_cap {
                         ng.fn_names[ng.fn_count] = decl.tok.slice;
                         ng.fn_offsets[ng.fn_count] = code.len;
                         ng.fn_ret_types[ng.fn_count] = decl.type_name;

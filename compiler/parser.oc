@@ -1196,33 +1196,37 @@ struct VarInfo {
 // Call summaries: effect of each function on the arena behind its pointer parameters
 // (0 = none, 1 = may reset, 2 = may deinit). 16 parameter slots per function.
 struct FnEffects {
-    names: [1024]string,
-    index: [2048]u32, // open-addressing hash of names: 1 + slot, 0 = empty
-    effects: [16384]u8,
+    // A row per function with a body (16 entries per row for the per-parameter tables), in
+    // arrays sized to the program: cap rows (#155).
+    cap: usize,
+    names: *mut string,
+    index: *mut u32, // open-addressing hash of names, index_cap slots: 1 + slot, 0 = empty
+    index_cap: usize,
+    effects: *mut u8,
     // borrows[f * 16 + n]: the value returned by function f may point into the arena behind
     // its parameter n (f allocates from it, directly or through its callees).
-    borrows: [16384]bool,
+    borrows: *mut bool,
     // views[f * 16 + n]: the value returned by f may point into the memory its parameter n
     // points to (a view such as trim(s) or s[1..]): it borrows whatever argument n borrows.
-    views: [16384]bool,
+    views: *mut bool,
     // outs[f * 16 + m]: bit n set if f stores into what its pointer parameter m points to a
     // view of its parameter n (split_once's out), so that target then borrows argument n too.
-    outs: [16384]u32,
+    outs: *mut u32,
     // The same two summaries counting only addresses of the memory parameter n points to (n
     // itself, &n.f, n[..]), not values loaded through it: storing a string read from *n is not
     // storing a pointer to *n. fx.addr selects them while they are computed.
-    views_addr: [16384]bool,
-    outs_addr: [16384]u32,
+    views_addr: *mut bool,
+    outs_addr: *mut u32,
     // out_allocs[f * 16 + m]: bit n set if f stores, through its pointer parameter m, memory
     // allocated from the arena behind its parameter n (`*out = arena_alloc(a, 8)`), so the
     // caller's target for m then borrows that arena (#146).
-    out_allocs: [16384]u32,
+    out_allocs: *mut u32,
     addr: bool,
     // esc[f]: bit n set if f may store a view of its parameter n where no pointer parameter
     // names the memory (through a pointer read from memory, a pointer held in a struct, or a
     // local merely derived from a parameter): that argument may outlive the call (#138).
-    esc: [1024]u32,
-    esc_addr: [1024]u32,
+    esc: *mut u32,
+    esc_addr: *mut u32,
     // While one function is summarized: for each parameter m, the names viewing it (loose,
     // pnames[(m * 2) * 512 ..]) and holding its address (pnames[(m * 2 + 1) * 512 ..]).
     pnames: [16384]string,
@@ -1230,20 +1234,20 @@ struct FnEffects {
     cur_fn: *mut AstNode,
     program: *mut AstNode,
     esc_now: bool, // set by fx_find_escapes: the parameter being summarized may escape
-    fd_closes: [16384]bool,
-    fd_returns: [1024]bool,
-    ret_tainted: [1024]bool, // syntactic fallback, for a callee not checked yet (recursion)
+    fd_closes: *mut bool,
+    fd_returns: *mut bool,
+    ret_tainted: *mut bool, // syntactic fallback, for a callee not checked yet (recursion)
     // Taint summaries recorded while each function is checked (callees are checked first):
     // masks over the function's parameters as in VarInfo.cmd_taint. ret_*: what the result
     // may hold; sink_*: parameters that reach a command / path sink; out_*[f * 16 + m]: what f
     // may store into the memory its parameter m points to.
-    checked: [1024]bool,
-    ret_cmd: [1024]u32,
-    ret_path: [1024]u32,
-    sink_cmd: [1024]u32,
-    sink_path: [1024]u32,
-    out_cmd: [16384]u32,
-    out_path: [16384]u32,
+    checked: *mut bool,
+    ret_cmd: *mut u32,
+    ret_path: *mut u32,
+    sink_cmd: *mut u32,
+    sink_path: *mut u32,
+    out_cmd: *mut u32,
+    out_path: *mut u32,
     // names of the function being summarized whose elements are numbers (s: string, p: *u8,
     // buf: [64]u8): s[i] reads a number, never a view
     scalar_names: [512]string,
@@ -1320,7 +1324,7 @@ fn validator_is_arena_deinit(v: *mut Validator, name: string) -> bool {
 fn validator_mark_deinit(v: *mut Validator, name: string) -> bool {
     if validator_is_arena_deinit(v, name) { return true; }
     if v.deinit_count >= 128 {
-        print("security error: validator deinit table capacity exceeded");
+        print("error: compiler limit: a function deinitializes more than 128 arenas");
         v.has_error = true;
         return false;
     }
@@ -1477,23 +1481,23 @@ fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return false;
 }
 
-fn fx_hash(name: string) -> usize {
+fn fx_hash(name: string, cap: usize) -> usize {
     let mut h: u64 = 14695981039346656037; // FNV-1a
     let mut i: usize = 0;
     while i < name.len {
         h = wrapping_mul(h ^ name[i].as(u64), 1099511628211);
         i = i + 1;
     }
-    return (h % 2048).as(usize);
+    return (h % cap.as(u64)).as(usize);
 }
 
 fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
     if fx == (0).as(*mut FnEffects) { return -1; }
-    let mut h: usize = fx_hash(fn_name);
+    let mut h: usize = fx_hash(fn_name, fx.index_cap);
     while fx.index[h] != 0 {
         let slot: usize = (fx.index[h] - 1).as(usize);
         if str_eq(fx.names[slot], fn_name) { return slot.as(i32); }
-        h = (h + 1) % 2048;
+        h = (h + 1) % fx.index_cap;
     }
     return -1;
 }
@@ -5575,7 +5579,7 @@ fn vsnap_alloc(v: *mut Validator) -> *mut VSnap {
     let size: usize = ((64).as(*VSnap) + 1).as(usize) - 64;
     let p: *mut VSnap = arena_alloc(v.snaps, size).as(*mut VSnap);
     if p.as(usize) == 0 {
-        print("security error: validator capacity exceeded: statements nested too deeply");
+        print("error: compiler limit: statements nested too deeply for the checkers");
         v.has_error = true;
     }
     return p;
@@ -5768,7 +5772,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
 
         if v.vars_count >= 512 {
             print_src_loc(v.srcmap, stmt.tok);
-            print("security error: validator symbol table capacity exceeded");
+            print("error: compiler limit: more than 512 parameters and variables in one function");
             v.has_error = true;
             return false;
         }
@@ -6324,7 +6328,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     while p != (0).as(*mut AstNode) {
         if v.vars_count >= 512 {
             print_src_loc(v.srcmap, p.tok);
-            print("security error: validator symbol table capacity exceeded");
+            print("error: compiler limit: more than 512 parameters and variables in one function");
             v.has_error = true;
             return false;
         }
@@ -6497,7 +6501,14 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         }
         top = top.next;
     }
-    let mut fx_arena: Arena = arena_init(33554432); // summaries, then if/loop snapshots (v.snaps)
+    let mut n_fns: usize = 1;
+    let mut cd: *mut AstNode = root.left;
+    while cd != (0).as(*mut AstNode) {
+        if cd.tag == NODE_FN && cd.right != (0).as(*mut AstNode) { n_fns = n_fns + 1; }
+        cd = cd.next;
+    }
+    // summaries (about 500 bytes a function), then if/loop snapshots (v.snaps, 32 MiB)
+    let mut fx_arena: Arena = arena_init(33554432 + 1048576 + n_fns * 1024);
     let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 1048576);
     if fx_raw.as(usize) == 0 {
         arena_deinit(&mut fx_arena);
@@ -6508,11 +6519,30 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     fx.overflow = false;
     fx.program = root; // struct field types, to tell an embedded field from a pointer (#138)
     fx.count = 0;
-    let mut hi: usize = 0;
-    while hi < 2048 {
-        fx.index[hi] = 0;
-        hi = hi + 1;
-    }
+    fx.cap = n_fns;
+    fx.index_cap = n_fns * 2 + 1; // at most half full
+    let fa: *mut Arena = &mut fx_arena; // fresh memory: every table starts zeroed
+    fx.names = arena_alloc(fa, n_fns * 16).as(*mut string);
+    fx.index = arena_alloc(fa, fx.index_cap * 4).as(*mut u32);
+    fx.effects = arena_alloc(fa, n_fns * 16).as(*mut u8);
+    fx.borrows = arena_alloc(fa, n_fns * 16).as(*mut bool);
+    fx.views = arena_alloc(fa, n_fns * 16).as(*mut bool);
+    fx.views_addr = arena_alloc(fa, n_fns * 16).as(*mut bool);
+    fx.fd_closes = arena_alloc(fa, n_fns * 16).as(*mut bool);
+    fx.outs = arena_alloc(fa, n_fns * 64).as(*mut u32);
+    fx.outs_addr = arena_alloc(fa, n_fns * 64).as(*mut u32);
+    fx.out_allocs = arena_alloc(fa, n_fns * 64).as(*mut u32);
+    fx.out_cmd = arena_alloc(fa, n_fns * 64).as(*mut u32);
+    fx.out_path = arena_alloc(fa, n_fns * 64).as(*mut u32);
+    fx.esc = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.esc_addr = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.ret_cmd = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.ret_path = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.sink_cmd = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.sink_path = arena_alloc(fa, n_fns * 4).as(*mut u32);
+    fx.fd_returns = arena_alloc(fa, n_fns).as(*mut bool);
+    fx.ret_tainted = arena_alloc(fa, n_fns).as(*mut bool);
+    fx.checked = arena_alloc(fa, n_fns).as(*mut bool);
     let mut decl: *mut AstNode = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
@@ -6524,15 +6554,15 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
             }
             if p_count > 16 {
                 print_src_loc(m, decl.tok);
-                print("security error: function parameter limit (16) exceeded");
+                print("error: compiler limit: a function takes at most 16 parameters");
                 arena_deinit(&mut fx_arena);
                 return false;
             }
             if decl.right != (0).as(*mut AstNode) {
-                if fx.count < 1024 {
+                if fx.count < fx.cap {
                     fx.names[fx.count] = decl.tok.slice;
-                    let mut h: usize = fx_hash(decl.tok.slice);
-                    while fx.index[h] != 0 { h = (h + 1) % 2048; } // at most 1024 of 2048 used
+                    let mut h: usize = fx_hash(decl.tok.slice, fx.index_cap);
+                    while fx.index[h] != 0 { h = (h + 1) % fx.index_cap; }
                     fx.index[h] = (fx.count + 1).as(u32);
                     fx.fd_returns[fx.count] = false;
                     fx.ret_tainted[fx.count] = false;
@@ -6548,11 +6578,6 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
                         om = om + 1;
                     }
                     fx.count = fx.count + 1;
-                } else {
-                    print_src_loc(m, decl.tok);
-                    print("security error: validator function summary capacity (1024) exceeded");
-                    arena_deinit(&mut fx_arena);
-                    return false;
                 }
             }
         }
@@ -6563,7 +6588,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     let mut fx_iters: u32 = 0;
     while changed {
         fx_iters = fx_iters + 1;
-        if fx_iters > 1024 {
+        if fx_iters > 1024 + fx.count.as(u32) { // each pass that changes something sets a bit
             fx.overflow = true;
             break;
         }
@@ -6573,7 +6598,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         while decl != (0).as(*mut AstNode) {
             if decl.tag == NODE_FN {
                 if decl.right != (0).as(*mut AstNode) {
-                    if slot < 1024 {
+                    if slot < fx.count {
                         let mut ret_ptr: bool = decl.type_name.len > 0;
                         if is_scalar_value_type(decl.type_name) { ret_ptr = false; }
                         if is_float_type_name(decl.type_name) { ret_ptr = false; }
@@ -6607,14 +6632,14 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         }
     }
     if fx.overflow {
-        print("security error: validator alias analysis capacity exceeded");
+        print("error: compiler limit: the alias analysis did not fit its tables (very long call chains or many pointer names in one function)");
         arena_deinit(&mut fx_arena);
         return false;
     }
 
     // Callees are checked before their callers, so each call sees the taint summary of the
     // function it calls (a call back into a function still being checked does not).
-    let mut by_slot: [1024]*mut AstNode = [(0).as(*mut AstNode)];
+    let by_slot: *mut *mut AstNode = arena_alloc(&mut fx_arena, fx.cap * 8).as(*mut *mut AstNode);
     let mut slot_n: usize = 0;
     decl = root.left;
     while decl != (0).as(*mut AstNode) {
@@ -6625,18 +6650,18 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
                     return false;
                 }
             } else {
-                if slot_n < 1024 { by_slot[slot_n] = decl; }
+                if slot_n < fx.cap { by_slot[slot_n] = decl; }
                 slot_n = slot_n + 1;
             }
         }
         decl = decl.next;
     }
-    let mut seen: [1024]bool = [false];
-    let mut order: [1024]usize = [0];
+    let seen: *mut bool = arena_alloc(&mut fx_arena, fx.cap).as(*mut bool);
+    let order: *mut usize = arena_alloc(&mut fx_arena, fx.cap * 8).as(*mut usize);
     let mut order_n: usize = 0;
     let mut si: usize = 0;
     while si < fx.count {
-        callee_first_order(fx, (&by_slot).as(**mut AstNode), si, (&mut seen).as(*mut bool), (&mut order).as(*mut usize), &mut order_n);
+        callee_first_order(fx, by_slot.as(**mut AstNode), si, seen, order, &mut order_n);
         si = si + 1;
     }
     let mut oi: usize = 0;
