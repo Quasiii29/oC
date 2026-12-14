@@ -1236,7 +1236,20 @@ fn main(argc: i32, argv: **u8) -> i32 {
         arena_deinit(&mut arena);
         return 1;
     }
-    if is_check && !is_native { // everything the compiler checks has passed; no code is made
+    // A program starts at fn main(). A module without one (a library) is a valid file to check,
+    // so only build and run require it: one error on both backends, not a linker's (#153).
+    let main_fn: *mut AstNode = program_find_fn(prog, "main");
+    let has_main: bool = main_fn != (0).as(*mut AstNode) && main_fn.right != (0).as(*mut AstNode);
+    if !has_main && !is_check {
+        print_str_raw("error: '");
+        print_str_raw(in_file_str);
+        print("' has no 'main' function: occ build and occ run start a program at fn main()");
+        buf_deinit(&mut combined_buf);
+        arena_deinit(&mut arena);
+        return 1;
+    }
+    // everything the compiler checks has passed; no code is made (the native image needs a main)
+    if is_check && (!is_native || !has_main) {
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);
         return 0;

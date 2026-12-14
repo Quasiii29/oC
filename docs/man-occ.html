@@ -213,7 +213,7 @@ All 4 suites completed successfully.</code></pre>
 
         <h3 id="check"><code>check &lt;input.oc&gt;</code></h3>
         <p>
-          Parses the program and runs every checker (types, lifetimes and borrows, escape, descriptor and taint tracking) exactly as <code>build</code> does, but makes no code and writes no file. It exits <code>0</code> when the program is accepted, printing nothing, and <code>1</code> with the diagnostics when it is not. With <code>--backend native</code> the native code generator runs as well and its image is discarded, so the native backend's own limits are reported too. This is the command editors and scripts use.
+          Parses the program and runs every checker (types, lifetimes and borrows, escape, descriptor and taint tracking) exactly as <code>build</code> does, but makes no code and writes no file. It exits <code>0</code> when the program is accepted, printing nothing, and <code>1</code> with the diagnostics when it is not. With <code>--backend native</code> the native code generator runs as well and its image is discarded, so the native backend's own limits are reported too. A module without <code>fn main()</code> (a library) is accepted: only <code>build</code> and <code>run</code> need an entry point. This is the command editors and scripts use.
         </p>
         <ul>
           <li><code>--assume-path P</code>: check the text of <em>input.oc</em> as if it were the file <code>P</code>. Diagnostics name <code>P</code> and its imports resolve from <code>P</code>'s directory. With <code>-</code> as the input, the text is read from standard input, which is how an editor checks a buffer it has not saved; <code>-</code> requires <code>--assume-path</code>.</li>
