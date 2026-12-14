@@ -113,7 +113,12 @@ def to_range(line_text, line, col):
     return {"start": {"line": line, "character": a}, "end": {"line": line, "character": max(b, a)}}
 
 
+PARSE_ERROR = object()  # a framed message whose body is not JSON in UTF-8
+
+
 def read_message(stream):
+    """The next message: a dict (or other JSON value), {} for a frame without a length,
+    PARSE_ERROR for one that cannot be decoded, None at the end of input."""
     length = None
     while True:
         header = stream.readline()
@@ -124,10 +129,16 @@ def read_message(stream):
             break
         name, _, value = header.decode("ascii", "replace").partition(":")
         if name.strip().lower() == "content-length":
-            length = int(value.strip())
+            try:
+                length = int(value.strip())
+            except ValueError:
+                return PARSE_ERROR
     if length is None:
         return {}
-    return json.loads(stream.read(length).decode("utf-8"))
+    try:
+        return json.loads(stream.read(length).decode("utf-8"))
+    except ValueError:  # not JSON, or not UTF-8 (UnicodeDecodeError is a ValueError)
+        return PARSE_ERROR
 
 
 class Index:
@@ -586,10 +597,14 @@ def main():
         msg = read_message(stdin)
         if msg is None:
             sys.exit(0 if server.shutdown_requested else 1)
-        if msg:
+        if msg is PARSE_ERROR:  # answer and go on with the next message, as LSP expects
+            server.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
+        elif not isinstance(msg, dict):
+            server.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}})
+        elif msg:
             try:
                 server.handle(msg)
-            except (KeyError, TypeError) as e:
+            except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
                 if "id" in msg:
                     server.send({"jsonrpc": "2.0", "id": msg["id"],
                                  "error": {"code": -32602, "message": "invalid params: %s" % e}})
