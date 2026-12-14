@@ -45,6 +45,10 @@ class Client:
                     length = int(value)
             self.inbox.put(json.loads(out.read(length)))
 
+    def send_raw(self, body):
+        self.proc.stdin.write(b"Content-Length: %d\r\n\r\n" % len(body) + body)
+        self.proc.stdin.flush()
+
     def send(self, msg):
         msg["jsonrpc"] = "2.0"
         body = json.dumps(msg).encode("utf-8")
@@ -102,6 +106,13 @@ def run(work):
     caps = c.request("initialize", {"processId": os.getpid(), "rootUri": d.as_uri(), "capabilities": {}})
     check("initialize: full document sync", caps["capabilities"]["textDocumentSync"]["change"] == 1, caps)
     c.notify("initialized", {})
+
+    # A malformed message gets an error reply, and the server keeps going (everything below).
+    for what, body, code in (("not JSON", b"{bad}", -32700), ("not UTF-8", b"\xff\xfe\xfd\xfc", -32700),
+                             ("JSON but not an object", b"[1, 2]", -32600)):
+        c.send_raw(body)
+        m = c.wait(lambda m: "error" in m and m.get("id", 0) is None, "an error reply")
+        check("a message that is %s: error %d" % (what, code), m["error"]["code"] == code, m)
 
     # An unsaved buffer with an error: reported at the token, with severity, code and source.
     bad = "fn main() {\n    let x: i32 = 1;\n    print(y);\n}\n"
