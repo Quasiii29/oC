@@ -1,0 +1,2 @@
+// A program without fn main: build and run say so in one error, on both backends (#153).
+fn f() -> i32 { return 1; }

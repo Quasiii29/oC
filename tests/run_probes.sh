@@ -81,6 +81,7 @@ check_case() {
 }
 for backend in c native; do
   check_case "accepted program ($backend): exit 0, no output, no files" 0 "" "$OCC" check "$WORK/good.oc" --backend "$backend"
+  check_case "a module without main (a library) is accepted ($backend)" 0 "" "$OCC" check "$WORK/lib.oc" --backend "$backend"
 done
 check_case "rejected program: file:line:col diagnostic, exit 1" 1 "$WORK/bad.oc:3:11: error: undefined variable 'y'" "$OCC" check "$WORK/bad.oc"
 check_case "stdin with --assume-path: reported as that file" 1 "src/app.oc:3:11: error: undefined variable 'y'" sh -c '"$1" check - --assume-path src/app.oc < "$2"' sh "$OCC" "$WORK/bad.oc"

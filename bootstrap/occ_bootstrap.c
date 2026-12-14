@@ -26207,7 +26207,17 @@ int main(int argc, char** argv) {
     arena_deinit((&(arena)));
     return ((int32_t)1);
     }
-    if ((is_check && (!is_native))) {
+    AstNode* main_fn = program_find_fn(prog, (oc_string){ .ptr = (const uint8_t*)("main"), .len = sizeof("main") - 1 });
+    bool has_main = (__OC_SEQ(main_fn, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(main_fn))->right), !=, ((AstNode*)(0))));
+    if (((!has_main) && (!is_check))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(in_file_str);
+    __oc_print_bytes("' has no 'main' function: occ build and occ run start a program at fn main()", sizeof("' has no 'main' function: occ build and occ run start a program at fn main()") - 1);
+    buf_deinit((&(combined_buf)));
+    arena_deinit((&(arena)));
+    return ((int32_t)1);
+    }
+    if ((is_check && ((!is_native) || (!has_main)))) {
     buf_deinit((&(combined_buf)));
     arena_deinit((&(arena)));
     return ((int32_t)0);
