@@ -443,8 +443,16 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
         <ul>
           <li><strong>Arguments:</strong> the first 6 argument words travel in registers and the rest on the stack. A string counts as 2 words, a <code>&lt;= 32 B</code> struct as 1 per 8 bytes, and any <code>&gt; 32 B</code> struct as a pointer argument (copied into the callee frame). <code>win32_*</code> imports and syscalls take at most 6 words.</li>
           <li><strong>Struct values (&gt;32 B supported):</strong> structs up to 32 B pass/return in <code>%rax</code>/<code>%rdx</code>/<code>%rcx</code>/<code>%r8</code>; structs larger than 32 B pass by pointer (callee copy) and return via a hidden <code>__sret</code> caller slot using <code>rep movsb</code> / <code>rep stosq</code>, including <code>T!E</code> error unions and nested struct literals.</li>
-          <li><strong>Arena-backed tables:</strong> up to 4096 functions, 65536 call fixups, 32768 RIP-relative data/BSS relocations, 4096 IAT fixups, 2048 locals per function, 512 structs (8192 fields), 2048 top-level constants, 8 MiB machine code (<code>.text</code>), and 2 MiB constants/strings (<code>.rodata</code>/<code>.rdata</code>).</li>
+          <li><strong>Arena-backed tables:</strong> as many functions as the program has, 65536 call fixups, 32768 RIP-relative data/BSS relocations, 4096 IAT fixups, 2048 locals per function, 512 structs (8192 fields), 2048 top-level constants, 8 MiB machine code (<code>.text</code>), and 2 MiB constants/strings (<code>.rodata</code>/<code>.rdata</code>).</li>
           <li><strong>Targets &amp; Floats:</strong> Linux Static PIE ELF64 (<code>ET_DYN</code>) and Windows PE32+ with strict W^X segments, pure-integer 0-ULP IEEE-754 float parsing (<code>std/sys/float_bits.oc</code>), and hardware overflow/bounds/null/FP traps. No optimization passes are run in single-pass native mode.</li>
+        </ul>
+        <p id="limits">
+          <strong>Compiler limits (both backends).</strong> The number of functions in a program, imported ones included, is not limited: the checkers size their tables to it. These limits remain; reaching one is an error that names it, at the place that reaches it:
+        </p>
+        <ul>
+          <li>16 parameters per function, and 512 parameters and local variables together in one function.</li>
+          <li>128 arenas deinitialized in one function, and 1024 instantiations of generic functions and structs in a program.</li>
+          <li>Expressions nested up to 1000 levels deep, and 2 MiB per source file.</li>
         </ul>
       </section>
 
