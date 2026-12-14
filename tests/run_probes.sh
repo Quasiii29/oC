@@ -192,6 +192,30 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Many functions: the checkers and the native backend size their tables to the program ==="
+WORK="$(mktemp -d)"
+# 2,200 functions in two modules plus std/math.oc (the old fixed tables held 1,024 / 4,096)
+python3 -c '
+import sys
+d = sys.argv[1]
+open(d + "/m1.oc", "w").write("".join("fn a%d(x: i64) -> i64 { return x + %d; }\n" % (i, i) for i in range(1100)))
+open(d + "/m2.oc", "w").write("import \"m1.oc\";\nimport \"std/math.oc\";\n"
+    + "".join("fn b%d(x: i64) -> i64 { return a%d(x); }\n" % (i, i) for i in range(1100))
+    + "fn main() {\n    print(b0(1));\n    print(b1099(1));\n}\n")
+' "$WORK"
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/m2.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "1 1100 " ]; then
+    echo "  [PASS] 2,200 functions in two modules build and run ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] 2,200 functions ($backend) printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== [1/4] + [2/4] Compile-Time Rejection and Runtime Trap Probes (C & Native Backends) ==="
 probe_log="$(mktemp)"
 if ! "$ROOT/tests/run_probe_lists.sh" "$OCC" | tee "$probe_log"; then

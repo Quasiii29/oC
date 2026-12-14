@@ -440,7 +440,6 @@ static const uint32_t NODE_BREAK = 27;
 static const uint32_t NODE_CONTINUE = 28;
 static const uint32_t PARSE_MAX_DEPTH = 1000;
 static const size_t CG_FLAT_CHAIN = 32;
-static const size_t NG_FN_CAP = 4096;
 static const size_t NG_FIXUP_CAP = 65536;
 static const size_t NG_RELOC_CAP = 262144;
 static const size_t NG_IAT_CAP = 4096;
@@ -623,33 +622,35 @@ struct VarInfo {
 };
 
 struct FnEffects {
-    oc_string names[1024];
-    uint32_t index[2048];
-    uint8_t effects[16384];
-    bool borrows[16384];
-    bool views[16384];
-    uint32_t outs[16384];
-    bool views_addr[16384];
-    uint32_t outs_addr[16384];
-    uint32_t out_allocs[16384];
+    size_t cap;
+    oc_string* names;
+    uint32_t* index;
+    size_t index_cap;
+    uint8_t* effects;
+    bool* borrows;
+    bool* views;
+    uint32_t* outs;
+    bool* views_addr;
+    uint32_t* outs_addr;
+    uint32_t* out_allocs;
     bool addr;
-    uint32_t esc[1024];
-    uint32_t esc_addr[1024];
+    uint32_t* esc;
+    uint32_t* esc_addr;
     oc_string pnames[16384];
     size_t pcount[32];
     AstNode* cur_fn;
     AstNode* program;
     bool esc_now;
-    bool fd_closes[16384];
-    bool fd_returns[1024];
-    bool ret_tainted[1024];
-    bool checked[1024];
-    uint32_t ret_cmd[1024];
-    uint32_t ret_path[1024];
-    uint32_t sink_cmd[1024];
-    uint32_t sink_path[1024];
-    uint32_t out_cmd[16384];
-    uint32_t out_path[16384];
+    bool* fd_closes;
+    bool* fd_returns;
+    bool* ret_tainted;
+    bool* checked;
+    uint32_t* ret_cmd;
+    uint32_t* ret_path;
+    uint32_t* sink_cmd;
+    uint32_t* sink_path;
+    uint32_t* out_cmd;
+    uint32_t* out_path;
     oc_string scalar_names[512];
     size_t scalar_count;
     oc_string ptr_names[512];
@@ -800,6 +801,7 @@ struct NativeGen {
     size_t* fn_offsets;
     oc_string* fn_ret_types;
     size_t fn_count;
+    size_t fn_cap;
     size_t* fixup_offsets;
     oc_string* fixup_names;
     bool* fixup_is_6byte;
@@ -1118,7 +1120,7 @@ oc_string get_ident_name(AstNode* expr);
 oc_string get_underlying_address_of(AstNode* expr);
 uint8_t fx_param_effect(FnEffects* fx, oc_string fn_name, size_t idx);
 bool fx_param_borrows(FnEffects* fx, oc_string fn_name, size_t idx);
-size_t fx_hash(oc_string name);
+size_t fx_hash(oc_string name, size_t cap);
 int32_t fx_lookup(FnEffects* fx, oc_string fn_name);
 bool fx_param_views(FnEffects* fx, oc_string fn_name, size_t idx);
 bool fx_param_views_addr(FnEffects* fx, oc_string fn_name, size_t idx);
@@ -5320,7 +5322,7 @@ bool validator_mark_deinit(Validator* v, oc_string name) {
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(v))->deinit_count), >=, ((size_t)128))) {
-    __oc_print_bytes("security error: validator deinit table capacity exceeded", sizeof("security error: validator deinit table capacity exceeded") - 1);
+    __oc_print_bytes("error: compiler limit: a function deinitializes more than 128 arenas", sizeof("error: compiler limit: a function deinitializes more than 128 arenas") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -5522,27 +5524,27 @@ bool fx_param_borrows(FnEffects* fx, oc_string fn_name, size_t idx) {
     return false;
 }
 
-size_t fx_hash(oc_string name) {
+size_t fx_hash(oc_string name, size_t cap) {
     uint64_t h = ((uint64_t)14695981039346656037ULL);
     size_t i = ((size_t)0);
     while (__OC_SEQ(i, <, ((name).len))) {
     h = __OC_WRAP(mul, (__OC_BIT(h, ^, ({ __auto_type _v = (__oc_index_str(name, i)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; }))), (((uint64_t)1099511628211)));
     i = __OC_ADD(i, ((size_t)1));
     }
-    return ({ __auto_type _v = (__OC_MOD(h, ((uint64_t)2048))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    return ({ __auto_type _v = (__OC_MOD(h, ({ __auto_type _v = (cap); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; }))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
 }
 
 int32_t fx_lookup(FnEffects* fx, oc_string fn_name) {
     if (__OC_SEQ(fx, ==, ((FnEffects*)(0)))) {
     return ((int32_t)(-(int64_t)1));
     }
-    size_t h = fx_hash(fn_name);
+    size_t h = fx_hash(fn_name, ((__oc_notnull(fx))->index_cap));
     while (__OC_SEQ(__OC_AT((((__oc_notnull(fx))->index)), (h)), !=, ((uint32_t)0))) {
     size_t slot = ({ __auto_type _v = (__OC_SUB(__OC_AT((((__oc_notnull(fx))->index)), (h)), ((uint32_t)1))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     if (str_eq(__OC_AT((((__oc_notnull(fx))->names)), (slot)), fn_name)) {
     return ({ __auto_type _v = (slot); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
     }
-    h = __OC_MOD(__OC_ADD(h, ((size_t)1)), ((size_t)2048));
+    h = __OC_MOD(__OC_ADD(h, ((size_t)1)), ((__oc_notnull(fx))->index_cap));
     }
     return ((int32_t)(-(int64_t)1));
 }
@@ -11060,7 +11062,7 @@ VSnap* vsnap_alloc(Validator* v) {
     size_t size = __OC_SUB(((size_t)((((VSnap*)(64)) + 1))), ((size_t)64));
     VSnap* p = ((VSnap*)(arena_alloc(((__oc_notnull(v))->snaps), size)));
     if (__OC_SEQ(((size_t)(p)), ==, ((size_t)0))) {
-    __oc_print_bytes("security error: validator capacity exceeded: statements nested too deeply", sizeof("security error: validator capacity exceeded: statements nested too deeply") - 1);
+    __oc_print_bytes("error: compiler limit: statements nested too deeply for the checkers", sizeof("error: compiler limit: statements nested too deeply for the checkers") - 1);
     ((__oc_notnull(v))->has_error) = true;
     }
     return p;
@@ -11276,7 +11278,7 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (__OC_SEQ(((__oc_notnull(v))->vars_count), >=, ((size_t)512))) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
+    __oc_print_bytes("error: compiler limit: more than 512 parameters and variables in one function", sizeof("error: compiler limit: more than 512 parameters and variables in one function") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
@@ -11848,7 +11850,7 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((v).vars_count), >=, ((size_t)512))) {
     print_src_loc(((v).srcmap), ((__oc_notnull(p))->tok));
-    __oc_print_bytes("security error: validator symbol table capacity exceeded", sizeof("security error: validator symbol table capacity exceeded") - 1);
+    __oc_print_bytes("error: compiler limit: more than 512 parameters and variables in one function", sizeof("error: compiler limit: more than 512 parameters and variables in one function") - 1);
     ((v).has_error) = true;
     return false;
     }
@@ -12081,7 +12083,15 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     top = ((__oc_notnull(top))->next);
     }
-    Arena fx_arena = arena_init(((size_t)33554432));
+    size_t n_fns = ((size_t)1);
+    AstNode* cd = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(cd, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(cd))->tag), ==, NODE_FN) && __OC_SEQ(((__oc_notnull(cd))->right), !=, ((AstNode*)(0))))) {
+    n_fns = __OC_ADD(n_fns, ((size_t)1));
+    }
+    cd = ((__oc_notnull(cd))->next);
+    }
+    Arena fx_arena = arena_init(__OC_ADD(__OC_ADD(((size_t)33554432), ((size_t)1048576)), __OC_MUL(n_fns, ((size_t)1024))));
     uint8_t* fx_raw = arena_alloc((&(fx_arena)), ((size_t)1048576));
     if (__OC_SEQ(((size_t)(fx_raw)), ==, ((size_t)0))) {
     arena_deinit((&(fx_arena)));
@@ -12092,11 +12102,30 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     ((__oc_notnull(fx))->overflow) = false;
     ((__oc_notnull(fx))->program) = root;
     ((__oc_notnull(fx))->count) = ((size_t)0);
-    size_t hi = ((size_t)0);
-    while (__OC_SEQ(hi, <, ((size_t)2048))) {
-    __OC_AT((((__oc_notnull(fx))->index)), (hi)) = ((uint32_t)0);
-    hi = __OC_ADD(hi, ((size_t)1));
-    }
+    ((__oc_notnull(fx))->cap) = n_fns;
+    ((__oc_notnull(fx))->index_cap) = __OC_ADD(__OC_MUL(n_fns, ((size_t)2)), ((size_t)1));
+    Arena* fa = (&(fx_arena));
+    ((__oc_notnull(fx))->names) = ((oc_string*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->index) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(((__oc_notnull(fx))->index_cap), ((size_t)4)))));
+    ((__oc_notnull(fx))->effects) = ((uint8_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->borrows) = ((bool*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->views) = ((bool*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->views_addr) = ((bool*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->fd_closes) = ((bool*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)16)))));
+    ((__oc_notnull(fx))->outs) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)64)))));
+    ((__oc_notnull(fx))->outs_addr) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)64)))));
+    ((__oc_notnull(fx))->out_allocs) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)64)))));
+    ((__oc_notnull(fx))->out_cmd) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)64)))));
+    ((__oc_notnull(fx))->out_path) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)64)))));
+    ((__oc_notnull(fx))->esc) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->esc_addr) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->ret_cmd) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->ret_path) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->sink_cmd) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->sink_path) = ((uint32_t*)(arena_alloc(fa, __OC_MUL(n_fns, ((size_t)4)))));
+    ((__oc_notnull(fx))->fd_returns) = ((bool*)(arena_alloc(fa, n_fns)));
+    ((__oc_notnull(fx))->ret_tainted) = ((bool*)(arena_alloc(fa, n_fns)));
+    ((__oc_notnull(fx))->checked) = ((bool*)(arena_alloc(fa, n_fns)));
     AstNode* decl = ((__oc_notnull(root))->left);
     while (__OC_SEQ(decl, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(decl))->tag), ==, NODE_FN)) {
@@ -12108,16 +12137,16 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     if (__OC_SEQ(p_count, >, ((size_t)16))) {
     print_src_loc(m, ((__oc_notnull(decl))->tok));
-    __oc_print_bytes("security error: function parameter limit (16) exceeded", sizeof("security error: function parameter limit (16) exceeded") - 1);
+    __oc_print_bytes("error: compiler limit: a function takes at most 16 parameters", sizeof("error: compiler limit: a function takes at most 16 parameters") - 1);
     arena_deinit((&(fx_arena)));
     return false;
     }
     if (__OC_SEQ(((__oc_notnull(decl))->right), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(fx))->count), <, ((size_t)1024))) {
+    if (__OC_SEQ(((__oc_notnull(fx))->count), <, ((__oc_notnull(fx))->cap))) {
     __OC_AT((((__oc_notnull(fx))->names)), (((__oc_notnull(fx))->count))) = ((((__oc_notnull(decl))->tok)).slice);
-    size_t h = fx_hash(((((__oc_notnull(decl))->tok)).slice));
+    size_t h = fx_hash(((((__oc_notnull(decl))->tok)).slice), ((__oc_notnull(fx))->index_cap));
     while (__OC_SEQ(__OC_AT((((__oc_notnull(fx))->index)), (h)), !=, ((uint32_t)0))) {
-    h = __OC_MOD(__OC_ADD(h, ((size_t)1)), ((size_t)2048));
+    h = __OC_MOD(__OC_ADD(h, ((size_t)1)), ((__oc_notnull(fx))->index_cap));
     }
     __OC_AT((((__oc_notnull(fx))->index)), (h)) = ({ __auto_type _v = (__OC_ADD(((__oc_notnull(fx))->count), ((size_t)1))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; });
     __OC_AT((((__oc_notnull(fx))->fd_returns)), (((__oc_notnull(fx))->count))) = false;
@@ -12135,12 +12164,6 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     ((__oc_notnull(fx))->count) = __OC_ADD(((__oc_notnull(fx))->count), ((size_t)1));
     }
-    else {
-    print_src_loc(m, ((__oc_notnull(decl))->tok));
-    __oc_print_bytes("security error: validator function summary capacity (1024) exceeded", sizeof("security error: validator function summary capacity (1024) exceeded") - 1);
-    arena_deinit((&(fx_arena)));
-    return false;
-    }
     }
     }
     decl = ((__oc_notnull(decl))->next);
@@ -12149,7 +12172,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     uint32_t fx_iters = ((uint32_t)0);
     while (changed) {
     fx_iters = __OC_ADD(fx_iters, ((uint32_t)1));
-    if (__OC_SEQ(fx_iters, >, ((uint32_t)1024))) {
+    if (__OC_SEQ(fx_iters, >, __OC_ADD(((uint32_t)1024), ({ __auto_type _v = (((__oc_notnull(fx))->count)); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })))) {
     ((__oc_notnull(fx))->overflow) = true;
     break;
     }
@@ -12159,7 +12182,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     while (__OC_SEQ(decl, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(decl))->tag), ==, NODE_FN)) {
     if (__OC_SEQ(((__oc_notnull(decl))->right), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(slot, <, ((size_t)1024))) {
+    if (__OC_SEQ(slot, <, ((__oc_notnull(fx))->count))) {
     bool ret_ptr = __OC_SEQ(((((__oc_notnull(decl))->type_name)).len), >, ((size_t)0));
     if (is_scalar_value_type(((__oc_notnull(decl))->type_name))) {
     ret_ptr = false;
@@ -12203,11 +12226,11 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     }
     if (((__oc_notnull(fx))->overflow)) {
-    __oc_print_bytes("security error: validator alias analysis capacity exceeded", sizeof("security error: validator alias analysis capacity exceeded") - 1);
+    __oc_print_bytes("error: compiler limit: the alias analysis did not fit its tables (very long call chains or many pointer names in one function)", sizeof("error: compiler limit: the alias analysis did not fit its tables (very long call chains or many pointer names in one function)") - 1);
     arena_deinit((&(fx_arena)));
     return false;
     }
-    AstNode* by_slot[1024] = { ((AstNode*)(0)) };
+    AstNode** by_slot = ((AstNode**)(arena_alloc((&(fx_arena)), __OC_MUL(((__oc_notnull(fx))->cap), ((size_t)8)))));
     size_t slot_n = ((size_t)0);
     decl = ((__oc_notnull(root))->left);
     while (__OC_SEQ(decl, !=, ((AstNode*)(0)))) {
@@ -12219,7 +12242,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     }
     else {
-    if (__OC_SEQ(slot_n, <, ((size_t)1024))) {
+    if (__OC_SEQ(slot_n, <, ((__oc_notnull(fx))->cap))) {
     __OC_AT((by_slot), (slot_n)) = decl;
     }
     slot_n = __OC_ADD(slot_n, ((size_t)1));
@@ -12227,12 +12250,12 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     decl = ((__oc_notnull(decl))->next);
     }
-    bool seen[1024] = {0};
-    size_t order[1024] = {0};
+    bool* seen = ((bool*)(arena_alloc((&(fx_arena)), ((__oc_notnull(fx))->cap))));
+    size_t* order = ((size_t*)(arena_alloc((&(fx_arena)), __OC_MUL(((__oc_notnull(fx))->cap), ((size_t)8)))));
     size_t order_n = ((size_t)0);
     size_t si = ((size_t)0);
     while (__OC_SEQ(si, <, ((__oc_notnull(fx))->count))) {
-    callee_first_order(fx, ((AstNode**)((&(by_slot)))), si, ((bool*)((&(seen)))), ((size_t*)((&(order)))), (&(order_n)));
+    callee_first_order(fx, ((AstNode**)(by_slot)), si, seen, order, (&(order_n)));
     si = __OC_ADD(si, ((size_t)1));
     }
     size_t oi = ((size_t)0);
@@ -22570,14 +22593,14 @@ void ng_emit_store_param(CodeBuffer* code, size_t reg_idx, size_t total, int32_t
 }
 
 void ng_define_helper(NativeGen* ng, bool* has_offset, oc_string name, size_t off) {
-    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, NG_FN_CAP)) {
+    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, ((__oc_notnull(ng))->fn_cap))) {
     __OC_AT((((__oc_notnull(ng))->fn_names)), (((__oc_notnull(ng))->fn_count))) = name;
     __OC_AT((has_offset), (((__oc_notnull(ng))->fn_count))) = true;
     __OC_AT((((__oc_notnull(ng))->fn_offsets)), (((__oc_notnull(ng))->fn_count))) = off;
     ((__oc_notnull(ng))->fn_count) = __OC_ADD(((__oc_notnull(ng))->fn_count), ((size_t)1));
     }
     else {
-    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many functions (4096)"), .len = sizeof("native codegen error: too many functions (4096)") - 1 });
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: the function table is full"), .len = sizeof("native codegen error: the function table is full") - 1 });
     }
 }
 
@@ -23068,8 +23091,16 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     CodeBuffer data_buf = buf_init(((size_t)2097152));
     CodeBuffer* code = (&(code_buf));
     CodeBuffer* data = (&(data_buf));
-    Arena ng_arena = arena_init(((size_t)33554432));
-    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)16))))), .fn_count = ((size_t)0), .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_aligns = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .panic_loc = panic_loc, .loc_fn = false, .loc_save_off = ((int32_t)0), .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt = ((AstNode*)(0)), .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_inits = ((AstNode**)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
+    size_t fn_cap = ((size_t)256);
+    AstNode* fn_scan = ((__oc_notnull(root))->left);
+    while (__OC_SEQ(fn_scan, !=, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(fn_scan))->tag), ==, NODE_FN)) {
+    fn_cap = __OC_ADD(fn_cap, ((size_t)1));
+    }
+    fn_scan = ((__oc_notnull(fn_scan))->next);
+    }
+    Arena ng_arena = arena_init(__OC_ADD(((size_t)33554432), __OC_MUL(fn_cap, ((size_t)48))));
+    NativeGen ng_state = (NativeGen){ .fn_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(fn_cap, ((size_t)16))))), .fn_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(fn_cap, ((size_t)8))))), .fn_ret_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(fn_cap, ((size_t)16))))), .fn_count = ((size_t)0), .fn_cap = fn_cap, .fixup_offsets = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)16))))), .fixup_is_6byte = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIXUP_CAP, ((size_t)8))))), .fixup_count = ((size_t)0), .data_reloc_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_data = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_is_bss = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_RELOC_CAP, ((size_t)8))))), .data_reloc_count = ((size_t)0), .var_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_is_slice = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)16))))), .var_active = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_scope = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_arr_len = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_VAR_CAP, ((size_t)8))))), .var_count = ((size_t)0), .curr_off = ((int32_t)0), .scope_depth = ((int32_t)0), .sret_off = ((int32_t)0), .struct_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)16))))), .struct_sizes = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_aligns = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_STRUCT_CAP, ((size_t)8))))), .struct_count = ((size_t)0), .field_struct = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_offsets = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)8))))), .field_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FIELD_CAP, ((size_t)16))))), .field_count = ((size_t)0), .root = root, .fp_trap = fp_trap, .panic_loc = panic_loc, .loc_fn = false, .loc_save_off = ((int32_t)0), .arena_poison = arena_poison, .srcmap = m, .cur_ret = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt = ((AstNode*)(0)), .const_types = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_names = ((oc_string*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)16))))), .const_vals = ((uint64_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_inits = ((AstNode**)(arena_alloc((&(ng_arena)), __OC_MUL(NG_CONST_CAP, ((size_t)8))))), .const_count = ((size_t)0), .loop_start = ((size_t)0), .loop_depth = ((int32_t)0), .break_patches = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_depths = ((int32_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_BREAK_CAP, ((size_t)8))))), .break_count = ((size_t)0), .target = target, .has_error = false, .iat_fix_code = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_slot = ((size_t*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_IAT_CAP, ((size_t)8))))), .iat_fix_count = ((size_t)0) };
     NativeGen* ng = (&(ng_state));
     bool is_win = __OC_SEQ(target, ==, OC_TARGET_WINDOWS_X86_64);
     AstNode* scan = ((__oc_notnull(root))->left);
@@ -23176,23 +23207,23 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     }
     else {
     if (__OC_SEQ(((__oc_notnull(scan))->tag), ==, NODE_FN)) {
-    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, NG_FN_CAP)) {
+    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, ((__oc_notnull(ng))->fn_cap))) {
     __OC_AT((((__oc_notnull(ng))->fn_names)), (((__oc_notnull(ng))->fn_count))) = ((((__oc_notnull(scan))->tok)).slice);
     __OC_AT((((__oc_notnull(ng))->fn_offsets)), (((__oc_notnull(ng))->fn_count))) = ((size_t)0);
     __OC_AT((((__oc_notnull(ng))->fn_ret_types)), (((__oc_notnull(ng))->fn_count))) = ((__oc_notnull(scan))->type_name);
     ((__oc_notnull(ng))->fn_count) = __OC_ADD(((__oc_notnull(ng))->fn_count), ((size_t)1));
     }
     else {
-    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many functions (4096)"), .len = sizeof("native codegen error: too many functions (4096)") - 1 });
+    ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: the function table is full"), .len = sizeof("native codegen error: the function table is full") - 1 });
     }
     }
     }
     }
     scan = ((__oc_notnull(scan))->next);
     }
-    bool* fn_has_offset = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(NG_FN_CAP, ((size_t)8)))));
+    bool* fn_has_offset = ((bool*)(arena_alloc((&(ng_arena)), __OC_MUL(((__oc_notnull(ng))->fn_cap), ((size_t)8)))));
     size_t fz = ((size_t)0);
-    while (__OC_SEQ(fz, <, NG_FN_CAP)) {
+    while (__OC_SEQ(fz, <, ((__oc_notnull(ng))->fn_cap))) {
     __OC_AT((fn_has_offset), (fz)) = false;
     fz = __OC_ADD(fz, ((size_t)1));
     }
@@ -23285,7 +23316,7 @@ bool emit_native_image(AstNode* root, oc_string out_file_str, int32_t target, bo
     fi_idx = __OC_ADD(fi_idx, ((size_t)1));
     }
     if ((!found_fn)) {
-    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, NG_FN_CAP)) {
+    if (__OC_SEQ(((__oc_notnull(ng))->fn_count), <, ((__oc_notnull(ng))->fn_cap))) {
     __OC_AT((((__oc_notnull(ng))->fn_names)), (((__oc_notnull(ng))->fn_count))) = ((((__oc_notnull(decl))->tok)).slice);
     __OC_AT((((__oc_notnull(ng))->fn_offsets)), (((__oc_notnull(ng))->fn_count))) = ((__oc_notnull(code))->len);
     __OC_AT((((__oc_notnull(ng))->fn_ret_types)), (((__oc_notnull(ng))->fn_count))) = ((__oc_notnull(decl))->type_name);
@@ -25531,7 +25562,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20042_9 = unlink_file(out_path);
+    bool __oc_discard_20075_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -25658,8 +25689,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20170_9 = stderr_write(s);
-    __auto_type __oc_discard_20171_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20203_9 = stderr_write(s);
+    __auto_type __oc_discard_20204_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -25724,7 +25755,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_20239_13 = unlink_file(vsix);
+    bool __oc_discard_20272_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
