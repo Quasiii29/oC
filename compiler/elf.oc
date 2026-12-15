@@ -80,6 +80,11 @@ struct NativeGen {
     fn_index: *mut u32, // the rows by name (#160): 1 + row, 0 = empty, fn_index_cap slots
     fn_index_cap: usize,
     decls: DeclIndex,   // the program's declarations by name (#160)
+    // Set by ng_emit_jump_if_false for the comparison it hands to ng_emit_binary, which then
+    // ends with a jump taken when the comparison is false (its rel32 at jump_patch) instead of
+    // a 0 / 1 value to test.
+    jump_if_false: bool,
+    jump_patch: usize,
 
     fixup_offsets: *mut usize,
     fixup_names: *mut string,
@@ -868,6 +873,23 @@ fn ng_emit_disp_store_r8(code: *mut CodeBuffer, off: i32) {
     elf_append_i32(code, off);
 }
 
+// mov $v into %rax (reg 0) or %rbx (reg 3) in the fewest bytes: a 32-bit move zero-extends,
+// a sign-extended imm32 covers small negative values, movabs the rest.
+fn ng_emit_imm(code: *mut CodeBuffer, v: u64, reg: u8) {
+    if v <= 0xffffffff {
+        buf_append_u8(code, 184 + reg); // mov $imm32, %e?x
+        elf_append_u32(code, v.as(u32));
+        return;
+    }
+    if v >= 0xffffffff80000000 {
+        buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192 + reg); // mov $simm32, %r?x
+        elf_append_u32(code, (v & 0xffffffff).as(u32));
+        return;
+    }
+    buf_append_u8(code, 72); buf_append_u8(code, 184 + reg); // movabs $imm64, %r?x
+    elf_append_u64(code, v);
+}
+
 fn ng_emit_disp_load_rax(code: *mut CodeBuffer, off: i32) {
     buf_append_u8(code, 72);
     buf_append_u8(code, 139);
@@ -1573,9 +1595,14 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
             buf_append_u8(code, 132);
             elf_append_u32(code, 0);
         }
-        buf_append_u8(code, 80); // push %rax (base)
-        ng_emit_expr(ng, code, data, expr.right); // %rax = index
-        buf_append_u8(code, 89); // pop %rcx (base)
+        if ng_is_simple(ng, expr.right) {
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx (base)
+            ng_emit_simple(ng, code, expr.right, 0); // %rax = index
+        } else {
+            buf_append_u8(code, 80); // push %rax (base)
+            ng_emit_expr(ng, code, data, expr.right); // %rax = index
+            buf_append_u8(code, 89); // pop %rcx (base)
+        }
         if arr_len > 0 {
             buf_append_u8(code, 72);
             buf_append_u8(code, 129);
@@ -1636,7 +1663,94 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     ng_emit_expr_node(ng, code, data, expr);
 }
 
+// Register `reg` (0 %rax, 1 %rcx, 2 %rdx, 3 %rbx) = `e`, touching no other register, when e is
+// an integer literal, an 8-byte scalar local, or .len / .ptr of a local string: the usual right
+// operand or index, which then needs no push and pop around it. False otherwise, emitting nothing.
+// With code null it only says whether e is such an operand.
+fn ng_emit_simple(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode, reg: u8) -> bool {
+    if e.tag == NODE_INT {
+        if code != (0).as(*mut CodeBuffer) { ng_emit_imm(code, parse_literal_u64(e.tok.slice), reg); }
+        return true;
+    }
+    let mut v: *mut AstNode = e;
+    let mut word: i32 = 0; // 0: the variable itself, 1: .ptr of a string, 2: its .len
+    if e.tag == NODE_FIELD_ACCESS {
+        v = e.left;
+        if str_eq(e.tok.slice, "ptr") { word = 1; } else if str_eq(e.tok.slice, "len") { word = 2; } else { return false; }
+    }
+    if v.tag != NODE_IDENT { return false; }
+    let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
+    if idx < 0 { return false; }
+    let u: usize = idx.as(usize);
+    if ng.var_arr_len[u] > 0 { return false; }
+    let mut off: i32 = ng.var_offsets[u];
+    if word > 0 {
+        if !ng.var_is_slice[u] { return false; }
+        if word == 2 { off = off + 8; }
+    } else {
+        if ng.var_is_slice[u] { return false; }
+        let vt: string = ng.var_types[u];
+        if ng_find_struct_size(ng, vt) > 0 || ng_scalar_width(vt) != 8 { return false; }
+    }
+    if code != (0).as(*mut CodeBuffer) {
+        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 133 + reg * 8); // mov disp32(%rbp), reg
+        elf_append_i32(code, off);
+    }
+    return true;
+}
+
+fn ng_is_simple(ng: *mut NativeGen, e: *mut AstNode) -> bool {
+    return ng_emit_simple(ng, (0).as(*mut CodeBuffer), e, 0);
+}
+
+// Whether call `c` has at most four arguments, each a simple operand (ng_emit_simple) for a
+// parameter that is not a float (no conversion): they then go straight into %rdi, %rsi, %rdx
+// and %rcx, with no push and pop.
+fn ng_args_direct(ng: *mut NativeGen, c: *mut AstNode) -> bool {
+    let mut a: *mut AstNode = c.left;
+    let mut i: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        if i >= 4 || !ng_is_simple(ng, a) { return false; }
+        if is_float_type(ng_fn_param_type(ng, c.tok.slice, i)) { return false; }
+        a = a.next;
+        i = i + 1;
+    }
+    return true;
+}
+
+// The second byte of setcc for an integer comparison `op` (cmp %rbx, %rax), 0 for any other
+// operator; jcc is the same condition with 0x80 in place of 0x90.
+fn ng_cmp_setcc(op: u32, is_uns: bool) -> u8 {
+    if op == TOK_EQEQ { return 148; } // sete
+    if op == TOK_NEQ { return 149; }  // setne
+    if op == TOK_LT { if is_uns { return 146; } return 156; }  // setb / setl
+    if op == TOK_LTE { if is_uns { return 150; } return 158; } // setbe / setle
+    if op == TOK_GT { if is_uns { return 151; } return 159; }  // seta / setg
+    if op == TOK_GTE { if is_uns { return 147; } return 157; } // setae / setge
+    return 0;
+}
+
+// Evaluates condition `c` and jumps when it is false. Returns the position of the jump's rel32
+// for the caller to patch. An integer comparison compares and jumps directly.
+fn ng_emit_jump_if_false(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, c: *mut AstNode) -> usize {
+    if c.tag == NODE_BINARY && ng_cmp_setcc(c.tok.tag, false) != 0 {
+        if ng_float_result_type(ng_expr_type(ng, c.left), ng_expr_type(ng, c.right)).len == 0 {
+            ng.jump_if_false = true;
+            ng_emit_binary(ng, code, data, c);
+            return ng.jump_patch;
+        }
+    }
+    ng_emit_expr(ng, code, data, c);
+    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+    buf_append_u8(code, 15); buf_append_u8(code, 132); // je
+    let pos: usize = code.len;
+    elf_append_u32(code, 0);
+    return pos;
+}
+
 fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
+    let jump: bool = ng.jump_if_false; // for this comparison only, not for its operands
+    ng.jump_if_false = false;
     if is_logical_tok(expr.tok.tag) {
         // a && b: b only when a is true; a || b: b only when a is false. %rax = 0 or 1.
         let is_and: bool = expr.tok.tag == TOK_ANDAND;
@@ -1728,12 +1842,14 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
 
     ng_emit_expr(ng, code, data, expr.left);
-    buf_append_u8(code, 80); // push %rax
-    ng_emit_expr(ng, code, data, expr.right);
-    buf_append_u8(code, 72);
-    buf_append_u8(code, 137);
-    buf_append_u8(code, 195); // mov %rax, %rbx
-    buf_append_u8(code, 88); // pop %rax
+    if !ng_emit_simple(ng, code, expr.right, 3) {
+        buf_append_u8(code, 80); // push %rax
+        ng_emit_expr(ng, code, data, expr.right);
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 137);
+        buf_append_u8(code, 195); // mov %rax, %rbx
+        buf_append_u8(code, 88); // pop %rax
+    }
 
     // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
     // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
@@ -1849,92 +1965,17 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         ng_emit_range_check(ng, code, res_type, "__trap_overflow");
         return;
     }
-    if expr.tok.tag == TOK_LT {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        if is_uns {
-            buf_append_u8(code, 146); // setb
-        } else {
-            buf_append_u8(code, 156); // setl
+    let setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
+    if setcc != 0 {
+        buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
+        if jump {
+            buf_append_u8(code, 15); buf_append_u8(code, (setcc - 16) ^ 1); // jcc on the opposite condition
+            ng.jump_patch = code.len;
+            elf_append_u32(code, 0);
+            return;
         }
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
-        return;
-    }
-    if expr.tok.tag == TOK_LTE {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        if is_uns {
-            buf_append_u8(code, 150); // setbe
-        } else {
-            buf_append_u8(code, 158); // setle
-        }
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
-        return;
-    }
-    if expr.tok.tag == TOK_GT {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        if is_uns {
-            buf_append_u8(code, 151); // seta
-        } else {
-            buf_append_u8(code, 159); // setg
-        }
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
-        return;
-    }
-    if expr.tok.tag == TOK_GTE {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        if is_uns {
-            buf_append_u8(code, 147); // setae
-        } else {
-            buf_append_u8(code, 157); // setge
-        }
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
-        return;
-    }
-    if expr.tok.tag == TOK_EQEQ {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 148);
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
-        return;
-    }
-    if expr.tok.tag == TOK_NEQ {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 57);
-        buf_append_u8(code, 216);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 149);
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 182);
-        buf_append_u8(code, 192);
+        buf_append_u8(code, 15); buf_append_u8(code, setcc); buf_append_u8(code, 192); // setcc %al
+        buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
         return;
     }
     if expr.tok.tag == TOK_SLASH {
@@ -2035,10 +2076,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
 
 fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr.tag == NODE_INT {
-        let val: u64 = parse_literal_u64(expr.tok.slice);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 184);
-        elf_append_u64(code, val);
+        ng_emit_imm(code, parse_literal_u64(expr.tok.slice), 0);
         return;
     }
 
@@ -2054,9 +2092,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         if str_eq(expr.tok.slice, "true") {
             val = 1;
         }
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 184);
-        elf_append_u64(code, val);
+        ng_emit_imm(code, val, 0);
         return;
     }
 
@@ -2127,9 +2163,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                     ng_emit_expr(ng, code, data, ng.const_inits[ci]);
                     return;
                 }
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 184);
-                elf_append_u64(code, ng.const_vals[ci]);
+                ng_emit_imm(code, ng.const_vals[ci], 0);
                 return;
             }
             ci = ci + 1;
@@ -2213,6 +2247,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
 
     if expr.tag == NODE_FIELD_ACCESS {
         if ng_is_expr_slice(ng, expr.left) {
+            if ng_emit_simple(ng, code, expr, 0) { return; }
             ng_emit_expr(ng, code, data, expr.left);
             if str_eq(expr.tok.slice, "len") {
                 buf_append_u8(code, 72);
@@ -2419,11 +2454,16 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     if expr.tag == NODE_INDEX {
         if ng_is_expr_slice(ng, expr.left) {
             ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 80); // push %rax (ptr)
-            buf_append_u8(code, 82); // push %rdx (len)
-            ng_emit_expr(ng, code, data, expr.right);
-            buf_append_u8(code, 90); // pop %rdx (len)
-            buf_append_u8(code, 89); // pop %rcx (ptr)
+            if ng_is_simple(ng, expr.right) {
+                buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx (ptr)
+                ng_emit_simple(ng, code, expr.right, 0);
+            } else {
+                buf_append_u8(code, 80); // push %rax (ptr)
+                buf_append_u8(code, 82); // push %rdx (len)
+                ng_emit_expr(ng, code, data, expr.right);
+                buf_append_u8(code, 90); // pop %rdx (len)
+                buf_append_u8(code, 89); // pop %rcx (ptr)
+            }
             buf_append_u8(code, 72);
             buf_append_u8(code, 57);
             buf_append_u8(code, 208); // cmp %rdx, %rax
@@ -2620,9 +2660,20 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             buf_append_u8(code, 80); // push %rax (__sret ptr as arg 0)
             reg_count = reg_count + 1;
         }
+        let direct: bool = reg_count == 0 && ng_args_direct(ng, expr);
         let mut a: *mut AstNode = expr.left;
         let mut a_idx: usize = 0;
         while a != (0).as(*mut AstNode) {
+            if direct {
+                let mut reg: u8 = 1;              // %rcx
+                if a_idx == 0 { reg = 7; }        // %rdi
+                else if a_idx == 1 { reg = 6; }   // %rsi
+                else if a_idx == 2 { reg = 2; }   // %rdx
+                ng_emit_simple(ng, code, a, reg);
+                a_idx = a_idx + 1;
+                a = a.next;
+                continue;
+            }
             ng_emit_expr_as(ng, code, data, a, ng_fn_param_type(ng, expr.tok.slice, a_idx));
             a_idx = a_idx + 1;
             let a_sz: i32 = ng_find_struct_size(ng, ng_expr_type(ng, a));
@@ -3233,14 +3284,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_IF {
-        ng_emit_expr(ng, code, data, stmt.left);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        let jz_pos: usize = code.len;
-        elf_append_u32(code, 0);
+        let jz_pos: usize = ng_emit_jump_if_false(ng, code, data, stmt.left);
 
         ng_emit_stmt(ng, code, data, stmt.right);
 
@@ -3279,14 +3323,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng.loop_start = loop_start;
         ng_emit_set_loc(ng, code, data, stmt.tok);
 
-        ng_emit_expr(ng, code, data, stmt.left);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 192);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        let jz_pos: usize = code.len;
-        elf_append_u32(code, 0);
+        let jz_pos: usize = ng_emit_jump_if_false(ng, code, data, stmt.left);
 
         ng_emit_stmt(ng, code, data, stmt.right);
 
@@ -3955,6 +3992,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         fn_index: arena_alloc(&mut ng_arena, (fn_cap * 2 + 1) * 4).as(*mut u32), // zeroed: empty
         fn_index_cap: fn_cap * 2 + 1,
         decls: decl_index_build(&mut ng_arena, root),
+        jump_if_false: false,
+        jump_patch: 0,
         fixup_offsets: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut usize),
         fixup_names: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 16).as(*mut string),
         fixup_is_6byte: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut bool),

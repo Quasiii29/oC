@@ -1,0 +1,93 @@
+// The native backend's shorter forms: immediates by size, a literal or plain local as the
+// right operand, a comparison that jumps directly in if / while, a string's .len / .ptr and an
+// index loaded without push / pop, and arguments that go straight into their registers.
+import "std/mem.oc";
+
+fn four(a: u64, b: i64, c: usize, d: i64) -> i64 {
+    if a == 18446744073709551615 { return b - d + c.as(i64); }
+    return b + d;
+}
+
+fn scale(k: i64, x: f64) -> f64 {
+    return x * 2.0 + k.as(f64);
+}
+
+fn twice(x: f64) -> f64 {
+    return x * 2.0;
+}
+
+fn count_down(n: i64) -> i64 {
+    let mut i: i64 = n;
+    let mut steps: i64 = 0;
+    while i >= -3 {
+        steps = steps + 1;
+        i = i - 1;
+    }
+    return steps;
+}
+
+fn main() {
+    // immediates: 32-bit zero-extended, sign-extended, and 64-bit
+    let a: u64 = 4294967295;
+    let b: u64 = 4294967296;
+    let c: u64 = 18446744071562067968; // 0xffffffff80000000
+    let d: u64 = 18446744073709551615;
+    let e: i64 = 0 - 2147483648;
+    print(a);
+    print(b);
+    print(c);
+    print(d);
+    print(e);
+    print(a + 1 == b);
+    print(d - c);
+
+    // comparisons as conditions, unsigned and signed
+    if d > a { print("d > a"); } else { print("wrong"); }
+    if c < b { print("wrong"); } else { print("c >= b"); }
+    if e < 0 { print("e < 0"); }
+    if e >= 0 { print("wrong"); } else { print("e not >= 0"); }
+    let mut n: i64 = 5;
+    let five: i64 = 5;
+    if n == five { print("n == 5"); }
+    if n != 5 { print("wrong"); } else { print("n not != 5"); }
+    if n <= 4 { print("wrong"); }
+    n = n - 10;
+    if n < five { print("n < 5"); }
+    print(count_down(2));
+
+    // strings: .len, .ptr, s[i] with a plain index
+    let s: string = "fast paths";
+    let mut i: usize = 0;
+    let mut spaces: i64 = 0;
+    while i < s.len {
+        if s[i] == 32 { spaces = spaces + 1; }
+        i = i + 1;
+    }
+    print(spaces);
+    print(s[s.len - 1]);
+    let t: string = s[5..s.len];
+    print(t.len);
+    print(t.ptr == s.ptr);
+
+    // memory through a pointer, a plain index
+    let mut ar = arena_init(4096);
+    let p: *mut u8 = arena_alloc(&mut ar, 16);
+    let mut k: usize = 0;
+    while k < 16 {
+        p[k] = (k * 3).as(u8);
+        k = k + 1;
+    }
+    let j: usize = 7;
+    print(p[j]);
+    arena_deinit(&mut ar);
+
+    // arguments: literals and locals into registers, a float parameter still converted
+    let big: u64 = 18446744073709551615;
+    let x: i64 = 40;
+    let y: usize = 2;
+    print(four(big, x, y, 1));
+    print(four(3, x, 9, 2));
+    print(scale(3, 1.5));
+    print(scale(x, 0.25));
+    print(twice(3)); // a literal for a float parameter is converted, not passed as is
+}
