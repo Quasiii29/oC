@@ -216,6 +216,32 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Many functions: compile time grows linearly with them (#160) ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# 20,000 functions, each calling the one before: about 2 s to check, build and run here; every
+# lookup by name walked all of them before, which took minutes.
+want="$(python3 -c '
+import sys
+n = 20000
+with open(sys.argv[1], "w") as f:
+    f.write("fn f0(a: i64) -> i64 { return a; }\n")
+    f.write("".join("fn f%d(a: i64) -> i64 { return f%d(a) + %d; }\n" % (i, i - 1, i % 97) for i in range(1, n)))
+    f.write("fn main() { print(f%d(2)); }\n" % (n - 1))
+print(2 + sum(i % 97 for i in range(1, n)))
+' "$WORK/chain.oc")"
+start=$(date +%s)
+got="$({ "$OCC" check "$WORK/chain.oc" && "$OCC" run "$WORK/chain.oc" --backend native; } 2>&1 || true)"
+took=$(( $(date +%s) - start ))
+if [ "$got" = "$want" ] && [ "$took" -le 30 ]; then
+  echo "  [PASS] 20,000 functions checked, built and run in ${took}s"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] 20,000 functions took ${took}s (limit 30s) and printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A program too large for the syntax-tree arena is an error, never a silent exit ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

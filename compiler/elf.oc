@@ -77,6 +77,9 @@ struct NativeGen {
     fn_ret_types: *mut string,
     fn_count: usize,
     fn_cap: usize,   // rows of the function tables: the program's functions and the runtime's helpers
+    fn_index: *mut u32, // the rows by name (#160): 1 + row, 0 = empty, fn_index_cap slots
+    fn_index_cap: usize,
+    decls: DeclIndex,   // the program's declarations by name (#160)
 
     fixup_offsets: *mut usize,
     fixup_names: *mut string,
@@ -449,15 +452,31 @@ fn ng_field_width(ng: *mut NativeGen, s_name: string, f_name: string) -> i32 {
     return ng_scalar_width(ng.field_types[idx.as(usize)]);
 }
 
-fn ng_find_fn_ret_type(ng: *mut NativeGen, fn_name: string) -> string {
-    let mut i: usize = 0;
-    while i < ng.fn_count {
-        if str_eq(ng.fn_names[i], fn_name) {
-            return ng.fn_ret_types[i];
+// Hashes row `row` of the function tables under its name.
+fn ng_index_fn(ng: *mut NativeGen, row: usize) {
+    let mut h: usize = decl_slot(ng.fn_names[row], ng.fn_index_cap);
+    while ng.fn_index[h] != 0 { h = (h + 1) % ng.fn_index_cap; }
+    ng.fn_index[h] = (row + 1).as(u32);
+}
+
+// The first row named `name`, or with has_offset given the first one that has an offset;
+// -1 if none. Rows of one name lie along its probe sequence in the order they were added.
+fn ng_fn_row(ng: *mut NativeGen, name: string, has_offset: *mut bool) -> i32 {
+    let mut h: usize = decl_slot(name, ng.fn_index_cap);
+    while ng.fn_index[h] != 0 {
+        let r: usize = (ng.fn_index[h] - 1).as(usize);
+        if str_eq(ng.fn_names[r], name) {
+            if has_offset == (0).as(*mut bool) || has_offset[r] { return r.as(i32); }
         }
-        i = i + 1;
+        h = (h + 1) % ng.fn_index_cap;
     }
-    return "";
+    return -1;
+}
+
+fn ng_find_fn_ret_type(ng: *mut NativeGen, fn_name: string) -> string {
+    let r: i32 = ng_fn_row(ng, fn_name, (0).as(*mut bool));
+    if r < 0 { return ""; }
+    return ng.fn_ret_types[r.as(usize)];
 }
 
 fn ng_strip_ptr_type(t: string) -> string {
@@ -1451,21 +1470,14 @@ fn ng_emit_struct_init_at(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut 
 
 // Declared type of parameter `idx` of function `fn_name` ("" if unknown).
 fn ng_fn_param_type(ng: *mut NativeGen, fn_name: string, idx: usize) -> string {
-    let mut decl: *mut AstNode = ng.root.left;
-    while decl != (0).as(*mut AstNode) {
-        if decl.tag == NODE_FN {
-            if str_eq(decl.tok.slice, fn_name) {
-                let mut prm: *mut AstNode = decl.left;
-                let mut i: usize = 0;
-                while prm != (0).as(*mut AstNode) {
-                    if i == idx { return prm.type_name; }
-                    prm = prm.next;
-                    i = i + 1;
-                }
-                return "";
-            }
-        }
-        decl = decl.next;
+    let decl: *mut AstNode = find_decl(ng.decls, ng.root, fn_name, NODE_FN);
+    if decl == (0).as(*mut AstNode) { return ""; }
+    let mut prm: *mut AstNode = decl.left;
+    let mut i: usize = 0;
+    while prm != (0).as(*mut AstNode) {
+        if i == idx { return prm.type_name; }
+        prm = prm.next;
+        i = i + 1;
     }
     return "";
 }
@@ -3524,6 +3536,7 @@ fn ng_define_helper(ng: *mut NativeGen, has_offset: *mut bool, name: string, off
         ng.fn_names[ng.fn_count] = name;
         has_offset[ng.fn_count] = true;
         ng.fn_offsets[ng.fn_count] = off;
+        ng_index_fn(ng, ng.fn_count);
         ng.fn_count = ng.fn_count + 1;
     } else {
         ng_fail(ng, "native codegen error: the function table is full");
@@ -3923,12 +3936,15 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     let data: *mut CodeBuffer = &mut data_buf;
     // The function tables are sized to the program (#155); 256 rows are for the runtime's helpers.
     let mut fn_cap: usize = 256;
+    let mut n_decls: usize = 0;
     let mut fn_scan: *mut AstNode = root.left;
     while fn_scan != (0).as(*mut AstNode) {
         if fn_scan.tag == NODE_FN { fn_cap = fn_cap + 1; }
+        n_decls = n_decls + 1;
         fn_scan = fn_scan.next;
     }
-    let mut ng_arena: Arena = arena_init(33554432 + fn_cap * 48);
+    // the tables (48 bytes a row), their index (8) and the declarations' index (16 each)
+    let mut ng_arena: Arena = arena_init(33554432 + fn_cap * 56 + n_decls * 16 + 64);
 
     let mut ng_state: NativeGen = NativeGen {
         fn_names: arena_alloc(&mut ng_arena, fn_cap * 16).as(*mut string),
@@ -3936,6 +3952,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         fn_ret_types: arena_alloc(&mut ng_arena, fn_cap * 16).as(*mut string),
         fn_count: 0,
         fn_cap: fn_cap,
+        fn_index: arena_alloc(&mut ng_arena, (fn_cap * 2 + 1) * 4).as(*mut u32), // zeroed: empty
+        fn_index_cap: fn_cap * 2 + 1,
+        decls: decl_index_build(&mut ng_arena, root),
         fixup_offsets: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut usize),
         fixup_names: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 16).as(*mut string),
         fixup_is_6byte: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut bool),
@@ -4075,6 +4094,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 ng.fn_names[ng.fn_count] = scan.tok.slice;
                 ng.fn_offsets[ng.fn_count] = 0;
                 ng.fn_ret_types[ng.fn_count] = scan.type_name;
+                ng_index_fn(ng, ng.fn_count);
                 ng.fn_count = ng.fn_count + 1;
             } else {
                 ng_fail(ng, "native codegen error: the function table is full");
@@ -4140,23 +4160,17 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
             if decl.right != (0).as(*mut AstNode) {
-                let mut found_fn: bool = false;
-                let mut fi_idx: usize = 0;
-                while fi_idx < ng.fn_count {
-                    if str_eq(ng.fn_names[fi_idx], decl.tok.slice) {
-                        ng.fn_offsets[fi_idx] = code.len;
-                        fn_has_offset[fi_idx] = true;
-                        found_fn = true;
-                        break;
-                    }
-                    fi_idx = fi_idx + 1;
-                }
-                if !found_fn {
+                let fi_row: i32 = ng_fn_row(ng, decl.tok.slice, (0).as(*mut bool));
+                if fi_row >= 0 {
+                    ng.fn_offsets[fi_row.as(usize)] = code.len;
+                    fn_has_offset[fi_row.as(usize)] = true;
+                } else {
                     if ng.fn_count < ng.fn_cap {
                         ng.fn_names[ng.fn_count] = decl.tok.slice;
                         ng.fn_offsets[ng.fn_count] = code.len;
                         ng.fn_ret_types[ng.fn_count] = decl.type_name;
                         fn_has_offset[ng.fn_count] = true;
+                        ng_index_fn(ng, ng.fn_count);
                         ng.fn_count = ng.fn_count + 1;
                     }
                 }
@@ -4566,20 +4580,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         let f_name: string = ng.fixup_names[fi];
         let is_6: bool = ng.fixup_is_6byte[fi];
 
-        let mut target_off: usize = 0;
-        let mut found: bool = false;
-        let mut k: usize = 0;
-        while k < ng.fn_count {
-            if fn_has_offset[k] {
-                if str_eq(ng.fn_names[k], f_name) {
-                    target_off = ng.fn_offsets[k];
-                    found = true;
-                    break;
-                }
-            }
-            k = k + 1;
-        }
-        if !found {
+        let k: i32 = ng_fn_row(ng, f_name, fn_has_offset);
+        if k < 0 {
             let mut msg: CodeBuffer = buf_init(4096);
             buf_append(&mut msg, "native codegen error: unresolved symbol '");
             buf_append(&mut msg, f_name);
@@ -4591,6 +4593,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             buf_deinit(data);
             return false;
         }
+        let target_off: usize = ng.fn_offsets[k.as(usize)];
 
         let mut add_len: usize = 5;
         let mut add_pos: usize = 1;
