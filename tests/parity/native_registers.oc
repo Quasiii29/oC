@@ -50,6 +50,10 @@ fn pick(a: i64, b: i64) -> i64 {
     return a * 10 + b;
 }
 
+fn four_args(a: i64, b: i64, c: i64, d: i64) -> i64 {
+    return a * 1000 + b * 100 + c * 10 + d;
+}
+
 fn main() {
     print(tri(6));
     print(six(1, 2, 3, 4, 5, 6));
@@ -87,6 +91,11 @@ fn main() {
         w = w + 1;
     }
     print(y);
+
+    // plain and computed arguments mixed: the computed ones in order, the plain ones last
+    let z: i64 = 1;
+    print(four_args(z, tri(2), z + 1, 4));
+    print(four_args(tri(1), 5, tri(2), z));
 
     // stores of a literal and of a register local through an address
     let mut ar = arena_init(4096);

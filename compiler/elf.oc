@@ -948,6 +948,23 @@ fn ng_ra_slot(ng: *mut NativeGen, name: string) -> i32 {
     return h.as(i32);
 }
 
+// Whether `e` is a simple operand (ng_emit_simple) that nothing else in the current function
+// can change, so it may be loaded after other operands are evaluated: a literal, or a local
+// (or a local string's .len / .ptr) whose address is never taken in the function (no assignment
+// is an expression, and no pointer reaches it).
+fn ng_late_safe(ng: *mut NativeGen, e: *mut AstNode) -> bool {
+    if e.tag == NODE_INT { return true; }
+    if ng.ra_full || !ng_is_simple(ng, e) { return false; }
+    let mut v: *mut AstNode = e;
+    if v.tag == NODE_FIELD_ACCESS { v = v.left; }
+    let mut h: usize = decl_slot(v.tok.slice, NG_RA_SLOTS);
+    while ng.ra_keys[h].len > 0 {
+        if str_eq(ng.ra_keys[h], v.tok.slice) { return !ng.ra_addr[h]; }
+        h = (h + 1) % NG_RA_SLOTS;
+    }
+    return false;
+}
+
 // Counts the names in the statements or expressions from `first` on: uses (weight each, 8x
 // more inside each loop), declarations, and whether an address is taken (&x, &x.f, &x[i]).
 fn ng_ra_walk(ng: *mut NativeGen, first: *mut AstNode, weight: u64) {
@@ -1913,6 +1930,35 @@ fn ng_args_direct(ng: *mut NativeGen, c: *mut AstNode) -> bool {
     return true;
 }
 
+// The argument register of word `i` < 4: %rdi, %rsi, %rdx, %rcx.
+fn ng_arg_reg(i: usize) -> u8 {
+    if i == 0 { return 7; }
+    if i == 1 { return 6; }
+    if i == 2 { return 2; }
+    return 1;
+}
+
+// Whether `a`, argument `i` of call `c`, may be loaded into its register after the other
+// arguments are evaluated: late-safe (ng_late_safe) and needing no conversion.
+fn ng_arg_late(ng: *mut NativeGen, c: *mut AstNode, a: *mut AstNode, i: usize) -> bool {
+    return ng_late_safe(ng, a) && !is_float_type(ng_fn_param_type(ng, c.tok.slice, i));
+}
+
+// Whether call `c` has at most four arguments of one word each (no string, no struct over 8
+// bytes): the others are then evaluated in order and only all but the last pushed, and the
+// late ones (ng_arg_late) loaded straight into their registers at the end.
+fn ng_args_mixed(ng: *mut NativeGen, c: *mut AstNode) -> bool {
+    let mut a: *mut AstNode = c.left;
+    let mut i: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        if i >= 4 || ng_is_expr_slice(ng, a) { return false; }
+        if ng_find_struct_size(ng, ng_expr_type(ng, a)) > 8 { return false; }
+        a = a.next;
+        i = i + 1;
+    }
+    return true;
+}
+
 // The second byte of setcc for an integer comparison `op` (cmp %rbx, %rax), 0 for any other
 // operator; jcc is the same condition with 0x80 in place of 0x90.
 fn ng_cmp_setcc(op: u32, is_uns: bool) -> u8 {
@@ -2036,14 +2082,21 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         if lt[0] == 38 { is_ptr_arith = true; }
     }
 
-    ng_emit_expr(ng, code, data, expr.left);
-    if !ng_emit_simple(ng, code, expr.right, 3) {
-        buf_append_u8(code, 80); // push %rax
+    if !ng_is_simple(ng, expr.right) && ng_late_safe(ng, expr.left) {
+        // The right operand first; the left one cannot change meanwhile, so no push and pop.
         ng_emit_expr(ng, code, data, expr.right);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 137);
-        buf_append_u8(code, 195); // mov %rax, %rbx
-        buf_append_u8(code, 88); // pop %rax
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
+        ng_emit_simple(ng, code, expr.left, 0);
+    } else {
+        ng_emit_expr(ng, code, data, expr.left);
+        if !ng_emit_simple(ng, code, expr.right, 3) {
+            buf_append_u8(code, 80); // push %rax
+            ng_emit_expr(ng, code, data, expr.right);
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 137);
+            buf_append_u8(code, 195); // mov %rax, %rbx
+            buf_append_u8(code, 88); // pop %rax
+        }
     }
 
     // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
@@ -2860,7 +2913,58 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             reg_count = reg_count + 1;
         }
         let direct: bool = reg_count == 0 && ng_args_direct(ng, expr);
+        let mixed: bool = !direct && reg_count == 0 && ng_args_mixed(ng, expr);
+        if mixed {
+            let mut n_eval: usize = 0;
+            let mut ma: *mut AstNode = expr.left;
+            let mut mi: usize = 0;
+            while ma != (0).as(*mut AstNode) {
+                if !ng_arg_late(ng, expr, ma, mi) { n_eval = n_eval + 1; }
+                ma = ma.next;
+                mi = mi + 1;
+            }
+            let mut done: usize = 0;
+            ma = expr.left;
+            mi = 0;
+            while ma != (0).as(*mut AstNode) {
+                if !ng_arg_late(ng, expr, ma, mi) {
+                    ng_emit_expr_as(ng, code, data, ma, ng_fn_param_type(ng, expr.tok.slice, mi));
+                    done = done + 1;
+                    if done == n_eval {
+                        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 192 + ng_arg_reg(mi)); // mov %rax, reg
+                    } else {
+                        buf_append_u8(code, 80); // push %rax
+                    }
+                }
+                ma = ma.next;
+                mi = mi + 1;
+            }
+            // Pop the pushed ones (all evaluated arguments but the last), last pushed first.
+            let mut k: usize = mi;
+            let mut skipped_last: bool = false;
+            while k > 0 {
+                k = k - 1;
+                let mut ka: *mut AstNode = expr.left;
+                let mut kk: usize = 0;
+                while kk < k { ka = ka.next; kk = kk + 1; }
+                if !ng_arg_late(ng, expr, ka, k) {
+                    if skipped_last {
+                        buf_append_u8(code, 88 + ng_arg_reg(k)); // pop reg
+                    } else {
+                        skipped_last = true; // the last evaluated one is already in its register
+                    }
+                }
+            }
+            ma = expr.left;
+            mi = 0;
+            while ma != (0).as(*mut AstNode) {
+                if ng_arg_late(ng, expr, ma, mi) { ng_emit_simple(ng, code, ma, ng_arg_reg(mi)); }
+                ma = ma.next;
+                mi = mi + 1;
+            }
+        }
         let mut a: *mut AstNode = expr.left;
+        if mixed { a = (0).as(*mut AstNode); } // done above
         let mut a_idx: usize = 0;
         while a != (0).as(*mut AstNode) {
             if direct {
