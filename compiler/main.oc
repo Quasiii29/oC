@@ -1217,6 +1217,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         root: prog,
         last: (0).as(*mut AstNode),
         ok: true,
+        decls: DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 },
     };
     if !desugar_errors(prog, &mut arena, &loader.map) {
         buf_deinit(&mut combined_buf);
@@ -1230,7 +1231,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     order_structs(prog, &mut arena);
 
+    gen.decls = decl_index_build(&mut arena, prog); // lookups by name in the checks (#160)
     let valid: bool = validate_program(prog, &loader.map, &gen);
+    gen.decls.cap = 0; // later passes rename declarations
     if !valid {
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);

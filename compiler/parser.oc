@@ -1233,6 +1233,9 @@ struct FnEffects {
     pcount: [32]usize,
     cur_fn: *mut AstNode,
     program: *mut AstNode,
+    // Its declarations by name (#160): an index of its own, since storing g.decls here would
+    // make g look to the escape checker as if it escaped into the program.
+    decls: DeclIndex,
     esc_now: bool, // set by fx_find_escapes: the parameter being summarized may escape
     fd_closes: *mut bool,
     fd_returns: *mut bool,
@@ -1459,12 +1462,9 @@ fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
         if str_eq(fn_name, "arena_reset") { return 1; }
     }
     if idx >= 16 { return 0; }
-    let mut i: usize = 0;
-    while i < fx.count {
-        if str_eq(fx.names[i], fn_name) { return fx.effects[i * 16 + idx]; }
-        i = i + 1;
-    }
-    return 0;
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.effects[f.as(usize) * 16 + idx];
 }
 
 // True if the value returned by `fn_name` may point into the arena passed as argument `idx`.
@@ -1473,12 +1473,9 @@ fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
         if str_eq(fn_name, "arena_alloc") { return true; }
     }
     if idx >= 16 { return false; }
-    let mut i: usize = 0;
-    while i < fx.count {
-        if str_eq(fx.names[i], fn_name) { return fx.borrows[i * 16 + idx]; }
-        i = i + 1;
-    }
-    return false;
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.borrows[f.as(usize) * 16 + idx];
 }
 
 fn fx_hash(name: string, cap: usize) -> usize {
@@ -2051,17 +2048,12 @@ fn fx_field_type(fx: *mut FnEffects, s_name: string, f_name: string) -> string {
         if str_eq(f_name, "len") { return "usize"; }
         return "";
     }
-    let mut d: *mut AstNode = fx.program.left;
-    while d != (0).as(*mut AstNode) {
-        if d.tag == NODE_STRUCT_DECL && str_eq(d.tok.slice, s_name) {
-            let mut f: *mut AstNode = d.left;
-            while f != (0).as(*mut AstNode) {
-                if str_eq(f.tok.slice, f_name) { return f.type_name; }
-                f = f.next;
-            }
-            return "";
-        }
-        d = d.next;
+    let d: *mut AstNode = find_decl(fx.decls, fx.program, s_name, NODE_STRUCT_DECL);
+    if d == (0).as(*mut AstNode) { return ""; }
+    let mut f: *mut AstNode = d.left;
+    while f != (0).as(*mut AstNode) {
+        if str_eq(f.tok.slice, f_name) { return f.type_name; }
+        f = f.next;
     }
     return "";
 }
@@ -2670,18 +2662,12 @@ fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> st
         if str_eq(f_name, "ptr") { return "*u8"; }
         return "";
     }
-    let mut decl: *mut AstNode = v.program.left;
-    while decl != (0).as(*mut AstNode) {
-        if decl.tag == NODE_STRUCT_DECL {
-            if str_eq(decl.tok.slice, s_name) {
-                let mut f: *mut AstNode = decl.left;
-                while f != (0).as(*mut AstNode) {
-                    if str_eq(f.tok.slice, f_name) { return f.type_name; }
-                    f = f.next;
-                }
-            }
-        }
-        decl = decl.next;
+    let decl: *mut AstNode = validator_find_decl(v, s_name, NODE_STRUCT_DECL);
+    if decl == (0).as(*mut AstNode) { return ""; }
+    let mut f: *mut AstNode = decl.left;
+    while f != (0).as(*mut AstNode) {
+        if str_eq(f.tok.slice, f_name) { return f.type_name; }
+        f = f.next;
     }
     return "";
 }
@@ -2764,8 +2750,18 @@ fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
     return (0).as(*mut AstNode);
 }
 
+// The first top-level declaration `name` with tag `tag`, through the program's index once
+// it is built (#160).
+fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNode {
+    if v.gen == (0).as(*Generics) {
+        let none: DeclIndex = DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 };
+        return find_decl(none, v.program, name, tag);
+    }
+    return find_decl(v.gen.decls, v.program, name, tag);
+}
+
 fn validator_find_fn(v: *mut Validator, name: string) -> *mut AstNode {
-    return program_find_fn(v.program, name);
+    return validator_find_decl(v, name, NODE_FN);
 }
 
 // Functions the compiler implements itself; every other call needs a declaration.
@@ -2858,49 +2854,45 @@ fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
 // backend silently used the later definition, so user code could replace a std function
 // under the library's feet. `extern fn` declarations may repeat, and one may precede the
 // definition (a forward declaration).
+// A function with a body, a struct and a constant may not share a name; each repeat is
+// reported against the first. The names seen so far are hashed (#160).
 fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
-    let mut ok: bool = true;
+    let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
     while d != (0).as(*mut AstNode) {
-        let mut named: bool = d.tag == NODE_FN;
-        if d.tag == NODE_STRUCT_DECL { named = true; }
-        if d.tag == NODE_LET { named = true; }
-        let mut is_decl_only: bool = false;
-        if d.tag == NODE_FN { is_decl_only = d.right == (0).as(*mut AstNode); }
+        n = n + 1;
+        d = d.next;
+    }
+    let mut seen_arena: Arena = arena_init(n * 16 + 4096);
+    let mut seen: DeclIndex = decl_index_init(&mut seen_arena, n);
+    let mut ok: bool = true;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        let mut named: bool = d.tag == NODE_STRUCT_DECL || d.tag == NODE_LET;
+        if d.tag == NODE_FN { named = d.right != (0).as(*mut AstNode); } // not extern / forward
         if named {
-            if !is_decl_only {
-                let mut e: *mut AstNode = root.left;
-                while e != d {
-                    let mut e_named: bool = e.tag == NODE_FN;
-                    if e.tag == NODE_STRUCT_DECL { e_named = true; }
-                    if e.tag == NODE_LET { e_named = true; }
-                    if e.tag == NODE_FN {
-                        if e.right == (0).as(*mut AstNode) { e_named = false; } // extern / forward
-                    }
-                    if e_named {
-                        if str_eq(e.tok.slice, d.tok.slice) {
-                            print_src_loc(m, d.tok);
-                            print_str_raw("error: '");
-                            print_str_raw(d.tok.slice);
-                            print_str_raw("' is already defined at ");
-                            print_src_pos(m, e.tok);
-                            print_str_raw("\n");
-                            ok = false;
-                            break;
-                        }
-                    }
-                    e = e.next;
-                }
+            let e: *mut AstNode = find_decl(seen, root, d.tok.slice, 0);
+            if e != (0).as(*mut AstNode) {
+                print_src_loc(m, d.tok);
+                print_str_raw("error: '");
+                print_str_raw(d.tok.slice);
+                print_str_raw("' is already defined at ");
+                print_src_pos(m, e.tok);
+                print_str_raw("\n");
+                ok = false;
+            } else {
+                decl_index_add(&mut seen, d);
             }
         }
         d = d.next;
     }
+    arena_deinit(&mut seen_arena);
     return ok;
 }
 
 // Whether `t` names a type: a built-in, a struct or enum of the program, or a pointer, array
 // or slice of one.
-fn is_known_type(program: *mut AstNode, t: string) -> bool {
+fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
     let mut base: string = t;
     let mut peeling: bool = true;
     while peeling {
@@ -2923,16 +2915,8 @@ fn is_known_type(program: *mut AstNode, t: string) -> bool {
     if str_eq(base, "f64") { return true; }
     if str_eq(base, "string") { return true; }
     if str_eq(base, "void") { return true; }
-    let mut d: *mut AstNode = program.left;
-    while d != (0).as(*mut AstNode) {
-        let mut is_type: bool = d.tag == NODE_STRUCT_DECL;
-        if d.tag == NODE_ENUM { is_type = true; }
-        if is_type {
-            if str_eq(d.tok.slice, base) { return true; }
-        }
-        d = d.next;
-    }
-    return false;
+    if find_decl(ix, program, base, NODE_STRUCT_DECL) != (0).as(*mut AstNode) { return true; }
+    return find_decl(ix, program, base, NODE_ENUM) != (0).as(*mut AstNode);
 }
 
 // `inst` >= 0: the type is in that generic instantiation, reported where it was requested.
@@ -2995,7 +2979,7 @@ fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i3
     if n.tag == NODE_FN { t = n.type_name; }
     if n.tag == NODE_STRUCT_INIT { t = n.tok.slice; }
     if t.len > 0 {
-        if !is_known_type(program, t) {
+        if !is_known_type(g.decls, program, t) {
             report_unknown_type(m, g, inst, n.tok, t);
             return false;
         }
@@ -3004,7 +2988,7 @@ fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i3
         let mut ok: bool = true;
         let mut f: *mut AstNode = n.left;
         while f != (0).as(*mut AstNode) {
-            if !is_known_type(program, f.type_name) {
+            if !is_known_type(g.decls, program, f.type_name) {
                 report_unknown_type(m, g, inst, f.tok, f.type_name);
                 if inst >= 0 { return false; }
                 ok = false;
@@ -3026,13 +3010,13 @@ fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i3
 // Every call must name a function declared in the program (`fn` or `extern fn`) or a
 // built-in. Otherwise the C backend would let the C compiler resolve any libc symbol
 // implicitly, and the two backends would disagree. Reports every undefined call.
-fn check_calls_resolved(program: *mut AstNode, m: *SourceMap, node: *mut AstNode) -> bool {
+fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, node: *mut AstNode) -> bool {
     let mut ok: bool = true;
     let mut n: *mut AstNode = node;
     while n != (0).as(*mut AstNode) {
         if n.tag == NODE_CALL {
             if !is_builtin_fn(n.tok.slice) {
-                if program_find_fn(program, n.tok.slice) == (0).as(*mut AstNode) {
+                if find_decl(ix, program, n.tok.slice, NODE_FN) == (0).as(*mut AstNode) {
                     print_src_loc(m, n.tok);
                     print_str_raw("error: undefined function '");
                     print_str_raw(n.tok.slice);
@@ -3041,8 +3025,8 @@ fn check_calls_resolved(program: *mut AstNode, m: *SourceMap, node: *mut AstNode
                 }
             }
         }
-        if !check_calls_resolved(program, m, n.left) { ok = false; }
-        if !check_calls_resolved(program, m, n.right) { ok = false; }
+        if !check_calls_resolved(ix, program, m, n.left) { ok = false; }
+        if !check_calls_resolved(ix, program, m, n.right) { ok = false; }
         n = n.next;
     }
     return ok;
@@ -3070,13 +3054,8 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr.tag == NODE_IDENT {
         let idx: i32 = validator_find_var(v, expr.tok.slice);
         if idx >= 0 { return v.vars[idx.as(usize)].type_name; }
-        let mut decl: *mut AstNode = v.program.left;
-        while decl != (0).as(*mut AstNode) {
-            if decl.tag == NODE_LET {
-                if str_eq(decl.tok.slice, expr.tok.slice) { return decl.type_name; }
-            }
-            decl = decl.next;
-        }
+        let k: *mut AstNode = validator_find_decl(v, expr.tok.slice, NODE_LET);
+        if k != (0).as(*mut AstNode) { return k.type_name; }
         return "";
     }
     if expr.tag == NODE_CALL {
@@ -3234,14 +3213,7 @@ fn is_scalar_load(v: *mut Validator, expr: *mut AstNode) -> bool {
 
 fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
     if t.len == 0 { return false; }
-    let mut decl: *mut AstNode = v.program.left;
-    while decl != (0).as(*mut AstNode) {
-        if decl.tag == NODE_STRUCT_DECL {
-            if str_eq(decl.tok.slice, t) { return true; }
-        }
-        decl = decl.next;
-    }
-    return false;
+    return validator_find_decl(v, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode);
 }
 
 // " (in min<Arena>, instantiated at prog.oc:7:5)" when the current function is a generic
@@ -6155,7 +6127,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             let mut src_name: string = contains_stack_ref(v, stmt.left);
             if stmt.left.tag == NODE_CALL {
                 // `return f(&mut local)` where f returns a number or bool: nothing to escape.
-                let callee: *mut AstNode = program_find_fn(v.program, stmt.left.tok.slice);
+                let callee: *mut AstNode = validator_find_fn(v, stmt.left.tok.slice);
                 if callee != (0).as(*mut AstNode) {
                     if is_scalar_value_type(callee.type_name) { src_name = ""; }
                 }
@@ -6489,7 +6461,7 @@ fn is_const_literal(e: *mut AstNode) -> bool {
 fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
     if !check_program_types(root, m, g) { return false; }
-    if !check_calls_resolved(root, m, root.left) { return false; }
+    if !check_calls_resolved(g.decls, root, m, root.left) { return false; }
     if !check_string_escapes(m, root.left) { return false; }
     let mut top: *mut AstNode = root.left;
     while top != (0).as(*mut AstNode) {
@@ -6502,13 +6474,16 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         top = top.next;
     }
     let mut n_fns: usize = 1;
+    let mut n_decls: usize = 0;
     let mut cd: *mut AstNode = root.left;
     while cd != (0).as(*mut AstNode) {
         if cd.tag == NODE_FN && cd.right != (0).as(*mut AstNode) { n_fns = n_fns + 1; }
+        n_decls = n_decls + 1;
         cd = cd.next;
     }
-    // summaries (about 500 bytes a function), then if/loop snapshots (v.snaps, 32 MiB)
-    let mut fx_arena: Arena = arena_init(33554432 + 1048576 + n_fns * 1024);
+    // summaries (about 500 bytes a function, and 16 a declaration for fx.decls), then if/loop
+    // snapshots (v.snaps, 32 MiB)
+    let mut fx_arena: Arena = arena_init(33554432 + 1048576 + n_fns * 1024 + n_decls * 16);
     let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 1048576);
     if fx_raw.as(usize) == 0 {
         arena_deinit(&mut fx_arena);
@@ -6522,6 +6497,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     fx.cap = n_fns;
     fx.index_cap = n_fns * 2 + 1; // at most half full
     let fa: *mut Arena = &mut fx_arena; // fresh memory: every table starts zeroed
+    fx.decls = decl_index_build(fa, root);
     fx.names = arena_alloc(fa, n_fns * 16).as(*mut string);
     fx.index = arena_alloc(fa, fx.index_cap * 4).as(*mut u32);
     fx.effects = arena_alloc(fa, n_fns * 16).as(*mut u8);
@@ -6795,6 +6771,9 @@ struct Generics {
     root: *mut AstNode,
     last: *mut AstNode,       // tail of the declaration list, where instances are appended
     ok: bool,
+    // The program's declarations by name, for the checks once the generics are expanded
+    // (validate_program adds or removes none); cap 0 before (#160).
+    decls: DeclIndex,
 }
 
 struct GArgs {
@@ -7567,6 +7546,7 @@ struct Errs {
     sym_types: [512]string,
     sym_count: usize,
     pre: *mut AstNode, // statements hoisted out of the statement being lowered (try, catch)
+    fns: DeclIndex,    // functions by name, generic ones included (#160)
 }
 
 fn dz_err(e: *mut Errs, tok: Token, msg: string, name: string, tail: string) {
@@ -9196,21 +9176,7 @@ fn dz_types(e: *mut Errs, n: *mut AstNode) {
 
 // A function, ordinary or generic, named `name`; null if none.
 fn dz_find_fn(e: *mut Errs, name: string) -> *mut AstNode {
-    let mut d: *mut AstNode = e.root.left;
-    while d != (0).as(*mut AstNode) {
-        if d.tag == NODE_FN {
-            if str_eq(d.tok.slice, name) { return d; }
-        }
-        if d.tag == NODE_GENERIC {
-            if d.right != (0).as(*mut AstNode) {
-                if d.right.tag == NODE_FN {
-                    if str_eq(d.right.tok.slice, name) { return d.right; }
-                }
-            }
-        }
-        d = d.next;
-    }
-    return (0).as(*mut AstNode);
+    return find_decl(e.fns, e.root, name, NODE_FN);
 }
 
 // A fixed-size array type "[N]T" (not a slice "[]T").
@@ -9367,6 +9333,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         sym_types: [""],
         sym_count: 0,
         pre: (0).as(*mut AstNode),
+        fns: DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 },
     };
     // Take the enums out of the program.
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
@@ -9417,6 +9384,23 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
     sd.left = fcode;
     tmpl.right = sd;
     if last == (0).as(*mut AstNode) { root.left = tmpl; } else { last.next = tmpl; }
+    // The functions by name, for dz_find_fn: a generic one under its template's function.
+    let mut n_fns: usize = 0;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        n_fns = n_fns + 1;
+        d = d.next;
+    }
+    let mut fns_arena: Arena = arena_init(n_fns * 16 + 4096);
+    e.fns = decl_index_init(&mut fns_arena, n_fns);
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN { decl_index_add(&mut e.fns, d); }
+        if d.tag == NODE_GENERIC {
+            if d.right.tag == NODE_FN { decl_index_add(&mut e.fns, d.right); }
+        }
+        d = d.next;
+    }
     // Arrays passed by value become pointers plus a copy, before any call to them is lowered.
     d = root.left;
     while d != (0).as(*mut AstNode) {
@@ -9444,5 +9428,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         d.next = nxt;
         d = nxt;
     }
-    return e.ok;
+    let ok: bool = e.ok;
+    arena_deinit(&mut fns_arena);
+    return ok;
 }
