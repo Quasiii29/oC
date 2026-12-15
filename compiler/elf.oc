@@ -96,10 +96,11 @@ struct NativeGen {
     ra_names: *mut string,
     ra_save: *mut i32,
     ra_count: usize,
-    // Set by ng_emit_jump_if_false for the comparison it hands to ng_emit_binary, which then
-    // ends with a jump taken when the comparison is false (its rel32 at jump_patch) instead of
+    // Set by ng_emit_jump_if for the comparison it hands to ng_emit_binary, which then ends
+    // with a jump taken when the comparison is jump_when (its rel32 at jump_patch) instead of
     // a 0 / 1 value to test.
-    jump_if_false: bool,
+    jump_if: bool,
+    jump_when: bool,
     jump_patch: usize,
 
     fixup_offsets: *mut usize,
@@ -1265,31 +1266,50 @@ fn ng_emit_range_check(ng: *mut NativeGen, code: *mut CodeBuffer, t: string, tra
 }
 
 // %rax = value of scalar type `t` stored in `width` bytes at (%rax), sign- or zero-extended.
+// The ModRM byte and displacement of off(%rax) with %rax as the register operand: (%rax),
+// disp8(%rax) or disp32(%rax).
+fn ng_emit_rax_mem(code: *mut CodeBuffer, off: i32) {
+    if off == 0 {
+        buf_append_u8(code, 0);
+    } else if off >= -128 && off <= 127 {
+        buf_append_u8(code, 64);
+        buf_append_u8(code, (off & 255).as(u8));
+    } else {
+        buf_append_u8(code, 128);
+        elf_append_i32(code, off);
+    }
+}
+
 fn ng_emit_load_at_rax(code: *mut CodeBuffer, t: string, width: i32) {
+    ng_emit_load_at_rax_off(code, t, width, 0);
+}
+
+// %rax = the value of type `t` (`width` bytes) at off(%rax), extended to 64 bits.
+fn ng_emit_load_at_rax_off(code: *mut CodeBuffer, t: string, width: i32, off: i32) {
     let mut is_signed: bool = false;
     if str_eq(t, "i8") { is_signed = true; }
     if str_eq(t, "i16") { is_signed = true; }
     if str_eq(t, "i32") { is_signed = true; }
     if width == 1 {
         if is_signed {
-            buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 190); buf_append_u8(code, 0); // movsbq (%rax), %rax
+            buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 190); ng_emit_rax_mem(code, off); // movsbq off(%rax), %rax
         } else {
-            buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 0); // movzbl (%rax), %eax
+            buf_append_u8(code, 15); buf_append_u8(code, 182); ng_emit_rax_mem(code, off); // movzbl off(%rax), %eax
         }
     } else if width == 2 {
         if is_signed {
-            buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 191); buf_append_u8(code, 0); // movswq (%rax), %rax
+            buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 191); ng_emit_rax_mem(code, off); // movswq off(%rax), %rax
         } else {
-            buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 0); // movzwl (%rax), %eax
+            buf_append_u8(code, 15); buf_append_u8(code, 183); ng_emit_rax_mem(code, off); // movzwl off(%rax), %eax
         }
     } else if width == 4 {
         if is_signed {
-            buf_append_u8(code, 72); buf_append_u8(code, 99); buf_append_u8(code, 0); // movslq (%rax), %rax
+            buf_append_u8(code, 72); buf_append_u8(code, 99); ng_emit_rax_mem(code, off); // movslq off(%rax), %rax
         } else {
-            buf_append_u8(code, 139); buf_append_u8(code, 0); // mov (%rax), %eax
+            buf_append_u8(code, 139); ng_emit_rax_mem(code, off); // mov off(%rax), %eax
         }
     } else {
-        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0); // mov (%rax), %rax
+        buf_append_u8(code, 72); buf_append_u8(code, 139); ng_emit_rax_mem(code, off); // mov off(%rax), %rax
     }
 }
 
@@ -1715,6 +1735,31 @@ fn ng_emit_expr_as(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
     ng_emit_convert(ng, code, ng_expr_type(ng, expr), to_t);
 }
 
+// %rax = the address of the struct that field access `expr` reads (checked not null when it
+// is reached through a pointer); returns the field's offset in it.
+fn ng_emit_field_base(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) -> i32 {
+    let bt: string = ng_expr_type(ng, expr.left);
+    let st: string = ng_strip_ptr_type(bt);
+    let mut is_ptr_base: bool = false;
+    if bt.len > 0 {
+        if bt[0] == 42 { is_ptr_base = true; }
+        if bt[0] == 38 { is_ptr_base = true; }
+    }
+    if is_ptr_base {
+        ng_emit_expr(ng, code, data, expr.left);
+        buf_append_u8(code, 72);
+        buf_append_u8(code, 133);
+        buf_append_u8(code, 192);
+        ng_add_fixup(ng, code.len, "__trap_null_deref", true);
+        buf_append_u8(code, 15);
+        buf_append_u8(code, 132);
+        elf_append_u32(code, 0);
+    } else {
+        ng_emit_lvalue_addr(ng, code, data, expr.left);
+    }
+    return ng_find_field_offset(ng, st, expr.tok.slice);
+}
+
 fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr == (0).as(*mut AstNode) { return; }
     if expr.tag == NODE_IDENT {
@@ -1739,26 +1784,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
         return;
     }
     if expr.tag == NODE_FIELD_ACCESS {
-        let bt: string = ng_expr_type(ng, expr.left);
-        let st: string = ng_strip_ptr_type(bt);
-        let f_off: i32 = ng_find_field_offset(ng, st, expr.tok.slice);
-        let mut is_ptr_base: bool = false;
-        if bt.len > 0 {
-            if bt[0] == 42 { is_ptr_base = true; }
-            if bt[0] == 38 { is_ptr_base = true; }
-        }
-        if is_ptr_base {
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 133);
-            buf_append_u8(code, 192);
-            ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 132);
-            elf_append_u32(code, 0);
-        } else {
-            ng_emit_lvalue_addr(ng, code, data, expr.left);
-        }
+        let f_off: i32 = ng_emit_field_base(ng, code, data, expr);
         if f_off != 0 {
             buf_append_u8(code, 72);
             buf_append_u8(code, 129);
@@ -1971,27 +1997,75 @@ fn ng_cmp_setcc(op: u32, is_uns: bool) -> u8 {
     return 0;
 }
 
-// Evaluates condition `c` and jumps when it is false. Returns the position of the jump's rel32
-// for the caller to patch. An integer comparison compares and jumps directly.
-fn ng_emit_jump_if_false(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, c: *mut AstNode) -> usize {
+// Jumps still to be patched with one target form a chain through their rel32 slots: each
+// holds 1 + the position of the next slot in the chain, 0 at its end.
+fn ng_chain_next(code: *mut CodeBuffer, pos: usize) -> usize {
+    let b: *mut u8 = code.buffer;
+    return b[pos].as(usize) | (b[pos + 1].as(usize) << 8) | (b[pos + 2].as(usize) << 16) | (b[pos + 3].as(usize) << 24);
+}
+
+// Chain b, then chain a; returns the joined chain.
+fn ng_chain_join(code: *mut CodeBuffer, a: usize, b: usize) -> usize {
+    let mut p: usize = b;
+    while ng_chain_next(code, p) != 0 { p = ng_chain_next(code, p) - 1; }
+    elf_patch_u32(code, p, (a + 1).as(u32));
+    return b;
+}
+
+// Points every jump of the chain at `target`.
+fn ng_patch_chain(code: *mut CodeBuffer, head: usize, target: usize) {
+    let mut p: usize = head;
+    while true {
+        let nx: usize = ng_chain_next(code, p);
+        elf_patch_i32(code, p, (target.as(i64) - (p + 4).as(i64)).as(i32));
+        if nx == 0 { return; }
+        p = nx - 1;
+    }
+}
+
+// Evaluates condition `c` and jumps when its value is `when`; returns the chain of those jumps
+// for the caller to patch. && and || jump as soon as one side decides, ! swaps the sense, and
+// an integer comparison compares and jumps directly.
+fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, c: *mut AstNode, when: bool) -> usize {
+    if c.tag == NODE_BINARY && is_logical_tok(c.tok.tag) {
+        let is_and: bool = c.tok.tag == TOK_ANDAND;
+        if is_and != when {
+            // a && b is false when a is, or else when b is; a || b is true when a is, or else b.
+            let h1: usize = ng_emit_jump_if(ng, code, data, c.left, when);
+            let h2: usize = ng_emit_jump_if(ng, code, data, c.right, when);
+            return ng_chain_join(code, h1, h2);
+        }
+        // a && b is true when both are: b decides unless a is false (then no jump); a || b is
+        // false when both are.
+        let skip: usize = ng_emit_jump_if(ng, code, data, c.left, !when);
+        let h: usize = ng_emit_jump_if(ng, code, data, c.right, when);
+        ng_patch_chain(code, skip, code.len);
+        return h;
+    }
+    if c.tag == NODE_UNARY && c.tok.tag == TOK_BANG {
+        return ng_emit_jump_if(ng, code, data, c.left, !when);
+    }
     if c.tag == NODE_BINARY && ng_cmp_setcc(c.tok.tag, false) != 0 {
         if ng_float_result_type(ng_expr_type(ng, c.left), ng_expr_type(ng, c.right)).len == 0 {
-            ng.jump_if_false = true;
+            ng.jump_if = true;
+            ng.jump_when = when;
             ng_emit_binary(ng, code, data, c);
             return ng.jump_patch;
         }
     }
     ng_emit_expr(ng, code, data, c);
     buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
-    buf_append_u8(code, 15); buf_append_u8(code, 132); // je
+    buf_append_u8(code, 15);
+    if when { buf_append_u8(code, 133); } else { buf_append_u8(code, 132); } // jne / je
     let pos: usize = code.len;
     elf_append_u32(code, 0);
     return pos;
 }
 
 fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
-    let jump: bool = ng.jump_if_false; // for this comparison only, not for its operands
-    ng.jump_if_false = false;
+    let jump: bool = ng.jump_if; // for this comparison only, not for its operands
+    let jump_when: bool = ng.jump_when;
+    ng.jump_if = false;
     if is_logical_tok(expr.tok.tag) {
         // a && b: b only when a is true; a || b: b only when a is false. %rax = 0 or 1.
         let is_and: bool = expr.tok.tag == TOK_ANDAND;
@@ -2217,7 +2291,8 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     if setcc != 0 {
         buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
         if jump {
-            buf_append_u8(code, 15); buf_append_u8(code, (setcc - 16) ^ 1); // jcc on the opposite condition
+            buf_append_u8(code, 15);
+            if jump_when { buf_append_u8(code, setcc - 16); } else { buf_append_u8(code, (setcc - 16) ^ 1); } // jcc
             ng.jump_patch = code.len;
             elf_append_u32(code, 0);
             return;
@@ -2520,6 +2595,12 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
         let ft: string = ng_find_field_type(ng, bt, expr.tok.slice);
+        if ng_find_struct_size(ng, ft) == 0 && !str_eq(ft, "string") && !(ft.len > 0 && ft[0] == 91) {
+            // A scalar field: one load at its offset from the struct's address.
+            let f_off: i32 = ng_emit_field_base(ng, code, data, expr);
+            ng_emit_load_at_rax_off(code, ft, ng_field_width(ng, bt, expr.tok.slice), f_off);
+            return;
+        }
         // The field's address; a base that is a value (`make().x`) is first given a frame slot.
         ng_emit_lvalue_addr(ng, code, data, expr);
         if ng_find_struct_size(ng, ft) > 32 { return; }
@@ -3610,7 +3691,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_IF {
-        let jz_pos: usize = ng_emit_jump_if_false(ng, code, data, stmt.left);
+        let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
 
         ng_emit_stmt(ng, code, data, stmt.right);
 
@@ -3621,8 +3702,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 elf_append_u32(code, 0);
 
                 let else_target: usize = code.len;
-                let jz_rel: i32 = (else_target.as(i64) - (jz_pos + 4).as(i64)).as(i32);
-                elf_patch_i32(code, jz_pos, jz_rel);
+                ng_patch_chain(code, jz_pos, else_target);
 
                 ng_emit_stmt(ng, code, data, stmt.right.next);
 
@@ -3631,13 +3711,11 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 elf_patch_i32(code, jmp_pos, jmp_rel);
             } else {
                 let if_end: usize = code.len;
-                let jz_rel: i32 = (if_end.as(i64) - (jz_pos + 4).as(i64)).as(i32);
-                elf_patch_i32(code, jz_pos, jz_rel);
+                ng_patch_chain(code, jz_pos, if_end);
             }
         } else {
             let if_end: usize = code.len;
-            let jz_rel: i32 = (if_end.as(i64) - (jz_pos + 4).as(i64)).as(i32);
-            elf_patch_i32(code, jz_pos, jz_rel);
+            ng_patch_chain(code, jz_pos, if_end);
         }
         return;
     }
@@ -3649,7 +3727,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng.loop_start = loop_start;
         ng_emit_set_loc(ng, code, data, stmt.tok);
 
-        let jz_pos: usize = ng_emit_jump_if_false(ng, code, data, stmt.left);
+        let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
 
         ng_emit_stmt(ng, code, data, stmt.right);
 
@@ -3659,8 +3737,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         elf_append_i32(code, rel_back);
 
         let loop_end: usize = code.len;
-        let jz_rel: i32 = (loop_end.as(i64) - (jz_pos + 4).as(i64)).as(i32);
-        elf_patch_i32(code, jz_pos, jz_rel);
+        ng_patch_chain(code, jz_pos, loop_end);
 
         let mut bi: usize = 0;
         while bi < ng.break_count {
@@ -4318,7 +4395,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         fn_index: arena_alloc(&mut ng_arena, (fn_cap * 2 + 1) * 4).as(*mut u32), // zeroed: empty
         fn_index_cap: fn_cap * 2 + 1,
         decls: decl_index_build(&mut ng_arena, root),
-        jump_if_false: false,
+        jump_if: false,
+        jump_when: false,
         jump_patch: 0,
         fixup_offsets: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut usize),
         fixup_names: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 16).as(*mut string),
