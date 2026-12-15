@@ -493,6 +493,7 @@ typedef struct Generics Generics;
 typedef struct GArgs GArgs;
 typedef struct GBind GBind;
 typedef struct Errs Errs;
+typedef struct StmtList StmtList;
 typedef struct DfRename DfRename;
 typedef struct DeferCtx DeferCtx;
 typedef struct CodeBuffer CodeBuffer;
@@ -746,6 +747,11 @@ struct Errs {
     size_t sym_count;
     AstNode* pre;
     DeclIndex fns;
+};
+
+struct StmtList {
+    AstNode* head;
+    AstNode* tail;
 };
 
 struct DfRename {
@@ -1366,6 +1372,7 @@ void dz_expect(Errs* e, AstNode* x, oc_string expected);
 void dz_expr(Errs* e, AstNode* x);
 AstNode* dz_arm_body(Errs* e, AstNode* body);
 AstNode* dz_append(AstNode* first, AstNode* more);
+void stmts_push(StmtList* l, AstNode* more);
 AstNode* dz_match(Errs* e, AstNode* s);
 void dz_try(Errs* e, AstNode* t);
 void dz_catch(Errs* e, AstNode* c);
@@ -13878,6 +13885,23 @@ AstNode* dz_append(AstNode* first, AstNode* more) {
     return first;
 }
 
+void stmts_push(StmtList* l, AstNode* more) {
+    if (__OC_SEQ(more, ==, ((AstNode*)(0)))) {
+    return;
+    }
+    if (__OC_SEQ(((__oc_notnull(l))->head), ==, ((AstNode*)(0)))) {
+    ((__oc_notnull(l))->head) = more;
+    }
+    else {
+    ((__oc_notnull(((__oc_notnull(l))->tail)))->next) = more;
+    }
+    AstNode* t = more;
+    while (__OC_SEQ(((__oc_notnull(t))->next), !=, ((AstNode*)(0)))) {
+    t = ((__oc_notnull(t))->next);
+    }
+    ((__oc_notnull(l))->tail) = t;
+}
+
 AstNode* dz_match(Errs* e, AstNode* s) {
     dz_expr(e, ((__oc_notnull(s))->left));
     oc_string st = dz_type_of(e, ((__oc_notnull(s))->left));
@@ -14453,7 +14477,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     }
     size_t base = ((__oc_notnull(ctx))->count);
     size_t name_base = ((__oc_notnull(ctx))->name_count);
-    AstNode* out_head = ((AstNode*)(0));
+    StmtList out = (StmtList){ .head = ((AstNode*)(0)), .tail = ((AstNode*)(0)) };
     AstNode* s = ((__oc_notnull(blk))->left);
     while (__OC_SEQ(s, !=, ((AstNode*)(0)))) {
     AstNode* nxt = ((__oc_notnull(s))->next);
@@ -14474,7 +14498,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BLOCK)) {
     df_expand_block(ctx, s);
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_LET)) {
@@ -14484,12 +14508,12 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     ((__oc_notnull(ctx))->name_count) = __OC_ADD(((__oc_notnull(ctx))->name_count), ((size_t)1));
     }
     }
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_IF)) {
     df_expand_if(ctx, s);
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_WHILE)) {
@@ -14502,7 +14526,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     else {
     df_expand_block(ctx, ((__oc_notnull(s))->right));
     }
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     else {
     if (__OC_SEQ(((__oc_notnull(s))->tag), ==, NODE_BREAK)) {
@@ -14513,10 +14537,10 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     if (__OC_SEQ(((__oc_notnull(ctx))->count), >, lo)) {
     AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), lo);
     chain = dz_append(chain, s);
-    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    stmts_push((&(out)), dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
     }
     else {
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     }
     else {
@@ -14528,10 +14552,10 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     if (__OC_SEQ(((__oc_notnull(ctx))->count), >, lo)) {
     AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), lo);
     chain = dz_append(chain, s);
-    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    stmts_push((&(out)), dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
     }
     else {
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     }
     else {
@@ -14553,20 +14577,20 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     ((__oc_notnull(ret_stmt))->left) = dz_ident(((__oc_notnull(ctx))->e), tmp, ((__oc_notnull(s))->tok));
     ((__oc_notnull(ret_let))->next) = chain;
     ret_let = dz_append(ret_let, ret_stmt);
-    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), ret_let, ((__oc_notnull(s))->tok)));
+    stmts_push((&(out)), dz_block(((__oc_notnull(ctx))->e), ret_let, ((__oc_notnull(s))->tok)));
     }
     else {
     AstNode* chain = df_emit_range(ctx, ((__oc_notnull(ctx))->count), ((size_t)0));
     chain = dz_append(chain, s);
-    out_head = dz_append(out_head, dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
+    stmts_push((&(out)), dz_block(((__oc_notnull(ctx))->e), chain, ((__oc_notnull(s))->tok)));
     }
     }
     else {
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     }
     else {
-    out_head = dz_append(out_head, s);
+    stmts_push((&(out)), s);
     }
     }
     }
@@ -14579,7 +14603,7 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     }
     if (__OC_SEQ(((__oc_notnull(ctx))->count), >, base)) {
     bool exits = false;
-    AstNode* chk = out_head;
+    AstNode* chk = ((out).head);
     while (__OC_SEQ(chk, !=, ((AstNode*)(0)))) {
     if (df_always_exits(chk)) {
     exits = true;
@@ -14588,12 +14612,12 @@ void df_expand_block(DeferCtx* ctx, AstNode* blk) {
     chk = ((__oc_notnull(chk))->next);
     }
     if ((!exits)) {
-    out_head = dz_append(out_head, df_emit_range(ctx, ((__oc_notnull(ctx))->count), base));
+    stmts_push((&(out)), df_emit_range(ctx, ((__oc_notnull(ctx))->count), base));
     }
     }
     ((__oc_notnull(ctx))->count) = base;
     ((__oc_notnull(ctx))->name_count) = name_base;
-    ((__oc_notnull(blk))->left) = out_head;
+    ((__oc_notnull(blk))->left) = ((out).head);
 }
 
 void df_expand_fn(Errs* e, AstNode* f) {
@@ -14719,16 +14743,16 @@ AstNode* dz_stmt(Errs* e, AstNode* s) {
 
 AstNode* dz_stmts(Errs* e, AstNode* first) {
     size_t scope = ((__oc_notnull(e))->sym_count);
-    AstNode* head = ((AstNode*)(0));
+    StmtList out = (StmtList){ .head = ((AstNode*)(0)), .tail = ((AstNode*)(0)) };
     AstNode* s = first;
     while (__OC_SEQ(s, !=, ((AstNode*)(0)))) {
     AstNode* nxt = ((__oc_notnull(s))->next);
     ((__oc_notnull(s))->next) = ((AstNode*)(0));
-    head = dz_append(head, dz_stmt(e, s));
+    stmts_push((&(out)), dz_stmt(e, s));
     s = nxt;
     }
     ((__oc_notnull(e))->sym_count) = scope;
-    return head;
+    return ((out).head);
 }
 
 oc_string dz_type(Errs* e, oc_string t) {
@@ -25630,7 +25654,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20160_9 = unlink_file(out_path);
+    bool __oc_discard_20176_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -25757,8 +25781,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20288_9 = stderr_write(s);
-    __auto_type __oc_discard_20289_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20304_9 = stderr_write(s);
+    __auto_type __oc_discard_20305_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -25823,7 +25847,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_20357_13 = unlink_file(vsix);
+    bool __oc_discard_20373_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
