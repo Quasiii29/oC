@@ -1,0 +1,48 @@
+// Arguments are evaluated left to right on both backends (OC-LANG(7), "Order"). The C backend
+// used to hand the argument list to the C compiler, which may evaluate it in any order.
+
+struct Pair { a: i64, b: i64 }
+
+fn bump(p: *mut i64) -> i64 {
+    p[0] = p[0] + 100;
+    return 1;
+}
+
+fn say(n: i64) -> i64 {
+    print(n);
+    return n;
+}
+
+fn pick(a: i64, b: i64) -> i64 {
+    return a * 10 + b;
+}
+
+fn three(a: i64, b: i64, c: i64) -> i64 {
+    return a * 100 + b * 10 + c;
+}
+
+fn label(s: string, n: i64) -> i64 {
+    return s.len.as(i64) * 1000 + n;
+}
+
+fn sum_pair(p: Pair, k: i64) -> i64 {
+    return p.a + p.b + k;
+}
+
+fn show(a: i64, b: i64) {
+    print(a - b);
+}
+
+fn main() {
+    let mut x: i64 = 7;
+    print(pick(x, bump(&mut x)));   // x read first: 7, then x = 107
+    print(pick(bump(&mut x), x));   // x = 207 first, then read
+    print(x);
+
+    print(three(say(1), say(2), say(3)));
+    print(pick(say(4), pick(say(5), say(6))));
+    print(label("abc", say(7)));
+    let p: Pair = Pair { a: 1, b: 2 };
+    print(sum_pair(p, say(8)));
+    show(say(9), say(10));
+}
