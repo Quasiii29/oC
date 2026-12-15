@@ -1,0 +1,97 @@
+// An enum with more than 64 variants (#157): every arm of a match is taken, the last six too.
+enum Op { V0, V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21, V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40, V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59, V60, V61, V62, V63, V64, V65, V66, V67, V68, V69 }
+fn f(e: Op) -> i32 {
+    match e {
+        Op.V0 => { return 0; }
+        Op.V1 => { return 1; }
+        Op.V2 => { return 2; }
+        Op.V3 => { return 3; }
+        Op.V4 => { return 4; }
+        Op.V5 => { return 5; }
+        Op.V6 => { return 6; }
+        Op.V7 => { return 7; }
+        Op.V8 => { return 8; }
+        Op.V9 => { return 9; }
+        Op.V10 => { return 10; }
+        Op.V11 => { return 11; }
+        Op.V12 => { return 12; }
+        Op.V13 => { return 13; }
+        Op.V14 => { return 14; }
+        Op.V15 => { return 15; }
+        Op.V16 => { return 16; }
+        Op.V17 => { return 17; }
+        Op.V18 => { return 18; }
+        Op.V19 => { return 19; }
+        Op.V20 => { return 20; }
+        Op.V21 => { return 21; }
+        Op.V22 => { return 22; }
+        Op.V23 => { return 23; }
+        Op.V24 => { return 24; }
+        Op.V25 => { return 25; }
+        Op.V26 => { return 26; }
+        Op.V27 => { return 27; }
+        Op.V28 => { return 28; }
+        Op.V29 => { return 29; }
+        Op.V30 => { return 30; }
+        Op.V31 => { return 31; }
+        Op.V32 => { return 32; }
+        Op.V33 => { return 33; }
+        Op.V34 => { return 34; }
+        Op.V35 => { return 35; }
+        Op.V36 => { return 36; }
+        Op.V37 => { return 37; }
+        Op.V38 => { return 38; }
+        Op.V39 => { return 39; }
+        Op.V40 => { return 40; }
+        Op.V41 => { return 41; }
+        Op.V42 => { return 42; }
+        Op.V43 => { return 43; }
+        Op.V44 => { return 44; }
+        Op.V45 => { return 45; }
+        Op.V46 => { return 46; }
+        Op.V47 => { return 47; }
+        Op.V48 => { return 48; }
+        Op.V49 => { return 49; }
+        Op.V50 => { return 50; }
+        Op.V51 => { return 51; }
+        Op.V52 => { return 52; }
+        Op.V53 => { return 53; }
+        Op.V54 => { return 54; }
+        Op.V55 => { return 55; }
+        Op.V56 => { return 56; }
+        Op.V57 => { return 57; }
+        Op.V58 => { return 58; }
+        Op.V59 => { return 59; }
+        Op.V60 => { return 60; }
+        Op.V61 => { return 61; }
+        Op.V62 => { return 62; }
+        Op.V63 => { return 63; }
+        Op.V64 => { return 64; }
+        Op.V65 => { return 65; }
+        Op.V66 => { return 66; }
+        Op.V67 => { return 67; }
+        Op.V68 => { return 68; }
+        Op.V69 => { return 69; }
+    }
+    return -1;
+}
+fn g(e: Op) -> i32 {
+    match e {
+        Op.V3 => { return 3; }
+        Op.V64 => { return 64; }
+        Op.V69 => { return 69; }
+        _ => { return -2; }
+    }
+    return -1;
+}
+fn main() {
+    print(f(Op.V0));
+    print(f(Op.V63));
+    print(f(Op.V64));
+    print(f(Op.V65));
+    print(f(Op.V69));
+    print(g(Op.V69));
+    print(g(Op.V64));
+    print(g(Op.V66));
+    print(g(Op.V3));
+}
