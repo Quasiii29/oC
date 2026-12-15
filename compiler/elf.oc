@@ -66,6 +66,8 @@ let NG_FIXUP_CAP: usize = 65536;
 let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
+let NG_RA_REGS: usize = 4;     // %r12-%r15: callee-saved, and no other code uses them
+let NG_RA_SLOTS: usize = 4096; // names counted per function for register allocation
 let NG_STRUCT_CAP: usize = 512;
 let NG_FIELD_CAP: usize = 8192;
 let NG_CONST_CAP: usize = 2048;
@@ -80,6 +82,20 @@ struct NativeGen {
     fn_index: *mut u32, // the rows by name (#160): 1 + row, 0 = empty, fn_index_cap slots
     fn_index_cap: usize,
     decls: DeclIndex,   // the program's declarations by name (#160)
+    // Register allocation of the function being emitted (ng_ra_choose): names counted over its
+    // body (an open-addressing table, NG_RA_SLOTS slots, ra_filled lists the slots in use), then
+    // the names given %r12 + i, whose caller values are kept at ra_save[i](%rbp).
+    ra_keys: *mut string,
+    ra_uses: *mut u64,   // uses, weighted by loop depth
+    ra_decls: *mut u32,  // declarations (parameters and lets) of the name
+    ra_addr: *mut bool,  // its address is taken
+    ra_ok: *mut bool,    // declared with a type a register can hold (ng_ra_type_ok)
+    ra_filled: *mut u32,
+    ra_fill_count: usize,
+    ra_full: bool,       // more names than the table holds: no register this time
+    ra_names: *mut string,
+    ra_save: *mut i32,
+    ra_count: usize,
     // Set by ng_emit_jump_if_false for the comparison it hands to ng_emit_binary, which then
     // ends with a jump taken when the comparison is false (its rel32 at jump_patch) instead of
     // a 0 / 1 value to test.
@@ -103,6 +119,8 @@ struct NativeGen {
     var_active: *mut bool,
     var_scope: *mut i32,
     var_arr_len: *mut usize,
+    var_reg: *mut u8, // 12-15: the local lives in %r12-%r15 (see ng_ra_choose), 0: in its slot
+    param_in_reg: *mut bool, // a parameter moved from its argument register into var_reg directly
     var_count: usize,
     curr_off: i32,
     scope_depth: i32,
@@ -890,6 +908,174 @@ fn ng_emit_imm(code: *mut CodeBuffer, v: u64, reg: u8) {
     elf_append_u64(code, v);
 }
 
+// Moves for the locals kept in %r12-%r15 (r = 12..15; other = 0..7, %rax .. %rdi).
+fn ng_emit_mov_from_r(code: *mut CodeBuffer, r: u8, dst: u8) {
+    buf_append_u8(code, 76); buf_append_u8(code, 137); buf_append_u8(code, 192 + (r - 8) * 8 + dst); // mov %r, dst
+}
+
+fn ng_emit_mov_to_r(code: *mut CodeBuffer, r: u8, src: u8) {
+    buf_append_u8(code, 73); buf_append_u8(code, 137); buf_append_u8(code, 192 + src * 8 + (r - 8)); // mov src, %r
+}
+
+fn ng_emit_r_load(code: *mut CodeBuffer, r: u8, off: i32) {
+    buf_append_u8(code, 76); buf_append_u8(code, 139); buf_append_u8(code, 133 + (r - 8) * 8); // mov off(%rbp), %r
+    elf_append_i32(code, off);
+}
+
+fn ng_emit_r_store(code: *mut CodeBuffer, r: u8, off: i32) {
+    buf_append_u8(code, 76); buf_append_u8(code, 137); buf_append_u8(code, 133 + (r - 8) * 8); // mov %r, off(%rbp)
+    elf_append_i32(code, off);
+}
+
+// The register-allocation table slot for `name`, added if new; -1 once the table is half full.
+fn ng_ra_slot(ng: *mut NativeGen, name: string) -> i32 {
+    let mut h: usize = decl_slot(name, NG_RA_SLOTS);
+    while ng.ra_keys[h].len > 0 {
+        if str_eq(ng.ra_keys[h], name) { return h.as(i32); }
+        h = (h + 1) % NG_RA_SLOTS;
+    }
+    if ng.ra_fill_count >= NG_RA_SLOTS / 2 {
+        ng.ra_full = true;
+        return -1;
+    }
+    ng.ra_keys[h] = name;
+    ng.ra_uses[h] = 0;
+    ng.ra_decls[h] = 0;
+    ng.ra_addr[h] = false;
+    ng.ra_ok[h] = false;
+    ng.ra_filled[ng.ra_fill_count] = h.as(u32);
+    ng.ra_fill_count = ng.ra_fill_count + 1;
+    return h.as(i32);
+}
+
+// Counts the names in the statements or expressions from `first` on: uses (weight each, 8x
+// more inside each loop), declarations, and whether an address is taken (&x, &x.f, &x[i]).
+fn ng_ra_walk(ng: *mut NativeGen, first: *mut AstNode, weight: u64) {
+    let mut n: *mut AstNode = first;
+    while n != (0).as(*mut AstNode) {
+        if n.tag == NODE_IDENT {
+            let h: i32 = ng_ra_slot(ng, n.tok.slice);
+            if h >= 0 { ng.ra_uses[h.as(usize)] = ng.ra_uses[h.as(usize)] + weight; }
+        } else if n.tag == NODE_LET {
+            let h: i32 = ng_ra_slot(ng, n.tok.slice);
+            if h >= 0 {
+                ng.ra_decls[h.as(usize)] = ng.ra_decls[h.as(usize)] + 1;
+                let mut ok: bool = ng_ra_type_ok(n.type_name);
+                if n.type_name.len == 0 && n.left != (0).as(*mut AstNode) {
+                    ok = n.left.tag == NODE_INT || n.left.tag == NODE_BOOL; // i64, bool
+                }
+                ng.ra_ok[h.as(usize)] = ok;
+            }
+        } else if n.tag == NODE_ADDRESS_OF {
+            let mut r: *mut AstNode = n.left;
+            while r != (0).as(*mut AstNode) && (r.tag == NODE_FIELD_ACCESS || r.tag == NODE_INDEX || r.tag == NODE_DEREF) { r = r.left; }
+            if r != (0).as(*mut AstNode) && r.tag == NODE_IDENT {
+                let h: i32 = ng_ra_slot(ng, r.tok.slice);
+                if h >= 0 { ng.ra_addr[h.as(usize)] = true; }
+            }
+        }
+        let mut w: u64 = weight;
+        if n.tag == NODE_WHILE && weight < 1099511627776 { w = weight * 8; }
+        ng_ra_walk(ng, n.left, w);
+        ng_ra_walk(ng, n.right, w);
+        n = n.next;
+    }
+}
+
+// Picks the locals of function `f` kept in %r12-%r15 instead of their frame slots: the most
+// used (uses weighted by loop depth, at least 4, which pays for saving the register), among
+// those declared once in f, so that no two live ones share a register, whose address is never
+// taken, so that no pointer can see a stale slot. Their types are checked where each is
+// declared (ng_ra_reg).
+fn ng_ra_choose(ng: *mut NativeGen, f: *mut AstNode) {
+    let mut i: usize = 0;
+    while i < ng.ra_fill_count {
+        ng.ra_keys[ng.ra_filled[i].as(usize)] = "";
+        i = i + 1;
+    }
+    ng.ra_fill_count = 0;
+    ng.ra_full = false;
+    ng.ra_count = 0;
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        let h: i32 = ng_ra_slot(ng, p.tok.slice);
+        if h >= 0 {
+            ng.ra_decls[h.as(usize)] = ng.ra_decls[h.as(usize)] + 1;
+            ng.ra_ok[h.as(usize)] = ng_ra_type_ok(p.type_name);
+        }
+        p = p.next;
+    }
+    ng_ra_walk(ng, f.right, 1);
+    if ng.ra_full { return; }
+    while ng.ra_count < NG_RA_REGS {
+        let mut best: i32 = -1;
+        let mut best_uses: u64 = 3;
+        let mut k: usize = 0;
+        while k < ng.ra_fill_count {
+            let h: usize = ng.ra_filled[k].as(usize);
+            if ng.ra_decls[h] == 1 && ng.ra_ok[h] && !ng.ra_addr[h] && ng.ra_uses[h] > best_uses {
+                best = h.as(i32);
+                best_uses = ng.ra_uses[h];
+            }
+            k = k + 1;
+        }
+        if best < 0 { return; }
+        ng.ra_names[ng.ra_count] = ng.ra_keys[best.as(usize)];
+        ng.ra_uses[best.as(usize)] = 0;
+        ng.ra_count = ng.ra_count + 1;
+    }
+}
+
+// Whether `v`, stored into a place of type `t` through its address, may be loaded after that
+// address is computed: a literal from 0 to 127, which fits every integer type, or a local in a
+// register of type t, whose value is in range; neither can change meanwhile (the local's
+// address is never taken). Its range check is then not needed either.
+fn ng_store_late_ok(ng: *mut NativeGen, v: *mut AstNode, t: string) -> bool {
+    if !is_int_type_name(t) && !(t.len > 0 && (t[0] == 42 || t[0] == 38)) { return false; }
+    if v.tag == NODE_INT { return parse_literal_u64(v.tok.slice) <= 127 && is_int_type_name(t); }
+    if v.tag != NODE_IDENT { return false; }
+    let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
+    if idx < 0 { return false; }
+    return ng.var_reg[idx.as(usize)] != 0 && str_eq(ng.var_types[idx.as(usize)], t);
+}
+
+// Integers, bool and pointers: one word, which every use extends the same way.
+fn ng_ra_type_ok(t: string) -> bool {
+    if t.len == 0 { return false; }
+    if t[0] == 42 || t[0] == 38 { return true; } // *T, &T
+    return str_eq(t, "bool") || is_int_type_name(t);
+}
+
+// The register (12-15) for local `name` of type `t` being declared, or 0 for its frame slot.
+fn ng_ra_reg(ng: *mut NativeGen, name: string, t: string) -> u8 {
+    if !ng_ra_type_ok(t) { return 0; }
+    let mut i: usize = 0;
+    while i < ng.ra_count {
+        if str_eq(ng.ra_names[i], name) { return (12 + i).as(u8); }
+        i = i + 1;
+    }
+    return 0;
+}
+
+// The caller's %r12.. values: kept in the frame at entry, put back at every return.
+fn ng_ra_save(ng: *mut NativeGen, code: *mut CodeBuffer) {
+    let mut i: usize = 0;
+    while i < ng.ra_count {
+        ng.curr_off = ng.curr_off - 8;
+        ng.ra_save[i] = ng.curr_off;
+        ng_emit_r_store(code, (12 + i).as(u8), ng.curr_off);
+        i = i + 1;
+    }
+}
+
+fn ng_ra_restore(ng: *mut NativeGen, code: *mut CodeBuffer) {
+    let mut i: usize = 0;
+    while i < ng.ra_count {
+        ng_emit_r_load(code, (12 + i).as(u8), ng.ra_save[i]);
+        i = i + 1;
+    }
+}
+
 fn ng_emit_disp_load_rax(code: *mut CodeBuffer, off: i32) {
     buf_append_u8(code, 72);
     buf_append_u8(code, 139);
@@ -1515,6 +1701,11 @@ fn ng_emit_expr_as(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
 fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr == (0).as(*mut AstNode) { return; }
     if expr.tag == NODE_IDENT {
+        let r_idx: i32 = ng_find_var_idx(ng, expr.tok.slice);
+        if r_idx >= 0 && ng.var_reg[r_idx.as(usize)] != 0 {
+            ng_fail(ng, "native codegen error: internal: the address of a local kept in a register");
+            return;
+        }
         let off: i32 = ng_find_var_offset(ng, expr.tok.slice);
         ng_emit_disp_lea_rax(code, off);
         return;
@@ -1683,6 +1874,10 @@ fn ng_emit_simple(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode, re
     if idx < 0 { return false; }
     let u: usize = idx.as(usize);
     if ng.var_arr_len[u] > 0 { return false; }
+    if word == 0 && ng.var_reg[u] != 0 {
+        if code != (0).as(*mut CodeBuffer) { ng_emit_mov_from_r(code, ng.var_reg[u], reg); }
+        return true;
+    }
     let mut off: i32 = ng.var_offsets[u];
     if word > 0 {
         if !ng.var_is_slice[u] { return false; }
@@ -2124,6 +2319,10 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         let idx: i32 = ng_find_var_idx(ng, expr.tok.slice);
         if idx >= 0 {
             let u_idx: usize = idx.as(usize);
+            if ng.var_reg[u_idx] != 0 {
+                ng_emit_mov_from_r(code, ng.var_reg[u_idx], 0);
+                return;
+            }
             let off: i32 = ng.var_offsets[u_idx];
             let vt: string = ng.var_types[u_idx];
             if ng.var_arr_len[u_idx] > 0 {
@@ -3055,6 +3254,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     ng.var_active[ng.var_count] = true;
                     ng.var_scope[ng.var_count] = ng.scope_depth;
                     ng.var_arr_len[ng.var_count] = arr_len;
+                    ng.var_reg[ng.var_count] = 0;
                     ng.var_count = ng.var_count + 1;
                 } else {
                     ng_fail(ng, "native codegen error: too many variables in one function (2048)");
@@ -3115,6 +3315,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 ng.var_active[ng.var_count] = true;
                 ng.var_scope[ng.var_count] = ng.scope_depth;
                 ng.var_arr_len[ng.var_count] = 0;
+                ng.var_reg[ng.var_count] = 0;
                 ng.var_count = ng.var_count + 1;
             } else {
                 ng_fail(ng, "native codegen error: too many variables in one function (2048)");
@@ -3148,6 +3349,8 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             ng.curr_off = ng.curr_off - 8; // { ptr, len }: ptr at the lower address
         }
         let off: i32 = ng.curr_off;
+        let mut reg: u8 = 0;
+        if !is_slice { reg = ng_ra_reg(ng, stmt.tok.slice, t_name); }
         if ng.var_count < NG_VAR_CAP {
             ng.var_names[ng.var_count] = stmt.tok.slice;
             ng.var_offsets[ng.var_count] = off;
@@ -3156,9 +3359,14 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             ng.var_active[ng.var_count] = true;
             ng.var_scope[ng.var_count] = ng.scope_depth;
             ng.var_arr_len[ng.var_count] = 0;
+            ng.var_reg[ng.var_count] = reg;
             ng.var_count = ng.var_count + 1;
         } else {
             ng_fail(ng, "native codegen error: too many variables in one function (2048)");
+        }
+        if reg != 0 {
+            ng_emit_mov_to_r(code, reg, 0);
+            return;
         }
         ng_emit_disp_store_rax(code, off);
         if is_slice {
@@ -3186,6 +3394,11 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     return;
                 }
                 ng_emit_range_check(ng, code, vt, "__trap_overflow");
+                let a_idx: i32 = ng_find_var_idx(ng, stmt.left.tok.slice);
+                if a_idx >= 0 && ng.var_reg[a_idx.as(usize)] != 0 {
+                    ng_emit_mov_to_r(code, ng.var_reg[a_idx.as(usize)], 0);
+                    return;
+                }
                 ng_emit_disp_store_rax(code, off);
                 if ng_is_var_slice(ng, stmt.left.tok.slice) {
                     ng_emit_disp_store_rdx(code, off + 8);
@@ -3193,6 +3406,14 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 return;
             }
             let lhs_t: string = ng_expr_type(ng, stmt.left);
+            if ng_store_late_ok(ng, stmt.right, lhs_t) {
+                // The address first, then the value straight into %rax: no push and pop.
+                ng_emit_lvalue_addr(ng, code, data, stmt.left);
+                buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx
+                ng_emit_simple(ng, code, stmt.right, 0);
+                ng_emit_store_at_rcx(code, ng_scalar_width(lhs_t));
+                return;
+            }
             ng_emit_expr_as(ng, code, data, stmt.right, lhs_t);
             let lhs_sz: i32 = ng_struct_raw_size(ng, lhs_t);
             if lhs_sz % 8 != 0 {
@@ -3275,6 +3496,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             buf_append_u8(code, 192);
         }
         ng_emit_loc_restore(ng, code);
+        ng_ra_restore(ng, code);
         buf_append_u8(code, 72);
         buf_append_u8(code, 137);
         buf_append_u8(code, 236);
@@ -4009,6 +4231,19 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         var_active: arena_alloc(&mut ng_arena, NG_VAR_CAP * 8).as(*mut bool),
         var_scope: arena_alloc(&mut ng_arena, NG_VAR_CAP * 8).as(*mut i32),
         var_arr_len: arena_alloc(&mut ng_arena, NG_VAR_CAP * 8).as(*mut usize),
+        var_reg: arena_alloc(&mut ng_arena, NG_VAR_CAP).as(*mut u8),
+        param_in_reg: arena_alloc(&mut ng_arena, NG_VAR_CAP).as(*mut bool),
+        ra_keys: arena_alloc(&mut ng_arena, NG_RA_SLOTS * 16).as(*mut string),
+        ra_uses: arena_alloc(&mut ng_arena, NG_RA_SLOTS * 8).as(*mut u64),
+        ra_decls: arena_alloc(&mut ng_arena, NG_RA_SLOTS * 4).as(*mut u32),
+        ra_addr: arena_alloc(&mut ng_arena, NG_RA_SLOTS).as(*mut bool),
+        ra_ok: arena_alloc(&mut ng_arena, NG_RA_SLOTS).as(*mut bool),
+        ra_filled: arena_alloc(&mut ng_arena, NG_RA_SLOTS * 4).as(*mut u32),
+        ra_fill_count: 0,
+        ra_full: false,
+        ra_names: arena_alloc(&mut ng_arena, NG_RA_REGS * 16).as(*mut string),
+        ra_save: arena_alloc(&mut ng_arena, NG_RA_REGS * 4).as(*mut i32),
+        ra_count: 0,
         var_count: 0,
         curr_off: 0,
         scope_depth: 0,
@@ -4220,6 +4455,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 ng.sret_off = 0;
                 ng.break_count = 0;
                 ng.cur_ret = decl.type_name;
+                ng_ra_choose(ng, decl);
                 let ret_sz_fn: i32 = ng_find_struct_size(ng, decl.type_name);
 
                 let mut p: *mut AstNode = decl.left;
@@ -4241,6 +4477,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         ng.var_active[ng.var_count] = true;
                         ng.var_scope[ng.var_count] = 0;
                         ng.var_arr_len[ng.var_count] = 0;
+                        ng.var_reg[ng.var_count] = 0;
                         ng.var_count = ng.var_count + 1;
                         if is_slice { // { ptr, len }: its base is the lower address
                             ng.curr_off = ng.curr_off - 8;
@@ -4299,6 +4536,16 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     tw = tw + 1;
                     p = p.next;
                 }
+                // The chosen locals: save the caller's %r12.., then give parameters their registers.
+                ng_ra_save(ng, code);
+                let mut rq: usize = 0;
+                while rq < ng.var_count {
+                    if !ng.var_is_slice[rq] {
+                        ng.var_reg[rq] = ng_ra_reg(ng, ng.var_names[rq], ng.var_types[rq]);
+                    }
+                    ng.param_in_reg[rq] = false;
+                    rq = rq + 1;
+                }
                 let mut reg_idx: usize = 0;
                 if ret_sz_fn > 32 {
                     ng_emit_store_param(code, reg_idx, total_words, ng.sret_off);
@@ -4309,7 +4556,15 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 while p != (0).as(*mut AstNode) {
                     let off: i32 = ng.var_offsets[p_var_idx];
                     let p_sz_cur: i32 = ng_find_struct_size(ng, ng.var_types[p_var_idx]);
-                    if p_sz_cur > 32 {
+                    let p_r: u8 = ng.var_reg[p_var_idx];
+                    if p_r != 0 && reg_idx < 4 && total_words <= 6 {
+                        // %rdi, %rsi, %rdx, %rcx straight into its register
+                        let mut src: u8 = 1;
+                        if reg_idx == 0 { src = 7; } else if reg_idx == 1 { src = 6; } else if reg_idx == 2 { src = 2; }
+                        ng_emit_mov_to_r(code, p_r, src);
+                        ng.param_in_reg[p_var_idx] = true;
+                        reg_idx = reg_idx + 1;
+                    } else if p_sz_cur > 32 {
                         ng_emit_store_param(code, reg_idx, total_words, off);
                         reg_idx = reg_idx + 1;
                     } else {
@@ -4342,6 +4597,16 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                     p = p.next;
                 }
 
+                // Parameters kept in a register that arrived on the stack (past the sixth word)
+                // or in %r8 / %r9 were stored above: load them now.
+                let mut rp: usize = 0;
+                while rp < ng.var_count {
+                    if ng.var_reg[rp] != 0 && !ng.param_in_reg[rp] {
+                        ng_emit_r_load(code, ng.var_reg[rp], ng.var_offsets[rp]);
+                    }
+                    rp = rp + 1;
+                }
+
                 ng.cur_stmt = decl;
                 ng.loc_fn = ng.panic_loc && !in_std_module(ng.srcmap, decl.tok);
                 if ng.loc_fn { // keep the caller's location: mov (slot), %rsi; mov %rsi, off(%rbp)
@@ -4371,6 +4636,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 49);
                 buf_append_u8(code, 192);
+                ng_ra_restore(ng, code);
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 137);
                 buf_append_u8(code, 236);
