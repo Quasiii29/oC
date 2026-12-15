@@ -1702,10 +1702,8 @@ void arena_poison_region(Arena* arena) {
 Arena arena_init(size_t capacity) {
     void* raw = sys_mmap(((size_t)0), capacity, OC_PROT_RW, OC_MAP_PRIVATE_ANON, ((int32_t)(-(int64_t)1)), ((size_t)0));
     uint8_t* buf = ((uint8_t*)(raw));
-    if (__OC_SEQ(((size_t)(buf)), ==, ((size_t)0))) {
-    sys_exit(((int32_t)1));
-    }
-    if (__OC_SEQ(((size_t)(buf)), >=, ((size_t)0xfffffffffffff000))) {
+    if ((__OC_SEQ(((size_t)(buf)), ==, ((size_t)0)) || __OC_SEQ(((size_t)(buf)), >=, ((size_t)0xfffffffffffff000)))) {
+    sys_write(((int32_t)2), (((oc_string){ .ptr = (const uint8_t*)("panic: arena_init: the system could not map the memory\012"), .len = sizeof("panic: arena_init: the system could not map the memory\012") - 1 }).ptr), ((size_t)55));
     sys_exit(((int32_t)1));
     }
     return (Arena){ .offset = ((size_t)0), .capacity = capacity, .buffer = buf };
@@ -3965,6 +3963,7 @@ int32_t srcmap_file(SourceMap* m, uint32_t line) {
 AstNode* ast_alloc_node(Arena* arena, uint32_t tag, Token tok) {
     uint8_t* raw = arena_alloc(arena, ((size_t)128));
     if (__OC_SEQ(((size_t)(raw)), ==, ((size_t)0))) {
+    __oc_print_bytes("error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files", sizeof("error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files") - 1);
     sys_exit(((int32_t)1));
     }
     AstNode* node = ((AstNode*)(raw));
@@ -4678,7 +4677,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool __oc_discard_2925_17 = parse_deeper(p);
+    bool __oc_discard_2926_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -15460,10 +15459,8 @@ bool desugar_errors(AstNode* root, Arena* arena, SourceMap* m) {
 
 CodeBuffer buf_init(size_t capacity) {
     void* raw = sys_mmap(((size_t)0), capacity, ((int32_t)3), ((int32_t)34), ((int32_t)(-(int64_t)1)), ((size_t)0));
-    if (__OC_SEQ(((size_t)(raw)), ==, ((size_t)0))) {
-    sys_exit(((int32_t)1));
-    }
-    if (__OC_SEQ(((size_t)(raw)), >=, ((size_t)0xfffffffffffff000))) {
+    if ((__OC_SEQ(((size_t)(raw)), ==, ((size_t)0)) || __OC_SEQ(((size_t)(raw)), >=, ((size_t)0xfffffffffffff000)))) {
+    __oc_print_bytes("error: out of memory: the system could not map a compiler buffer", sizeof("error: out of memory: the system could not map a compiler buffer") - 1);
     sys_exit(((int32_t)1));
     }
     return (CodeBuffer){ .buffer = ((uint8_t*)(raw)), .len = ((size_t)0), .capacity = capacity, .ptr_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_vars_count = ((size_t)0), .str_vars = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_vars_count = ((size_t)0), .ptr_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fields_count = ((size_t)0), .str_fields = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fields_count = ((size_t)0), .ptr_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fns_count = ((size_t)0), .str_fns = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fns_count = ((size_t)0), .var_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types_len = ((size_t)0), .flt_names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_types = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_count = ((size_t)0), .fp_trap = false, .panic_loc = false, .loc_fn = false, .arena_poison = false, .srcmap = ((SourceMap*)(0)), .program = ((AstNode*)(0)), .lit64 = false, .in_main = false, .overflow = false };
@@ -25569,7 +25566,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20085_9 = unlink_file(out_path);
+    bool __oc_discard_20088_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -25696,8 +25693,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20213_9 = stderr_write(s);
-    __auto_type __oc_discard_20214_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20216_9 = stderr_write(s);
+    __auto_type __oc_discard_20217_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -25762,7 +25759,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_20282_13 = unlink_file(vsix);
+    bool __oc_discard_20285_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

@@ -42,8 +42,10 @@ struct CodeBuffer {
 
 fn buf_init(capacity: usize) -> CodeBuffer {
     let raw: *mut void = sys_mmap(0, capacity, 3, 34, -1, 0);
-    if raw.as(usize) == 0 { sys_exit(1); }
-    if raw.as(usize) >= 0xfffffffffffff000 { sys_exit(1); }
+    if raw.as(usize) == 0 || raw.as(usize) >= 0xfffffffffffff000 {
+        print("error: out of memory: the system could not map a compiler buffer");
+        sys_exit(1);
+    }
     return CodeBuffer {
         buffer: raw.as(*mut u8),
         len: 0,
