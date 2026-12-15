@@ -1,0 +1,48 @@
+// Conditions with && || and !, which the native backend compiles to jumps: each side runs only
+// when it decides the result, in if, else and while, nested and negated.
+
+fn t(n: i64) -> bool {
+    print(n);
+    return true;
+}
+
+fn f(n: i64) -> bool {
+    print(n);
+    return false;
+}
+
+fn main() {
+    if t(1) && f(2) { print(100); } else { print(200); }
+    if f(3) && t(4) { print(101); } else { print(201); }
+    if t(5) || f(6) { print(102); } else { print(202); }
+    if f(7) || t(8) { print(103); } else { print(203); }
+    if f(9) || f(10) { print(104); } else { print(204); }
+    if !(t(11) && f(12)) { print(105); }
+    if (f(13) || t(14)) && (t(15) || f(16)) { print(106); }
+    if (t(17) && f(18)) || (f(19) || t(20)) { print(107); }
+    if !t(21) || !f(22) { print(108); }
+
+    let mut i: i64 = 0;
+    let mut n: i64 = 0;
+    while i < 10 && (i % 3 != 2 || i < 5) {
+        n = n + i;
+        i = i + 1;
+    }
+    print(n);
+    print(i);
+    let b: bool = true;
+    let c: bool = false;
+    if b && !c { print(109); }
+    if !b || c { print(0); } else { print(110); }
+    while !(i >= 9) { i = i + 2; }
+    print(i);
+
+    let u: u64 = 18446744073709551615;
+    if u > 5 && u >= 18446744073709551615 && !(u < 1) { print(111); }
+    let neg: i64 = 0 - 4;
+    if neg < 0 && neg > 0 - 5 { print(112); }
+    if c || t(23) { print(113); }
+    let mut k: i64 = 0;
+    while k < 3 || f(24) { k = k + 1; }
+    print(k);
+}
