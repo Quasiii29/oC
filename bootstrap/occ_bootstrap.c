@@ -13908,7 +13908,18 @@ AstNode* dz_match(Errs* e, AstNode* s) {
     dz_err(e, at, (oc_string){ .ptr = (const uint8_t*)("match needs an enum value or an error union (T!E); this value's type is not known to be one"), .len = sizeof("match needs an enum value or an error union (T!E); this value's type is not known to be one") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
     return s;
     }
-    bool seen[64] = {0};
+    size_t n_variants = ((size_t)0);
+    AstNode* nv = ((__oc_notnull(en))->left);
+    while (__OC_SEQ(nv, !=, ((AstNode*)(0)))) {
+    n_variants = __OC_ADD(n_variants, ((size_t)1));
+    nv = ((__oc_notnull(nv))->next);
+    }
+    bool* seen = ((bool*)(arena_alloc(((__oc_notnull(e))->arena), __OC_ADD(n_variants, ((size_t)1)))));
+    size_t si = ((size_t)0);
+    while (__OC_SEQ(si, <=, n_variants)) {
+    __OC_AT((seen), (si)) = false;
+    si = __OC_ADD(si, ((size_t)1));
+    }
     AstNode* any_arm = ((AstNode*)(0));
     AstNode* chain_head = ((AstNode*)(0));
     AstNode* chain_tail = ((AstNode*)(0));
@@ -13930,7 +13941,6 @@ AstNode* dz_match(Errs* e, AstNode* s) {
     dz_err(e, ((__oc_notnull(a))->tok), (oc_string){ .ptr = (const uint8_t*)("no such variant in "), .len = sizeof("no such variant in ") - 1 }, ((((__oc_notnull(en))->tok)).slice), str_concat(((__oc_notnull(e))->arena), (oc_string){ .ptr = (const uint8_t*)(": "), .len = sizeof(": ") - 1 }, ((((__oc_notnull(a))->tok)).slice)));
     }
     else {
-    if (__OC_SEQ(k, <, ((int32_t)64))) {
     if (__OC_AT((seen), (({ __auto_type _v = (k); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))) {
     dz_err(e, ((__oc_notnull(a))->tok), (oc_string){ .ptr = (const uint8_t*)("variant matched twice: "), .len = sizeof("variant matched twice: ") - 1 }, ((((__oc_notnull(a))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
     }
@@ -13962,17 +13972,14 @@ AstNode* dz_match(Errs* e, AstNode* s) {
     chain_tail = arm_if;
     }
     }
-    }
     a = ((__oc_notnull(a))->next);
     }
     if (__OC_SEQ(any_arm, ==, ((AstNode*)(0)))) {
     AstNode* v = ((__oc_notnull(en))->left);
     size_t k = ((size_t)0);
     while (__OC_SEQ(v, !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(k, <, ((size_t)64))) {
     if ((!__OC_AT((seen), (k)))) {
     dz_err(e, at, str_concat(((__oc_notnull(e))->arena), str_concat(((__oc_notnull(e))->arena), (oc_string){ .ptr = (const uint8_t*)("this match on "), .len = sizeof("this match on ") - 1 }, ((((__oc_notnull(en))->tok)).slice)), (oc_string){ .ptr = (const uint8_t*)(" does not handle "), .len = sizeof(" does not handle ") - 1 }), ((((__oc_notnull(v))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)(" (add its arm, or `_ =>`)"), .len = sizeof(" (add its arm, or `_ =>`)") - 1 });
-    }
     }
     v = ((__oc_notnull(v))->next);
     k = __OC_ADD(k, ((size_t)1));
@@ -25562,7 +25569,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20075_9 = unlink_file(out_path);
+    bool __oc_discard_20085_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -25689,8 +25696,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20203_9 = stderr_write(s);
-    __auto_type __oc_discard_20204_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20213_9 = stderr_write(s);
+    __auto_type __oc_discard_20214_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -25755,7 +25762,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_20272_13 = unlink_file(vsix);
+    bool __oc_discard_20282_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

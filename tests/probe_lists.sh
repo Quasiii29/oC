@@ -18,6 +18,8 @@ COMPILE_REJECT=(
   "probe_array_store_uaf.oc|use-after-free: variable 'q' used after arena 'a' was deinitialized"
   "probe_float_eq.oc|== and != are not allowed on floats"
   "probe_no_main.oc|has no 'main' function: occ build and occ run start a program at fn main()"
+  "probe_enum_many_missing.oc|this match on Op does not handle V64"
+  "probe_enum_many_duplicate.oc|variant matched twice: V65"
   "probe_float_to_int_implicit.oc|implicit conversion from float to integer"
   "probe_undefined_fn.oc|probe_undefined_fn.oc:3:11: error: undefined function 'totally_undefined_fn'"
   "probe_misspelled_fn.oc|probe_misspelled_fn.oc:5:11: error: undefined function 'align_upp'"
