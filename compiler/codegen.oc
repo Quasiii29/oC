@@ -2190,23 +2190,29 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     }
     buf_append(out, "\n");
 
-    // 4. Emit function definitions
+    // 4. Emit function definitions. Each starts from the string constants, so s[i] and s[a..b]
+    // on one are string operations (C knows the types of the others), noted once (#160).
+    out.ptr_vars_count = 0;
+    out.str_vars_count = 0;
+    out.var_types_len = 0;
+    let mut g_scan: *mut AstNode = root.left;
+    while g_scan != (0).as(*mut AstNode) {
+        if g_scan.tag == NODE_LET && is_type_str(g_scan.type_name) { cg_note_var(out, g_scan.tok.slice, g_scan.type_name); }
+        g_scan = g_scan.next;
+    }
+    let const_ptrs: usize = out.ptr_vars_count;
+    let const_strs: usize = out.str_vars_count;
+    let const_vars: usize = out.var_types_len;
     decl = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
             if decl.right != (0).as(*mut AstNode) {
                 let fn_name: string = decl.tok.slice;
                 if is_builtin_c_fn(fn_name) { decl = decl.next; continue; }
-                out.ptr_vars_count = 0;
-                out.str_vars_count = 0;
-                out.var_types_len = 0;
-                // String constants, so s[i] and s[a..b] on one are string operations (C knows the
-                // types of the others); then the parameters.
-                let mut g_scan: *mut AstNode = root.left;
-                while g_scan != (0).as(*mut AstNode) {
-                    if g_scan.tag == NODE_LET && is_type_str(g_scan.type_name) { cg_note_var(out, g_scan.tok.slice, g_scan.type_name); }
-                    g_scan = g_scan.next;
-                }
+                out.ptr_vars_count = const_ptrs;
+                out.str_vars_count = const_strs;
+                out.var_types_len = const_vars;
+                // then the parameters
                 let mut p_scan: *mut AstNode = decl.left;
                 while p_scan != (0).as(*mut AstNode) {
                     cg_note_var(out, p_scan.tok.slice, p_scan.type_name);
