@@ -38,6 +38,7 @@ struct CodeBuffer {
     lit64: bool, // inside arithmetic on untyped literals only: they are i64
     in_main: bool, // emitting main, which is `int main` in C: a bare `return;` exits with 0
     overflow: bool,
+    arg_seq: u32, // numbers the temporaries of argument lists evaluated in order (cg_args_ordered)
 }
 
 fn buf_init(capacity: usize) -> CodeBuffer {
@@ -68,6 +69,7 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         flt_names: [""],
         flt_types: [""],
         flt_count: 0,
+        arg_seq: 0,
         fp_trap: false,
         panic_loc: false,
         loc_fn: false,
@@ -1299,6 +1301,41 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, ")");
             return;
         }
+        if cg_args_ordered(expr.left) {
+            // Arguments are evaluated left to right (OC-LANG(7)), and C leaves their order
+            // unspecified: through temporaries, in order, when a call among them could see
+            // or change what another one reads.
+            let seq: u32 = out.arg_seq;
+            out.arg_seq = out.arg_seq + 1;
+            buf_append(out, "({ ");
+            let mut ta: *mut AstNode = expr.left;
+            let mut tk: u32 = 0;
+            while ta != (0).as(*mut AstNode) {
+                buf_append(out, "__auto_type __oc_arg");
+                buf_append_u32(out, seq);
+                buf_append(out, "_");
+                buf_append_u32(out, tk);
+                buf_append(out, " = (");
+                codegen_expr(ta, out);
+                buf_append(out, "); ");
+                ta = ta.next;
+                tk = tk + 1;
+            }
+            if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); }
+            else { buf_append_ident(out, expr.tok.slice); }
+            buf_append(out, "(");
+            let mut tj: u32 = 0;
+            while tj < tk {
+                if tj > 0 { buf_append(out, ", "); }
+                buf_append(out, "__oc_arg");
+                buf_append_u32(out, seq);
+                buf_append(out, "_");
+                buf_append_u32(out, tj);
+                tj = tj + 1;
+            }
+            buf_append(out, "); })");
+            return;
+        }
         if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); } // a decoded status (#140)
         else { buf_append_ident(out, expr.tok.slice); }
         buf_append(out, "(");
@@ -1314,6 +1351,21 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         return;
     }
 
+}
+
+// Whether an expression, or one after it in its list, calls a function: the only expressions
+// with side effects in oC.
+fn cg_has_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_CALL { return true; }
+    return cg_has_call(e.left) || cg_has_call(e.right) || cg_has_call(e.next);
+}
+
+// Whether the arguments from `first` on must be evaluated through temporaries to keep their
+// left-to-right order: two or more of them, one of which calls a function.
+fn cg_args_ordered(first: *mut AstNode) -> bool {
+    if first == (0).as(*mut AstNode) || first.next == (0).as(*mut AstNode) { return false; }
+    return cg_has_call(first);
 }
 
 // && and ||: bool operands, a bool result, and the right side runs only when it decides it.
