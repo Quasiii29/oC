@@ -8134,7 +8134,19 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     // Enum: one `if` per arm, `_` (or nothing, when every variant has an arm) as the else.
-    let mut seen: [64]bool = [false];
+    // seen[k]: variant k has an arm; sized to the enum (#157: a fixed 64 dropped arms past it).
+    let mut n_variants: usize = 0;
+    let mut nv: *mut AstNode = en.left;
+    while nv != (0).as(*mut AstNode) {
+        n_variants = n_variants + 1;
+        nv = nv.next;
+    }
+    let seen: *mut bool = arena_alloc(e.arena, n_variants + 1).as(*mut bool);
+    let mut si: usize = 0;
+    while si <= n_variants {
+        seen[si] = false;
+        si = si + 1;
+    }
     let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_head: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_tail: *mut AstNode = (0).as(*mut AstNode);
@@ -8153,7 +8165,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
             let k: i32 = dz_variant(en, a.tok.slice);
             if k < 0 {
                 dz_err(e, a.tok, "no such variant in ", en.tok.slice, str_concat(e.arena, ": ", a.tok.slice));
-            } else if k < 64 {
+            } else {
                 if seen[k.as(usize)] { dz_err(e, a.tok, "variant matched twice: ", a.tok.slice, ""); }
                 seen[k.as(usize)] = true;
                 let mut pos: usize = 10;
@@ -8182,10 +8194,8 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         let mut v: *mut AstNode = en.left;
         let mut k: usize = 0;
         while v != (0).as(*mut AstNode) {
-            if k < 64 {
-                if !seen[k] {
-                    dz_err(e, at, str_concat(e.arena, str_concat(e.arena, "this match on ", en.tok.slice), " does not handle "), v.tok.slice, " (add its arm, or `_ =>`)");
-                }
+            if !seen[k] {
+                dz_err(e, at, str_concat(e.arena, str_concat(e.arena, "this match on ", en.tok.slice), " does not handle "), v.tok.slice, " (add its arm, or `_ =>`)");
             }
             v = v.next;
             k = k + 1;
