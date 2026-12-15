@@ -19,7 +19,11 @@ TOTAL=0
 echo "=== CLI: help and unknown options ==="
 for flag in --help -h help; do
   TOTAL=$((TOTAL + 1))
-  if "$OCC" "$flag" | grep -q "^Usage: occ"; then
+  # Output and status first, then the match: `occ | grep -q` under pipefail failed whenever
+  # grep exited at its match before occ finished writing (SIGPIPE, status 141).
+  rc=0
+  out="$("$OCC" "$flag" 2>&1)" || rc=$?
+  if [ "$rc" = 0 ] && grep -q "^Usage: occ" <<<"$out"; then
     echo "  [PASS] occ $flag prints usage and exits 0"
     PASS=$((PASS + 1))
   else
