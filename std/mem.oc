@@ -27,10 +27,8 @@ struct Arena {
 fn arena_init(capacity: usize) -> Arena {
     let raw: *mut void = sys_mmap(0, capacity, OC_PROT_RW, OC_MAP_PRIVATE_ANON, -1, 0);
     let buf: *mut u8 = raw.as(*mut u8);
-    if buf.as(usize) == 0 {
-        sys_exit(1);
-    }
-    if buf.as(usize) >= 0xfffffffffffff000 {
+    if buf.as(usize) == 0 || buf.as(usize) >= 0xfffffffffffff000 { // null, or -errno from mmap
+        sys_write(2, "panic: arena_init: the system could not map the memory\n".ptr, 55);
         sys_exit(1);
     }
     return Arena {
