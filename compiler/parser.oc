@@ -8047,6 +8047,22 @@ fn dz_append(first: *mut AstNode, more: *mut AstNode) -> *mut AstNode {
     return first;
 }
 
+// A list of statements that grows at its end. Rebuilding a block with dz_append walked all of
+// it for each statement, which made lowering quadratic in the length of a block (#159).
+struct StmtList {
+    head: *mut AstNode,
+    tail: *mut AstNode,
+}
+
+// Appends the statements `more` (a list, possibly empty) at the end of l.
+fn stmts_push(l: *mut StmtList, more: *mut AstNode) {
+    if more == (0).as(*mut AstNode) { return; }
+    if l.head == (0).as(*mut AstNode) { l.head = more; } else { l.tail.next = more; }
+    let mut t: *mut AstNode = more;
+    while t.next != (0).as(*mut AstNode) { t = t.next; }
+    l.tail = t;
+}
+
 fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     dz_expr(e, s.left);
     let st: string = dz_type_of(e, s.left);
@@ -8549,7 +8565,7 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
     if blk == (0).as(*mut AstNode) { return; }
     let base: usize = ctx.count;
     let name_base: usize = ctx.name_count;
-    let mut out_head: *mut AstNode = (0).as(*mut AstNode);
+    let mut out: StmtList = StmtList { head: (0).as(*mut AstNode), tail: (0).as(*mut AstNode) };
     let mut s: *mut AstNode = blk.left;
     while s != (0).as(*mut AstNode) {
         let nxt: *mut AstNode = s.next;
@@ -8567,7 +8583,7 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
             }
         } else if s.tag == NODE_BLOCK {
             df_expand_block(ctx, s);
-            out_head = dz_append(out_head, s);
+            stmts_push(&mut out, s);
         } else if s.tag == NODE_LET {
             // Only declarations made while a defer is pending can shadow its names.
             // shortcut: past 256 such names in scope the check stops, raise the cap if a real function hits it.
@@ -8577,10 +8593,10 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
                     ctx.name_count = ctx.name_count + 1;
                 }
             }
-            out_head = dz_append(out_head, s);
+            stmts_push(&mut out, s);
         } else if s.tag == NODE_IF {
             df_expand_if(ctx, s);
-            out_head = dz_append(out_head, s);
+            stmts_push(&mut out, s);
         } else if s.tag == NODE_WHILE {
             if ctx.loop_depth < 32 {
                 ctx.loop_base[ctx.loop_depth] = ctx.count;
@@ -8590,16 +8606,16 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
             } else {
                 df_expand_block(ctx, s.right);
             }
-            out_head = dz_append(out_head, s);
+            stmts_push(&mut out, s);
         } else if s.tag == NODE_BREAK {
             let mut lo: usize = 0;
             if ctx.loop_depth > 0 { lo = ctx.loop_base[ctx.loop_depth - 1]; }
             if ctx.count > lo {
                 let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
                 chain = dz_append(chain, s);
-                out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+                stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
             } else {
-                out_head = dz_append(out_head, s);
+                stmts_push(&mut out, s);
             }
         } else if s.tag == NODE_CONTINUE {
             let mut lo: usize = 0;
@@ -8607,9 +8623,9 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
             if ctx.count > lo {
                 let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
                 chain = dz_append(chain, s);
-                out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+                stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
             } else {
-                out_head = dz_append(out_head, s);
+                stmts_push(&mut out, s);
             }
         } else if s.tag == NODE_RETURN {
             if ctx.count > 0 {
@@ -8627,34 +8643,34 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
                     ret_stmt.left = dz_ident(ctx.e, tmp, s.tok);
                     ret_let.next = chain;
                     ret_let = dz_append(ret_let, ret_stmt);
-                    out_head = dz_append(out_head, dz_block(ctx.e, ret_let, s.tok));
+                    stmts_push(&mut out, dz_block(ctx.e, ret_let, s.tok));
                 } else {
                     let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, 0);
                     chain = dz_append(chain, s);
-                    out_head = dz_append(out_head, dz_block(ctx.e, chain, s.tok));
+                    stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
                 }
             } else {
-                out_head = dz_append(out_head, s);
+                stmts_push(&mut out, s);
             }
         } else {
-            out_head = dz_append(out_head, s);
+            stmts_push(&mut out, s);
         }
         s = nxt;
     }
     if ctx.count > base {
         let mut exits: bool = false;
-        let mut chk: *mut AstNode = out_head;
+        let mut chk: *mut AstNode = out.head;
         while chk != (0).as(*mut AstNode) {
             if df_always_exits(chk) { exits = true; break; }
             chk = chk.next;
         }
         if !exits {
-            out_head = dz_append(out_head, df_emit_range(ctx, ctx.count, base));
+            stmts_push(&mut out, df_emit_range(ctx, ctx.count, base));
         }
     }
     ctx.count = base;
     ctx.name_count = name_base;
-    blk.left = out_head;
+    blk.left = out.head;
 }
 
 fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
@@ -8771,16 +8787,16 @@ fn dz_stmt(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
 
 fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode {
     let scope: usize = e.sym_count; // names declared in this block end with it
-    let mut head: *mut AstNode = (0).as(*mut AstNode);
+    let mut out: StmtList = StmtList { head: (0).as(*mut AstNode), tail: (0).as(*mut AstNode) };
     let mut s: *mut AstNode = first;
     while s != (0).as(*mut AstNode) {
         let nxt: *mut AstNode = s.next;
         s.next = (0).as(*mut AstNode);
-        head = dz_append(head, dz_stmt(e, s));
+        stmts_push(&mut out, dz_stmt(e, s));
         s = nxt;
     }
     e.sym_count = scope;
-    return head;
+    return out.head;
 }
 
 // "i64!ParseError" -> "__ErrorUnion<i64,u32>"; every enum name -> u32.

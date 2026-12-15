@@ -242,6 +242,30 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== A long function: compile time grows linearly with its statements (#159) ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# 60,000 statements in main: about 1 s to check here; lowering rebuilt the statement list once
+# per statement before, which took over a minute.
+python3 -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("fn id(a: i64) -> i64 { return a; }\nfn main() {\n    let mut t: i64 = 0;\n")
+    f.write("    t = t + id(1);\n" * 60000)
+    f.write("    print(t);\n}\n")
+' "$WORK/long.oc"
+start=$(date +%s)
+got="$({ "$OCC" check "$WORK/long.oc" && echo ok; } 2>&1 || true)"
+took=$(( $(date +%s) - start ))
+if [ "$got" = "ok" ] && [ "$took" -le 30 ]; then
+  echo "  [PASS] 60,000 statements in one function checked in ${took}s"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] 60,000 statements took ${took}s (limit 30s) and printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A program too large for the syntax-tree arena is an error, never a silent exit ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
