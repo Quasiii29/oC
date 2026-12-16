@@ -1,0 +1,13 @@
+// The native backend emits small functions in place of their calls: the overflow check in
+// the inlined body must still panic, and before the caller stores anything.
+fn inc(v: i64) -> i64 { return v + 1; }
+
+fn main() {
+    let mut x: i64 = 9223372036854775800;
+    let mut i: i64 = 0;
+    while i < 20 {
+        x = inc(x);
+        i = i + 1;
+    }
+    print(x);
+}
