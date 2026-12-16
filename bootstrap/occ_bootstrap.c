@@ -7691,6 +7691,13 @@ bool check_node_types(AstNode* program, SourceMap* m, Generics* g, int32_t inst,
     return false;
     }
     }
+    if (((__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_STRUCT_INIT) && (!str_eq(t, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 }))) && __OC_SEQ(find_decl(((__oc_notnull(g))->decls), program, t, NODE_STRUCT_DECL), ==, ((AstNode*)(0))))) {
+    print_src_loc(m, ((__oc_notnull(n))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: '"), .len = sizeof("error: '") - 1 });
+    print_str_raw(t);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' is not a struct: a literal T { field: value } builds a struct T\012"), .len = sizeof("' is not a struct: a literal T { field: value } builds a struct T\012") - 1 });
+    return false;
+    }
     if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_STRUCT_DECL)) {
     bool ok = true;
     AstNode* f = ((__oc_notnull(n))->left);
@@ -8283,6 +8290,19 @@ bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, 
     }
     bind_to_target(target, value);
     if (__OC_SEQ(((__oc_notnull(value))->tag), ==, NODE_ARRAY_INIT)) {
+    if ((__OC_SEQ(((target).len), >, ((size_t)0)) && (!(starts_with(target, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }) && (!starts_with(target, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 })))))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(value))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: expected "), .len = sizeof("error: expected ") - 1 });
+    print_type_as_written(target, false);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(", got an array literal in "), .len = sizeof(", got an array literal in ") - 1 });
+    print_str_raw(place);
+    if ((str_eq(target, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 }) || starts_with(target, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 }))) {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)(" (make the array first, then pass a slice of it: a[..])"), .len = sizeof(" (make the array first, then pass a slice of it: a[..])") - 1 });
+    }
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+    }
     oc_string elem = array_elem_type(target);
     if (__OC_SEQ(((elem).len), >, ((size_t)0))) {
     AstNode* el = ((__oc_notnull(value))->left);
@@ -26545,7 +26565,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20860_9 = unlink_file(out_path);
+    bool __oc_discard_20881_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26672,8 +26692,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20988_9 = stderr_write(s);
-    __auto_type __oc_discard_20989_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_21009_9 = stderr_write(s);
+    __auto_type __oc_discard_21010_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26738,7 +26758,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21057_13 = unlink_file(vsix);
+    bool __oc_discard_21078_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

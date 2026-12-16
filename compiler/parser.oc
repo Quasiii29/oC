@@ -2984,6 +2984,14 @@ fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i3
             return false;
         }
     }
+    if n.tag == NODE_STRUCT_INIT && !str_eq(t, "string") && find_decl(g.decls, program, t, NODE_STRUCT_DECL) == (0).as(*mut AstNode) {
+        // `i64 { ptr: x, len: 3 }` was accepted, then miscompiled on both backends.
+        print_src_loc(m, n.tok);
+        print_str_raw("error: '");
+        print_str_raw(t);
+        print_str_raw("' is not a struct: a literal T { field: value } builds a struct T\n");
+        return false;
+    }
     if n.tag == NODE_STRUCT_DECL { // fields: name tokens with their types
         let mut ok: bool = true;
         let mut f: *mut AstNode = n.left;
@@ -3395,6 +3403,19 @@ fn validator_check_conversion(v: *mut Validator, target: string, value: *mut Ast
     if value == (0).as(*mut AstNode) { return true; }
     bind_to_target(target, value);
     if value.tag == NODE_ARRAY_INIT {
+        // An array literal is an array: it goes only into an array type. A slice was accepted
+        // and then given no length (the native backend read whatever was on the stack).
+        if target.len > 0 && !(starts_with(target, "[") && !starts_with(target, "[]")) {
+            print_src_loc(v.srcmap, value.tok);
+            print_str_raw("error: expected ");
+            print_type_as_written(target, false);
+            print_str_raw(", got an array literal in ");
+            print_str_raw(place);
+            if str_eq(target, "string") || starts_with(target, "__Slice__") { print_str_raw(" (make the array first, then pass a slice of it: a[..])"); }
+            print_str_raw("\n");
+            v.has_error = true;
+            return false;
+        }
         let elem: string = array_elem_type(target);
         if elem.len > 0 {
             let mut el: *mut AstNode = value.left;
