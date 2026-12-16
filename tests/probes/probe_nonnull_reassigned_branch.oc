@@ -1,0 +1,15 @@
+// After `if p == null { return }` p is not null, until a branch sets it to null.
+struct Node { val: i64, next: *mut Node }
+
+fn sum(start: *mut Node, cut: bool) -> i64 {
+    let mut p: *mut Node = start;
+    if p == (0).as(*mut Node) { return 0; }
+    if cut { p = p.next; }
+    return p.val;
+}
+
+fn main() {
+    let mut a: Node = Node { val: 1, next: (0).as(*mut Node) };
+    print(sum(&mut a, false));
+    print(sum(&mut a, true));
+}

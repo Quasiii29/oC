@@ -1,0 +1,11 @@
+// `if p == null { ... }` whose block does not leave: past it, p may still be null.
+struct Node { val: i64, next: *mut Node }
+
+fn main() {
+    let mut a: Node = Node { val: 1, next: (0).as(*mut Node) };
+    let mut p: *mut Node = a.next;
+    let mut t: i64 = 0;
+    if p == (0).as(*mut Node) { t = 5; }
+    t = t + p.val;
+    print(t);
+}

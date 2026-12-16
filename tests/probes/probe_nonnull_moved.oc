@@ -1,0 +1,15 @@
+// Inside `while p != null`, p.val needs no null check on the native backend, but only until p
+// changes: here it moves to the next node (null at the end) before the access.
+struct Node { val: i64, next: *mut Node }
+
+fn main() {
+    let mut b: Node = Node { val: 2, next: (0).as(*mut Node) };
+    let mut a: Node = Node { val: 1, next: &mut b };
+    let mut p: *mut Node = &mut a;
+    let mut t: i64 = 0;
+    while p != (0).as(*mut Node) {
+        p = p.next;
+        t = t + p.val;
+    }
+    print(t);
+}
