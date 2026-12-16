@@ -1318,7 +1318,7 @@ bool check_fd_leaks_range(Validator* v, size_t lo, size_t hi, Token tok, oc_stri
 void taint_record_exit(Validator* v);
 bool validate_stmt(Validator* v, AstNode* stmt);
 bool validate_if(Validator* v, AstNode* stmt);
-VSnap* vsnap_alloc(Validator* v);
+VSnap* vsnap_alloc(Validator* v, Token at);
 bool validate_while(Validator* v, AstNode* stmt);
 bool validate_stmt(Validator* v, AstNode* stmt);
 bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps);
@@ -9684,7 +9684,7 @@ bool check_binary_use(Validator* v, AstNode* expr) {
     return check_expr_use(v, ((__oc_notnull(expr))->right));
     }
     size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
-    VSnap* skipped = vsnap_alloc(v);
+    VSnap* skipped = vsnap_alloc(v, ((__oc_notnull(expr))->tok));
     if (__OC_SEQ(((size_t)(skipped)), ==, ((size_t)0))) {
     return false;
     }
@@ -11114,9 +11114,13 @@ bool validate_if(Validator* v, AstNode* stmt) {
     return false;
     }
     size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
-    VSnap* before = vsnap_alloc(v);
-    VSnap* after_then = vsnap_alloc(v);
+    VSnap* after_then = vsnap_alloc(v, ((__oc_notnull(stmt))->tok));
     if (__OC_SEQ(((size_t)(after_then)), ==, ((size_t)0))) {
+    return false;
+    }
+    size_t mid = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
+    VSnap* before = vsnap_alloc(v, ((__oc_notnull(stmt))->tok));
+    if (__OC_SEQ(((size_t)(before)), ==, ((size_t)0))) {
     return false;
     }
     vsnap_take(v, before);
@@ -11133,6 +11137,7 @@ bool validate_if(Validator* v, AstNode* stmt) {
     bool then_returns = block_always_returns(((__oc_notnull(stmt))->right));
     vsnap_take(v, after_then);
     vsnap_restore(v, before);
+    ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset) = mid;
     oc_string else_san = apply_if_refinement(v, ((__oc_notnull(stmt))->left), false);
     bool else_returns = false;
     if (__OC_SEQ(((__oc_notnull(stmt))->right), !=, ((AstNode*)(0)))) {
@@ -11162,11 +11167,14 @@ bool validate_if(Validator* v, AstNode* stmt) {
     return true;
 }
 
-VSnap* vsnap_alloc(Validator* v) {
+VSnap* vsnap_alloc(Validator* v, Token at) {
     size_t size = __OC_SUB(((size_t)((((VSnap*)(64)) + 1))), ((size_t)64));
     VSnap* p = ((VSnap*)(arena_alloc(((__oc_notnull(v))->snaps), size)));
     if (__OC_SEQ(((size_t)(p)), ==, ((size_t)0))) {
-    __oc_print_bytes("error: compiler limit: statements nested too deeply for the checkers", sizeof("error: compiler limit: statements nested too deeply for the checkers") - 1);
+    print_src_loc(((__oc_notnull(v))->srcmap), at);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: compiler limit: the checkers follow at most about 1300 nested branches, and "), .len = sizeof("error: compiler limit: the checkers follow at most about 1300 nested branches, and ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("each arm of a match and each `else if` is nested in the one before: split this "), .len = sizeof("each arm of a match and each `else if` is nested in the one before: split this ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("match or if chain (by ranges of values, say), or nest less deeply\012"), .len = sizeof("match or if chain (by ranges of values, say), or nest less deeply\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     }
     return p;
@@ -11179,7 +11187,7 @@ bool validate_while(Validator* v, AstNode* stmt) {
     ((__oc_notnull(v))->loop_depth) = __OC_ADD(((__oc_notnull(v))->loop_depth), ((size_t)1));
     }
     size_t mark = ((__oc_notnull(((__oc_notnull(v))->snaps)))->offset);
-    VSnap* head = vsnap_alloc(v);
+    VSnap* head = vsnap_alloc(v, ((__oc_notnull(stmt))->tok));
     if (__OC_SEQ(((size_t)(head)), ==, ((size_t)0))) {
     return false;
     }
@@ -26343,7 +26351,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20715_9 = unlink_file(out_path);
+    bool __oc_discard_20726_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26470,8 +26478,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20843_9 = stderr_write(s);
-    __auto_type __oc_discard_20844_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20854_9 = stderr_write(s);
+    __auto_type __oc_discard_20855_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26536,7 +26544,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_20912_13 = unlink_file(vsix);
+    bool __oc_discard_20923_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
