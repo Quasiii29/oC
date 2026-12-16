@@ -62,7 +62,6 @@ fn elf_patch_i32(buf: *mut CodeBuffer, offset: usize, v: i32) {
     elf_patch_u32(buf, offset, uv.as(u32));
 }
 
-let NG_FIXUP_CAP: usize = 65536;
 let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
@@ -109,6 +108,7 @@ struct NativeGen {
     fixup_names: *mut string,
     fixup_is_6byte: *mut bool,
     fixup_count: usize,
+    fixup_cap: usize,
 
     data_reloc_code: *mut usize,
     data_reloc_data: *mut usize,
@@ -212,13 +212,13 @@ fn ng_fail(ng: *mut NativeGen, msg: string) {
 }
 
 fn ng_add_fixup(ng: *mut NativeGen, code_off: usize, fn_name: string, is_6byte: bool) {
-    if ng.fixup_count < NG_FIXUP_CAP {
+    if ng.fixup_count < ng.fixup_cap {
         ng.fixup_offsets[ng.fixup_count] = code_off;
         ng.fixup_names[ng.fixup_count] = fn_name;
         ng.fixup_is_6byte[ng.fixup_count] = is_6byte;
         ng.fixup_count = ng.fixup_count + 1;
     } else {
-        ng_fail(ng, "native codegen error: call fixup table full (65536)");
+        ng_fail(ng, "native codegen error: call fixup table full");
     }
 }
 
@@ -4597,6 +4597,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     let mut data_buf: CodeBuffer = buf_init(2097152);
     let code: *mut CodeBuffer = &mut code_buf;
     let data: *mut CodeBuffer = &mut data_buf;
+    // Each fixup patches the rel32 of a call or jump, 5 bytes of code at least: the table cannot
+    // fill before the code does. Its pages are mapped as they are used.
+    let fix_cap: usize = code_buf.capacity / 5;
+    let mut fix_buf: CodeBuffer = buf_init(fix_cap * 25);
     // The function tables are sized to the program (#155); 256 rows are for the runtime's helpers.
     let mut fn_cap: usize = 256;
     let mut n_decls: usize = 0;
@@ -4621,10 +4625,11 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         jump_if: false,
         jump_when: false,
         jump_patch: 0,
-        fixup_offsets: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut usize),
-        fixup_names: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 16).as(*mut string),
-        fixup_is_6byte: arena_alloc(&mut ng_arena, NG_FIXUP_CAP * 8).as(*mut bool),
+        fixup_offsets: fix_buf.buffer.as(*mut usize),
+        fixup_names: (fix_buf.buffer + fix_cap * 8).as(*mut string),
+        fixup_is_6byte: (fix_buf.buffer + fix_cap * 24).as(*mut bool),
         fixup_count: 0,
+        fixup_cap: fix_cap,
         data_reloc_code: arena_alloc(&mut ng_arena, NG_RELOC_CAP * 8).as(*mut usize),
         data_reloc_data: arena_alloc(&mut ng_arena, NG_RELOC_CAP * 8).as(*mut usize),
         data_reloc_is_bss: arena_alloc(&mut ng_arena, NG_RELOC_CAP * 8).as(*mut bool),
@@ -5056,6 +5061,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
     if ng.has_error {
         arena_deinit(&mut ng_arena);
+        buf_deinit(&mut fix_buf);
         buf_deinit(code);
         buf_deinit(data);
         return false;
@@ -5301,6 +5307,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
             print(buf_to_string(&mut msg));
             buf_deinit(&mut msg);
             arena_deinit(&mut ng_arena);
+            buf_deinit(&mut fix_buf);
             buf_deinit(code);
             buf_deinit(data);
             return false;
@@ -5322,6 +5329,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
     if ng.has_error {
         arena_deinit(&mut ng_arena);
+        buf_deinit(&mut fix_buf);
         buf_deinit(code);
         buf_deinit(data);
         return false;
@@ -5343,6 +5351,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     }
 
     arena_deinit(&mut ng_arena);
+    buf_deinit(&mut fix_buf);
     buf_deinit(code);
     buf_deinit(data);
 

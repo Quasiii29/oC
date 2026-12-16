@@ -246,6 +246,28 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Native: more than 65,536 calls and overflow checks in a program ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# 35,000 calls and as many overflow checks: each needs a fixup, and the table held 65,536.
+python3 -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("fn g(a: i64) -> i64 { let mut s: i64 = a; while s > 100 { s = s - 1; } return s; }\n")
+    for k in range(350):
+        f.write("fn h%d(a: i64) -> i64 {\n    let mut x: i64 = a;\n" % k + "    x = g(x) + 1;\n" * 100 + "    return x;\n}\n")
+    f.write("fn main() {\n    let mut x: i64 = 0;\n" + "".join("    x = h%d(x);\n" % k for k in range(350)) + "    print(x);\n}\n")
+' "$WORK/fix.oc"
+got="$("$OCC" run "$WORK/fix.oc" --backend native 2>&1 || true)"
+if [ "$got" = "101" ]; then
+  echo "  [PASS] 70,000 call and check fixups build and run"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] 70,000 call and check fixups printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A long function: compile time grows linearly with its statements (#159) ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
