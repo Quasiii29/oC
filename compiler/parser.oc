@@ -1288,6 +1288,7 @@ struct Validator {
     // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
     // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
     snaps: *mut Arena,
+    snap_base: usize, // snaps.offset when this function's checking started (see vsnap_alloc)
     stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
 }
 
@@ -5578,10 +5579,14 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
 // `else` of the one before, so a long match or if chain nests as deeply as it is long.
 fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
     let size: usize = ((64).as(*VSnap) + 1).as(usize) - 64;
-    let p: *mut VSnap = arena_alloc(v.snaps, size).as(*mut VSnap);
+    // At most 1024 live at once: below where the arena (about 1360) or, in a compiler built
+    // without optimization, the stack (about 1190 levels) would run out, so every build of the
+    // compiler stops at the same place with the same message.
+    let mut p: *mut VSnap = (0).as(*mut VSnap);
+    if (v.snaps.offset - v.snap_base) / size < 1024 { p = arena_alloc(v.snaps, size).as(*mut VSnap); }
     if p.as(usize) == 0 {
         print_src_loc(v.srcmap, at);
-        print_str_raw("error: compiler limit: the checkers follow at most about 1300 nested branches, and ");
+        print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
         print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
         print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
         v.has_error = true;
@@ -6324,6 +6329,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         param_count: 0,
         std_fn: in_std_module(m, f.tok),
         snaps: snaps,
+        snap_base: snaps.offset,
         stmt_expr: (0).as(*mut AstNode),
     };
 
@@ -7520,6 +7526,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         param_count: 0,
         std_fn: false,
         snaps: (0).as(*mut Arena),
+        snap_base: 0,
         stmt_expr: (0).as(*mut AstNode),
     };
     // Every ordinary declaration, including instances appended while this loop runs.
