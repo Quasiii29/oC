@@ -246,6 +246,8 @@ RUNTIME_TRAP=(
   "probe_min_div_i32.oc"
   "probe_min_mod_i32.oc"
   "probe_min_div_i64.oc"
+  "probe_overflow_in_place_i64.oc"
+  "probe_overflow_in_place_u64.oc"
   "probe_min_mod_i64.oc"
   "probe_array_ptr_bounds.oc"
   "probe_slice_index_bounds.oc"

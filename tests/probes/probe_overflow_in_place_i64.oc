@@ -1,0 +1,11 @@
+// x = x + 1 on a local the native backend keeps in a register is one add on that register:
+// it must still panic when the result does not fit i64.
+fn main() {
+    let mut x: i64 = 9223372036854775800;
+    let mut i: i64 = 0;
+    while i < 20 {
+        x = x + 1;
+        i = i + 1;
+    }
+    print(x);
+}
