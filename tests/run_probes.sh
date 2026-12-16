@@ -346,6 +346,24 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== A parse error in a struct's fields is one error, not a full arena ==="
+WORK="$(mktemp -d)"
+# The field loop did not advance past a token no field starts with: it allocated nodes until
+# the 64 MiB arena was full and then reported a compiler limit as well.
+for src in 'struct P { in: i64 }' 'struct P { x: i64 3 }' 'struct S<T 3> { x: T }'; do
+  TOTAL=$((TOTAL + 1))
+  printf '%s\nfn main() { }\n' "$src" > "$WORK/p.oc"
+  got="$("$OCC" check "$WORK/p.oc" 2>&1 || true)"
+  if [ "$(printf '%s\n' "$got" | grep -c 'parse error:')" = 1 ] && [ "$(printf '%s\n' "$got" | tail -1)" = "compilation aborted due to parse errors" ]; then
+    echo "  [PASS] $src: one parse error"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $src printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== [1/4] + [2/4] Compile-Time Rejection and Runtime Trap Probes (C & Native Backends) ==="
 probe_log="$(mktemp)"
 if ! "$ROOT/tests/run_probe_lists.sh" "$OCC" | tee "$probe_log"; then

@@ -974,7 +974,13 @@ fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
         }
         if p.current.tag == TOK_COMMA {
             parser_advance(p);
+        } else if p.current.tag != TOK_IDENT {
+            break; // `}`, or a token no field starts with: an error, not another field
         }
+    }
+    if p.current.tag != TOK_RBRACE && p.current.tag != TOK_EOF {
+        parser_expect(p, TOK_RBRACE); // reports the token, then the rest of the body is skipped
+        while p.current.tag != TOK_RBRACE && p.current.tag != TOK_EOF { parser_advance(p); }
     }
     parser_expect(p, TOK_RBRACE);
     node.left = first_f;
