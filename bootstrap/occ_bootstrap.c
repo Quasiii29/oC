@@ -993,6 +993,7 @@ MutBytes bytes_sub(MutBytes b, size_t lo, size_t hi);
 uint8_t bytes_get(MutBytes b, size_t idx);
 void bytes_set(MutBytes b, size_t idx, uint8_t val);
 __ErrorUnion__usize__u32 bytes_copy(MutBytes dst, oc_string src);
+void arena_scrub(Arena* arena);
 void arena_reset(Arena* arena);
 void arena_deinit(Arena* arena);
 bool str_eq(oc_string a, oc_string b);
@@ -1915,6 +1916,21 @@ __ErrorUnion__usize__u32 bytes_copy(MutBytes dst, oc_string src) {
     return (__ErrorUnion__usize__u32){ .code = ((uint64_t)0), .value = ((src).len) };
 }
 
+void arena_scrub(Arena* arena) {
+    uint64_t* words = ((uint64_t*)(((__oc_notnull(arena))->buffer)));
+    size_t n = __OC_DIV(((__oc_notnull(arena))->offset), ((size_t)8));
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, n)) {
+    __OC_AT((words), (i)) = ((uint64_t)0);
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    i = __OC_MUL(n, ((size_t)8));
+    while (__OC_SEQ(i, <, ((__oc_notnull(arena))->offset))) {
+    __OC_AT((((__oc_notnull(arena))->buffer)), (i)) = ((uint8_t)0);
+    i = __OC_ADD(i, ((size_t)1));
+    }
+}
+
 void arena_reset(Arena* arena) {
     if (sys_arena_poison()) {
     arena_poison_region(arena);
@@ -1923,11 +1939,7 @@ void arena_reset(Arena* arena) {
     ((__oc_notnull(arena))->offset) = ((size_t)0);
     return;
     }
-    size_t i = ((size_t)0);
-    while (__OC_SEQ(i, <, ((__oc_notnull(arena))->offset))) {
-    __OC_AT((((__oc_notnull(arena))->buffer)), (i)) = ((uint8_t)0);
-    i = __OC_ADD(i, ((size_t)1));
-    }
+    arena_scrub(arena);
     ((__oc_notnull(arena))->offset) = ((size_t)0);
 }
 
@@ -1939,11 +1951,7 @@ void arena_deinit(Arena* arena) {
     ((__oc_notnull(arena))->offset) = ((size_t)0);
     return;
     }
-    size_t i = ((size_t)0);
-    while (__OC_SEQ(i, <, ((__oc_notnull(arena))->offset))) {
-    __OC_AT((((__oc_notnull(arena))->buffer)), (i)) = ((uint8_t)0);
-    i = __OC_ADD(i, ((size_t)1));
-    }
+    arena_scrub(arena);
     sys_munmap(((void*)(((__oc_notnull(arena))->buffer))), ((__oc_notnull(arena))->capacity));
     ((__oc_notnull(arena))->buffer) = ((uint8_t*)(0));
     ((__oc_notnull(arena))->capacity) = ((size_t)0);
@@ -4831,7 +4839,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool __oc_discard_3003_17 = parse_deeper(p);
+    bool __oc_discard_3011_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -26537,7 +26545,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20850_9 = unlink_file(out_path);
+    bool __oc_discard_20858_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26664,8 +26672,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20978_9 = stderr_write(s);
-    __auto_type __oc_discard_20979_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20986_9 = stderr_write(s);
+    __auto_type __oc_discard_20987_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26730,7 +26738,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21047_13 = unlink_file(vsix);
+    bool __oc_discard_21055_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
