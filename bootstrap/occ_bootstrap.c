@@ -22227,6 +22227,67 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     ({ __auto_type __oc_arg204_0 = (code); __auto_type __oc_arg204_1 = (ng_expr_type(ng, expr)); ng_emit_truncate(__oc_arg204_0, __oc_arg204_1); });
     return;
     }
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_bound"), .len = sizeof("__oc_bound") - 1 })) {
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)195));
+    buf_append_u8(code, ((uint8_t)88));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)131));
+    elf_append_u32(code, ((uint32_t)0));
+    return;
+    }
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_enum"), .len = sizeof("__oc_enum") - 1 })) {
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)195));
+    buf_append_u8(code, ((uint8_t)88));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)216));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_enum"), .len = sizeof("__trap_enum") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)131));
+    elf_append_u32(code, ((uint32_t)0));
+    return;
+    }
+    if (str_eq(((((__oc_notnull(expr))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__oc_range"), .len = sizeof("__oc_range") - 1 })) {
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
+    buf_append_u8(code, ((uint8_t)80));
+    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(((__oc_notnull(expr))->left)))->next)))->next));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)137));
+    buf_append_u8(code, ((uint8_t)195));
+    buf_append_u8(code, ((uint8_t)89));
+    buf_append_u8(code, ((uint8_t)88));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)217));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)135));
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)57));
+    buf_append_u8(code, ((uint8_t)200));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)135));
+    elf_append_u32(code, ((uint32_t)0));
+    return;
+    }
     oc_string ret_t_call = ng_find_fn_ret_type(ng, ((((__oc_notnull(expr))->tok)).slice));
     int32_t ret_sz_call = ng_find_struct_size(ng, ret_t_call);
     int32_t sret_off_call = ((int32_t)0);
@@ -22597,67 +22658,6 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     ng_fail(ng, (oc_string){ .ptr = (const uint8_t*)("native codegen error: system calls and win32_* imports take at most 6 register words"), .len = sizeof("native codegen error: system calls and win32_* imports take at most 6 register words") - 1 });
     return;
     }
-    }
-    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("__oc_bound"), .len = sizeof("__oc_bound") - 1 })) {
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)195));
-    buf_append_u8(code, ((uint8_t)88));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)131));
-    elf_append_u32(code, ((uint32_t)0));
-    return;
-    }
-    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("__oc_enum"), .len = sizeof("__oc_enum") - 1 })) {
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)195));
-    buf_append_u8(code, ((uint8_t)88));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)216));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_enum"), .len = sizeof("__trap_enum") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)131));
-    elf_append_u32(code, ((uint32_t)0));
-    return;
-    }
-    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("__oc_range"), .len = sizeof("__oc_range") - 1 })) {
-    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(expr))->left)))->next));
-    buf_append_u8(code, ((uint8_t)80));
-    ng_emit_expr(ng, code, data, ((__oc_notnull(((__oc_notnull(((__oc_notnull(expr))->left)))->next)))->next));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)137));
-    buf_append_u8(code, ((uint8_t)195));
-    buf_append_u8(code, ((uint8_t)89));
-    buf_append_u8(code, ((uint8_t)88));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)217));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)135));
-    elf_append_u32(code, ((uint32_t)0));
-    buf_append_u8(code, ((uint8_t)72));
-    buf_append_u8(code, ((uint8_t)57));
-    buf_append_u8(code, ((uint8_t)200));
-    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
-    buf_append_u8(code, ((uint8_t)15));
-    buf_append_u8(code, ((uint8_t)135));
-    elf_append_u32(code, ((uint32_t)0));
-    return;
     }
     if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("sys_arena_poison"), .len = sizeof("sys_arena_poison") - 1 })) {
     buf_append_u8(code, ((uint8_t)72));
@@ -26545,7 +26545,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20858_9 = unlink_file(out_path);
+    bool __oc_discard_20860_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26672,8 +26672,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_20986_9 = stderr_write(s);
-    __auto_type __oc_discard_20987_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_20988_9 = stderr_write(s);
+    __auto_type __oc_discard_20989_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26738,7 +26738,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21055_13 = unlink_file(vsix);
+    bool __oc_discard_21057_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
