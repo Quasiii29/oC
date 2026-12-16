@@ -5263,6 +5263,17 @@ AstNode* parse_struct_decl(Parser* p, bool is_packed) {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_COMMA)) {
     parser_advance(p);
     }
+    else {
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_IDENT)) {
+    break;
+    }
+    }
+    }
+    if ((__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_RBRACE) && __OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_EOF))) {
+    parser_expect(p, TOK_RBRACE);
+    while ((__OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_RBRACE) && __OC_SEQ(((((__oc_notnull(p))->current)).tag), !=, TOK_EOF))) {
+    parser_advance(p);
+    }
     }
     parser_expect(p, TOK_RBRACE);
     ((__oc_notnull(node))->left) = first_f;
@@ -27045,7 +27056,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_21248_9 = unlink_file(out_path);
+    bool __oc_discard_21254_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -27172,8 +27183,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_21376_9 = stderr_write(s);
-    __auto_type __oc_discard_21377_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_21382_9 = stderr_write(s);
+    __auto_type __oc_discard_21383_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -27238,7 +27249,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21445_13 = unlink_file(vsix);
+    bool __oc_discard_21451_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
