@@ -196,6 +196,22 @@ fn bytes_copy(dst: MutBytes, src: string) -> usize!MemError {
     return Ok(src.len);
 }
 
+// Zeroes the used part of the arena (CWE-14), a word at a time: the buffer is page-aligned.
+fn arena_scrub(arena: *mut Arena) {
+    let words: *mut u64 = arena.buffer.as(*mut u64);
+    let n: usize = arena.offset / 8;
+    let mut i: usize = 0;
+    while i < n {
+        words[i] = 0;
+        i = i + 1;
+    }
+    i = n * 8;
+    while i < arena.offset {
+        arena.buffer[i] = 0;
+        i = i + 1;
+    }
+}
+
 fn arena_reset(arena: *mut Arena) {
     if sys_arena_poison() {
         arena_poison_region(arena);
@@ -204,11 +220,7 @@ fn arena_reset(arena: *mut Arena) {
         arena.offset = 0;
         return;
     }
-    let mut i: usize = 0
-    while i < arena.offset {
-        arena.buffer[i] = 0
-        i = i + 1
-    }
+    arena_scrub(arena);
     arena.offset = 0
 }
 
@@ -220,11 +232,7 @@ fn arena_deinit(arena: *mut Arena) {
         arena.offset = 0;
         return;
     }
-    let mut i: usize = 0
-    while i < arena.offset {
-        arena.buffer[i] = 0
-        i = i + 1
-    }
+    arena_scrub(arena);
     sys_munmap(arena.buffer.as(*mut void), arena.capacity);
     arena.buffer = (0).as(*mut u8)
     arena.capacity = 0
