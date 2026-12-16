@@ -1,0 +1,88 @@
+// Small functions the native backend emits in place of the call (it inlines them): each case
+// must behave exactly as the call does on the C backend.
+
+let LIMIT: i64 = 3;
+
+fn tick(c: *mut i64) -> i64 {
+    *c = *c + 1;
+    return *c;
+}
+
+fn diff(a: i64, b: i64) -> i64 { return a - b; }
+
+// Early returns, and falling off the end of a void function.
+fn clamp(v: i64, lo: i64, hi: i64) -> i64 {
+    if v < lo { return lo; }
+    if v > hi { return hi; }
+    return v;
+}
+
+fn bump_if(p: *mut i64, on: bool) {
+    if !on { return; }
+    *p = *p + 10;
+}
+
+// Locals named like the caller's.
+fn shadow(x: i64) -> i64 {
+    let i: i64 = x * 2;
+    let mut acc: i64 = x + i;
+    acc = acc + 1;
+    return acc;
+}
+
+// Inlined into an inlined body; the innermost one is a real call (it has a loop).
+fn sum_to(n: i64) -> i64 {
+    let mut s: i64 = 0;
+    let mut k: i64 = 1;
+    while k <= n { s = s + k; k = k + 1; }
+    return s;
+}
+fn twice(v: i64) -> i64 { return diff(sum_to(v), -v); }
+
+// Uses the top-level LIMIT while its callers have a local of that name.
+fn under(v: i64) -> bool { return v < LIMIT; }
+
+fn small(v: u8) -> u8 { return v / 2; }
+fn neg(v: i32) -> i32 { return -v; }
+
+// Recursion and mutual recursion: never inlined forever.
+fn fact(n: i64) -> i64 {
+    if n <= 1 { return 1; }
+    return n * fact(n - 1);
+}
+fn is_even(n: i64) -> bool {
+    if n == 0 { return true; }
+    return is_odd(n - 1);
+}
+fn is_odd(n: i64) -> bool {
+    if n == 0 { return false; }
+    return is_even(n - 1);
+}
+
+fn main() {
+    let mut c: i64 = 0;
+    let mut i: i64 = 0;
+    let mut acc: i64 = 0;
+    while i < 4 {
+        // arguments run once each, left to right
+        acc = acc + diff(tick(&mut c), tick(&mut c) * 10);
+        print(clamp(i * 3 - 2, 0, 5));
+        bump_if(&mut acc, i % 2 == 0);
+        print(shadow(i));
+        print(twice(i));
+        let LIMIT: i64 = 100;
+        print(under(i) && LIMIT == 100);
+        if under(i) || tick(&mut c) > 0 { acc = acc + 1; }
+        print(is_even(i));
+        i = i + 1;
+    }
+    print(acc);
+    print(c);
+    print(i);
+    print(small(201));
+    print(neg(-7));
+    print(neg(5));
+    print(fact(10));
+    print(is_even(7));
+    print(is_odd(7));
+}

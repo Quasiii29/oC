@@ -67,6 +67,9 @@ let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
 let NG_RA_REGS: usize = 6;     // at most: %r10, %r11 in a leaf function, then %r12-%r15
 let NG_RA_SLOTS: usize = 4096; // names counted per function for register allocation
+let NG_INLINE_NODES: usize = 24;     // a function of at most this many nodes is inlined in a loop,
+let NG_INLINE_NODES_FLAT: usize = 8; // of at most this many elsewhere (more would grow the code)
+let NG_INLINE_RETS: usize = 256; // returns of inlined bodies waiting for their end
 let NG_STRUCT_CAP: usize = 512;
 let NG_FIELD_CAP: usize = 8192;
 let NG_CONST_CAP: usize = 2048;
@@ -97,6 +100,12 @@ struct NativeGen {
     ra_save: *mut i32,
     ra_count: usize,
     ra_leaf: bool,       // the function calls nothing (ng_ra_walk): %r10 and %r11 are free in it
+    // Inlining (ng_emit_inline): the caller's locals below var_floor are hidden from the inlined
+    // body, whose returns jump to its end (their rel32 at inline_rets[...]).
+    var_floor: usize,
+    inline_depth: usize,
+    inline_rets: *mut usize,
+    inline_ret_count: usize,
     // Set by ng_emit_jump_if for the comparison it hands to ng_emit_binary, which then ends
     // with a jump taken when the comparison is jump_when (its rel32 at jump_patch) instead of
     // a 0 / 1 value to test.
@@ -328,7 +337,7 @@ fn parse_literal_u64(s: string) -> u64 {
 
 fn ng_find_var_idx(ng: *mut NativeGen, name: string) -> i32 {
     let mut i: usize = ng.var_count;
-    while i > 0 {
+    while i > ng.var_floor {
         i = i - 1;
         if ng.var_active[i] {
             if str_eq(ng.var_names[i], name) {
@@ -930,6 +939,111 @@ fn ng_emit_r_store(code: *mut CodeBuffer, r: u8, off: i32) {
     elf_append_i32(code, off);
 }
 
+// The nodes from `n` on, siblings included, counted up to just past `limit`: a loop or a call of
+// `self_name` counts as past it (they are not inlined).
+fn ng_inline_size(n: *mut AstNode, limit: usize, self_name: string) -> usize {
+    let mut c: usize = 0;
+    let mut x: *mut AstNode = n;
+    while x != (0).as(*mut AstNode) {
+        c = c + 1;
+        if x.tag == NODE_WHILE || (x.tag == NODE_CALL && str_eq(x.tok.slice, self_name)) { return limit + 1; }
+        if c <= limit { c = c + ng_inline_size(x.left, limit - c, self_name); }
+        if c <= limit { c = c + ng_inline_size(x.right, limit - c, self_name); }
+        if c > limit { return limit + 1; }
+        x = x.next;
+    }
+    return c;
+}
+
+// The function call `c` names when the native backend emits its body in place of the call, or
+// null: a small function (see NG_INLINE_NODES; no loop, not recursive) whose
+// parameters and result are one word each (integers, bool, pointers; or no result), not main,
+// at most two calls deep, and not with --panic-loc (a panic would name the caller's statement).
+fn ng_inline_callee(ng: *mut NativeGen, c: *mut AstNode) -> *mut AstNode {
+    if ng.panic_loc || ng.inline_depth >= 2 { return (0).as(*mut AstNode); }
+    let f: *mut AstNode = find_decl(ng.decls, ng.root, c.tok.slice, NODE_FN);
+    if f == (0).as(*mut AstNode) || f.right == (0).as(*mut AstNode) || str_eq(f.tok.slice, "main") { return (0).as(*mut AstNode); }
+    let rt: string = f.type_name;
+    if rt.len > 0 && !str_eq(rt, "void") && !ng_ra_type_ok(rt) { return (0).as(*mut AstNode); }
+    let mut n: usize = 0;
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        if !ng_ra_type_ok(p.type_name) { return (0).as(*mut AstNode); }
+        n = n + 1;
+        p = p.next;
+    }
+    if n > 6 { return (0).as(*mut AstNode); }
+    let mut a: *mut AstNode = c.left;
+    while a != (0).as(*mut AstNode) {
+        if n == 0 { return (0).as(*mut AstNode); } // more arguments than parameters
+        n = n - 1;
+        a = a.next;
+    }
+    if n != 0 { return (0).as(*mut AstNode); }
+    let mut lim: usize = NG_INLINE_NODES_FLAT;
+    if ng.loop_depth > 0 { lim = NG_INLINE_NODES; }
+    if ng_inline_size(f.right, lim, f.tok.slice) > lim { return (0).as(*mut AstNode); }
+    return f;
+}
+
+// Call `c` of function `f`, emitted as f's body in place: the arguments are evaluated in order,
+// as for a call, into frame slots bound to f's parameters; the caller's locals are hidden; a
+// return leaves its value in %rax and jumps to the end. The result is in %rax as after a call.
+fn ng_emit_inline(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, c: *mut AstNode, f: *mut AstNode) {
+    let base: usize = ng.var_count;
+    let mut offs: [6]i32 = [0];
+    let mut a: *mut AstNode = c.left;
+    let mut p: *mut AstNode = f.left;
+    let mut k: usize = 0;
+    while a != (0).as(*mut AstNode) && p != (0).as(*mut AstNode) {
+        ng_emit_expr_as(ng, code, data, a, p.type_name);
+        ng.curr_off = ng.curr_off - 8;
+        offs[k] = ng.curr_off;
+        ng_emit_disp_store_rax(code, ng.curr_off);
+        a = a.next;
+        p = p.next;
+        k = k + 1;
+    }
+    let saved_floor: usize = ng.var_floor;
+    ng.var_floor = ng.var_count;
+    p = f.left;
+    k = 0;
+    while p != (0).as(*mut AstNode) {
+        if ng.var_count < NG_VAR_CAP {
+            ng.var_names[ng.var_count] = p.tok.slice;
+            ng.var_offsets[ng.var_count] = offs[k];
+            ng.var_is_slice[ng.var_count] = false;
+            ng.var_types[ng.var_count] = p.type_name;
+            ng.var_active[ng.var_count] = true;
+            ng.var_scope[ng.var_count] = ng.scope_depth;
+            ng.var_arr_len[ng.var_count] = 0;
+            ng.var_reg[ng.var_count] = 0;
+            ng.var_count = ng.var_count + 1;
+        } else {
+            ng_fail(ng, "native codegen error: too many variables in one function (2048)");
+        }
+        p = p.next;
+        k = k + 1;
+    }
+    let saved_ret: string = ng.cur_ret;
+    ng.cur_ret = f.type_name;
+    let ret_base: usize = ng.inline_ret_count;
+    ng.inline_depth = ng.inline_depth + 1;
+    ng_emit_stmt(ng, code, data, f.right);
+    ng.inline_depth = ng.inline_depth - 1;
+    buf_append_u8(code, 49); buf_append_u8(code, 192); // xor %eax, %eax: falling off the end, as a call
+    let mut r: usize = ret_base;
+    while r < ng.inline_ret_count {
+        let at: usize = ng.inline_rets[r];
+        elf_patch_i32(code, at, (code.len.as(i64) - (at + 4).as(i64)).as(i32));
+        r = r + 1;
+    }
+    ng.inline_ret_count = ret_base;
+    ng.cur_ret = saved_ret;
+    ng.var_floor = saved_floor;
+    ng.var_count = base;
+}
+
 // The register-allocation table slot for `name`, added if new; -1 once the table is half full.
 fn ng_ra_slot(ng: *mut NativeGen, name: string) -> i32 {
     let mut h: usize = decl_slot(name, NG_RA_SLOTS);
@@ -957,20 +1071,15 @@ fn ng_ra_slot(ng: *mut NativeGen, name: string) -> i32 {
 // is an expression, and no pointer reaches it).
 fn ng_late_safe(ng: *mut NativeGen, e: *mut AstNode) -> bool {
     if e.tag == NODE_INT { return true; }
-    if ng.ra_full || !ng_is_simple(ng, e) { return false; }
+    if !ng_is_simple(ng, e) { return false; }
     let mut v: *mut AstNode = e;
     if v.tag == NODE_FIELD_ACCESS { v = v.left; }
-    let mut h: usize = decl_slot(v.tok.slice, NG_RA_SLOTS);
-    while ng.ra_keys[h].len > 0 {
-        if str_eq(ng.ra_keys[h], v.tok.slice) { return !ng.ra_addr[h]; }
-        h = (h + 1) % NG_RA_SLOTS;
-    }
-    return false;
+    return !ng_addr_taken(ng, v.tok.slice);
 }
 
 // Whether local `name` has its address taken in the current function (or the count overflowed).
 fn ng_addr_taken(ng: *mut NativeGen, name: string) -> bool {
-    if ng.ra_full { return true; }
+    if ng.ra_full || ng.inline_depth > 0 { return true; } // the counts are the caller's
     let mut h: usize = decl_slot(name, NG_RA_SLOTS);
     while ng.ra_keys[h].len > 0 {
         if str_eq(ng.ra_keys[h], name) { return ng.ra_addr[h]; }
@@ -3247,6 +3356,12 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
 
+        let inl: *mut AstNode = ng_inline_callee(ng, expr);
+        if inl != (0).as(*mut AstNode) {
+            ng_emit_inline(ng, code, data, expr, inl);
+            return;
+        }
+
         let ret_t_call: string = ng_find_fn_ret_type(ng, expr.tok.slice);
         let ret_sz_call: i32 = ng_find_struct_size(ng, ret_t_call);
         let mut sret_off_call: i32 = 0;
@@ -3757,7 +3872,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         }
         let off: i32 = ng.curr_off;
         let mut reg: u8 = 0;
-        if !is_slice { reg = ng_ra_reg(ng, stmt.tok.slice, t_name); }
+        if !is_slice && ng.inline_depth == 0 { reg = ng_ra_reg(ng, stmt.tok.slice, t_name); }
         if ng.var_count < NG_VAR_CAP {
             ng.var_names[ng.var_count] = stmt.tok.slice;
             ng.var_offsets[ng.var_count] = off;
@@ -3885,6 +4000,23 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         return;
     }
 
+    if stmt.tag == NODE_RETURN && ng.inline_depth > 0 {
+        // A return of an inlined body: its value in %rax, then to the end of the body.
+        if stmt.left != (0).as(*mut AstNode) {
+            ng_emit_expr_as(ng, code, data, stmt.left, ng.cur_ret);
+        } else {
+            buf_append_u8(code, 49); buf_append_u8(code, 192); // xor %eax, %eax
+        }
+        buf_append_u8(code, 233); // jmp rel32
+        if ng.inline_ret_count < NG_INLINE_RETS {
+            ng.inline_rets[ng.inline_ret_count] = code.len;
+            ng.inline_ret_count = ng.inline_ret_count + 1;
+        } else {
+            ng_fail(ng, "native codegen error: internal: too many returns in inlined bodies");
+        }
+        elf_append_u32(code, 0);
+        return;
+    }
     if stmt.tag == NODE_RETURN {
         if stmt.left != (0).as(*mut AstNode) {
             ng_emit_expr_as(ng, code, data, stmt.left, ng.cur_ret);
@@ -4656,6 +4788,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         ra_save: arena_alloc(&mut ng_arena, NG_RA_REGS * 4).as(*mut i32),
         ra_count: 0,
         ra_leaf: true,
+        var_floor: 0,
+        inline_depth: 0,
+        inline_rets: arena_alloc(&mut ng_arena, NG_INLINE_RETS * 8).as(*mut usize),
+        inline_ret_count: 0,
         var_count: 0,
         curr_off: 0,
         scope_depth: 0,
