@@ -1,0 +1,75 @@
+// Fields of a struct local are read and written in the frame directly by the native backend,
+// and an inlined call given &s works on s itself: each case must behave as on the C backend.
+
+struct Mix {
+    a: u8,
+    b: i8,
+    c: i16,
+    d: u32,
+    e: i32,
+    on: bool,
+    f: f32,
+    g: f64,
+    n: i64,
+    p: *mut i64,
+}
+
+struct Pair { x: i64, y: i64 }
+struct Outer { k: u8, inner: Pair, z: i32 }
+
+fn sum3(a: i64, b: i64, c: i64) -> i64 { return a + b * 10 + c * 100; }
+
+// Uses only p.x and p.y: inlined, p names the caller's struct.
+fn step(p: *mut Pair, k: i64) { p.x = p.x + k; p.y = p.y ^ p.x; }
+
+// Two pointers to the same struct.
+fn swap_xy(p: *mut Pair, q: *mut Pair) { let t: i64 = p.x; p.x = q.y; q.y = t; }
+
+// Uses p itself, not only its fields: inlined without naming the caller's struct.
+fn twice(p: *mut Pair) -> i64 { step(p, 1); return p.x + p.y; }
+
+fn by_value(o: Outer) -> i64 { return o.k.as(i64) + o.inner.x + o.inner.y + o.z.as(i64); }
+
+fn main() {
+    let mut cell: i64 = 7;
+    let mut m: Mix = Mix { a: 250, b: -100, c: -30000, d: 4000000000, e: -2000000000, on: true, f: 1.5, g: -2.25, n: 5, p: &mut cell };
+    print(m.a); print(m.b); print(m.c); print(m.d); print(m.e); print(m.on); print(m.f); print(m.g); print(m.n);
+    // narrow stores write their own bytes only
+    m.b = -1;
+    m.c = 12345;
+    m.on = false;
+    m.a = m.a + 5;
+    m.e = m.e - 147483648;
+    m.f = m.f * 2.0;
+    m.g = m.g + 0.25;
+    print(m.a); print(m.b); print(m.c); print(m.d); print(m.e); print(m.on); print(m.f); print(m.g); print(m.n);
+    *m.p = *m.p + 1;
+    print(cell);
+    // a field's address
+    let q: *mut i64 = &mut m.n;
+    *q = 40;
+    print(m.n + 2);
+    // fields as compare operands and call arguments
+    let mut s: Pair = Pair { x: 3, y: 4 };
+    let mut i: i64 = 0;
+    while i < s.y { i = i + 1; }
+    print(i);
+    print(sum3(s.x, s.y, i));
+    // inlined calls on &mut s
+    let mut k: i64 = 0;
+    while k < 10 { step(&mut s, k & 3); k = k + 1; }
+    print(s.x); print(s.y);
+    swap_xy(&mut s, &mut s);
+    print(s.x); print(s.y);
+    let mut t: Pair = Pair { x: 1, y: 2 };
+    swap_xy(&mut s, &mut t);
+    print(s.x); print(t.y);
+    print(twice(&mut t));
+    print(t.x); print(t.y);
+    // nested fields and a struct passed by value
+    let mut o: Outer = Outer { k: 9, inner: Pair { x: 10, y: 20 }, z: -3 };
+    o.inner.y = o.inner.y + o.k.as(i64);
+    o.z = o.z * 2;
+    print(o.inner.y); print(o.z);
+    print(by_value(o));
+}
