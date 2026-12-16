@@ -73,6 +73,7 @@ let NG_INLINE_RETS: usize = 256; // returns of inlined bodies waiting for their 
 let NG_STRUCT_CAP: usize = 512;
 let NG_FIELD_CAP: usize = 8192;
 let NG_CONST_CAP: usize = 2048;
+let NG_NN_CAP: usize = 64;          // pointers known to be non-null at once
 let NG_BREAK_CAP: usize = 65536; // breaks waiting for the end of their loops
 
 struct NativeGen {
@@ -106,6 +107,10 @@ struct NativeGen {
     inline_depth: usize,
     inline_rets: *mut usize,
     inline_ret_count: usize,
+    nn_names: *mut string, // register pointers known to be non-null here (ng_nonnull)
+    nn_alive: *mut bool,
+    nn_count: usize,
+    nn_floor: usize,       // entries below it belong to the caller of an inlined body
     bc_ok: bool,     // inside `while i < s.len`, and nothing has written i or s since: s[i] is in bounds
     bc_idx: string,
     bc_str: string,
@@ -1070,10 +1075,15 @@ fn ng_emit_inline(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     let ret_base: usize = ng.inline_ret_count;
     let saved_bc: bool = ng.bc_ok; // the body's names are not the caller's, and it cannot write the caller's
     ng.bc_ok = false;
+    let saved_nn_floor: usize = ng.nn_floor;
+    let saved_nn_count: usize = ng.nn_count;
+    ng.nn_floor = ng.nn_count;
     ng.inline_depth = ng.inline_depth + 1;
     ng_emit_stmt(ng, code, data, f.right);
     ng.inline_depth = ng.inline_depth - 1;
     ng.bc_ok = saved_bc;
+    ng.nn_floor = saved_nn_floor;
+    ng.nn_count = saved_nn_count;
     buf_append_u8(code, 49); buf_append_u8(code, 192); // xor %eax, %eax: falling off the end, as a call
     let mut r: usize = ret_base;
     while r < ng.inline_ret_count {
@@ -1171,6 +1181,99 @@ fn ng_addr_taken(ng: *mut NativeGen, name: string) -> bool {
         h = (h + 1) % NG_RA_SLOTS;
     }
     return true;
+}
+
+// Non-null facts. A pointer local kept in a register can change only by assignment in the
+// function itself: after `p != null` was found true (the body of `while p != null` or of
+// `if p != null`, the else of `if p == null`, the code after `if p == null { return }`), p
+// needs no null check until it is assigned or hidden by a `let`. Facts end with the block
+// that established them; a loop that writes p drops it first.
+
+// Whether `name` is a pointer known to be non-null here.
+fn ng_nonnull(ng: *mut NativeGen, name: string) -> bool {
+    let mut i: usize = ng.nn_count;
+    while i > ng.nn_floor {
+        i = i - 1;
+        if ng.nn_alive[i] && str_eq(ng.nn_names[i], name) { return true; }
+    }
+    return false;
+}
+
+fn ng_nn_kill(ng: *mut NativeGen, name: string) {
+    let mut i: usize = ng.nn_floor;
+    while i < ng.nn_count {
+        if str_eq(ng.nn_names[i], name) { ng.nn_alive[i] = false; }
+        i = i + 1;
+    }
+}
+
+// `e` compares a register pointer local with null (`p != null` when `ne`, else `p == null`):
+// its name, or "".
+fn ng_null_test(ng: *mut NativeGen, e: *mut AstNode, ne: bool) -> string {
+    if e.tag != NODE_BINARY { return ""; }
+    if ne && e.tok.tag != TOK_NEQ { return ""; }
+    if !ne && e.tok.tag != TOK_EQEQ { return ""; }
+    if e.left.tag != NODE_IDENT || ng_var_reg(ng, e.left) == 0 { return ""; }
+    let t: string = ng_expr_type(ng, e.left);
+    if t.len == 0 || (t[0] != 42 && t[0] != 38) { return ""; }
+    let mut v: u64 = 1;
+    if !ng_const_int(ng, e.right, &mut v) || v != 0 { return ""; }
+    return e.left.tok.slice;
+}
+
+// Adds a fact for each `p != null` that `cond` being true implies (itself, or an operand of a
+// chain of &&).
+fn ng_nn_from_true(ng: *mut NativeGen, cond: *mut AstNode) {
+    if cond.tag == NODE_BINARY && cond.tok.tag == TOK_ANDAND {
+        ng_nn_from_true(ng, cond.left);
+        ng_nn_from_true(ng, cond.right);
+        return;
+    }
+    let name: string = ng_null_test(ng, cond, true);
+    if name.len > 0 && ng.nn_count < NG_NN_CAP {
+        ng.nn_names[ng.nn_count] = name;
+        ng.nn_alive[ng.nn_count] = true;
+        ng.nn_count = ng.nn_count + 1;
+    }
+}
+
+// Adds a fact for each `p == null` that `cond` being false implies (itself, or an operand of a
+// chain of ||).
+fn ng_nn_from_false(ng: *mut NativeGen, cond: *mut AstNode) {
+    if cond.tag == NODE_BINARY && cond.tok.tag == TOK_OROR {
+        ng_nn_from_false(ng, cond.left);
+        ng_nn_from_false(ng, cond.right);
+        return;
+    }
+    let name: string = ng_null_test(ng, cond, false);
+    if name.len > 0 && ng.nn_count < NG_NN_CAP {
+        ng.nn_names[ng.nn_count] = name;
+        ng.nn_alive[ng.nn_count] = true;
+        ng.nn_count = ng.nn_count + 1;
+    }
+}
+
+// Whether statement `s` (a block or one statement) always leaves by return, break or continue.
+fn ng_always_leaves(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    let mut last: *mut AstNode = s;
+    if s.tag == NODE_BLOCK {
+        last = s.left;
+        if last == (0).as(*mut AstNode) { return false; }
+        while last.next != (0).as(*mut AstNode) { last = last.next; }
+    }
+    if last.tag == NODE_RETURN { return true; }
+    return last.left == (0).as(*mut AstNode) && (str_eq(last.tok.slice, "break") || str_eq(last.tok.slice, "continue"));
+}
+
+// Pointer expression e in %rax, then the null check, which a pointer known to be non-null skips.
+fn ng_emit_ptr_checked(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, e: *mut AstNode) {
+    ng_emit_expr(ng, code, data, e);
+    if e.tag == NODE_IDENT && ng_var_reg(ng, e) != 0 && ng_nonnull(ng, e.tok.slice) { return; }
+    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+    ng_add_fixup(ng, code.len, "__trap_null_deref", true);
+    buf_append_u8(code, 15); buf_append_u8(code, 132); // je
+    elf_append_u32(code, 0);
 }
 
 // Whether string index e (s[i]) is known to be in bounds: inside `while i < s.len` (ng.bc_ok).
@@ -2105,14 +2208,7 @@ fn ng_emit_field_base(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Code
         if bt[0] == 38 { is_ptr_base = true; }
     }
     if is_ptr_base {
-        ng_emit_expr(ng, code, data, expr.left);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 192);
-        ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        elf_append_u32(code, 0);
+        ng_emit_ptr_checked(ng, code, data, expr.left);
     } else {
         ng_emit_lvalue_addr(ng, code, data, expr.left);
     }
@@ -2132,14 +2228,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
         return;
     }
     if expr.tag == NODE_DEREF {
-        ng_emit_expr(ng, code, data, expr.left);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 192);
-        ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        elf_append_u32(code, 0);
+        ng_emit_ptr_checked(ng, code, data, expr.left);
         return;
     }
     if expr.tag == NODE_FIELD_ACCESS {
@@ -2174,24 +2263,10 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
                         elem_t = ng_parse_array_elem(elem_t);
                     }
                 }
-                ng_emit_expr(ng, code, data, expr.left);
-                buf_append_u8(code, 72);
-                buf_append_u8(code, 133);
-                buf_append_u8(code, 192);
-                ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-                buf_append_u8(code, 15);
-                buf_append_u8(code, 132);
-                elf_append_u32(code, 0);
+                ng_emit_ptr_checked(ng, code, data, expr.left);
             }
         } else {
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 133);
-            buf_append_u8(code, 192);
-            ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-            buf_append_u8(code, 15);
-            buf_append_u8(code, 132);
-            elf_append_u32(code, 0);
+            ng_emit_ptr_checked(ng, code, data, expr.left);
         }
         if ng_is_simple(ng, expr.right) {
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx (base)
@@ -3446,14 +3521,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
 
     if expr.tag == NODE_DEREF {
         let elem_t: string = ng_expr_type(ng, expr);
-        ng_emit_expr(ng, code, data, expr.left);
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 192);
-        ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        elf_append_u32(code, 0);
+        ng_emit_ptr_checked(ng, code, data, expr.left);
         if str_eq(elem_t, "string") {
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 80); buf_append_u8(code, 8);
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
@@ -4063,6 +4131,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
 
     if stmt.tag == NODE_LET {
         if ng.bc_ok && (str_eq(stmt.tok.slice, ng.bc_idx) || str_eq(stmt.tok.slice, ng.bc_str)) { ng.bc_ok = false; }
+        ng_nn_kill(ng, stmt.tok.slice);
         let mut t_name: string = stmt.type_name;
         if t_name.len == 0 {
             t_name = ng_expr_type(ng, stmt.left);
@@ -4113,14 +4182,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     }
                     // Any other initializer is an array value: copy it (let b = a, let b = *p).
                     if stmt.left.tag == NODE_DEREF {
-                        ng_emit_expr(ng, code, data, stmt.left.left);
-                        buf_append_u8(code, 72);
-                        buf_append_u8(code, 133);
-                        buf_append_u8(code, 192);
-                        ng_add_fixup(ng, code.len, "__trap_null_deref", true);
-                        buf_append_u8(code, 15);
-                        buf_append_u8(code, 132);
-                        elf_append_u32(code, 0);
+                        ng_emit_ptr_checked(ng, code, data, stmt.left.left);
                     } else {
                         ng_emit_lvalue_addr(ng, code, data, stmt.left);
                     }
@@ -4222,10 +4284,9 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_ASSIGN {
-        if ng.bc_ok {
-            let root: string = ng_target_root(stmt.left);
-            if str_eq(root, ng.bc_idx) || str_eq(root, ng.bc_str) { ng.bc_ok = false; }
-        }
+        let root: string = ng_target_root(stmt.left);
+        ng_nn_kill(ng, root);
+        if ng.bc_ok && (str_eq(root, ng.bc_idx) || str_eq(root, ng.bc_str)) { ng.bc_ok = false; }
         if stmt.left != (0).as(*mut AstNode) {
             if stmt.left.tag == NODE_IDENT {
                 if ng_emit_update_in_place(ng, code, data, stmt) { return; }
@@ -4384,7 +4445,10 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     if stmt.tag == NODE_IF {
         let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
 
+        let nn_base: usize = ng.nn_count;
+        ng_nn_from_true(ng, stmt.left);
         ng_emit_stmt(ng, code, data, stmt.right);
+        ng.nn_count = nn_base;
 
         if stmt.right != (0).as(*mut AstNode) {
             if stmt.right.next != (0).as(*mut AstNode) {
@@ -4395,7 +4459,9 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 let else_target: usize = code.len;
                 ng_patch_chain(code, jz_pos, else_target);
 
+                ng_nn_from_false(ng, stmt.left);
                 ng_emit_stmt(ng, code, data, stmt.right.next);
+                ng.nn_count = nn_base;
 
                 let if_end: usize = code.len;
                 let jmp_rel: i32 = (if_end.as(i64) - (jmp_pos + 4).as(i64)).as(i32);
@@ -4403,6 +4469,8 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             } else {
                 let if_end: usize = code.len;
                 ng_patch_chain(code, jz_pos, if_end);
+                // if p == null { return } : past it, p is not null (until the block ends)
+                if ng_always_leaves(stmt.right) { ng_nn_from_false(ng, stmt.left); }
             }
         } else {
             let if_end: usize = code.len;
@@ -4428,6 +4496,14 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         let mut f_idx: string = "";
         let mut f_str: string = "";
         let own_fact: bool = ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str);
+        let mut ki: usize = ng.nn_floor;
+        while ki < ng.nn_count {
+            if ng.nn_alive[ki] && (ng_writes_name(stmt.left, ng.nn_names[ki]) || ng_writes_name(stmt.right, ng.nn_names[ki])) {
+                ng.nn_alive[ki] = false;
+            }
+            ki = ki + 1;
+        }
+        let nn_base: usize = ng.nn_count;
 
         let forever: bool = stmt.left.tag == NODE_BOOL && str_eq(stmt.left.tok.slice, "true");
         let mut to_test: usize = 0;
@@ -4446,7 +4522,9 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             ng.bc_idx = f_idx;
             ng.bc_str = f_str;
         }
+        ng_nn_from_true(ng, stmt.left);
         ng_emit_stmt(ng, code, data, stmt.right);
+        ng.nn_count = nn_base;
 
         let test_start: usize = code.len;
         if !forever { elf_patch_i32(code, to_test, (test_start.as(i64) - (to_test + 4).as(i64)).as(i32)); }
@@ -4496,11 +4574,13 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
 
     if stmt.tag == NODE_BLOCK {
         ng.scope_depth = ng.scope_depth + 1;
+        let nn_base: usize = ng.nn_count; // facts found in the block end with it
         let mut s: *mut AstNode = stmt.left;
         while s != (0).as(*mut AstNode) {
             ng_emit_stmt(ng, code, data, s);
             s = s.next;
         }
+        ng.nn_count = nn_base;
         let mut vi: usize = 0;
         while vi < ng.var_count {
             if ng.var_active[vi] {
@@ -5176,6 +5256,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         inline_depth: 0,
         inline_rets: arena_alloc(&mut ng_arena, NG_INLINE_RETS * 8).as(*mut usize),
         inline_ret_count: 0,
+        nn_names: arena_alloc(&mut ng_arena, NG_NN_CAP * 16).as(*mut string),
+        nn_alive: arena_alloc(&mut ng_arena, NG_NN_CAP).as(*mut bool),
+        nn_count: 0,
+        nn_floor: 0,
         bc_ok: false,
         bc_idx: "",
         bc_str: "",
@@ -5390,6 +5474,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 ng.sret_off = 0;
                 ng.break_count = 0;
                 ng.cont_count = 0;
+                ng.nn_count = 0;
                 ng.cur_ret = decl.type_name;
                 ng_ra_choose(ng, decl);
                 let ret_sz_fn: i32 = ng_find_struct_size(ng, decl.type_name);
