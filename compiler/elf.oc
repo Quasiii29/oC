@@ -1102,12 +1102,54 @@ fn ng_ra_slot(ng: *mut NativeGen, name: string) -> i32 {
     return h.as(i32);
 }
 
+// The value of top-level constant `name` when it is an integer or bool literal (an immediate
+// like the literal itself), in *out; false for any other name. Locals are not looked up here.
+fn ng_const_ident(ng: *mut NativeGen, name: string, out: *mut u64) -> bool {
+    let mut ci: usize = 0;
+    while ci < ng.const_count {
+        if str_eq(ng.const_names[ci], name) {
+            let t: string = ng.const_types[ci];
+            let init: *mut AstNode = ng.const_inits[ci];
+            let lit: bool = init.tag == NODE_INT || init.tag == NODE_BOOL || (init.tag == NODE_UNARY && init.left != (0).as(*mut AstNode) && init.left.tag == NODE_INT);
+            if !lit || !(is_int_type_name(t) || str_eq(t, "bool") || (t.len == 0 && init.tag == NODE_INT)) { return false; }
+            *out = ng.const_vals[ci];
+            return true;
+        }
+        ci = ci + 1;
+    }
+    return false;
+}
+
+// The value of e when it is an integer known at compile time, in *out: a literal, a top-level
+// integer constant not hidden by a local, or 0..127 of those cast to an integer or pointer type
+// (the same value: (0).as(*mut T) is the null pointer).
+fn ng_const_int(ng: *mut NativeGen, e: *mut AstNode, out: *mut u64) -> bool {
+    if e.tag == NODE_INT {
+        *out = parse_literal_u64(e.tok.slice);
+        return true;
+    }
+    if e.tag == NODE_IDENT {
+        if ng_find_var_idx(ng, e.tok.slice) >= 0 { return false; }
+        return ng_const_ident(ng, e.tok.slice, out);
+    }
+    if e.tag == NODE_CAST && e.left != (0).as(*mut AstNode) {
+        let t: string = e.type_name;
+        if !is_int_type_name(t) && !(t.len > 0 && (t[0] == 42 || t[0] == 38)) { return false; }
+        let mut v: u64 = 0;
+        if !ng_const_int(ng, e.left, &mut v) || v > 127 { return false; }
+        *out = v;
+        return true;
+    }
+    return false;
+}
+
 // Whether `e` is a simple operand (ng_emit_simple) that nothing else in the current function
 // can change, so it may be loaded after other operands are evaluated: a literal, or a local
 // (or a local string's .len / .ptr) whose address is never taken in the function (no assignment
 // is an expression, and no pointer reaches it).
 fn ng_late_safe(ng: *mut NativeGen, e: *mut AstNode) -> bool {
-    if e.tag == NODE_INT { return true; }
+    let mut cv: u64 = 0;
+    if ng_const_int(ng, e, &mut cv) { return true; }
     if !ng_is_simple(ng, e) { return false; }
     let mut v: *mut AstNode = e;
     if v.tag == NODE_FIELD_ACCESS { v = v.left; }
@@ -1280,7 +1322,8 @@ fn ng_ra_choose(ng: *mut NativeGen, f: *mut AstNode) {
 // address is never taken). Its range check is then not needed either.
 fn ng_store_late_ok(ng: *mut NativeGen, v: *mut AstNode, t: string) -> bool {
     if !is_int_type_name(t) && !(t.len > 0 && (t[0] == 42 || t[0] == 38)) { return false; }
-    if v.tag == NODE_INT { return parse_literal_u64(v.tok.slice) <= 127 && is_int_type_name(t); }
+    let mut cv: u64 = 0;
+    if ng_const_int(ng, v, &mut cv) { return cv <= 127 && (is_int_type_name(t) || cv == 0); }
     if v.tag != NODE_IDENT { return false; }
     let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
     if idx < 0 { return false; }
@@ -2174,8 +2217,9 @@ fn ng_emit_expr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
 // operand or index, which then needs no push and pop around it. False otherwise, emitting nothing.
 // With code null it only says whether e is such an operand.
 fn ng_emit_simple(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode, reg: u8) -> bool {
-    if e.tag == NODE_INT {
-        if code != (0).as(*mut CodeBuffer) { ng_emit_imm(code, parse_literal_u64(e.tok.slice), reg); }
+    let mut cv: u64 = 0;
+    if (e.tag == NODE_INT || e.tag == NODE_CAST) && ng_const_int(ng, e, &mut cv) {
+        if code != (0).as(*mut CodeBuffer) { ng_emit_imm(code, cv, reg); }
         return true;
     }
     let lf: i32 = ng_local_field_word(ng, e);
@@ -2194,7 +2238,11 @@ fn ng_emit_simple(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode, re
     }
     if v.tag != NODE_IDENT { return false; }
     let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
-    if idx < 0 { return false; }
+    if idx < 0 {
+        if word > 0 || !ng_const_ident(ng, v.tok.slice, &mut cv) { return false; }
+        if code != (0).as(*mut CodeBuffer) { ng_emit_imm(code, cv, reg); }
+        return true;
+    }
     let u: usize = idx.as(usize);
     if ng.var_arr_len[u] > 0 { return false; }
     if word == 0 && ng.var_reg[u] != 0 {
@@ -2325,8 +2373,8 @@ fn ng_emit_update_in_place(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut
     if !is_int_type_name(vt) || ng_scalar_width(vt) != 8 { return false; }
     let o: u8 = opn.as(u8);
     let xr: u8 = x - 8;
-    if r.right.tag == NODE_INT && ng_fits_simm32(parse_literal_u64(r.right.tok.slice)) {
-        let v: u64 = parse_literal_u64(r.right.tok.slice);
+    let mut v: u64 = 0;
+    if ng_const_int(ng, r.right, &mut v) && ng_fits_simm32(v) {
         buf_append_u8(code, 73);
         if v <= 127 || v >= 18446744073709551488 {
             buf_append_u8(code, 131); buf_append_u8(code, 192 + o * 8 + xr); buf_append_u8(code, (v & 255).as(u8)); // op $imm8, %rX
@@ -2414,15 +2462,13 @@ fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
     }
     if c.tag == NODE_BINARY && ng_cmp_setcc(c.tok.tag, false) != 0 {
         let lr: u8 = ng_var_reg(ng, c.left);
-        if lr != 0 && is_int_type_name(ng_expr_type(ng, c.left)) {
+        let lt: string = ng_expr_type(ng, c.left);
+        if lr != 0 && (is_int_type_name(lt) || (lt.len > 0 && (lt[0] == 42 || lt[0] == 38))) {
             // A register local against a literal or another one: cmp on the register itself.
             let rr: u8 = ng_var_reg(ng, c.right);
             let mut imm_ok: bool = false;
             let mut v: u64 = 0;
-            if c.right.tag == NODE_INT {
-                v = parse_literal_u64(c.right.tok.slice);
-                imm_ok = ng_fits_simm32(v);
-            }
+            if ng_const_int(ng, c.right, &mut v) { imm_ok = ng_fits_simm32(v); }
             let mo: i32 = ng_mem_operand(ng, c.right);
             if imm_ok || rr != 0 || mo != 0 {
                 if mo != 0 && !imm_ok && rr == 0 {
@@ -2579,8 +2625,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     let mut imm_v: u64 = 0;
     let mut src_r: u8 = 0;
     if alu >= 0 && !is_ptr_arith && !mixed {
-        if expr.right.tag == NODE_INT {
-            imm_v = parse_literal_u64(expr.right.tok.slice);
+        if ng_const_int(ng, expr.right, &mut imm_v) {
             imm_ok = ng_fits_simm32(imm_v);
         } else {
             src_r = ng_var_reg(ng, expr.right);
@@ -3030,6 +3075,11 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     }
 
     if expr.tag == NODE_CAST {
+        let mut cv: u64 = 0;
+        if ng_const_int(ng, expr, &mut cv) { // (0).as(*mut T) and the like: the value itself
+            ng_emit_imm(code, cv, 0);
+            return;
+        }
         ng_emit_expr(ng, code, data, expr.left);
         let dst: string = expr.type_name;
         let src: string = ng_expr_type(ng, expr.left);

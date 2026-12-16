@@ -1,0 +1,81 @@
+// Top-level integer constants and small literals cast to a type, such as (0).as(*mut T), are
+// immediates on the native backend, like literals: each case must behave as on the C backend.
+
+let STEP: i64 = 3;
+let NEG: i64 = -5;
+let BIG: u64 = 18446744073709551615;
+let WIDE: u32 = 4000000000;
+let SMALL: u8 = 200;
+let FLAG: bool = true;
+let TAG_B: u32 = 2;
+
+struct Node { tag: u32, val: i64, next: *mut Node }
+
+fn count(n: *mut Node, tag: u32) -> i64 {
+    let mut c: i64 = 0;
+    let mut cur: *mut Node = n;
+    while cur != (0).as(*mut Node) {
+        if cur.tag == tag { c = c + 1; }
+        cur = cur.next;
+    }
+    return c;
+}
+
+fn last(n: *mut Node) -> *mut Node {
+    let mut cur: *mut Node = n;
+    while cur.next != (0).as(*mut Node) { cur = cur.next; }
+    return cur;
+}
+
+fn pick(a: i64, b: u8, p: *mut Node) -> i64 {
+    if p == (0).as(*mut Node) { return a + b.as(i64); }
+    return p.val;
+}
+
+fn main() {
+    let mut x: i64 = 10;
+    x = x + STEP;
+    x = x - STEP * 2;
+    print(x);
+    print(x > NEG);
+    print(NEG < x);
+    let mut y: i64 = -7;
+    print(y < NEG);
+    y = y - NEG;
+    print(y);
+    let u: u64 = 18446744073709551615;
+    print(u == BIG);
+    let w: u32 = 4000000000;
+    print(w == WIDE);
+    print(w > TAG_B);
+    let s: u8 = 199;
+    print(s < SMALL);
+    print(FLAG);
+    if FLAG { print("flag"); }
+    // a local named like a constant hides it
+    let STEP2: i64 = STEP;
+    {
+        let STEP: i64 = 100;
+        print(x + STEP);
+        print(x < STEP);
+    }
+    print(x + STEP2);
+    // null and pointer compares, (k).as(T) operands
+    let mut c: Node = Node { tag: 2, val: 30, next: (0).as(*mut Node) };
+    let mut b: Node = Node { tag: 1, val: 20, next: &mut c };
+    let mut a: Node = Node { tag: TAG_B, val: 10, next: &mut b };
+    print(count(&mut a, TAG_B));
+    print(count(&mut a, (1).as(u32)));
+    let l: *mut Node = last(&mut a);
+    print(l.val);
+    let pa: *mut Node = &mut a;
+    let pb: *mut Node = &mut b;
+    print(pa == pb);
+    print(pa != pb);
+    print(pick(4, (5).as(u8), (0).as(*mut Node)));
+    print(pick(4, 5, pb));
+    b.next = (0).as(*mut Node);
+    print(count(&mut a, 2));
+    let z: u8 = (7).as(u8);
+    print(z == 7);
+}
