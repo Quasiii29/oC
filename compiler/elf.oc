@@ -1985,6 +1985,93 @@ fn ng_args_mixed(ng: *mut NativeGen, c: *mut AstNode) -> bool {
     return true;
 }
 
+// The x86 ALU operation (the /n of 0x81 and 0x83) for operator `op`: add 0, or 1, and 4,
+// sub 5, xor 6, cmp 7 for the comparisons; -1 for any other operator.
+fn ng_alu_op(op: u32) -> i32 {
+    if op == TOK_PLUS { return 0; }
+    if op == TOK_PIPE { return 1; }
+    if op == TOK_AMP { return 4; }
+    if op == TOK_MINUS { return 5; }
+    if op == TOK_CARET { return 6; }
+    if ng_cmp_setcc(op, false) != 0 { return 7; }
+    return -1;
+}
+
+// Whether imm32, sign-extended, is the 64-bit value v.
+fn ng_fits_simm32(v: u64) -> bool {
+    return v <= 2147483647 || v >= 18446744071562067968;
+}
+
+// The register (12-15) holding local `e`, 0 when e is not a local kept in a register.
+fn ng_var_reg(ng: *mut NativeGen, e: *mut AstNode) -> u8 {
+    if e.tag != NODE_IDENT { return 0; }
+    let idx: i32 = ng_find_var_idx(ng, e.tok.slice);
+    if idx < 0 { return 0; }
+    return ng.var_reg[idx.as(usize)];
+}
+
+// ALU operation `opn` (ng_alu_op) on %rax with $imm (imm_ok), %r12.. (src_r) or %rbx.
+fn ng_emit_alu(code: *mut CodeBuffer, opn: i32, imm_ok: bool, imm: u64, src_r: u8) {
+    let o: u8 = opn.as(u8);
+    if imm_ok {
+        buf_append_u8(code, 72);
+        if imm <= 127 || imm >= 18446744073709551488 {
+            buf_append_u8(code, 131); buf_append_u8(code, 192 + o * 8); buf_append_u8(code, (imm & 255).as(u8)); // op $imm8, %rax
+        } else {
+            buf_append_u8(code, 129); buf_append_u8(code, 192 + o * 8); elf_append_u32(code, (imm & 0xffffffff).as(u32)); // op $imm32, %rax
+        }
+        return;
+    }
+    if src_r != 0 {
+        buf_append_u8(code, 76); buf_append_u8(code, o * 8 + 1); buf_append_u8(code, 192 + (src_r - 8) * 8); // op %r12.., %rax
+        return;
+    }
+    buf_append_u8(code, 72); buf_append_u8(code, o * 8 + 1); buf_append_u8(code, 216); // op %rbx, %rax
+}
+
+// `x = x op e` for x an 8-byte integer local in a register and op one of + - & | ^, with e a
+// literal (imm32), a register local, or anything else of x's type: one instruction on x's
+// register, then the overflow check of + and -, as ng_emit_binary would do it. False, emitting
+// nothing, for any other assignment. e cannot change x: x's address is never taken.
+fn ng_emit_update_in_place(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) -> bool {
+    let x: u8 = ng_var_reg(ng, stmt.left);
+    if x == 0 { return false; }
+    let r: *mut AstNode = stmt.right;
+    if r == (0).as(*mut AstNode) || r.tag != NODE_BINARY { return false; }
+    let opn: i32 = ng_alu_op(r.tok.tag);
+    if opn < 0 || opn == 7 { return false; }
+    if r.left.tag != NODE_IDENT || !str_eq(r.left.tok.slice, stmt.left.tok.slice) { return false; }
+    let vt: string = ng_find_var_type(ng, stmt.left.tok.slice);
+    if !is_int_type_name(vt) || ng_scalar_width(vt) != 8 { return false; }
+    let o: u8 = opn.as(u8);
+    let xr: u8 = x - 8;
+    if r.right.tag == NODE_INT && ng_fits_simm32(parse_literal_u64(r.right.tok.slice)) {
+        let v: u64 = parse_literal_u64(r.right.tok.slice);
+        buf_append_u8(code, 73);
+        if v <= 127 || v >= 18446744073709551488 {
+            buf_append_u8(code, 131); buf_append_u8(code, 192 + o * 8 + xr); buf_append_u8(code, (v & 255).as(u8)); // op $imm8, %rX
+        } else {
+            buf_append_u8(code, 129); buf_append_u8(code, 192 + o * 8 + xr); elf_append_u32(code, (v & 0xffffffff).as(u32)); // op $imm32, %rX
+        }
+    } else {
+        if r.right.tag == NODE_INT || !str_eq(ng_expr_type(ng, r.right), vt) { return false; } // mixed: the general path
+        let y: u8 = ng_var_reg(ng, r.right);
+        if y != 0 {
+            buf_append_u8(code, 77); buf_append_u8(code, o * 8 + 1); buf_append_u8(code, 192 + (y - 8) * 8 + xr); // op %rY, %rX
+        } else {
+            ng_emit_expr(ng, code, data, r.right);
+            buf_append_u8(code, 73); buf_append_u8(code, o * 8 + 1); buf_append_u8(code, 192 + xr); // op %rax, %rX
+        }
+    }
+    if opn == 0 || opn == 5 {
+        ng_add_fixup(ng, code.len, "__trap_overflow", true);
+        buf_append_u8(code, 15);
+        if is_unsigned_type_name(vt) { buf_append_u8(code, 130); } else { buf_append_u8(code, 128); } // jc / jo
+        elf_append_u32(code, 0);
+    }
+    return true;
+}
+
 // The second byte of setcc for an integer comparison `op` (cmp %rbx, %rax), 0 for any other
 // operator; jcc is the same condition with 0x80 in place of 0x90.
 fn ng_cmp_setcc(op: u32, is_uns: bool) -> u8 {
@@ -2046,6 +2133,35 @@ fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
         return ng_emit_jump_if(ng, code, data, c.left, !when);
     }
     if c.tag == NODE_BINARY && ng_cmp_setcc(c.tok.tag, false) != 0 {
+        let lr: u8 = ng_var_reg(ng, c.left);
+        if lr != 0 && is_int_type_name(ng_expr_type(ng, c.left)) {
+            // A register local against a literal or another one: cmp on the register itself.
+            let rr: u8 = ng_var_reg(ng, c.right);
+            let mut imm_ok: bool = false;
+            let mut v: u64 = 0;
+            if c.right.tag == NODE_INT {
+                v = parse_literal_u64(c.right.tok.slice);
+                imm_ok = ng_fits_simm32(v);
+            }
+            if imm_ok || rr != 0 {
+                if imm_ok {
+                    buf_append_u8(code, 73);
+                    if v <= 127 || v >= 18446744073709551488 {
+                        buf_append_u8(code, 131); buf_append_u8(code, 248 + (lr - 8)); buf_append_u8(code, (v & 255).as(u8)); // cmp $imm8, %rX
+                    } else {
+                        buf_append_u8(code, 129); buf_append_u8(code, 248 + (lr - 8)); elf_append_u32(code, (v & 0xffffffff).as(u32)); // cmp $imm32, %rX
+                    }
+                } else {
+                    buf_append_u8(code, 77); buf_append_u8(code, 57); buf_append_u8(code, 192 + (rr - 8) * 8 + (lr - 8)); // cmp %rY, %rX
+                }
+                let setcc: u8 = ng_cmp_setcc(c.tok.tag, ng_binary_unsigned(ng, c.left, c.right));
+                buf_append_u8(code, 15);
+                if when { buf_append_u8(code, setcc - 16); } else { buf_append_u8(code, (setcc - 16) ^ 1); }
+                let pos: usize = code.len;
+                elf_append_u32(code, 0);
+                return pos;
+            }
+        }
         if ng_float_result_type(ng_expr_type(ng, c.left), ng_expr_type(ng, c.right)).len == 0 {
             ng.jump_if = true;
             ng.jump_when = when;
@@ -2156,7 +2272,39 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         if lt[0] == 38 { is_ptr_arith = true; }
     }
 
-    if !ng_is_simple(ng, expr.right) && ng_late_safe(ng, expr.left) {
+    // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
+    // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
+    // be the true value: overflow = CF xor sign(signed operand), and for signed - unsigned
+    // CF or sign(left).
+    let mut mixed: bool = false;
+    let mut left_signed: bool = false;
+    if !is_ptr_arith {
+        if is_uns {
+            if ng_scalar_width(res_type) == 8 {
+                let rt0: string = ng_expr_type(ng, expr.right);
+                if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
+                if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
+            }
+        }
+    }
+
+    // add, sub, and, or, xor and cmp take a literal that fits a sign-extended imm32, or a local
+    // in a register, as their operand: no %rbx.
+    let alu: i32 = ng_alu_op(expr.tok.tag);
+    let mut imm_ok: bool = false;
+    let mut imm_v: u64 = 0;
+    let mut src_r: u8 = 0;
+    if alu >= 0 && !is_ptr_arith && !mixed {
+        if expr.right.tag == NODE_INT {
+            imm_v = parse_literal_u64(expr.right.tok.slice);
+            imm_ok = ng_fits_simm32(imm_v);
+        } else {
+            src_r = ng_var_reg(ng, expr.right);
+        }
+    }
+    if imm_ok || src_r != 0 {
+        ng_emit_expr(ng, code, data, expr.left);
+    } else if !ng_is_simple(ng, expr.right) && ng_late_safe(ng, expr.left) {
         // The right operand first; the left one cannot change meanwhile, so no push and pop.
         ng_emit_expr(ng, code, data, expr.right);
         buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
@@ -2173,21 +2321,6 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
     }
 
-    // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
-    // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
-    // be the true value: overflow = CF xor sign(signed operand), and for signed - unsigned
-    // CF or sign(left).
-    let mut mixed: bool = false;
-    let mut left_signed: bool = false;
-    if !is_ptr_arith {
-        if is_uns {
-            if ng_scalar_width(res_type) == 8 {
-                let rt0: string = ng_expr_type(ng, expr.right);
-                if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
-                if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
-            }
-        }
-    }
     let mut is_addsub: bool = expr.tok.tag == TOK_PLUS;
     if expr.tok.tag == TOK_MINUS { is_addsub = true; }
     if mixed {
@@ -2236,9 +2369,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
     }
     if expr.tok.tag == TOK_PLUS {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 1);
-        buf_append_u8(code, 216); // add %rbx, %rax
+        ng_emit_alu(code, 0, imm_ok, imm_v, src_r); // add
         if !is_ptr_arith {
             ng_add_fixup(ng, code.len, "__trap_overflow", true);
             buf_append_u8(code, 15);
@@ -2253,9 +2384,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         return;
     }
     if expr.tok.tag == TOK_MINUS {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 41);
-        buf_append_u8(code, 216); // sub %rbx, %rax
+        ng_emit_alu(code, 5, imm_ok, imm_v, src_r); // sub
         if !is_ptr_arith {
             ng_add_fixup(ng, code.len, "__trap_overflow", true);
             buf_append_u8(code, 15);
@@ -2289,7 +2418,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
     let setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
     if setcc != 0 {
-        buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
+        ng_emit_alu(code, 7, imm_ok, imm_v, src_r); // cmp
         if jump {
             buf_append_u8(code, 15);
             if jump_when { buf_append_u8(code, setcc - 16); } else { buf_append_u8(code, (setcc - 16) ^ 1); } // jcc
@@ -2345,21 +2474,15 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         return;
     }
     if expr.tok.tag == TOK_AMP {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 33);
-        buf_append_u8(code, 216);
+        ng_emit_alu(code, 4, imm_ok, imm_v, src_r); // and
         return;
     }
     if expr.tok.tag == TOK_PIPE {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 9);
-        buf_append_u8(code, 216);
+        ng_emit_alu(code, 1, imm_ok, imm_v, src_r); // or
         return;
     }
     if expr.tok.tag == TOK_CARET {
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 49);
-        buf_append_u8(code, 216);
+        ng_emit_alu(code, 6, imm_ok, imm_v, src_r); // xor
         return;
     }
     let mut is_shift: bool = expr.tok.tag == TOK_SHL;
@@ -3563,6 +3686,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     if stmt.tag == NODE_ASSIGN {
         if stmt.left != (0).as(*mut AstNode) {
             if stmt.left.tag == NODE_IDENT {
+                if ng_emit_update_in_place(ng, code, data, stmt) { return; }
                 let vt: string = ng_find_var_type(ng, stmt.left.tok.slice);
                 let s_sz: i32 = ng_find_struct_size(ng, vt);
                 let off: i32 = ng_find_var_offset(ng, stmt.left.tok.slice);

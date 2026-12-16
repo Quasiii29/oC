@@ -1,0 +1,12 @@
+// u = u - k on a u64 local the native backend keeps in a register is one sub on that register:
+// it must still panic when the result is below zero.
+fn main() {
+    let mut u: u64 = 10;
+    let k: u64 = 3;
+    let mut i: i64 = 0;
+    while i < 10 {
+        u = u - k;
+        i = i + 1;
+    }
+    print(u);
+}
