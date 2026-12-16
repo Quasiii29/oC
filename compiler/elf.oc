@@ -2298,19 +2298,41 @@ fn ng_arg_late(ng: *mut NativeGen, c: *mut AstNode, a: *mut AstNode, i: usize) -
     return ng_late_safe(ng, a) && !is_float_type(ng_fn_param_type(ng, c.tok.slice, i));
 }
 
-// Whether call `c` has at most four arguments of one word each (no string, no struct over 8
-// bytes): the others are then evaluated in order and only all but the last pushed, and the
-// late ones (ng_arg_late) loaded straight into their registers at the end.
+// Whether the arguments of call `c` fill at most four register words: one each, or two for a
+// string or slice (no struct over 8 bytes). The arguments that are not late (ng_arg_late,
+// ng_arg2_late) are then evaluated in order and all but the last pushed, and the late ones
+// loaded straight into their registers at the end.
 fn ng_args_mixed(ng: *mut NativeGen, c: *mut AstNode) -> bool {
     let mut a: *mut AstNode = c.left;
-    let mut i: usize = 0;
+    let mut words: usize = 0;
     while a != (0).as(*mut AstNode) {
-        if i >= 4 || ng_is_expr_slice(ng, a) { return false; }
-        if ng_find_struct_size(ng, ng_expr_type(ng, a)) > 8 { return false; }
+        if ng_is_expr_slice(ng, a) {
+            words = words + 2;
+        } else {
+            if ng_find_struct_size(ng, ng_expr_type(ng, a)) > 8 { return false; }
+            words = words + 1;
+        }
+        if words > 4 { return false; }
         a = a.next;
-        i = i + 1;
     }
     return true;
+}
+
+// Whether string or slice argument `a` can be loaded straight into its two registers after the
+// other arguments: a string literal, or a local string or slice whose address is never taken.
+fn ng_arg2_late(ng: *mut NativeGen, a: *mut AstNode) -> bool {
+    if a.tag == NODE_STRING { return true; }
+    if a.tag != NODE_IDENT { return false; }
+    let idx: i32 = ng_find_var_idx(ng, a.tok.slice);
+    if idx < 0 { return false; }
+    let u: usize = idx.as(usize);
+    return ng.var_is_slice[u] && ng.var_arr_len[u] == 0 && ng.var_reg[u] == 0 && !ng_addr_taken(ng, a.tok.slice);
+}
+
+// Whether argument `a` (parameter i of call c) is loaded late on the mixed path.
+fn ng_mixed_late(ng: *mut NativeGen, c: *mut AstNode, a: *mut AstNode, i: usize) -> bool {
+    if ng_is_expr_slice(ng, a) { return ng_arg2_late(ng, a); }
+    return ng_arg_late(ng, c, a, i);
 }
 
 // The x86 ALU operation (the /n of 0x81 and 0x83) for operator `op`: add 0, or 1, and 4,
@@ -2849,6 +2871,31 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     return;
 }
 
+// String literal `e` (its bytes go to the data section): its address in register `rp`, its
+// length in `rl` (register numbers below 8).
+fn ng_emit_string_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, e: *mut AstNode, rp: u8, rl: u8) {
+    let mut raw: string = e.tok.slice;
+    if raw.len >= 2 {
+        if raw[0] == 34 {
+            raw = raw[1..raw.len - 1];
+        }
+    }
+    let data_off: usize = data.len;
+    let emitted_len: usize = ng_append_unescaped_str(data, raw);
+    buf_append_u8(data, 0); // NUL terminator (not counted in len): literals are valid C strings
+
+    buf_append_u8(code, 72);
+    buf_append_u8(code, 184 + rp); // movabs $address, rp
+    let patch_off: usize = code.len;
+    elf_append_u64(code, 0);
+    ng_add_data_reloc(ng, patch_off, data_off);
+
+    buf_append_u8(code, 72);
+    buf_append_u8(code, 199);
+    buf_append_u8(code, 192 + rl); // mov $len, rl
+    elf_append_u32(code, emitted_len.as(u32));
+}
+
 fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr.tag == NODE_INT {
         ng_emit_imm(code, parse_literal_u64(expr.tok.slice), 0);
@@ -2872,26 +2919,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     }
 
     if expr.tag == NODE_STRING {
-        let mut raw: string = expr.tok.slice;
-        if raw.len >= 2 {
-            if raw[0] == 34 {
-                raw = raw[1..raw.len - 1];
-            }
-        }
-        let data_off: usize = data.len;
-        let emitted_len: usize = ng_append_unescaped_str(data, raw);
-        buf_append_u8(data, 0); // NUL terminator (not counted in len): literals are valid C strings
-
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 184);
-        let patch_off: usize = code.len;
-        elf_append_u64(code, 0);
-        ng_add_data_reloc(ng, patch_off, data_off);
-
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 199);
-        buf_append_u8(code, 194);
-        elf_append_u32(code, emitted_len.as(u32));
+        ng_emit_string_lit(ng, code, data, expr, 0, 2); // %rax, %rdx
         return;
     }
 
@@ -3534,50 +3562,76 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         let direct: bool = reg_count == 0 && ng_args_direct(ng, expr);
         let mixed: bool = !direct && reg_count == 0 && ng_args_mixed(ng, expr);
         if mixed {
+            // Argument words 0-3 go in %rdi, %rsi, %rdx, %rcx (ng_arg_reg); a string or slice
+            // takes two, its pointer first.
             let mut n_eval: usize = 0;
             let mut ma: *mut AstNode = expr.left;
             let mut mi: usize = 0;
             while ma != (0).as(*mut AstNode) {
-                if !ng_arg_late(ng, expr, ma, mi) { n_eval = n_eval + 1; }
+                if !ng_mixed_late(ng, expr, ma, mi) { n_eval = n_eval + 1; }
                 ma = ma.next;
                 mi = mi + 1;
             }
             let mut done: usize = 0;
+            let mut w: usize = 0;
             ma = expr.left;
             mi = 0;
             while ma != (0).as(*mut AstNode) {
-                if !ng_arg_late(ng, expr, ma, mi) {
+                let two: bool = ng_is_expr_slice(ng, ma);
+                if !ng_mixed_late(ng, expr, ma, mi) {
                     ng_emit_expr_as(ng, code, data, ma, ng_fn_param_type(ng, expr.tok.slice, mi));
                     done = done + 1;
                     if done == n_eval {
-                        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 192 + ng_arg_reg(mi)); // mov %rax, reg
+                        if two && w + 1 != 2 {
+                            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 208 + ng_arg_reg(w + 1)); // mov %rdx, reg
+                        }
+                        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 192 + ng_arg_reg(w)); // mov %rax, reg
                     } else {
                         buf_append_u8(code, 80); // push %rax
+                        if two { buf_append_u8(code, 82); } // push %rdx
                     }
                 }
+                if two { w = w + 2; } else { w = w + 1; }
                 ma = ma.next;
                 mi = mi + 1;
             }
-            // Pop the pushed ones (all evaluated arguments but the last), last pushed first.
+            // Pop the pushed words (all evaluated arguments but the last), last pushed first.
             let mut k: usize = mi;
+            let mut kw: usize = w;
             let mut skipped_last: bool = false;
             while k > 0 {
                 k = k - 1;
                 let mut ka: *mut AstNode = expr.left;
                 let mut kk: usize = 0;
                 while kk < k { ka = ka.next; kk = kk + 1; }
-                if !ng_arg_late(ng, expr, ka, k) {
+                let two: bool = ng_is_expr_slice(ng, ka);
+                if two { kw = kw - 2; } else { kw = kw - 1; }
+                if !ng_mixed_late(ng, expr, ka, k) {
                     if skipped_last {
-                        buf_append_u8(code, 88 + ng_arg_reg(k)); // pop reg
+                        if two { buf_append_u8(code, 88 + ng_arg_reg(kw + 1)); } // pop reg (len)
+                        buf_append_u8(code, 88 + ng_arg_reg(kw)); // pop reg
                     } else {
-                        skipped_last = true; // the last evaluated one is already in its register
+                        skipped_last = true; // the last evaluated one is already in its registers
                     }
                 }
             }
+            w = 0;
             ma = expr.left;
             mi = 0;
             while ma != (0).as(*mut AstNode) {
-                if ng_arg_late(ng, expr, ma, mi) { ng_emit_simple(ng, code, ma, ng_arg_reg(mi)); }
+                let two: bool = ng_is_expr_slice(ng, ma);
+                if ng_mixed_late(ng, expr, ma, mi) {
+                    if !two {
+                        ng_emit_simple(ng, code, ma, ng_arg_reg(w));
+                    } else if ma.tag == NODE_STRING {
+                        ng_emit_string_lit(ng, code, data, ma, ng_arg_reg(w), ng_arg_reg(w + 1));
+                    } else {
+                        let off: i32 = ng_find_var_offset(ng, ma.tok.slice);
+                        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 133 + ng_arg_reg(w) * 8); elf_append_i32(code, off); // mov off(%rbp), reg
+                        buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 133 + ng_arg_reg(w + 1) * 8); elf_append_i32(code, off + 8);
+                    }
+                }
+                if two { w = w + 2; } else { w = w + 1; }
                 ma = ma.next;
                 mi = mi + 1;
             }
