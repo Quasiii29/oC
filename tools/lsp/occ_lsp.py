@@ -114,16 +114,20 @@ def to_range(line_text, line, col):
 
 
 PARSE_ERROR = object()  # a framed message whose body is not JSON in UTF-8
+EOF = object()          # the end of input: unlike None, never a message (a body can be `null`)
+MAX_BODY = 64 << 20     # bytes; a document is at most 2 MiB of source, a few times that as JSON
 
 
 def read_message(stream):
-    """The next message: a dict (or other JSON value), {} for a frame without a length,
-    PARSE_ERROR for one that cannot be decoded, None at the end of input."""
+    """The next message: a dict (or other JSON value, None for `null`), {} for a frame without
+    a length, PARSE_ERROR for one that cannot be decoded or has a length that is negative or
+    over MAX_BODY (its body is not read: the frame after it may still be read), EOF at the end
+    of input."""
     length = None
     while True:
         header = stream.readline()
         if not header:
-            return None
+            return EOF
         header = header.strip()
         if not header:
             break
@@ -135,9 +139,11 @@ def read_message(stream):
                 return PARSE_ERROR
     if length is None:
         return {}
+    if length < 0 or length > MAX_BODY:
+        return PARSE_ERROR
     try:
         return json.loads(stream.read(length).decode("utf-8"))
-    except ValueError:  # not JSON, or not UTF-8 (UnicodeDecodeError is a ValueError)
+    except (ValueError, MemoryError):  # not JSON or not UTF-8 (both ValueError), or no memory
         return PARSE_ERROR
 
 
@@ -595,7 +601,7 @@ def main():
     stdin = sys.stdin.buffer
     while True:
         msg = read_message(stdin)
-        if msg is None:
+        if msg is EOF:
             sys.exit(0 if server.shutdown_requested else 1)
         if msg is PARSE_ERROR:  # answer and go on with the next message, as LSP expects
             server.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "parse error"}})
