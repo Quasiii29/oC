@@ -73,7 +73,7 @@ let NG_INLINE_RETS: usize = 256; // returns of inlined bodies waiting for their 
 let NG_STRUCT_CAP: usize = 512;
 let NG_FIELD_CAP: usize = 8192;
 let NG_CONST_CAP: usize = 2048;
-let NG_BREAK_CAP: usize = 1024;
+let NG_BREAK_CAP: usize = 65536; // breaks waiting for the end of their loops
 
 struct NativeGen {
     fn_names: *mut string,
@@ -170,7 +170,6 @@ struct NativeGen {
     loop_start: usize,
     loop_depth: i32,
     break_patches: *mut usize,
-    break_depths: *mut i32,
     break_count: usize,
 
     target: i32,
@@ -4008,8 +4007,9 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             buf_append_u8(code, 233); // jmp rel32
             if ng.break_count < NG_BREAK_CAP {
                 ng.break_patches[ng.break_count] = code.len;
-                ng.break_depths[ng.break_count] = ng.loop_depth;
                 ng.break_count = ng.break_count + 1;
+            } else {
+                ng_fail(ng, "native codegen error: too many break statements in one loop (65536)");
             }
             elf_append_u32(code, 0);
             return;
@@ -4375,6 +4375,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
 
     if stmt.tag == NODE_WHILE {
         let prev_loop_start: usize = ng.loop_start;
+        let break_base: usize = ng.break_count; // this loop's breaks are recorded from here on
         ng.loop_depth = ng.loop_depth + 1;
         let loop_start: usize = code.len;
         ng.loop_start = loop_start;
@@ -4411,16 +4412,14 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         let loop_end: usize = code.len;
         ng_patch_chain(code, jz_pos, loop_end);
 
-        let mut bi: usize = 0;
+        let mut bi: usize = break_base;
         while bi < ng.break_count {
-            if ng.break_depths[bi] == ng.loop_depth {
-                let b_pos: usize = ng.break_patches[bi];
-                let b_rel: i32 = (loop_end.as(i64) - (b_pos + 4).as(i64)).as(i32);
-                elf_patch_i32(code, b_pos, b_rel);
-                ng.break_depths[bi] = -1;
-            }
+            let b_pos: usize = ng.break_patches[bi];
+            let b_rel: i32 = (loop_end.as(i64) - (b_pos + 4).as(i64)).as(i32);
+            elf_patch_i32(code, b_pos, b_rel);
             bi = bi + 1;
         }
+        ng.break_count = break_base; // inner loops already took theirs off the list
 
         ng.loop_depth = ng.loop_depth - 1;
         ng.loop_start = prev_loop_start;
@@ -5142,7 +5141,6 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         loop_start: 0,
         loop_depth: 0,
         break_patches: arena_alloc(&mut ng_arena, NG_BREAK_CAP * 8).as(*mut usize),
-        break_depths: arena_alloc(&mut ng_arena, NG_BREAK_CAP * 8).as(*mut i32),
         break_count: 0,
         target: target,
         has_error: false,
