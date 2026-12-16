@@ -66,7 +66,7 @@ let NG_FIXUP_CAP: usize = 65536;
 let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
-let NG_RA_REGS: usize = 4;     // %r12-%r15: callee-saved, and no other code uses them
+let NG_RA_REGS: usize = 6;     // at most: %r10, %r11 in a leaf function, then %r12-%r15
 let NG_RA_SLOTS: usize = 4096; // names counted per function for register allocation
 let NG_STRUCT_CAP: usize = 512;
 let NG_FIELD_CAP: usize = 8192;
@@ -94,8 +94,10 @@ struct NativeGen {
     ra_fill_count: usize,
     ra_full: bool,       // more names than the table holds: no register this time
     ra_names: *mut string,
+    ra_regs: *mut u8,    // the register of each chosen name
     ra_save: *mut i32,
     ra_count: usize,
+    ra_leaf: bool,       // the function calls nothing (ng_ra_walk): %r10 and %r11 are free in it
     // Set by ng_emit_jump_if for the comparison it hands to ng_emit_binary, which then ends
     // with a jump taken when the comparison is jump_when (its rel32 at jump_patch) instead of
     // a 0 / 1 value to test.
@@ -974,6 +976,8 @@ fn ng_ra_walk(ng: *mut NativeGen, first: *mut AstNode, weight: u64) {
         if n.tag == NODE_IDENT {
             let h: i32 = ng_ra_slot(ng, n.tok.slice);
             if h >= 0 { ng.ra_uses[h.as(usize)] = ng.ra_uses[h.as(usize)] + weight; }
+        } else if n.tag == NODE_PRINT || (n.tag == NODE_CALL && !ng_inline_builtin(n.tok.slice)) {
+            ng.ra_leaf = false; // a call (print calls the runtime) may use %r10 and %r11
         } else if n.tag == NODE_LET {
             let h: i32 = ng_ra_slot(ng, n.tok.slice);
             if h >= 0 {
@@ -1014,6 +1018,7 @@ fn ng_ra_choose(ng: *mut NativeGen, f: *mut AstNode) {
     ng.ra_fill_count = 0;
     ng.ra_full = false;
     ng.ra_count = 0;
+    ng.ra_leaf = true;
     let mut p: *mut AstNode = f.left;
     while p != (0).as(*mut AstNode) {
         let h: i32 = ng_ra_slot(ng, p.tok.slice);
@@ -1025,9 +1030,13 @@ fn ng_ra_choose(ng: *mut NativeGen, f: *mut AstNode) {
     }
     ng_ra_walk(ng, f.right, 1);
     if ng.ra_full { return; }
-    while ng.ra_count < NG_RA_REGS {
+    // In a leaf function %r10 and %r11 come first: nothing to save, so two uses pay for them.
+    let mut n_free: usize = 0;
+    if ng.ra_leaf { n_free = 2; }
+    while ng.ra_count < 4 + n_free {
         let mut best: i32 = -1;
         let mut best_uses: u64 = 3;
+        if ng.ra_count < n_free { best_uses = 1; }
         let mut k: usize = 0;
         while k < ng.ra_fill_count {
             let h: usize = ng.ra_filled[k].as(usize);
@@ -1039,6 +1048,11 @@ fn ng_ra_choose(ng: *mut NativeGen, f: *mut AstNode) {
         }
         if best < 0 { return; }
         ng.ra_names[ng.ra_count] = ng.ra_keys[best.as(usize)];
+        if ng.ra_count < n_free {
+            ng.ra_regs[ng.ra_count] = (10 + ng.ra_count).as(u8);
+        } else {
+            ng.ra_regs[ng.ra_count] = (12 + ng.ra_count - n_free).as(u8);
+        }
         ng.ra_uses[best.as(usize)] = 0;
         ng.ra_count = ng.ra_count + 1;
     }
@@ -1069,7 +1083,7 @@ fn ng_ra_reg(ng: *mut NativeGen, name: string, t: string) -> u8 {
     if !ng_ra_type_ok(t) { return 0; }
     let mut i: usize = 0;
     while i < ng.ra_count {
-        if str_eq(ng.ra_names[i], name) { return (12 + i).as(u8); }
+        if str_eq(ng.ra_names[i], name) { return ng.ra_regs[i]; }
         i = i + 1;
     }
     return 0;
@@ -1079,9 +1093,11 @@ fn ng_ra_reg(ng: *mut NativeGen, name: string, t: string) -> u8 {
 fn ng_ra_save(ng: *mut NativeGen, code: *mut CodeBuffer) {
     let mut i: usize = 0;
     while i < ng.ra_count {
-        ng.curr_off = ng.curr_off - 8;
-        ng.ra_save[i] = ng.curr_off;
-        ng_emit_r_store(code, (12 + i).as(u8), ng.curr_off);
+        if ng.ra_regs[i] >= 12 { // %r10 and %r11 are the caller's to save
+            ng.curr_off = ng.curr_off - 8;
+            ng.ra_save[i] = ng.curr_off;
+            ng_emit_r_store(code, ng.ra_regs[i], ng.curr_off);
+        }
         i = i + 1;
     }
 }
@@ -1089,9 +1105,16 @@ fn ng_ra_save(ng: *mut NativeGen, code: *mut CodeBuffer) {
 fn ng_ra_restore(ng: *mut NativeGen, code: *mut CodeBuffer) {
     let mut i: usize = 0;
     while i < ng.ra_count {
-        ng_emit_r_load(code, (12 + i).as(u8), ng.ra_save[i]);
+        if ng.ra_regs[i] >= 12 { ng_emit_r_load(code, ng.ra_regs[i], ng.ra_save[i]); }
         i = i + 1;
     }
+}
+
+// Builtins the native backend emits inline, with no call: they leave %r10 and %r11 alone.
+fn ng_inline_builtin(name: string) -> bool {
+    if str_eq(name, "__oc_bound") || str_eq(name, "__oc_range") || str_eq(name, "__oc_enum") { return true; }
+    if str_eq(name, "f64_to_bits") || str_eq(name, "sqrt_f64") { return true; }
+    return wrapping_op(name).len > 0;
 }
 
 fn ng_emit_disp_load_rax(code: *mut CodeBuffer, off: i32) {
@@ -4550,8 +4573,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         ra_fill_count: 0,
         ra_full: false,
         ra_names: arena_alloc(&mut ng_arena, NG_RA_REGS * 16).as(*mut string),
+        ra_regs: arena_alloc(&mut ng_arena, NG_RA_REGS).as(*mut u8),
         ra_save: arena_alloc(&mut ng_arena, NG_RA_REGS * 4).as(*mut i32),
         ra_count: 0,
+        ra_leaf: true,
         var_count: 0,
         curr_off: 0,
         scope_depth: 0,
