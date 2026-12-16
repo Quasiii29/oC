@@ -691,6 +691,7 @@ struct Validator {
     size_t param_count;
     bool std_fn;
     Arena* snaps;
+    size_t snap_base;
     AstNode* stmt_expr;
 };
 
@@ -11208,10 +11209,13 @@ bool validate_if(Validator* v, AstNode* stmt) {
 
 VSnap* vsnap_alloc(Validator* v, Token at) {
     size_t size = __OC_SUB(((size_t)((((VSnap*)(64)) + 1))), ((size_t)64));
-    VSnap* p = ((VSnap*)(arena_alloc(((__oc_notnull(v))->snaps), size)));
+    VSnap* p = ((VSnap*)(0));
+    if (__OC_SEQ(__OC_DIV(__OC_SUB(((__oc_notnull(((__oc_notnull(v))->snaps)))->offset), ((__oc_notnull(v))->snap_base)), size), <, ((size_t)1024))) {
+    p = ((VSnap*)(arena_alloc(((__oc_notnull(v))->snaps), size)));
+    }
     if (__OC_SEQ(((size_t)(p)), ==, ((size_t)0))) {
     print_src_loc(((__oc_notnull(v))->srcmap), at);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: compiler limit: the checkers follow at most about 1300 nested branches, and "), .len = sizeof("error: compiler limit: the checkers follow at most about 1300 nested branches, and ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: compiler limit: the checkers follow at most about 1000 nested branches, and "), .len = sizeof("error: compiler limit: the checkers follow at most about 1000 nested branches, and ") - 1 });
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("each arm of a match and each `else if` is nested in the one before: split this "), .len = sizeof("each arm of a match and each `else if` is nested in the one before: split this ") - 1 });
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("match or if chain (by ranges of values, say), or nest less deeply\012"), .len = sizeof("match or if chain (by ranges of values, say), or nest less deeply\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
@@ -11995,7 +11999,7 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m
     if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
     return true;
     }
-    Validator v = (Validator){ .fx = fx, .program = program, .ret_type = ((__oc_notnull(f))->type_name), .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = ((((__oc_notnull(f))->tok)).slice), .gen = g, .arena = ((__oc_notnull(g))->arena), .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = fx_lookup(fx, ((((__oc_notnull(f))->tok)).slice)), .param_count = ((size_t)0), .std_fn = in_std_module(m, ((__oc_notnull(f))->tok)), .snaps = snaps, .stmt_expr = ((AstNode*)(0)) };
+    Validator v = (Validator){ .fx = fx, .program = program, .ret_type = ((__oc_notnull(f))->type_name), .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = ((((__oc_notnull(f))->tok)).slice), .gen = g, .arena = ((__oc_notnull(g))->arena), .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = fx_lookup(fx, ((((__oc_notnull(f))->tok)).slice)), .param_count = ((size_t)0), .std_fn = in_std_module(m, ((__oc_notnull(f))->tok)), .snaps = snaps, .snap_base = ((__oc_notnull(snaps))->offset), .stmt_expr = ((AstNode*)(0)) };
     AstNode* p = ((__oc_notnull(f))->left);
     size_t pi = ((size_t)0);
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
@@ -13344,7 +13348,7 @@ bool expand_generics(AstNode* root, Arena* arena, SourceMap* m, Generics* g) {
     }
     i = __OC_ADD(i, ((size_t)1));
     }
-    Validator v = (Validator){ .fx = ((FnEffects*)(0)), .program = root, .ret_type = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .gen = g, .arena = ((__oc_notnull(g))->arena), .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = ((int32_t)(-(int64_t)1)), .param_count = ((size_t)0), .std_fn = false, .snaps = ((Arena*)(0)), .stmt_expr = ((AstNode*)(0)) };
+    Validator v = (Validator){ .fx = ((FnEffects*)(0)), .program = root, .ret_type = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .gen = g, .arena = ((__oc_notnull(g))->arena), .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = ((int32_t)(-(int64_t)1)), .param_count = ((size_t)0), .std_fn = false, .snaps = ((Arena*)(0)), .snap_base = ((size_t)0), .stmt_expr = ((AstNode*)(0)) };
     d = ((__oc_notnull(root))->left);
     while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(d))->tag), ==, NODE_STRUCT_DECL)) {
@@ -26723,7 +26727,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20980_9 = unlink_file(out_path);
+    bool __oc_discard_20987_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26850,8 +26854,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_21108_9 = stderr_write(s);
-    __auto_type __oc_discard_21109_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_21115_9 = stderr_write(s);
+    __auto_type __oc_discard_21116_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26916,7 +26920,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21177_13 = unlink_file(vsix);
+    bool __oc_discard_21184_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

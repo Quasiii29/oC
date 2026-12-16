@@ -453,7 +453,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>16 parameters per function, and 512 parameters and local variables together in one function.</li>
           <li>128 arenas deinitialized in one function, and 1024 instantiations of generic functions and structs in a program.</li>
           <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 70,000 short statements).</li>
-          <li>About 1,300 branches nested in one another, for the checkers. Each arm of a <code>match</code> and each <code>else if</code> is nested in the one before, so this also bounds the arms of one <code>match</code> and the length of an <code>if</code> / <code>else if</code> chain; split a longer one, by ranges of values for instance.</li>
+          <li>About 1,000 branches nested in one another, for the checkers. Each arm of a <code>match</code> and each <code>else if</code> is nested in the one before, so this also bounds the arms of one <code>match</code> and the length of an <code>if</code> / <code>else if</code> chain; split a longer one, by ranges of values for instance.</li>
         </ul>
       </section>
 
