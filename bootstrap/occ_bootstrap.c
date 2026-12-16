@@ -1552,6 +1552,9 @@ void ng_emit_r_load(CodeBuffer* code, uint8_t r, int32_t off);
 void ng_emit_r_store(CodeBuffer* code, uint8_t r, int32_t off);
 int32_t ng_ra_slot(NativeGen* ng, oc_string name);
 bool ng_late_safe(NativeGen* ng, AstNode* e);
+bool ng_addr_taken(NativeGen* ng, oc_string name);
+int32_t ng_local_string_off(NativeGen* ng, AstNode* e);
+int32_t ng_mem_operand(NativeGen* ng, AstNode* e);
 void ng_ra_walk(NativeGen* ng, AstNode* first, uint64_t weight);
 void ng_ra_choose(NativeGen* ng, AstNode* f);
 bool ng_store_late_ok(NativeGen* ng, AstNode* v, oc_string t);
@@ -19469,6 +19472,78 @@ bool ng_late_safe(NativeGen* ng, AstNode* e) {
     return false;
 }
 
+bool ng_addr_taken(NativeGen* ng, oc_string name) {
+    if (((__oc_notnull(ng))->ra_full)) {
+    return true;
+    }
+    size_t h = decl_slot(name, NG_RA_SLOTS);
+    while (__OC_SEQ(((__OC_AT((((__oc_notnull(ng))->ra_keys)), (h))).len), >, ((size_t)0))) {
+    if (str_eq(__OC_AT((((__oc_notnull(ng))->ra_keys)), (h)), name)) {
+    return __OC_AT((((__oc_notnull(ng))->ra_addr)), (h));
+    }
+    h = __OC_MOD(__OC_ADD(h, ((size_t)1)), NG_RA_SLOTS);
+    }
+    return true;
+}
+
+int32_t ng_local_string_off(NativeGen* ng, AstNode* e) {
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_IDENT)) {
+    return ((int32_t)0);
+    }
+    int32_t idx = ng_find_var_idx(ng, ((((__oc_notnull(e))->tok)).slice));
+    if (__OC_SEQ(idx, <, ((int32_t)0))) {
+    return ((int32_t)0);
+    }
+    size_t u = ({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    if ((((!__OC_AT((((__oc_notnull(ng))->var_is_slice)), (u))) || __OC_SEQ(__OC_AT((((__oc_notnull(ng))->var_arr_len)), (u)), >, ((size_t)0))) || ng_addr_taken(ng, ((((__oc_notnull(e))->tok)).slice)))) {
+    return ((int32_t)0);
+    }
+    return __OC_AT((((__oc_notnull(ng))->var_offsets)), (u));
+}
+
+int32_t ng_mem_operand(NativeGen* ng, AstNode* e) {
+    AstNode* v = e;
+    int32_t word = ((int32_t)0);
+    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS)) {
+    v = ((__oc_notnull(e))->left);
+    if (str_eq(((((__oc_notnull(e))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 })) {
+    word = ((int32_t)1);
+    }
+    else {
+    if (str_eq(((((__oc_notnull(e))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("len"), .len = sizeof("len") - 1 })) {
+    word = ((int32_t)2);
+    }
+    else {
+    return ((int32_t)0);
+    }
+    }
+    }
+    if (__OC_SEQ(((__oc_notnull(v))->tag), !=, NODE_IDENT)) {
+    return ((int32_t)0);
+    }
+    int32_t idx = ng_find_var_idx(ng, ((((__oc_notnull(v))->tok)).slice));
+    if (__OC_SEQ(idx, <, ((int32_t)0))) {
+    return ((int32_t)0);
+    }
+    size_t u = ({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    if ((__OC_SEQ(__OC_AT((((__oc_notnull(ng))->var_arr_len)), (u)), >, ((size_t)0)) || __OC_SEQ(__OC_AT((((__oc_notnull(ng))->var_reg)), (u)), !=, ((uint8_t)0)))) {
+    return ((int32_t)0);
+    }
+    if (__OC_SEQ(word, >, ((int32_t)0))) {
+    if ((!__OC_AT((((__oc_notnull(ng))->var_is_slice)), (u)))) {
+    return ((int32_t)0);
+    }
+    if (__OC_SEQ(word, ==, ((int32_t)2))) {
+    return __OC_ADD(__OC_AT((((__oc_notnull(ng))->var_offsets)), (u)), ((int32_t)8));
+    }
+    return __OC_AT((((__oc_notnull(ng))->var_offsets)), (u));
+    }
+    if (((__OC_AT((((__oc_notnull(ng))->var_is_slice)), (u)) || __OC_SEQ(ng_find_struct_size(ng, __OC_AT((((__oc_notnull(ng))->var_types)), (u))), >, ((int32_t)0))) || __OC_SEQ(ng_scalar_width(__OC_AT((((__oc_notnull(ng))->var_types)), (u))), !=, ((int32_t)8)))) {
+    return ((int32_t)0);
+    }
+    return __OC_AT((((__oc_notnull(ng))->var_offsets)), (u));
+}
+
 void ng_ra_walk(NativeGen* ng, AstNode* first, uint64_t weight) {
     AstNode* n = first;
     while (__OC_SEQ(n, !=, ((AstNode*)(0)))) {
@@ -21095,7 +21170,15 @@ size_t ng_emit_jump_if(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     v = parse_literal_u64(((((__oc_notnull(((__oc_notnull(c))->right)))->tok)).slice));
     imm_ok = ng_fits_simm32(v);
     }
-    if ((imm_ok || __OC_SEQ(rr, !=, ((uint8_t)0)))) {
+    int32_t mo = ng_mem_operand(ng, ((__oc_notnull(c))->right));
+    if (((imm_ok || __OC_SEQ(rr, !=, ((uint8_t)0))) || __OC_SEQ(mo, !=, ((int32_t)0)))) {
+    if (((__OC_SEQ(mo, !=, ((int32_t)0)) && (!imm_ok)) && __OC_SEQ(rr, ==, ((uint8_t)0)))) {
+    buf_append_u8(code, ((uint8_t)76));
+    buf_append_u8(code, ((uint8_t)59));
+    buf_append_u8(code, __OC_ADD(((uint8_t)133), __OC_MUL(__OC_SUB(lr, ((uint8_t)8)), ((uint8_t)8))));
+    elf_append_i32(code, mo);
+    }
+    else {
     if (imm_ok) {
     buf_append_u8(code, ((uint8_t)73));
     if ((__OC_SEQ(v, <=, ((uint64_t)127)) || __OC_SEQ(v, >=, ((uint64_t)18446744073709551488ULL)))) {
@@ -21113,6 +21196,7 @@ size_t ng_emit_jump_if(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     buf_append_u8(code, ((uint8_t)77));
     buf_append_u8(code, ((uint8_t)57));
     buf_append_u8(code, __OC_ADD(__OC_ADD(((uint8_t)192), __OC_MUL(__OC_SUB(rr, ((uint8_t)8)), ((uint8_t)8))), __OC_SUB(lr, ((uint8_t)8))));
+    }
     }
     uint8_t setcc = ({ __auto_type __oc_arg190_0 = (((((__oc_notnull(c))->tok)).tag)); __auto_type __oc_arg190_1 = (ng_binary_unsigned(ng, ((__oc_notnull(c))->left), ((__oc_notnull(c))->right))); ng_cmp_setcc(__oc_arg190_0, __oc_arg190_1); });
     buf_append_u8(code, ((uint8_t)15));
@@ -22052,6 +22136,44 @@ void ng_emit_expr_node(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNod
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) {
     if (ng_is_expr_slice(ng, ((__oc_notnull(expr))->left))) {
+    int32_t s_off = ng_local_string_off(ng, ((__oc_notnull(expr))->left));
+    if (__OC_SEQ(s_off, !=, ((int32_t)0))) {
+    uint8_t ir = ng_var_reg(ng, ((__oc_notnull(expr))->right));
+    if (__OC_SEQ(ir, ==, ((uint8_t)0))) {
+    ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->right));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)59));
+    buf_append_u8(code, ((uint8_t)133));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)76));
+    buf_append_u8(code, ((uint8_t)59));
+    buf_append_u8(code, __OC_ADD(((uint8_t)133), __OC_MUL(__OC_SUB(ir, ((uint8_t)8)), ((uint8_t)8))));
+    }
+    elf_append_i32(code, __OC_ADD(s_off, ((int32_t)8)));
+    ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)131));
+    elf_append_u32(code, ((uint32_t)0));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)139));
+    buf_append_u8(code, ((uint8_t)141));
+    elf_append_i32(code, s_off);
+    if (__OC_SEQ(ir, ==, ((uint8_t)0))) {
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)4));
+    buf_append_u8(code, ((uint8_t)1));
+    }
+    else {
+    buf_append_u8(code, ((uint8_t)66));
+    buf_append_u8(code, ((uint8_t)15));
+    buf_append_u8(code, ((uint8_t)182));
+    buf_append_u8(code, ((uint8_t)4));
+    buf_append_u8(code, __OC_ADD(__OC_MUL(__OC_BIT(__OC_SUB(ir, ((uint8_t)8)), &, ((uint8_t)7)), ((uint8_t)8)), ((uint8_t)1)));
+    }
+    return;
+    }
     ng_emit_expr(ng, code, data, ((__oc_notnull(expr))->left));
     if (ng_is_simple(ng, ((__oc_notnull(expr))->right))) {
     buf_append_u8(code, ((uint8_t)72));
@@ -26601,7 +26723,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     buf_deinit((&(cmd)));
     uint8_t* buf = str_alloc((&(arena)), ((size_t)1048576));
     int64_t n = read_file(out_path, buf, ((size_t)1048576));
-    bool __oc_discard_20906_9 = unlink_file(out_path);
+    bool __oc_discard_20980_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     if (__OC_SEQ(n, <, ((int64_t)0))) {
     n = ((int64_t)0);
@@ -26728,8 +26850,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_21034_9 = stderr_write(s);
-    __auto_type __oc_discard_21035_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_21108_9 = stderr_write(s);
+    __auto_type __oc_discard_21109_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -26794,7 +26916,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21103_13 = unlink_file(vsix);
+    bool __oc_discard_21177_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
