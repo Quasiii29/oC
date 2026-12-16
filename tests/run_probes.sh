@@ -326,6 +326,29 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Native: a loop with more than 1,024 break statements ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# Breaks past the 1,024th of a function were not recorded, so they jumped to the next
+# instruction instead of leaving the loop.
+python3 -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("fn find(x: i64) -> i64 {\n    let mut i: i64 = 0;\n    while i < 10 {\n")
+    f.write("".join("        if x == %d { break; }\n" % (k + 100) for k in range(1100)))
+    f.write("        i = i + 1;\n    }\n    return i;\n}\n")
+    f.write("fn main() {\n    print(find(100));\n    print(find(1150));\n    print(find(1199));\n    print(find(5));\n}\n")
+' "$WORK/brk.oc"
+got="$("$OCC" run "$WORK/brk.oc" --backend native 2>&1 | tr '\n' ' ' || true)"
+if [ "$got" = "0 0 0 10 " ]; then
+  echo "  [PASS] 1,100 breaks in one loop each leave it"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] 1,100 breaks in one loop printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A program too large for the syntax-tree arena is an error, never a silent exit ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
