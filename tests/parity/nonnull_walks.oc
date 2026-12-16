@@ -1,0 +1,76 @@
+// Walks over linked nodes: where `p != null` was found true, the native backend dereferences p
+// with no null check until p changes. Each case must behave as on the C backend.
+
+struct Node { val: i64, next: *mut Node, kids: *mut Node }
+
+fn total(start: *mut Node) -> i64 {
+    let mut t: i64 = 0;
+    let mut p: *mut Node = start;
+    while p != (0).as(*mut Node) {
+        t = t + p.val;
+        p = p.next;
+    }
+    return t;
+}
+
+fn count_kids(start: *mut Node) -> i64 {
+    // two pointers, an inner walk inside the outer one
+    let mut n: i64 = 0;
+    let mut p: *mut Node = start;
+    while p != (0).as(*mut Node) {
+        let mut k: *mut Node = p.kids;
+        while k != (0).as(*mut Node) && k.val > 0 {
+            n = n + k.val + p.val;
+            k = k.next;
+        }
+        p = p.next;
+    }
+    return n;
+}
+
+fn last_val(start: *mut Node) -> i64 {
+    let mut p: *mut Node = start;
+    if p == (0).as(*mut Node) { return -1; }
+    while p.next != (0).as(*mut Node) { p = p.next; }
+    return p.val;
+}
+
+fn find(start: *mut Node, v: i64) -> i64 {
+    let mut p: *mut Node = start;
+    let mut i: i64 = 0;
+    while true {
+        if p == (0).as(*mut Node) { break; }
+        if p.val == v { return i; }
+        p = p.next;
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn pick(p: *mut Node, q: *mut Node) -> i64 {
+    if p != (0).as(*mut Node) && q != (0).as(*mut Node) { return p.val * 100 + q.val; }
+    if p == (0).as(*mut Node) || q == (0).as(*mut Node) {
+        if q != (0).as(*mut Node) { return q.val; }
+        return 0;
+    } else {
+        return p.val + q.val;
+    }
+}
+
+fn main() {
+    let mut k2: Node = Node { val: 0, next: (0).as(*mut Node), kids: (0).as(*mut Node) };
+    let mut k1: Node = Node { val: 5, next: &mut k2, kids: (0).as(*mut Node) };
+    let mut c: Node = Node { val: 3, next: (0).as(*mut Node), kids: &mut k1 };
+    let mut b: Node = Node { val: 2, next: &mut c, kids: (0).as(*mut Node) };
+    let mut a: Node = Node { val: 1, next: &mut b, kids: &mut k1 };
+    print(total(&mut a));
+    print(total((0).as(*mut Node)));
+    print(count_kids(&mut a));
+    print(last_val(&mut a));
+    print(last_val((0).as(*mut Node)));
+    print(find(&mut a, 3));
+    print(find(&mut a, 9));
+    print(pick(&mut a, &mut c));
+    print(pick((0).as(*mut Node), &mut c));
+    print(pick(&mut a, (0).as(*mut Node)));
+}

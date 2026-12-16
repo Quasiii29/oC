@@ -1,0 +1,11 @@
+// `p != null || c` being true says nothing about p: the dereference must panic when c holds.
+struct Node { val: i64, next: *mut Node }
+
+fn main() {
+    let mut a: Node = Node { val: 1, next: (0).as(*mut Node) };
+    let mut p: *mut Node = a.next;
+    let c: bool = a.val == 1;
+    let mut t: i64 = 0;
+    if p != (0).as(*mut Node) || c { t = p.val; }
+    print(t);
+}
