@@ -1,0 +1,15 @@
+// A local that hides the string the loop condition measured: s[i] indexes the 1-byte one and
+// must panic once i reaches 1.
+fn main() {
+    let s: string = "abcdef";
+    let mut i: usize = 0;
+    let mut t: u64 = 0;
+    while i < s.len {
+        {
+            let s: string = "x";
+            t = t + s[i].as(u64);
+        }
+        i = i + 1;
+    }
+    print(t);
+}
