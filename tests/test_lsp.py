@@ -109,10 +109,16 @@ def run(work):
 
     # A malformed message gets an error reply, and the server keeps going (everything below).
     for what, body, code in (("not JSON", b"{bad}", -32700), ("not UTF-8", b"\xff\xfe\xfd\xfc", -32700),
-                             ("JSON but not an object", b"[1, 2]", -32600)):
+                             ("JSON but not an object", b"[1, 2]", -32600), ("JSON null", b"null", -32600)):
         c.send_raw(body)
         m = c.wait(lambda m: "error" in m and m.get("id", 0) is None, "an error reply")
         check("a message that is %s: error %d" % (what, code), m["error"]["code"] == code, m)
+    # A length the server will not allocate, or a negative one: a parse error, then the next frame.
+    for what, value in (("far too large", b"99999999999"), ("negative", b"-5")):
+        c.proc.stdin.write(b"Content-Length: " + value + b"\r\n\r\n")
+        c.proc.stdin.flush()
+        m = c.wait(lambda m: "error" in m and m.get("id", 0) is None, "an error reply")
+        check("a Content-Length that is %s: error -32700" % what, m["error"]["code"] == -32700, m)
 
     # An unsaved buffer with an error: reported at the token, with severity, code and source.
     bad = "fn main() {\n    let x: i32 = 1;\n    print(y);\n}\n"
