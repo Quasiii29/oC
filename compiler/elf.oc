@@ -968,6 +968,51 @@ fn ng_late_safe(ng: *mut NativeGen, e: *mut AstNode) -> bool {
     return false;
 }
 
+// Whether local `name` has its address taken in the current function (or the count overflowed).
+fn ng_addr_taken(ng: *mut NativeGen, name: string) -> bool {
+    if ng.ra_full { return true; }
+    let mut h: usize = decl_slot(name, NG_RA_SLOTS);
+    while ng.ra_keys[h].len > 0 {
+        if str_eq(ng.ra_keys[h], name) { return ng.ra_addr[h]; }
+        h = (h + 1) % NG_RA_SLOTS;
+    }
+    return true;
+}
+
+// The frame offset of a local string `e` whose address is never taken (so its pointer and length
+// may be read after other operands), 0 otherwise.
+fn ng_local_string_off(ng: *mut NativeGen, e: *mut AstNode) -> i32 {
+    if e.tag != NODE_IDENT { return 0; }
+    let idx: i32 = ng_find_var_idx(ng, e.tok.slice);
+    if idx < 0 { return 0; }
+    let u: usize = idx.as(usize);
+    if !ng.var_is_slice[u] || ng.var_arr_len[u] > 0 || ng_addr_taken(ng, e.tok.slice) { return 0; }
+    return ng.var_offsets[u];
+}
+
+// The frame offset of a simple operand that lives in memory (an 8-byte scalar local not in a
+// register, or .len / .ptr of a local string), 0 for anything else.
+fn ng_mem_operand(ng: *mut NativeGen, e: *mut AstNode) -> i32 {
+    let mut v: *mut AstNode = e;
+    let mut word: i32 = 0;
+    if e.tag == NODE_FIELD_ACCESS {
+        v = e.left;
+        if str_eq(e.tok.slice, "ptr") { word = 1; } else if str_eq(e.tok.slice, "len") { word = 2; } else { return 0; }
+    }
+    if v.tag != NODE_IDENT { return 0; }
+    let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
+    if idx < 0 { return 0; }
+    let u: usize = idx.as(usize);
+    if ng.var_arr_len[u] > 0 || ng.var_reg[u] != 0 { return 0; }
+    if word > 0 {
+        if !ng.var_is_slice[u] { return 0; }
+        if word == 2 { return ng.var_offsets[u] + 8; }
+        return ng.var_offsets[u];
+    }
+    if ng.var_is_slice[u] || ng_find_struct_size(ng, ng.var_types[u]) > 0 || ng_scalar_width(ng.var_types[u]) != 8 { return 0; }
+    return ng.var_offsets[u];
+}
+
 // Counts the names in the statements or expressions from `first` on: uses (weight each, 8x
 // more inside each loop), declarations, and whether an address is taken (&x, &x.f, &x[i]).
 fn ng_ra_walk(ng: *mut NativeGen, first: *mut AstNode, weight: u64) {
@@ -2166,8 +2211,12 @@ fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
                 v = parse_literal_u64(c.right.tok.slice);
                 imm_ok = ng_fits_simm32(v);
             }
-            if imm_ok || rr != 0 {
-                if imm_ok {
+            let mo: i32 = ng_mem_operand(ng, c.right);
+            if imm_ok || rr != 0 || mo != 0 {
+                if mo != 0 && !imm_ok && rr == 0 {
+                    buf_append_u8(code, 76); buf_append_u8(code, 59); buf_append_u8(code, 133 + (lr - 8) * 8); // cmp disp(%rbp), %rX
+                    elf_append_i32(code, mo);
+                } else if imm_ok {
                     buf_append_u8(code, 73);
                     if v <= 127 || v >= 18446744073709551488 {
                         buf_append_u8(code, 131); buf_append_u8(code, 248 + (lr - 8)); buf_append_u8(code, (v & 255).as(u8)); // cmp $imm8, %rX
@@ -2932,6 +2981,31 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
 
     if expr.tag == NODE_INDEX {
         if ng_is_expr_slice(ng, expr.left) {
+            let s_off: i32 = ng_local_string_off(ng, expr.left);
+            if s_off != 0 {
+                // A local string that nothing can change: the index first (in its register when it
+                // is a register local), compared with the length where it lies, then one load.
+                let ir: u8 = ng_var_reg(ng, expr.right);
+                if ir == 0 {
+                    ng_emit_expr(ng, code, data, expr.right);
+                    buf_append_u8(code, 72); buf_append_u8(code, 59); buf_append_u8(code, 133); // cmp len(%rbp), %rax
+                } else {
+                    buf_append_u8(code, 76); buf_append_u8(code, 59); buf_append_u8(code, 133 + (ir - 8) * 8); // cmp len(%rbp), %rI
+                }
+                elf_append_i32(code, s_off + 8);
+                ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+                buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
+                elf_append_u32(code, 0);
+                buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 141); // mov ptr(%rbp), %rcx
+                elf_append_i32(code, s_off);
+                if ir == 0 {
+                    buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 4); buf_append_u8(code, 1); // movzbl (%rcx,%rax,1), %eax
+                } else {
+                    buf_append_u8(code, 66); buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 4); // movzbl (%rcx,%rI,1), %eax
+                    buf_append_u8(code, ((ir - 8) & 7) * 8 + 1);
+                }
+                return;
+            }
             ng_emit_expr(ng, code, data, expr.left);
             if ng_is_simple(ng, expr.right) {
                 buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx (ptr)
