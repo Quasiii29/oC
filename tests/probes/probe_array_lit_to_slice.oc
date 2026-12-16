@@ -1,0 +1,15 @@
+// An array literal is an array, not a slice: it was accepted for a []T and then had no length
+// (the native backend read whatever was on the stack). Make the array, then slice it: a[..].
+fn total(s: []i64) -> i64 {
+    let mut t: i64 = 0;
+    let mut i: usize = 0;
+    while i < s.len {
+        t = t + s[i];
+        i = i + 1;
+    }
+    return t;
+}
+
+fn main() {
+    print(total([1, 2, 3]));
+}

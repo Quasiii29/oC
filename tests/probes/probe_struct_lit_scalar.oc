@@ -1,0 +1,6 @@
+// A struct literal builds a struct: `i64 { ... }` was accepted and then miscompiled.
+fn main() {
+    let x: i64 = 7;
+    let y: i64 = i64 { ptr: x, len: 3 };
+    print(y);
+}
