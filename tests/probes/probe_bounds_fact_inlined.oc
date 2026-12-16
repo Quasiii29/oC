@@ -1,0 +1,15 @@
+// An inlined call whose parameters are named like the caller's loop variables: inside it, s
+// and i are its own, and s[i] past the end of its 2-byte string must panic.
+fn at(s: string, i: usize) -> u8 { return s[i]; }
+
+fn main() {
+    let s: string = "abcdef";
+    let short: string = "ab";
+    let mut i: usize = 0;
+    let mut t: u64 = 0;
+    while i < s.len {
+        t = t + at(short, i).as(u64);
+        i = i + 1;
+    }
+    print(t);
+}

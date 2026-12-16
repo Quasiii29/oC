@@ -1,0 +1,12 @@
+// The string is replaced by a shorter one inside the loop: s[i] must be checked again.
+fn main() {
+    let mut s: string = "abcdef";
+    let mut i: usize = 0;
+    let mut t: u64 = 0;
+    while i < s.len {
+        if i == 2 { s = "ab"; }
+        t = t + s[i].as(u64);
+        i = i + 1;
+    }
+    print(t);
+}

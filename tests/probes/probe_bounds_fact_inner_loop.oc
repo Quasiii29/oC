@@ -1,0 +1,16 @@
+// An inner loop that advances the outer loop's index: s[i] on its second pass is past the
+// end of a 3-byte string and must panic, though the outer condition checked i < s.len.
+fn main() {
+    let s: string = "abc";
+    let mut i: usize = 0;
+    let mut t: u64 = 0;
+    while i < s.len {
+        let mut k: usize = 0;
+        while k < 2 {
+            t = t + s[i].as(u64);
+            i = i + 1;
+            k = k + 1;
+        }
+    }
+    print(t);
+}
