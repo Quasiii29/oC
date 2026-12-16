@@ -1,0 +1,71 @@
+// The native backend tests a while loop's condition at the bottom (one jump in, then one
+// conditional jump back per pass), with continue jumping forward to that test and `while
+// true` having no test at all. Each case must behave as on the C backend.
+
+fn note(k: i64) -> bool {
+    print(k);
+    return k < 3;
+}
+
+fn main() {
+    // no pass at all
+    let mut n: i64 = 0;
+    while n > 0 { n = n - 1; print("never"); }
+    print(n);
+
+    // continue in a loop, and in an inner loop (it continues the inner one)
+    let mut i: i64 = 0;
+    let mut odd: i64 = 0;
+    while i < 10 {
+        i = i + 1;
+        if i % 2 == 0 { continue; }
+        odd = odd + i;
+        let mut j: i64 = 0;
+        while j < 4 {
+            j = j + 1;
+            if j == 2 { continue; }
+            odd = odd + 100;
+        }
+    }
+    print(odd);
+
+    // while true with break and continue
+    let mut k: i64 = 0;
+    let mut t: i64 = 0;
+    while true {
+        k = k + 1;
+        if k > 20 { break; }
+        if k % 3 != 0 { continue; }
+        t = t + k;
+    }
+    print(t);
+    print(k);
+
+    // && and || conditions, a condition with a call evaluated on every test
+    let mut a: i64 = 0;
+    let mut b: i64 = 10;
+    while a < 5 && b > 7 { a = a + 1; b = b - 1; }
+    print(a);
+    print(b);
+    let mut c: i64 = 0;
+    while c == 0 || c < 3 { c = c + 1; }
+    print(c);
+    let mut d: i64 = 0;
+    while note(d) { d = d + 1; }
+    print(d);
+
+    // break from an inner loop leaves only that loop
+    let mut outer: i64 = 0;
+    let mut inner_total: i64 = 0;
+    while outer < 3 {
+        let mut m: i64 = 0;
+        while true {
+            m = m + 1;
+            inner_total = inner_total + 1;
+            if m == 4 { break; }
+        }
+        outer = outer + 1;
+    }
+    print(outer);
+    print(inner_total);
+}
