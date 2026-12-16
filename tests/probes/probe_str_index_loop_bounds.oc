@@ -1,0 +1,12 @@
+// s[i] on a local string with i in a register compares i with the length where it lies: past
+// the end it must still panic, not read on.
+fn main() {
+    let s: string = "abc";
+    let mut sum: i64 = 0;
+    let mut i: usize = 0;
+    while i < 10 {
+        sum = sum + s[i].as(i64);
+        i = i + 1;
+    }
+    print(sum);
+}
