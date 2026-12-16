@@ -1,0 +1,75 @@
+// Calls whose arguments fill at most four register words, strings and slices taking two, are
+// set up without pushing every word on the native backend; literals and local strings go
+// straight into their registers. Each case must behave as on the C backend.
+
+let GREETING: string = "hello";
+
+struct Named { id: i64, name: string }
+
+fn show2(a: string, b: string) -> i64 {
+    print(a);
+    print(b);
+    return a.len.as(i64) * 10 + b.len.as(i64);
+}
+
+fn mid(x: i64, s: string, y: i64) -> i64 {
+    print(s);
+    return x * 100 + s.len.as(i64) * 10 + y;
+}
+
+fn tail(x: i64, y: i64, s: string) -> i64 {
+    print(s);
+    return x - y + s.len.as(i64);
+}
+
+fn head(s: string, x: i64, y: i64) -> i64 {
+    print(s);
+    return s.len.as(i64) + x * y;
+}
+
+fn sum(v: []i64, k: i64) -> i64 {
+    let mut t: i64 = k;
+    let mut i: usize = 0;
+    while i < v.len { t = t + v[i]; i = i + 1; }
+    return t;
+}
+
+fn five(a: string, b: string, c: i64) -> i64 { return a.len.as(i64) + b.len.as(i64) + c; }
+
+fn noisy(s: string, tag: i64) -> string {
+    print(tag);
+    return s;
+}
+
+fn main() {
+    let a: string = "alpha";
+    let b: string = "be";
+    print(show2(a, b));
+    print(show2("lit", a));
+    print(show2(GREETING, "tab\there"));
+    print(show2("", b));
+    print(mid(1, a, 2));
+    print(mid(3, "xyz", 4));
+    print(tail(9, 4, b));
+    print(tail(9, 4, "four"));
+    print(head(a, 6, 7));
+    print(head("q", 2, 3));
+    // evaluated in order: the calls print 1 then 2
+    print(show2(noisy(a, 1), noisy(b, 2)));
+    print(mid(5, noisy("n", 3), 6));
+    // a string whose address is taken, and a field of a struct through a pointer
+    let mut c: string = "gamma";
+    let pc: *mut string = &mut c;
+    *pc = "delta!";
+    print(show2(c, *pc));
+    let mut n: Named = Named { id: 7, name: "seven" };
+    let pn: *mut Named = &mut n;
+    print(mid(pn.id, pn.name, 1));
+    // slices
+    let arr: [4]i64 = [1, 2, 3, 4];
+    let sl: []i64 = arr[..];
+    print(sum(sl, 100));
+    print(sum(arr[1..3], 0));
+    // five words: the general path
+    print(five(a, b, 1));
+}
