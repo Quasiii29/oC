@@ -3104,6 +3104,51 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             ng_emit_truncate(code, ng_expr_type(ng, expr));
             return;
         }
+        // Bounds and enum checks: inline, each argument evaluated once (not first into the
+        // argument registers as for a call).
+        if str_eq(expr.tok.slice, "__oc_bound") { // slice index: %rax = i, trap unless i < n
+            ng_emit_expr(ng, code, data, expr.left);
+            buf_append_u8(code, 80); // push %rax
+            ng_emit_expr(ng, code, data, expr.left.next);
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
+            buf_append_u8(code, 88); // pop %rax
+            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
+            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
+            elf_append_u32(code, 0);
+            return;
+        }
+        if str_eq(expr.tok.slice, "__oc_enum") { // x.as(E): %rax = v, trap unless v < number of variants
+            ng_emit_expr(ng, code, data, expr.left);
+            buf_append_u8(code, 80); // push %rax
+            ng_emit_expr(ng, code, data, expr.left.next);
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
+            buf_append_u8(code, 88); // pop %rax
+            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
+            ng_add_fixup(ng, code.len, "__trap_enum", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 131); // jae (unsigned: a negative value too)
+            elf_append_u32(code, 0);
+            return;
+        }
+        if str_eq(expr.tok.slice, "__oc_range") { // sub-slice: %rax = lo, trap unless lo <= hi <= n
+            ng_emit_expr(ng, code, data, expr.left);
+            buf_append_u8(code, 80); // push %rax (lo)
+            ng_emit_expr(ng, code, data, expr.left.next);
+            buf_append_u8(code, 80); // push %rax (hi)
+            ng_emit_expr(ng, code, data, expr.left.next.next);
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx (n)
+            buf_append_u8(code, 89); // pop %rcx (hi)
+            buf_append_u8(code, 88); // pop %rax (lo)
+            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 217); // cmp %rbx, %rcx
+            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 135); // ja: hi > n
+            elf_append_u32(code, 0);
+            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 200); // cmp %rcx, %rax
+            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 135); // ja: lo > hi
+            elf_append_u32(code, 0);
+            return;
+        }
 
         let ret_t_call: string = ng_find_fn_ret_type(ng, expr.tok.slice);
         let ret_sz_call: i32 = ng_find_struct_size(ng, ret_t_call);
@@ -3288,49 +3333,6 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             }
         }
 
-        if str_eq(fn_name, "__oc_bound") { // slice index: %rax = i, trap unless i < n
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 80); // push %rax
-            ng_emit_expr(ng, code, data, expr.left.next);
-            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
-            buf_append_u8(code, 88); // pop %rax
-            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
-            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
-            buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
-            elf_append_u32(code, 0);
-            return;
-        }
-        if str_eq(fn_name, "__oc_enum") { // x.as(E): %rax = v, trap unless v < number of variants
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 80); // push %rax
-            ng_emit_expr(ng, code, data, expr.left.next);
-            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx
-            buf_append_u8(code, 88); // pop %rax
-            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 216); // cmp %rbx, %rax
-            ng_add_fixup(ng, code.len, "__trap_enum", true);
-            buf_append_u8(code, 15); buf_append_u8(code, 131); // jae (unsigned: a negative value too)
-            elf_append_u32(code, 0);
-            return;
-        }
-        if str_eq(fn_name, "__oc_range") { // sub-slice: %rax = lo, trap unless lo <= hi <= n
-            ng_emit_expr(ng, code, data, expr.left);
-            buf_append_u8(code, 80); // push %rax (lo)
-            ng_emit_expr(ng, code, data, expr.left.next);
-            buf_append_u8(code, 80); // push %rax (hi)
-            ng_emit_expr(ng, code, data, expr.left.next.next);
-            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 195); // mov %rax, %rbx (n)
-            buf_append_u8(code, 89); // pop %rcx (hi)
-            buf_append_u8(code, 88); // pop %rax (lo)
-            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 217); // cmp %rbx, %rcx
-            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
-            buf_append_u8(code, 15); buf_append_u8(code, 135); // ja: hi > n
-            elf_append_u32(code, 0);
-            buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 200); // cmp %rcx, %rax
-            ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
-            buf_append_u8(code, 15); buf_append_u8(code, 135); // ja: lo > hi
-            elf_append_u32(code, 0);
-            return;
-        }
 
         if str_eq(fn_name, "sys_arena_poison") {
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 192); // mov $flag, %rax

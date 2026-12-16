@@ -1,0 +1,30 @@
+// The checked index of a []T slice, a checked .as() to an enum and a sub-slice evaluate each
+// operand once. The native backend evaluated them twice (a call in an index ran twice).
+
+enum Color { Red, Green, Blue }
+
+fn note(k: usize) -> usize {
+    print(k);
+    return k;
+}
+
+fn note32(k: u32) -> u32 {
+    print(k);
+    return k;
+}
+
+fn main() {
+    let arr: [4]i64 = [10, 20, 30, 40];
+    let s: []i64 = arr[..];
+    print(s[note(2)]);
+    print(s[note(0)] + s[note(3)]);
+    let c: Color = note32(1).as(Color);
+    match c {
+        Color.Red => print("red"),
+        Color.Green => print("green"),
+        Color.Blue => print("blue"),
+    }
+    let t: []i64 = s[note(1)..note(3)];
+    print(t.len);
+    print(t[note(1)]);
+}
