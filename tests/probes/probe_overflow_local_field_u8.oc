@@ -1,0 +1,14 @@
+// A field of a struct local is updated in the frame directly by the native backend: a u8
+// field that passes 255 must still panic.
+struct Meter { hits: u8, total: i64 }
+
+fn main() {
+    let mut m: Meter = Meter { hits: 250, total: 0 };
+    let mut i: i64 = 0;
+    while i < 10 {
+        m.hits = m.hits + 1;
+        m.total = m.total + 1;
+        i = i + 1;
+    }
+    print(m.hits);
+}
