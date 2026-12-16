@@ -167,10 +167,11 @@ struct NativeGen {
     const_inits: *mut *mut AstNode, // the literal, for a string constant
     const_count: usize,
 
-    loop_start: usize,
     loop_depth: i32,
     break_patches: *mut usize,
     break_count: usize,
+    cont_patches: *mut usize, // continues waiting for the test of their loop, at its bottom
+    cont_count: usize,
 
     target: i32,
     has_error: bool,
@@ -2968,6 +2969,39 @@ fn ng_emit_str_byte_rbx(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNo
     return true;
 }
 
+// Nops up to the next multiple of `a` bytes (the code is mapped at a page boundary, so offsets
+// align as addresses), in the long forms Intel recommends: few instructions to run through.
+fn ng_emit_align(code: *mut CodeBuffer, a: usize) {
+    let mut pad: usize = (a - code.len % a) % a;
+    while pad > 0 {
+        if pad >= 8 {
+            buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 132); elf_append_u32(code, 0); buf_append_u8(code, 0); // nopl 0(%rax,%rax,1)
+            pad = pad - 8;
+        } else if pad == 7 {
+            buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 128); elf_append_u32(code, 0); // nopl 0(%rax)
+            pad = 0;
+        } else if pad == 6 {
+            buf_append_u8(code, 102); buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 68); buf_append_u8(code, 0); buf_append_u8(code, 0); // nopw 0(%rax,%rax,1)
+            pad = 0;
+        } else if pad == 5 {
+            buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 68); buf_append_u8(code, 0); buf_append_u8(code, 0); // nopl 0(%rax,%rax,1)
+            pad = 0;
+        } else if pad == 4 {
+            buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 64); buf_append_u8(code, 0); // nopl 0(%rax)
+            pad = 0;
+        } else if pad == 3 {
+            buf_append_u8(code, 15); buf_append_u8(code, 31); buf_append_u8(code, 0); // nopl (%rax)
+            pad = 0;
+        } else if pad == 2 {
+            buf_append_u8(code, 102); buf_append_u8(code, 144); // xchg %ax, %ax
+            pad = 0;
+        } else {
+            buf_append_u8(code, 144); // nop
+            pad = 0;
+        }
+    }
+}
+
 fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     if expr.tag == NODE_INT {
         ng_emit_imm(code, parse_literal_u64(expr.tok.slice), 0);
@@ -4015,10 +4049,14 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             return;
         }
         if str_eq(stmt.tok.slice, "continue") {
-            buf_append_u8(code, 233); // jmp loop_start
-            let jmp_pos: usize = code.len;
-            let rel_back: i32 = (ng.loop_start.as(i64) - (jmp_pos + 4).as(i64)).as(i32);
-            elf_append_i32(code, rel_back);
+            buf_append_u8(code, 233); // jmp to the loop's test
+            if ng.cont_count < NG_BREAK_CAP {
+                ng.cont_patches[ng.cont_count] = code.len;
+                ng.cont_count = ng.cont_count + 1;
+            } else {
+                ng_fail(ng, "native codegen error: too many continue statements in one loop (65536)");
+            }
+            elf_append_u32(code, 0);
             return;
         }
     }
@@ -4374,12 +4412,11 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_WHILE {
-        let prev_loop_start: usize = ng.loop_start;
-        let break_base: usize = ng.break_count; // this loop's breaks are recorded from here on
+        // The test is at the bottom, as C compilers place it: one jump to it on entry, then each
+        // pass runs the body and one conditional jump back. The body starts a 16-byte block.
+        let break_base: usize = ng.break_count; // this loop's breaks and continues are recorded from here on
+        let cont_base: usize = ng.cont_count;
         ng.loop_depth = ng.loop_depth + 1;
-        let loop_start: usize = code.len;
-        ng.loop_start = loop_start;
-        ng_emit_set_loc(ng, code, data, stmt.tok);
 
         // An outer loop's bound fact survives this loop only if the loop writes neither name.
         let saved_bc_idx: string = ng.bc_idx;
@@ -4388,30 +4425,62 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         if saved_bc_ok && (ng_writes_name(stmt.left, ng.bc_idx) || ng_writes_name(stmt.right, ng.bc_idx) || ng_writes_name(stmt.left, ng.bc_str) || ng_writes_name(stmt.right, ng.bc_str)) {
             saved_bc_ok = false;
         }
-        ng.bc_ok = saved_bc_ok;
         let mut f_idx: string = "";
         let mut f_str: string = "";
-        if ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str) {
+        let own_fact: bool = ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str);
+
+        let forever: bool = stmt.left.tag == NODE_BOOL && str_eq(stmt.left.tok.slice, "true");
+        let mut to_test: usize = 0;
+        if !forever { // `while true` has no test: straight into the body, and a jmp back
+            buf_append_u8(code, 233); // jmp test
+            to_test = code.len;
+            elf_append_u32(code, 0);
+        }
+        ng_emit_align(code, 16);
+        let body_start: usize = code.len;
+
+        // The body runs only after the test passed: the loop's own fact holds at its start.
+        ng.bc_ok = saved_bc_ok;
+        if own_fact {
             ng.bc_ok = true;
             ng.bc_idx = f_idx;
             ng.bc_str = f_str;
         }
-
-        let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
-
         ng_emit_stmt(ng, code, data, stmt.right);
+
+        let test_start: usize = code.len;
+        if !forever { elf_patch_i32(code, to_test, (test_start.as(i64) - (to_test + 4).as(i64)).as(i32)); }
+        let mut ci: usize = cont_base;
+        while ci < ng.cont_count {
+            let c_pos: usize = ng.cont_patches[ci];
+            elf_patch_i32(code, c_pos, (test_start.as(i64) - (c_pos + 4).as(i64)).as(i32));
+            ci = ci + 1;
+        }
+        ng.cont_count = cont_base;
+
+        // In the test, what follows i < s.len runs only when it holds, whatever the body did.
+        ng.bc_idx = saved_bc_idx;
+        ng.bc_str = saved_bc_str;
+        ng.bc_ok = saved_bc_ok;
+        if own_fact {
+            ng.bc_ok = true;
+            ng.bc_idx = f_idx;
+            ng.bc_str = f_str;
+        }
+        ng_emit_set_loc(ng, code, data, stmt.tok);
+        if forever {
+            buf_append_u8(code, 233); // jmp body
+            let back_pos: usize = code.len;
+            elf_append_i32(code, (body_start.as(i64) - (back_pos + 4).as(i64)).as(i32));
+        } else {
+            let back: usize = ng_emit_jump_if(ng, code, data, stmt.left, true);
+            ng_patch_chain(code, back, body_start);
+        }
         ng.bc_idx = saved_bc_idx;
         ng.bc_str = saved_bc_str;
         ng.bc_ok = saved_bc_ok;
 
-        buf_append_u8(code, 233);
-        let jmp_pos: usize = code.len;
-        let rel_back: i32 = (loop_start.as(i64) - (jmp_pos + 4).as(i64)).as(i32);
-        elf_append_i32(code, rel_back);
-
         let loop_end: usize = code.len;
-        ng_patch_chain(code, jz_pos, loop_end);
-
         let mut bi: usize = break_base;
         while bi < ng.break_count {
             let b_pos: usize = ng.break_patches[bi];
@@ -4422,7 +4491,6 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng.break_count = break_base; // inner loops already took theirs off the list
 
         ng.loop_depth = ng.loop_depth - 1;
-        ng.loop_start = prev_loop_start;
         return;
     }
 
@@ -5138,10 +5206,11 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         const_vals: arena_alloc(&mut ng_arena, NG_CONST_CAP * 8).as(*mut u64),
         const_inits: arena_alloc(&mut ng_arena, NG_CONST_CAP * 8).as(*mut *mut AstNode),
         const_count: 0,
-        loop_start: 0,
         loop_depth: 0,
         break_patches: arena_alloc(&mut ng_arena, NG_BREAK_CAP * 8).as(*mut usize),
         break_count: 0,
+        cont_patches: arena_alloc(&mut ng_arena, NG_BREAK_CAP * 8).as(*mut usize),
+        cont_count: 0,
         target: target,
         has_error: false,
         iat_fix_code: arena_alloc(&mut ng_arena, NG_IAT_CAP * 8).as(*mut usize),
@@ -5320,6 +5389,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 ng.scope_depth = 0;
                 ng.sret_off = 0;
                 ng.break_count = 0;
+                ng.cont_count = 0;
                 ng.cur_ret = decl.type_name;
                 ng_ra_choose(ng, decl);
                 let ret_sz_fn: i32 = ng_find_struct_size(ng, decl.type_name);
