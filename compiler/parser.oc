@@ -4348,7 +4348,7 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         // The right side may not run: afterwards, join the states with and without it,
         // as for an `if` without `else` (a sys_close there may not have happened).
         let mark: usize = v.snaps.offset;
-        let skipped: *mut VSnap = vsnap_alloc(v);
+        let skipped: *mut VSnap = vsnap_alloc(v, expr.tok);
         if skipped.as(usize) == 0 { return false; }
         vsnap_take(v, skipped);
         if !check_expr_use(v, expr.right) { return false; }
@@ -5512,10 +5512,14 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if !check_expr_use(v, stmt.left) { return false; }
     // Each branch starts from the state before the `if`; afterwards the paths that fall
     // out of a branch are joined. A branch that always returns adds no path.
+    // after_then lives until the end; `before` only until the else branch starts, so it is
+    // allocated last and given back then: an else-if chain holds one snapshot per `if` (#164).
     let mark: usize = v.snaps.offset;
-    let before: *mut VSnap = vsnap_alloc(v);
-    let after_then: *mut VSnap = vsnap_alloc(v);
+    let after_then: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if after_then.as(usize) == 0 { return false; }
+    let mid: usize = v.snaps.offset;
+    let before: *mut VSnap = vsnap_alloc(v, stmt.tok);
+    if before.as(usize) == 0 { return false; }
     vsnap_take(v, before);
     let prev_san: string = v.sanitized_arr;
     let then_san: string = apply_if_refinement(v, stmt.left, true);
@@ -5526,6 +5530,7 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     let then_returns: bool = block_always_returns(stmt.right);
     vsnap_take(v, after_then);
     vsnap_restore(v, before);
+    v.snaps.offset = mid; // `before` is not needed again
     let else_san: string = apply_if_refinement(v, stmt.left, false);
     let mut else_returns: bool = false;
     if stmt.right != (0).as(*mut AstNode) {
@@ -5546,12 +5551,18 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
-// Room for one snapshot in v.snaps; null (with an error) when nesting exhausts it.
-fn vsnap_alloc(v: *mut Validator) -> *mut VSnap {
+// Room for one snapshot in v.snaps; null (with an error at `at`) when nesting exhausts it.
+// Each branch the checkers are inside holds one: an `if` while it checks its `else`, a loop,
+// the right side of && / ||. Every arm of a match and every `else if` is lowered into the
+// `else` of the one before, so a long match or if chain nests as deeply as it is long.
+fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
     let size: usize = ((64).as(*VSnap) + 1).as(usize) - 64;
     let p: *mut VSnap = arena_alloc(v.snaps, size).as(*mut VSnap);
     if p.as(usize) == 0 {
-        print("error: compiler limit: statements nested too deeply for the checkers");
+        print_src_loc(v.srcmap, at);
+        print_str_raw("error: compiler limit: the checkers follow at most about 1300 nested branches, and ");
+        print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
+        print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
         v.has_error = true;
     }
     return p;
@@ -5565,7 +5576,7 @@ fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
         v.loop_depth = v.loop_depth + 1;
     }
     let mark: usize = v.snaps.offset;
-    let head: *mut VSnap = vsnap_alloc(v);
+    let head: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if head.as(usize) == 0 { return false; }
     let mut running: bool = true;
     while running {

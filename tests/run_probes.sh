@@ -270,6 +270,40 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== A long match: 1000 arms build and run; past the limit, an error that says so (#164) ==="
+WORK="$(mktemp -d)"
+# Each arm is lowered into the else of the one before, and the checkers keep a snapshot per
+# nested branch: 682 arms were the limit, with a message about nested statements.
+python3 -c '
+import sys
+for arms, name in ((1000, "m1000.oc"), (1400, "m1400.oc")):
+    s = "enum Op { " + ", ".join("V%d" % i for i in range(1500)) + " }\nfn f(e: Op) -> i32 {\n    match e {\n"
+    s += "".join("        Op.V%d => { return %d; }\n" % (i, i) for i in range(arms))
+    s += "        _ => { return -1; }\n    }\n}\nfn main() {\n    print(f(Op.V5));\n    print(f(Op.V999));\n    print(f(Op.V1499));\n}\n"
+    open(sys.argv[1] + "/" + name, "w").write(s)
+' "$WORK"
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/m1000.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "5 999 -1 " ]; then
+    echo "  [PASS] a match of 1000 arms builds and runs ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] a match of 1000 arms ($backend) printed: $got"
+    exit 1
+  fi
+done
+TOTAL=$((TOTAL + 1))
+got="$({ "$OCC" check "$WORK/m1400.oc" 2>&1 || true; } | head -n 1)"
+if grep -q "m1400.oc:[0-9]*:[0-9]*: error: compiler limit: the checkers follow at most about 1300 nested branches, and each arm of a match" <<<"$got"; then
+  echo "  [PASS] a match of 1400 arms: a compiler-limit error at the arm that reaches it"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] a match of 1400 arms printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A program too large for the syntax-tree arena is an error, never a silent exit ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
