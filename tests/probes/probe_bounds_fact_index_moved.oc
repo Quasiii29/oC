@@ -1,0 +1,12 @@
+// Inside `while i < s.len`, s[i] needs no bounds check on the native backend, but only until
+// i changes: here it moves past the end before the access, which must still panic.
+fn main() {
+    let s: string = "abc";
+    let mut i: usize = 0;
+    let mut t: u64 = 0;
+    while i < s.len {
+        i = i + 1;
+        t = t + s[i].as(u64);
+    }
+    print(t);
+}

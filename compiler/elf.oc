@@ -106,6 +106,9 @@ struct NativeGen {
     inline_depth: usize,
     inline_rets: *mut usize,
     inline_ret_count: usize,
+    bc_ok: bool,     // inside `while i < s.len`, and nothing has written i or s since: s[i] is in bounds
+    bc_idx: string,
+    bc_str: string,
     // Set by ng_emit_jump_if for the comparison it hands to ng_emit_binary, which then ends
     // with a jump taken when the comparison is jump_when (its rel32 at jump_patch) instead of
     // a 0 / 1 value to test.
@@ -1065,9 +1068,12 @@ fn ng_emit_inline(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     let saved_ret: string = ng.cur_ret;
     ng.cur_ret = f.type_name;
     let ret_base: usize = ng.inline_ret_count;
+    let saved_bc: bool = ng.bc_ok; // the body's names are not the caller's, and it cannot write the caller's
+    ng.bc_ok = false;
     ng.inline_depth = ng.inline_depth + 1;
     ng_emit_stmt(ng, code, data, f.right);
     ng.inline_depth = ng.inline_depth - 1;
+    ng.bc_ok = saved_bc;
     buf_append_u8(code, 49); buf_append_u8(code, 192); // xor %eax, %eax: falling off the end, as a call
     let mut r: usize = ret_base;
     while r < ng.inline_ret_count {
@@ -1165,6 +1171,49 @@ fn ng_addr_taken(ng: *mut NativeGen, name: string) -> bool {
         h = (h + 1) % NG_RA_SLOTS;
     }
     return true;
+}
+
+// Whether string index e (s[i]) is known to be in bounds: inside `while i < s.len` (ng.bc_ok).
+fn ng_index_known_ok(ng: *mut NativeGen, e: *mut AstNode) -> bool {
+    return ng.bc_ok && e.left.tag == NODE_IDENT && e.right.tag == NODE_IDENT && str_eq(e.left.tok.slice, ng.bc_str) && str_eq(e.right.tok.slice, ng.bc_idx);
+}
+
+// Loop condition `cond` starts with i < s.len (alone or as the first operand of &&), where i is
+// an unsigned register local and s a local string whose address is never taken: in the rest of
+// the condition and in the body, s[i] is in bounds until something writes i or s. Their names
+// in *idx and *str.
+fn ng_bound_fact(ng: *mut NativeGen, cond: *mut AstNode, idx: *mut string, str: *mut string) -> bool {
+    let mut c: *mut AstNode = cond;
+    while c.tag == NODE_BINARY && c.tok.tag == TOK_ANDAND { c = c.left; }
+    if c.tag != NODE_BINARY || c.tok.tag != TOK_LT { return false; }
+    let i: *mut AstNode = c.left;
+    let l: *mut AstNode = c.right;
+    if i.tag != NODE_IDENT || ng_var_reg(ng, i) == 0 || ng_int_class(ng_expr_type(ng, i)) != 3 { return false; }
+    if l.tag != NODE_FIELD_ACCESS || !str_eq(l.tok.slice, "len") || l.left.tag != NODE_IDENT { return false; }
+    if ng_local_string_off(ng, l.left) == 0 { return false; }
+    *idx = i.tok.slice;
+    *str = l.left.tok.slice;
+    return true;
+}
+
+// The variable at the root of assignment target e (x, x.f, x[k], *x), or "".
+fn ng_target_root(e: *mut AstNode) -> string {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag != NODE_IDENT { x = x.left; }
+    if x == (0).as(*mut AstNode) { return ""; }
+    return x.tok.slice;
+}
+
+// Whether the nodes from n on (siblings included) assign to or declare `name`.
+fn ng_writes_name(n: *mut AstNode, name: string) -> bool {
+    let mut x: *mut AstNode = n;
+    while x != (0).as(*mut AstNode) {
+        if x.tag == NODE_ASSIGN && str_eq(ng_target_root(x.left), name) { return true; }
+        if x.tag == NODE_LET && str_eq(x.tok.slice, name) { return true; }
+        if ng_writes_name(x.left, name) || ng_writes_name(x.right, name) { return true; }
+        x = x.next;
+    }
+    return false;
 }
 
 // The frame offset of a local string `e` whose address is never taken (so its pointer and length
@@ -2662,7 +2711,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         ng_emit_simple(ng, code, expr.left, 0);
     } else {
         ng_emit_expr(ng, code, data, expr.left);
-        if !ng_emit_simple(ng, code, expr.right, 3) {
+        if !ng_emit_simple(ng, code, expr.right, 3) && !ng_emit_str_byte_rbx(ng, code, expr.right) {
             buf_append_u8(code, 80); // push %rax
             ng_emit_expr(ng, code, data, expr.right);
             buf_append_u8(code, 72);
@@ -2894,6 +2943,30 @@ fn ng_emit_string_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Code
     buf_append_u8(code, 199);
     buf_append_u8(code, 192 + rl); // mov $len, rl
     elf_append_u32(code, emitted_len.as(u32));
+}
+
+// The bounds check of a local string (at frame offset s_off) indexed by register local %rI.
+fn ng_emit_str_bound(ng: *mut NativeGen, code: *mut CodeBuffer, s_off: i32, ir: u8) {
+    buf_append_u8(code, 76); buf_append_u8(code, 59); buf_append_u8(code, 133 + (ir - 8) * 8); // cmp len(%rbp), %rI
+    elf_append_i32(code, s_off + 8);
+    ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+    buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
+    elf_append_u32(code, 0);
+}
+
+// Byte s[i] of a local string with a register index, loaded into %ebx (only %rcx changes besides):
+// the right operand of an operation, with no push and pop around it. False otherwise, emitting nothing.
+fn ng_emit_str_byte_rbx(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode) -> bool {
+    if e.tag != NODE_INDEX || !ng_is_expr_slice(ng, e.left) { return false; }
+    let s_off: i32 = ng_local_string_off(ng, e.left);
+    let ir: u8 = ng_var_reg(ng, e.right);
+    if s_off == 0 || ir == 0 { return false; }
+    if !ng_index_known_ok(ng, e) { ng_emit_str_bound(ng, code, s_off, ir); }
+    buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 141); // mov ptr(%rbp), %rcx
+    elf_append_i32(code, s_off);
+    buf_append_u8(code, 66); buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 28); // movzbl (%rcx,%rI,1), %ebx
+    buf_append_u8(code, ((ir - 8) & 7) * 8 + 1);
+    return true;
 }
 
 fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
@@ -3284,13 +3357,13 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                 if ir == 0 {
                     ng_emit_expr(ng, code, data, expr.right);
                     buf_append_u8(code, 72); buf_append_u8(code, 59); buf_append_u8(code, 133); // cmp len(%rbp), %rax
-                } else {
-                    buf_append_u8(code, 76); buf_append_u8(code, 59); buf_append_u8(code, 133 + (ir - 8) * 8); // cmp len(%rbp), %rI
+                    elf_append_i32(code, s_off + 8);
+                    ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+                    buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
+                    elf_append_u32(code, 0);
+                } else if !ng_index_known_ok(ng, expr) {
+                    ng_emit_str_bound(ng, code, s_off, ir);
                 }
-                elf_append_i32(code, s_off + 8);
-                ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
-                buf_append_u8(code, 15); buf_append_u8(code, 131); // jae
-                elf_append_u32(code, 0);
                 buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 141); // mov ptr(%rbp), %rcx
                 elf_append_i32(code, s_off);
                 if ir == 0 {
@@ -3951,6 +4024,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_LET {
+        if ng.bc_ok && (str_eq(stmt.tok.slice, ng.bc_idx) || str_eq(stmt.tok.slice, ng.bc_str)) { ng.bc_ok = false; }
         let mut t_name: string = stmt.type_name;
         if t_name.len == 0 {
             t_name = ng_expr_type(ng, stmt.left);
@@ -4110,6 +4184,10 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_ASSIGN {
+        if ng.bc_ok {
+            let root: string = ng_target_root(stmt.left);
+            if str_eq(root, ng.bc_idx) || str_eq(root, ng.bc_str) { ng.bc_ok = false; }
+        }
         if stmt.left != (0).as(*mut AstNode) {
             if stmt.left.tag == NODE_IDENT {
                 if ng_emit_update_in_place(ng, code, data, stmt) { return; }
@@ -4302,9 +4380,28 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng.loop_start = loop_start;
         ng_emit_set_loc(ng, code, data, stmt.tok);
 
+        // An outer loop's bound fact survives this loop only if the loop writes neither name.
+        let saved_bc_idx: string = ng.bc_idx;
+        let saved_bc_str: string = ng.bc_str;
+        let mut saved_bc_ok: bool = ng.bc_ok;
+        if saved_bc_ok && (ng_writes_name(stmt.left, ng.bc_idx) || ng_writes_name(stmt.right, ng.bc_idx) || ng_writes_name(stmt.left, ng.bc_str) || ng_writes_name(stmt.right, ng.bc_str)) {
+            saved_bc_ok = false;
+        }
+        ng.bc_ok = saved_bc_ok;
+        let mut f_idx: string = "";
+        let mut f_str: string = "";
+        if ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str) {
+            ng.bc_ok = true;
+            ng.bc_idx = f_idx;
+            ng.bc_str = f_str;
+        }
+
         let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
 
         ng_emit_stmt(ng, code, data, stmt.right);
+        ng.bc_idx = saved_bc_idx;
+        ng.bc_str = saved_bc_str;
+        ng.bc_ok = saved_bc_ok;
 
         buf_append_u8(code, 233);
         let jmp_pos: usize = code.len;
@@ -5012,6 +5109,9 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         inline_depth: 0,
         inline_rets: arena_alloc(&mut ng_arena, NG_INLINE_RETS * 8).as(*mut usize),
         inline_ret_count: 0,
+        bc_ok: false,
+        bc_idx: "",
+        bc_str: "",
         var_count: 0,
         curr_off: 0,
         scope_depth: 0,
