@@ -1,0 +1,37 @@
+// arena_reset zeroes what was used (CWE-14), now a word at a time and then the bytes left
+// over: memory allocated again after a reset reads as zero, up to the last byte.
+import "std/mem.oc";
+
+fn fill_and_reset(a: *mut Arena, n: usize) {
+    let p: *mut u8 = arena_alloc(a, n);
+    let mut i: usize = 0;
+    while i < n {
+        p[i] = ((i % 250) + 1).as(u8);
+        i = i + 1;
+    }
+    arena_reset(a);
+}
+
+fn nonzero_after(a: *mut Arena, n: usize) -> u64 {
+    let q: *mut u8 = arena_alloc(a, n);
+    let mut i: usize = 0;
+    let mut count: u64 = 0;
+    while i < n {
+        if q[i] != 0 { count = count + 1; }
+        i = i + 1;
+    }
+    return count;
+}
+
+fn main() {
+    let mut a = arena_init(65536);
+    fill_and_reset(&mut a, 8);
+    print(nonzero_after(&mut a, 8));
+    arena_reset(&mut a);
+    fill_and_reset(&mut a, 13);      // one word and five bytes
+    print(nonzero_after(&mut a, 13));
+    arena_reset(&mut a);
+    fill_and_reset(&mut a, 40003);
+    print(nonzero_after(&mut a, 40003));
+    arena_deinit(&mut a);
+}
