@@ -1,0 +1,146 @@
+// Image file encoders. Each returns the whole file as bytes in `arena`; write it with
+// file_write from std/fs.oc. PNG keeps alpha; BMP and PPM store RGB only and drop it.
+import "canvas.oc";
+import "std/math.oc";
+import "std/str.oc";
+
+// Little-endian stores into `b`; each returns the index just past what it wrote.
+fn put_u16le(b: MutBytes, at: usize, v: u32) -> usize {
+    bytes_set(b, at, (v & 0xFF).as(u8));
+    bytes_set(b, at + 1, ((v >> 8) & 0xFF).as(u8));
+    return at + 2;
+}
+
+fn put_u32le(b: MutBytes, at: usize, v: u32) -> usize {
+    return put_u16le(b, put_u16le(b, at, v & 0xFFFF), v >> 16);
+}
+
+fn put_u32be(b: MutBytes, at: usize, v: u32) -> usize {
+    bytes_set(b, at, (v >> 24).as(u8));
+    bytes_set(b, at + 1, ((v >> 16) & 0xFF).as(u8));
+    bytes_set(b, at + 2, ((v >> 8) & 0xFF).as(u8));
+    bytes_set(b, at + 3, (v & 0xFF).as(u8));
+    return at + 4;
+}
+
+fn put_str(b: MutBytes, at: usize, s: string) -> usize {
+    let n: usize = bytes_copy(bytes_sub(b, at, at + s.len), s) catch 0; // cannot fail: same length
+    return at + n;
+}
+
+// Ends a PNG chunk whose type starts at `start`: stores the CRC-32 of its type and data.
+fn put_crc(b: MutBytes, start: usize, end: usize) -> usize {
+    return put_u32be(b, end, crc32(bytes_view(b)[start..end]));
+}
+
+// 24-bit uncompressed BMP with a BITMAPINFOHEADER, the variant every viewer opens.
+fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
+    let w: u32 = c.w.as(u32);
+    let h: u32 = c.h.as(u32);
+    let stride: u32 = (w * 3 + 3) / 4 * 4; // each row is padded to a multiple of 4 bytes
+    let size: u32 = 54 + stride * h;
+    let b: MutBytes = arena_bytes(arena, size.as(usize)); // zeroed: padding and unused fields stay 0
+    bytes_set(b, 0, 66); // 'B'
+    bytes_set(b, 1, 77); // 'M'
+    let mut at: usize = put_u32le(b, 2, size);
+    at = put_u32le(b, at + 4, 54); // after 4 reserved bytes: offset of the pixel data
+    at = put_u32le(b, at, 40);     // size of the info header
+    at = put_u32le(b, at, w);
+    at = put_u32le(b, at, h);      // positive height: rows are stored bottom to top
+    at = put_u16le(b, at, 1);      // color planes
+    at = put_u16le(b, at, 24);     // bits per pixel; compression and the rest stay 0
+    let mut row_start: usize = 54;
+    let mut y: i32 = c.h - 1;
+    while y >= 0 {
+        at = row_start;
+        let mut x: i32 = 0;
+        while x < c.w {
+            let p: u32 = canvas_get(c, x, y);
+            bytes_set(b, at, chan(p, 0).as(u8));
+            bytes_set(b, at + 1, chan(p, 8).as(u8));
+            bytes_set(b, at + 2, chan(p, 16).as(u8));
+            at = at + 3;
+            x = x + 1;
+        }
+        row_start = row_start + stride.as(usize);
+        y = y - 1;
+    }
+    return bytes_view(b);
+}
+
+// Binary PPM (P6): the header "P6\n<w> <h>\n255\n", then RGB bytes, top row first.
+fn encode_ppm(arena: *mut Arena, c: *Canvas) -> string {
+    let mut head: StrBuf = strbuf_init(arena, 32);
+    strbuf_push_str(&mut head, "P6\n");
+    strbuf_push_i64(&mut head, c.w);
+    strbuf_push(&mut head, 32);
+    strbuf_push_i64(&mut head, c.h);
+    strbuf_push_str(&mut head, "\n255\n");
+    let header: string = strbuf_to_string(&head);
+    let b: MutBytes = arena_bytes(arena, header.len + c.px.len * 3);
+    let mut at: usize = bytes_copy(b, header) catch 0; // cannot fail: b is larger than header
+    for p in c.px {
+        bytes_set(b, at, chan(p, 16).as(u8));
+        bytes_set(b, at + 1, chan(p, 8).as(u8));
+        bytes_set(b, at + 2, chan(p, 0).as(u8));
+        at = at + 3;
+    }
+    return bytes_view(b);
+}
+
+// 8-bit RGBA PNG. The pixel data is a zlib stream of "stored" (uncompressed) deflate
+// blocks: bigger than a compressed PNG, but valid for every reader.
+fn encode_png(arena: *mut Arena, c: *Canvas) -> string {
+    let w: usize = c.w.as(usize);
+    let row_len: usize = 1 + w * 4; // a filter-type byte, then R, G, B, A per pixel
+    let raw_len: usize = row_len * c.h.as(usize);
+    let blocks: usize = (raw_len + 65534) / 65535; // a stored block holds at most 65535 bytes
+    let zlib_len: usize = 2 + blocks * 5 + raw_len + 4;
+    let b: MutBytes = arena_bytes(arena, 8 + 25 + (12 + zlib_len) + 12);
+    let mut at: usize = put_str(b, 0, "\x89PNG\r\n\x1A\n");
+
+    at = put_u32be(b, at, 13);
+    let ihdr: usize = at;
+    at = put_str(b, at, "IHDR");
+    at = put_u32be(b, at, c.w.as(u32));
+    at = put_u32be(b, at, c.h.as(u32));
+    at = put_str(b, at, "\x08\x06\x00\x00\x00"); // 8-bit RGBA, deflate, standard filters, no interlace
+    at = put_crc(b, ihdr, at);
+
+    at = put_u32be(b, at, zlib_len.as(u32));
+    let idat: usize = at;
+    at = put_str(b, at, "IDAT");
+    at = put_str(b, at, "\x78\x01"); // zlib header: deflate with a 32 KiB window
+    let shifts: [4]u32 = [16, 8, 0, 24]; // where R, G, B and A sit in 0xAARRGGBB
+    let mut s1: u32 = 1; // the two running sums of Adler-32, zlib's checksum of the raw bytes
+    let mut s2: u32 = 0;
+    let mut k: usize = 0;
+    while k < raw_len {
+        if k % 65535 == 0 { // a block starts: its final-block flag, length, and length's complement
+            let n: usize = min<usize>(raw_len - k, 65535);
+            let mut last: u8 = 0;
+            if k + n == raw_len { last = 1; }
+            bytes_set(b, at, last);
+            at = put_u16le(b, at + 1, n.as(u32));
+            at = put_u16le(b, at, (n ^ 0xFFFF).as(u32));
+        }
+        let col: usize = k % row_len;
+        let mut v: u8 = 0; // filter type 0 (None) starts each row
+        if col > 0 {
+            v = chan(c.px[k / row_len * w + (col - 1) / 4], shifts[(col - 1) % 4]).as(u8);
+        }
+        bytes_set(b, at, v);
+        at = at + 1;
+        s1 = (s1 + v) % 65521;
+        s2 = (s2 + s1) % 65521;
+        k = k + 1;
+    }
+    at = put_u32be(b, at, (s2 << 16) | s1);
+    at = put_crc(b, idat, at);
+
+    at = put_u32be(b, at, 0);
+    let iend: usize = at;
+    at = put_str(b, at, "IEND");
+    put_crc(b, iend, at);
+    return bytes_view(b);
+}

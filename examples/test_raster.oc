@@ -1,0 +1,134 @@
+// Pixel-level checks for the rasterizer. Prints each failure; the exit code is the count.
+import "raster/font.oc";
+import "raster/image.oc";
+
+fn expect(ok: bool, what: string, fails: *mut i32) {
+    if !ok {
+        print_str("FAIL: ");
+        print(what);
+        *fails = *fails + 1;
+    }
+}
+
+// Pixels that are not transparent black.
+fn count_set(c: *Canvas) -> i32 {
+    let mut n: i32 = 0;
+    for p in c.px {
+        if p != 0 { n = n + 1; }
+    }
+    return n;
+}
+
+// True when every drawn pixel has alpha `a`: a pixel blended twice would have more.
+fn all_alpha(c: *Canvas, a: u32) -> bool {
+    for p in c.px {
+        if p != 0 && chan(p, 24) != a { return false; }
+    }
+    return true;
+}
+
+fn main() -> i32 {
+    let mut arena: Arena = arena_init(1_048_576);
+    defer arena_deinit(&mut arena);
+    let mut fails: i32 = 0;
+    let white: u32 = rgb(255, 255, 255);
+    let half: u32 = rgba(0, 0, 255, 128);
+
+    // Colors and blending
+    expect(rgba(1, 2, 3, 4) == 0x04010203, "rgba packs as 0xAARRGGBB", &mut fails);
+    expect(blend(rgb(10, 20, 30), rgb(200, 100, 50)) == rgb(200, 100, 50), "opaque source replaces", &mut fails);
+    expect(blend(rgb(10, 20, 30), rgba(200, 100, 50, 0)) == rgb(10, 20, 30), "transparent source changes nothing", &mut fails);
+    expect(blend(white, rgba(255, 0, 0, 128)) == rgb(255, 127, 127), "half red over white", &mut fails);
+    expect(blend(0, rgba(10, 20, 30, 100)) == rgba(10, 20, 30, 100), "over transparent keeps the source", &mut fails);
+
+    // Pixels and clipping: (4, 0) would land on (0, 1) without the x check
+    let mut p: Canvas = canvas_new(&mut arena, 4, 3);
+    canvas_blend(&mut p, 3, 2, rgb(1, 2, 3));
+    canvas_blend(&mut p, -1, 0, white);
+    canvas_blend(&mut p, 4, 0, white);
+    canvas_blend(&mut p, 0, 3, white);
+    expect(canvas_get(&p, 3, 2) == rgb(1, 2, 3), "set and get a pixel", &mut fails);
+    expect(count_set(&p) == 1, "points outside the canvas are skipped", &mut fails);
+    expect(canvas_get(&p, 4, 0) == 0, "reading outside gives 0", &mut fails);
+    canvas_clear(&mut p, rgb(5, 5, 5));
+    expect(canvas_get(&p, 0, 0) == rgb(5, 5, 5) && canvas_get(&p, 3, 2) == rgb(5, 5, 5), "clear fills every pixel", &mut fails);
+
+    // Lines
+    let mut l: Canvas = canvas_new(&mut arena, 10, 10);
+    draw_line(&mut l, 0, 0, 7, 3, white);
+    expect(count_set(&l) == 8, "a line has one pixel per step of its long axis", &mut fails);
+    expect(canvas_get(&l, 0, 0) != 0 && canvas_get(&l, 7, 3) != 0, "a line includes both ends", &mut fails);
+    draw_line(&mut l, -50, 20, 50, 20, white);
+    expect(count_set(&l) == 8, "a line below the canvas draws nothing", &mut fails);
+    draw_line(&mut l, -100, -100, 100, 100, rgb(0, 255, 0));
+    expect(canvas_get(&l, 5, 5) == rgb(0, 255, 0) && canvas_get(&l, 9, 9) == rgb(0, 255, 0), "a line through the canvas is clipped", &mut fails);
+
+    // Triangles: two halves of an 8x8 square, translucent
+    let mut t: Canvas = canvas_new(&mut arena, 12, 12);
+    fill_triangle(&mut t, 0, 0, 8, 0, 8, 8, half);
+    fill_triangle(&mut t, 0, 0, 8, 8, 0, 8, half);
+    expect(count_set(&t) == 64, "two triangles cover an 8x8 square exactly", &mut fails);
+    expect(all_alpha(&t, 128), "the shared edge is blended once", &mut fails);
+    let mut t2: Canvas = canvas_new(&mut arena, 12, 12);
+    fill_triangle(&mut t2, 8, 8, 8, 0, 0, 0, half);
+    fill_triangle(&mut t2, 0, 8, 8, 8, 0, 0, half);
+    expect(count_set(&t2) == 64 && all_alpha(&t2, 128), "the winding order does not matter", &mut fails);
+    fill_triangle(&mut t2, 0, 0, 5, 5, 10, 10, white);
+    expect(all_alpha(&t2, 128), "a degenerate triangle draws nothing", &mut fails);
+    fill_triangle(&mut t2, -1000, -1000, 1000, 5, 5, 1000, white);
+    expect(canvas_get(&t2, 6, 6) == white, "a huge triangle is clipped", &mut fails);
+
+    // Circles: radius 3 covers the 29 lattice points with x^2 + y^2 <= 9
+    let mut d: Canvas = canvas_new(&mut arena, 21, 21);
+    fill_circle(&mut d, 10, 10, 3, half);
+    expect(count_set(&d) == 29, "a radius-3 disc covers 29 pixels", &mut fails);
+    expect(all_alpha(&d, 128), "each disc row is blended once", &mut fails);
+    expect(canvas_get(&d, 13, 10) != 0 && canvas_get(&d, 14, 10) == 0, "the disc ends at the radius", &mut fails);
+    expect(canvas_get(&d, 12, 12) != 0 && canvas_get(&d, 13, 12) == 0, "the disc's diagonal edge", &mut fails);
+    fill_circle(&mut d, 0, 0, 50, white);
+    expect(count_set(&d) == 441, "a disc larger than the canvas is clipped", &mut fails);
+
+    // Text: "I" is 01110 / 00100 x5 / 01110
+    let mut f: Canvas = canvas_new(&mut arena, 12, 18);
+    draw_text(&mut f, 0, 0, "I", 1, white);
+    expect(count_set(&f) == 11, "glyph I has 11 pixels", &mut fails);
+    expect(canvas_get(&f, 1, 0) != 0 && canvas_get(&f, 0, 0) == 0 && canvas_get(&f, 2, 3) != 0, "glyph I has its shape", &mut fails);
+    draw_text(&mut f, 0, 0, "\nI", 1, white);
+    expect(count_set(&f) == 22 && canvas_get(&f, 2, 12) != 0, "a newline moves down 9 pixels", &mut fails);
+    let mut f2: Canvas = canvas_new(&mut arena, 12, 18);
+    draw_text(&mut f2, 0, 0, "I", 2, white);
+    expect(count_set(&f2) == 44, "scale 2 makes each font pixel 2x2", &mut fails);
+    let mut f3: Canvas = canvas_new(&mut arena, 6, 9);
+    draw_text(&mut f3, 0, 0, "\x01", 1, white);
+    expect(count_set(&f3) == 20, "an unprintable byte draws a box", &mut fails);
+
+    // Encoders, on a 2x2 image with (0, 0) = 1,2,3 and (1, 1) = 4,5,6
+    let mut e: Canvas = canvas_new(&mut arena, 2, 2);
+    canvas_blend(&mut e, 0, 0, rgb(1, 2, 3));
+    canvas_blend(&mut e, 1, 1, rgb(4, 5, 6));
+    let bmp: string = encode_bmp(&mut arena, &e);
+    expect(bmp.len == 70 && bmp[0] == 66 && bmp[1] == 77 && bmp[2] == 70, "BMP magic and size", &mut fails);
+    expect(bmp[10] == 54 && bmp[14] == 40 && bmp[18] == 2 && bmp[22] == 2 && bmp[26] == 1 && bmp[28] == 24, "BMP header fields", &mut fails);
+    expect(bmp[57] == 6 && bmp[58] == 5 && bmp[59] == 4 && bmp[60] == 0, "BMP stores the bottom row first, as BGR", &mut fails);
+    expect(bmp[62] == 3 && bmp[63] == 2 && bmp[64] == 1, "BMP stores the top row last", &mut fails);
+    let ppm: string = encode_ppm(&mut arena, &e);
+    expect(ppm.len == 23 && str_eq(ppm[0..11], "P6\n2 2\n255\n"), "PPM header", &mut fails);
+    expect(ppm[11] == 1 && ppm[12] == 2 && ppm[13] == 3 && ppm[20] == 4, "PPM stores the top row first, as RGB", &mut fails);
+
+    // PNG of one pixel 1,2,3 with alpha 4. Known values: every 1x1 RGBA IHDR has CRC
+    // 1F15C489, IEND's CRC is AE426082, and Adler-32 of the raw bytes 0 1 2 3 4 is 0019000B.
+    let mut q: Canvas = canvas_new(&mut arena, 1, 1);
+    canvas_clear(&mut q, rgba(1, 2, 3, 4));
+    let png: string = encode_png(&mut arena, &q);
+    expect(png.len == 73 && str_eq(png[0..16], "\x89PNG\r\n\x1A\n\x00\x00\x00\x0DIHDR"), "PNG signature and IHDR start", &mut fails);
+    expect(str_eq(png[16..33], "\x00\x00\x00\x01\x00\x00\x00\x01\x08\x06\x00\x00\x00\x1F\x15\xC4\x89"), "PNG IHDR fields and CRC", &mut fails);
+    expect(str_eq(png[33..57], "\x00\x00\x00\x10IDAT\x78\x01\x01\x05\x00\xFA\xFF\x00\x01\x02\x03\x04\x00\x19\x00\x0B"), "PNG zlib stream keeps alpha", &mut fails);
+    expect(str_eq(png[61..73], "\x00\x00\x00\x00IEND\xAE\x42\x60\x82"), "PNG IEND", &mut fails);
+    // 128x128 RGBA is 65664 raw bytes: a full stored block of 65535, then a final one of 129
+    let big: Canvas = canvas_new(&mut arena, 128, 128);
+    let png2: string = encode_png(&mut arena, &big);
+    expect(png2.len == 65737 && str_eq(png2[43..48], "\x00\xFF\xFF\x00\x00") && str_eq(png2[65583..65588], "\x01\x81\x00\x7E\xFF"), "PNG splits pixel data into 64 KiB blocks", &mut fails);
+
+    if fails == 0 { print("all tests passed"); }
+    return fails;
+}
