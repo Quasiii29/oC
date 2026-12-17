@@ -1,0 +1,126 @@
+// Lines, rectangles, triangles and circles. Every primitive blends each covered pixel
+// exactly once, so translucent shapes come out even, without darker seams or overlaps.
+// Coordinates may lie outside the canvas: shapes are clipped to it.
+import "canvas.oc";
+import "std/math.oc";
+
+// Blends `color` over pixels x0..=x1 of row y, clipped to the canvas.
+fn hspan(c: *mut Canvas, x0: i64, x1: i64, y: i64, color: u32) {
+    if y < 0 || y >= c.h { return; }
+    let mut x: i64 = max<i64>(x0, 0);
+    let end: i64 = min<i64>(x1, c.w - 1);
+    while x <= end {
+        canvas_blend(c, x.as(i32), y.as(i32), color);
+        x = x + 1;
+    }
+}
+
+// Bresenham line from (x0, y0) to (x1, y1), both ends included.
+fn draw_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+    let dx: i64 = abs<i64>(x1.as(i64) - x0.as(i64));
+    let dy: i64 = -abs<i64>(y1.as(i64) - y0.as(i64));
+    let mut sx: i32 = 1;
+    if x0 > x1 { sx = -1; }
+    let mut sy: i32 = 1;
+    if y0 > y1 { sy = -1; }
+    let mut err: i64 = dx + dy;
+    let mut x: i32 = x0;
+    let mut y: i32 = y0;
+    while true {
+        canvas_blend(c, x, y, color);
+        if x == x1 && y == y1 { break; }
+        let e2: i64 = 2 * err;
+        if e2 >= dy {
+            err = err + dy;
+            x = x + sx;
+        }
+        if e2 <= dx {
+            err = err + dx;
+            y = y + sy;
+        }
+    }
+}
+
+// Axis-aligned rectangle with its top-left corner at (x, y).
+fn fill_rect(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
+    let mut row: i64 = max<i64>(y, 0);
+    let end: i64 = min<i64>(y.as(i64) + h.as(i64), c.h);
+    while row < end {
+        hspan(c, x, x.as(i64) + w.as(i64) - 1, row, color);
+        row = row + 1;
+    }
+}
+
+// Twice the signed area of triangle (a, b, p): positive when p lies to the right of a->b
+// on screen (y pointing down).
+fn edge(ax: i64, ay: i64, bx: i64, by: i64, px: i64, py: i64) -> i64 {
+    return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+}
+
+// Top-left fill rule: a pixel exactly on an edge belongs to the triangle only if that edge
+// is a left edge or a flat top edge. 0 accepts edge pixels, -1 rejects them.
+fn edge_bias(ax: i64, ay: i64, bx: i64, by: i64) -> i64 {
+    if by < ay || (by == ay && bx > ax) { return 0; }
+    return -1;
+}
+
+// Filled triangle, either winding. A pixel (x, y) is covered when the point (x, y) is
+// inside; pixels on an edge shared by two triangles go to exactly one of them.
+fn fill_triangle(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, color: u32) {
+    let ax: i64 = x0;
+    let ay: i64 = y0;
+    let mut bx: i64 = x1;
+    let mut by: i64 = y1;
+    let mut cx: i64 = x2;
+    let mut cy: i64 = y2;
+    let area: i64 = edge(ax, ay, bx, by, cx, cy);
+    if area == 0 { return; }
+    if area < 0 { // swap b and c so the inside is positive for all three edges
+        bx = x2;
+        by = y2;
+        cx = x1;
+        cy = y1;
+    }
+    let minx: i64 = max<i64>(min<i64>(ax, min<i64>(bx, cx)), 0);
+    let maxx: i64 = min<i64>(max<i64>(ax, max<i64>(bx, cx)), c.w - 1);
+    let miny: i64 = max<i64>(min<i64>(ay, min<i64>(by, cy)), 0);
+    let maxy: i64 = min<i64>(max<i64>(ay, max<i64>(by, cy)), c.h - 1);
+    let bias0: i64 = edge_bias(bx, by, cx, cy);
+    let bias1: i64 = edge_bias(cx, cy, ax, ay);
+    let bias2: i64 = edge_bias(ax, ay, bx, by);
+    let mut y: i64 = miny;
+    while y <= maxy {
+        let mut w0: i64 = edge(bx, by, cx, cy, minx, y) + bias0;
+        let mut w1: i64 = edge(cx, cy, ax, ay, minx, y) + bias1;
+        let mut w2: i64 = edge(ax, ay, bx, by, minx, y) + bias2;
+        let mut x: i64 = minx;
+        while x <= maxx {
+            if (w0 | w1 | w2) >= 0 { // the OR is negative when any of the three is
+                canvas_blend(c, x.as(i32), y.as(i32), color);
+            }
+            w0 = w0 + (by - cy); // each edge value changes by a constant per step in x
+            w1 = w1 + (cy - ay);
+            w2 = w2 + (ay - by);
+            x = x + 1;
+        }
+        y = y + 1;
+    }
+}
+
+// Filled disc: every pixel (x, y) with (x - cx)^2 + (y - cy)^2 <= r^2.
+fn fill_circle(c: *mut Canvas, cx: i32, cy: i32, r: i32, color: u32) {
+    if r < 0 { return; }
+    let r2: i64 = r.as(i64) * r.as(i64);
+    let mut dx: i64 = r;
+    let mut dy: i64 = 0;
+    while dy <= r {
+        while dx * dx + dy * dy > r2 { // the half-width only shrinks as dy grows
+            dx = dx - 1;
+        }
+        hspan(c, cx.as(i64) - dx, cx.as(i64) + dx, cy.as(i64) + dy, color);
+        if dy > 0 {
+            hspan(c, cx.as(i64) - dx, cx.as(i64) + dx, cy.as(i64) - dy, color);
+        }
+        dy = dy + 1;
+    }
+}

@@ -4,8 +4,10 @@
 #
 #   tests/run_examples.sh [path/to/occ] [backend...]   (backends: c native; default both)
 #
-# math_utils.oc is a module (no main), bad_stack_escape.oc must be rejected (showcase.sh), and
-# cli_cat.oc is given a file to print (without one it prints its usage and exits 1).
+# math_utils.oc is a module (no main), bad_stack_escape.oc must be rejected (showcase.sh),
+# cli_cat.oc is given a file to print (without one it prints its usage and exits 1), and
+# raster_demo.oc writes its picture to a scratch file, which must be the README's image
+# (docs/images/raster_demo.png) byte for byte, on every backend and platform.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -27,6 +29,7 @@ for ex in "$ROOT"/examples/*.oc; do
   case "$base" in math_utils.oc | bad_stack_escape.oc) continue ;; esac
   args=()
   [ "$base" = "cli_cat.oc" ] && args=("$ROOT/README.md")
+  [ "$base" = "raster_demo.oc" ] && args=("$WORK/raster_demo.png")
   for backend in "${BACKENDS[@]}"; do
     if ! "$OCC" build "$ex" -o "$WORK/ex" --backend "$backend" >"$WORK/build.log" 2>&1; then
       echo "  [FAIL] $base (--backend $backend) does not build:"
@@ -42,6 +45,11 @@ for ex in "$ROOT"/examples/*.oc; do
     if [ "$rc" -ne 0 ]; then
       echo "  [FAIL] $base (--backend $backend) exited $rc:"
       tail -n 20 "$WORK/run.log"
+      failed=$((failed + 1))
+      continue
+    fi
+    if [ "$base" = "raster_demo.oc" ] && ! cmp -s "$WORK/raster_demo.png" "$ROOT/docs/images/raster_demo.png"; then
+      echo "  [FAIL] $base (--backend $backend) drew a picture other than docs/images/raster_demo.png"
       failed=$((failed + 1))
       continue
     fi

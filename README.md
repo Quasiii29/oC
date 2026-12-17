@@ -37,6 +37,32 @@ fn main() -> i32 {
 
 ---
 
+## Showcase: a Software Rasterizer
+
+![Lines, translucent circles, a seamless hexagon and a bitmap font, drawn by the oC software rasterizer](docs/images/raster_demo.png)
+
+Every pixel above was drawn, and the PNG file written, by about 475 lines of oC in [`examples/raster/`](examples/raster/), using nothing but oC's standard library:
+
+- **`canvas.oc`**: a canvas is a `[]u32` slice of `0xAARRGGBB` pixels in an arena. Blending is Porter-Duff "source over" with straight alpha, in integer math rounded to nearest.
+- **`draw.oc`**: Bresenham lines, rectangles, discs and triangles. Triangles follow the top-left fill rule, so a pixel on an edge shared by two triangles is drawn by exactly one of them. That is why the translucent hexagon, six triangles around its center, shows no seams.
+- **`font.oc`**: a 5x8 bitmap font for printable ASCII. Each glyph is a binary literal whose digits show its shape.
+- **`image.oc`**: PNG (with CRC-32 and Adler-32), BMP and PPM encoders.
+
+What it shows about oC:
+
+- **Safe by default, with nothing to opt out of:** every pixel access goes through a bounds-checked slice, so a drawing bug would panic instead of writing past the canvas. The drawing functions clip to the canvas, so the checks never fire.
+- **Arenas instead of a heap:** the canvas and the encoded file live in one arena, freed by a single `defer arena_deinit`.
+- **Same output everywhere:** the C and native backends write the same PNG byte for byte. CI builds the demo on Linux (both backends), macOS (arm64 and x86_64) and FreeBSD, and checks that each writes exactly the image above.
+
+Draw it yourself, and run the rasterizer's pixel-level tests:
+
+```bash
+./bin/occ run examples/raster_demo.oc -- picture.png
+./bin/occ run examples/test_raster.oc
+```
+
+---
+
 ## Design and Safety Model
 
 - **Regional Arenas & Explicit Lifetime Control:** Dynamic allocations are performed against explicit arenas (`sys_mmap` / `VirtualAlloc`) with `defer` lexical cleanup hooks for leak-free scoping. There are no inline chunk headers, metadata footers, or global heap freelists.
@@ -229,7 +255,7 @@ Timings depend on the machine and the compiler version: run `./benchmarks/run_be
 
 - `compiler/` - Compiler source code (lexer, parser, escape validator, C codegen, ELF/PE emitter, CLI driver).
 - `std/` - Standard library modules (`mem.oc`, `fs.oc`, `io.oc`, `net.oc`, `math.oc`, `os.oc`, `rand.oc`, `fmt.oc`, `str.oc`, and native runtimes in `std/sys/`).
-- `examples/` - Example programs demonstrating arenas, slices, network sockets, and file I/O.
+- `examples/` - Example programs demonstrating arenas, slices, network sockets, and file I/O; `examples/raster/` is the software rasterizer from the showcase above.
 - `tests/` - Probe test suite, exploit rejection cases and fuzzer regressions.
 - `tools/fuzz/` - Program generators and the fuzzer driver (`make fuzz`).
 - `docs/` - HTML documentation and manual pages hosted on GitHub Pages.
