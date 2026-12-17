@@ -231,21 +231,45 @@ What it found so far: four validator holes (a pointer refreshed in only one bran
 
 ## Performance Characteristics
 
-Measured 2026-11-12 with `benchmarks/run_benchmarks.sh`: Intel(R) Xeon(R) Processor @ 2.30GHz, Linux x86_64, gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0. Best of 5 runs, wall-clock time; all three binaries of a row print the same checksum.
+Measured 2026-12-17 with `benchmarks/run_benchmarks.sh` and oC 1.0.10: Intel(R) Xeon(R) Processor @ 2.30GHz, Linux x86_64, gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0. Best of 5 runs, wall-clock time; all three binaries of a row print the same checksum.
 
 | Workload | C (`gcc -O2`) | oC, C backend (`-O2`) | oC, native backend | What is compared |
 |:---|---:|---:|---:|:---|
-| 12.8M allocations + scrub on release | 289 ms | 45 ms | 3330 ms | Different allocators: oC bump arena (`sys_mmap`, one reset) vs C per-object `malloc` + `memset` + `free` |
-| 25M wire frames parsed + FNV-1a | 96 ms | 109 ms | 355 ms | Same algorithm: bounds-checked fat slices vs unchecked C pointers |
-| `fib(38)` (78.1M calls) + 200K Collatz chains | 77 ms | 197 ms | 394 ms | Same algorithm: overflow-checked arithmetic vs wrapping C arithmetic |
-| Hello-world binary size | 15960 B | 15960 B | 4539 B | Dynamically linked (libc) for the first two; the native backend emits a static ELF with no libc |
+| 12.8M allocations + scrub on release | 294 ms | 65 ms | 308 ms | Different allocators: oC bump arena (`sys_mmap`, one reset) vs C per-object `malloc` + `memset` + `free` |
+| 25M wire frames parsed + FNV-1a | 95 ms | 103 ms | 242 ms | Same algorithm: bounds-checked fat slices vs unchecked C pointers |
+| `fib(38)` (78.1M calls) + 200K Collatz chains | 78 ms | 211 ms | 378 ms | Same algorithm: overflow-checked arithmetic vs wrapping C arithmetic |
+| Hello-world binary size | 15960 B | 16592 B | 18397 B | Dynamically linked (libc) for the first two; the native backend emits a static ELF with no libc |
 
 How to read it:
 
-- **Checked arithmetic has a real cost on call-heavy code.** In the `fib` row the C backend is about 2.5x slower than plain C. Without overflow checks, `gcc -O2` reassociates `fib(n-1) + fib(n-2)` and turns one of the two recursive calls into a loop. With a checked `+` it cannot, because an overflow in an intermediate sum would have to trap at the same point, so the full double recursion stays.
+- **Checked arithmetic has a real cost on call-heavy code.** In the `fib` row the C backend is about 2.7x slower than plain C. Without overflow checks, `gcc -O2` reassociates `fib(n-1) + fib(n-2)` and turns one of the two recursive calls into a loop. With a checked `+` it cannot, because an overflow in an intermediate sum would have to trap at the same point, so the full double recursion stays.
 - **The allocation row compares allocation strategies, not code generation.** A bump arena that is scrubbed and reset once is much cheaper than one `malloc` + `memset` + `free` per object; C code using an arena would be just as fast.
-- **Bounds-checked slices cost roughly 10-15%** on the packet-parsing workload.
-- **The native backend is a single-pass code generator with no optimizer.** It is 2-4x slower than the C backend on these loops, and far slower when the hot loop is the byte-by-byte arena scrub, which `gcc -O2` turns into a `memset`. Use it for small, dependency-free binaries, and the C backend for speed.
+- **Bounds-checked slices cost roughly 10%** on the packet-parsing workload.
+- **The native backend trades speed for having no dependencies.** It needs no C compiler, linker or libc. It is 1.8-4.7x slower than the C backend on these loops, and slowest where `gcc -O2` replaces a whole loop with one call to the C library's `memset`, as with the arena scrub. Use it for self-contained binaries, and the C backend for speed.
+
+### The Native Backend
+
+The native backend writes x86-64 machine code itself, in one pass over each function. It does not do the global register allocation, instruction scheduling or vectorization that make `gcc -O2` fast. What it does optimize:
+
+- **Registers:** up to four integer, bool or pointer locals per function live in callee-saved registers, six in a function that calls nothing. The most used ones get them, with uses inside loops counting more.
+- **Inlining:** small functions without loops are compiled into their callers. A struct passed as `&mut s` to an inlined function is then accessed in place.
+- **Operands:** literals, constants, `null`, register locals and fields of struct locals are used directly as instruction operands. An integer comparison in a condition compiles to one compare and jump, and string and slice arguments go straight into argument registers.
+- **Checks the code has just proven:** inside `while i < s.len`, `s[i]` is not bounds-checked again until `i` or `s` changes. After `p != null` was found true, `p.f` is not null-checked again until `p` changes. Every other overflow, bounds and null check stays, and the probe suite tests the cases where they must.
+- **Loops** test their condition at the bottom, with their body aligned to 16 bytes.
+
+The native backend on the same machine, before this work (v1.0.8) and now:
+
+| Workload | v1.0.8 | v1.0.10 |
+|:---|---:|---:|
+| 12.8M allocations + scrub on release | 3390 ms | 308 ms |
+| 25M wire frames parsed + FNV-1a | 376 ms | 242 ms |
+| `fib(38)` (78.1M calls) + 200K Collatz chains | 422 ms | 378 ms |
+| `occ check` of the v1.0.8 compiler's source, natively built `occ` | 1223 ms | 325 ms |
+
+Two of these gains are not from code generation alone:
+
+- **The allocation row:** most of the gain comes from arenas being zeroed 8 bytes at a time instead of one. That change is in the standard library, so the C backend gained too.
+- **The compiler row:** part of the gain comes from compile time becoming linear in the program's size in v1.0.9. A C-built `occ` went from 860 to 210 ms on the same input.
 
 Timings depend on the machine and the compiler version: run `./benchmarks/run_benchmarks.sh` to reproduce them. The script prints this table.
 
