@@ -43,7 +43,7 @@ row() {
 }
 
 CPU="$(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | sed 's/.*: //' || true)"
-echo "Measured $(date -u +%Y-%m-%d) with \`benchmarks/run_benchmarks.sh\`: ${CPU:-unknown CPU}, $(uname -sm), $(gcc --version | head -n 1). Best of $RUNS runs, wall-clock time; all three binaries of a row print the same checksum."
+echo "Measured $(date -u +%Y-%m-%d) with \`benchmarks/run_benchmarks.sh\` and $("$OCC" --version): ${CPU:-unknown CPU}, $(uname -sm), $(gcc --version | head -n 1). Best of $RUNS runs, wall-clock time; all three binaries of a row print the same checksum."
 echo ""
 echo "| Workload | C (\`gcc -O2\`) | oC, C backend (\`-O2\`) | oC, native backend | What is compared |"
 echo "|:---|---:|---:|---:|:---|"
