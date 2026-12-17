@@ -1,0 +1,90 @@
+// Draws the software rasterizer's showcase (the picture in README.md) and writes it as a PNG:
+//
+//   occ run examples/raster_demo.oc -- out.png       (default: raster_demo.png)
+//
+// Everything is drawn by the library in examples/raster/, in oC: the gradient, translucent
+// circles blended over each other, a hexagon of six triangles with no seams where they
+// meet, Bresenham lines, the bitmap font, and the PNG encoder that writes the file.
+import "raster/font.oc";
+import "raster/image.oc";
+import "std/fs.oc";
+import "std/os.oc";
+
+let W: i32 = 640;
+let H: i32 = 400;
+
+// `text` at scale 1, centered on x = cx.
+fn label(c: *mut Canvas, cx: i32, y: i32, text: string) {
+    draw_text(c, cx - text.len.as(i32) * FONT_ADVANCE / 2, y, text, 1, rgb(230, 230, 240));
+}
+
+fn main() -> i32 {
+    let mut arena: Arena = arena_init(4_194_304);
+    defer arena_deinit(&mut arena);
+    let mut c: Canvas = canvas_new(&mut arena, W, H);
+
+    // A vertical gradient, one row at a time, and two translucent shapes cut by the corners
+    let mut y: i32 = 0;
+    while y < H {
+        let r: u8 = (16 + 54 * y / (H - 1)).as(u8);
+        let g: u8 = (20 + 4 * y / (H - 1)).as(u8);
+        let b: u8 = (48 + 32 * y / (H - 1)).as(u8);
+        fill_rect(&mut c, 0, y, W, 1, rgb(r, g, b));
+        y = y + 1;
+    }
+    fill_circle(&mut c, W, 0, 90, rgba(120, 200, 255, 60));
+    fill_triangle(&mut c, 700, 300, 560, 420, 700, 420, rgba(80, 255, 160, 90));
+
+    // The title over a translucent shadow
+    let title: string = "oC software rasterizer";
+    draw_text(&mut c, 22, 18, title, 3, rgba(0, 0, 0, 120));
+    draw_text(&mut c, 20, 16, title, 3, rgb(255, 255, 255));
+    draw_text(&mut c, 20, 48, "lines, triangles, circles, alpha blending and a bitmap font", 1, rgb(190, 200, 230));
+
+    // Three translucent circles: where they overlap, each is blended over the others
+    fill_circle(&mut c, 115, 160, 55, rgba(255, 40, 40, 150));
+    fill_circle(&mut c, 165, 160, 55, rgba(40, 255, 40, 150));
+    fill_circle(&mut c, 140, 203, 55, rgba(40, 80, 255, 150));
+    label(&mut c, 140, 268, "alpha blending");
+
+    // A translucent hexagon of six triangles around its center: a pixel on an edge two
+    // triangles share is drawn by one of them, so no seam shows
+    let hx: [7]i32 = [400, 365, 295, 260, 295, 365, 400];
+    let hy: [7]i32 = [180, 241, 241, 180, 119, 119, 180];
+    let mut k: usize = 0;
+    while k < 6 {
+        fill_triangle(&mut c, 330, 180, hx[k], hy[k], hx[k + 1], hy[k + 1], rgba(255, 170, 40, 160));
+        k = k + 1;
+    }
+    label(&mut c, 330, 252, "seamless triangles");
+
+    // Lines from the center of a square to every 10th pixel of its edges, four per color,
+    // shading from pink to cyan
+    let mut i: i32 = 0;
+    while i <= 16 {
+        let color: u32 = rgb((255 - 10 * i).as(u8), (90 + 10 * i).as(u8), 200);
+        draw_line(&mut c, 530, 180, 450 + 10 * i, 100, color);
+        draw_line(&mut c, 530, 180, 610, 100 + 10 * i, color);
+        draw_line(&mut c, 530, 180, 450 + 10 * i, 260, color);
+        draw_line(&mut c, 530, 180, 450, 100 + 10 * i, color);
+        i = i + 1;
+    }
+    label(&mut c, 530, 268, "Bresenham lines");
+
+    // Every glyph of the font, at scale 2
+    draw_text(&mut c, 20, 296, " !\"#$%&'()*+,-./0123456789:;<=>?\n@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_\n`abcdefghijklmnopqrstuvwxyz{|}~", 2, rgb(235, 235, 245));
+    draw_text(&mut c, 20, 380, "written in oC", 1, rgb(150, 160, 190));
+
+    let mut path: string = "raster_demo.png";
+    if arg_count() > 1 { path = arg_at(1); }
+    let png: string = encode_png(&mut arena, &c);
+    let written: usize = file_write(path, png) catch 0;
+    if written != png.len {
+        print_str("raster_demo: could not write ");
+        print(path);
+        return 1;
+    }
+    print_str("wrote ");
+    print(path);
+    return 0;
+}
