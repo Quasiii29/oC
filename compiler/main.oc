@@ -255,10 +255,15 @@ fn load_module_recursive(
 
     let cur_dir: string = dir_of_path(arena, resolved_path);
 
-    let src: string = string {
+    let mut src: string = string {
         ptr: text,
         len: bytes.as(usize),
     };
+    // A UTF-8 byte order mark (EF BB BF), which some Windows editors and PowerShell 5.1's
+    // `Set-Content -Encoding UTF8` write first, is not part of the source.
+    if src.len >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191 {
+        src = src[3..src.len];
+    }
 
     // Scan top-level imports
     let mut lex: Lexer = lexer_init(src);

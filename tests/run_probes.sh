@@ -40,6 +40,35 @@ else
   PASS=$((PASS + 1))
 fi
 
+echo "=== Source files saved with a UTF-8 byte order mark (Windows editors, PowerShell 5.1) ==="
+WORK="$(mktemp -d)"
+# EF BB BF at the start of a file is not source: it was reported as three unexpected characters.
+printf '\357\273\277import "lib.oc";\nfn main() {\n    print(twice(21));\n}\n' > "$WORK/main.oc"
+printf '\357\273\277// a module saved with a BOM too\nfn twice(x: i64) -> i64 { return x * 2; }\n' > "$WORK/lib.oc"
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$("$OCC" run "$WORK/main.oc" --backend "$backend" 2>&1 || true)"
+  if [ "$got" = "42" ]; then
+    echo "  [PASS] a file and its import, both with a BOM, build and run ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] a file and its import with a BOM ($backend) printed: $got"
+    exit 1
+  fi
+done
+TOTAL=$((TOTAL + 1))
+printf '\357\273\277fn main() {\n    let x: i64 = 1;\n    x = 2;\n}\n' > "$WORK/err.oc"
+got="$("$OCC" check "$WORK/err.oc" 2>&1 || true)"
+from_stdin="$(cat "$WORK/err.oc" | "$OCC" check - --assume-path "$WORK/err.oc" 2>&1 || true)"
+if [ "$got" = "$WORK/err.oc:3:7: security error: cannot assign to immutable variable" ] && [ "$from_stdin" = "$got" ]; then
+  echo "  [PASS] errors in a file with a BOM keep their line and column, also from stdin"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] a file with a BOM: occ check printed: $got / from stdin: $from_stdin"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== CLI: occ run forwards the arguments after -- to the program ==="
 for backend in c native; do
   TOTAL=$((TOTAL + 1))
