@@ -42,11 +42,11 @@
         <a href="#synopsis" class="sidebar-link">SYNOPSIS</a>
         <a href="#layers" class="sidebar-link">4 Defense Layers</a>
         <a href="#cwe-matrix" class="sidebar-link">CWE Coverage Matrix</a>
-        <a href="#exploit-catalog" class="sidebar-link">13 Exploit Rejections</a>
+        <a href="#exploit-catalog" class="sidebar-link">14 Exploit Rejections</a>
         <a href="#see-also" class="sidebar-link">SEE ALSO</a>
       </div>
       <div class="sidebar-group">
-        <div class="sidebar-title">13 Exploit PoCs</div>
+        <div class="sidebar-title">14 Exploit PoCs</div>
         <a href="#poc-1" class="sidebar-link">#1 bad_stack_escape</a>
         <a href="#poc-2" class="sidebar-link">#2 case1 (Leaf Escape)</a>
         <a href="#poc-3" class="sidebar-link">#3 case2 (Block Escape)</a>
@@ -60,6 +60,7 @@
         <a href="#poc-11" class="sidebar-link">#11 test2 (Array Escape)</a>
         <a href="#poc-12" class="sidebar-link">#12 test3 (Dbl Pointer)</a>
         <a href="#poc-13" class="sidebar-link">#13 vec_invalidation</a>
+        <a href="#poc-14" class="sidebar-link">#14 Linear FD &amp; Taint</a>
       </div>
       <div class="sidebar-group">
         <div class="sidebar-title">Manual Pages</div>
@@ -122,9 +123,9 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
           </p>
           <ul>
             <li><strong>Mandatory Variable Initialization (CWE-457):</strong> Every variable declaration must supply an initial value (e.g. <code>let mut buf: [4096]u8 = [0];</code>). The compiler rejects uninitialized identifiers in the grammar parser, eradicating uninitialized memory read exploits.</li>
-            <li><strong>Prohibition of Pointer Arithmetic on References:</strong> References (<code>&amp;T</code>, <code>&amp;mut T</code>) cannot participate in addition, subtraction, or arbitrary offset indexing. Only raw typed pointers inside low-level runtime modules can calculate offsets, which are fenced by bounds assertions.</li>
+            <li><strong>Gated Pointer Arithmetic (<code>unsafe</code>):</strong> References (<code>&amp;T</code>, <code>&amp;mut T</code>) cannot participate in addition, subtraction, or arbitrary offset indexing. Raw typed pointer arithmetic and indexing are unchecked and are rejected outside an explicit <code>unsafe { ... }</code> block; ordinary code uses bounds-checked slices and <code>MutBytes</code>.</li>
             <li><strong>Fat Slices by Invariant (CWE-125 / CWE-787):</strong> Slices and strings are represented as 16-byte pairs <code>{ ptr: *u8, len: usize }</code>. Passing a buffer without its associated length is unrepresentable in the type system.</li>
-            <li><strong>Banned Format String Metacharacters (CWE-134):</strong> The standard library's <code>print</code> and <code>println</code> routines accept strongly typed values rather than format specifiers (such as <code>%s</code> or <code>%n</code>), preventing arbitrary memory read/write via printf injection.</li>
+            <li><strong>Banned Format String Metacharacters (CWE-134):</strong> The built-in <code>print</code> statement and <code>std/str.oc</code> <code>print_*</code> helpers accept strongly typed values rather than format specifiers (such as <code>%s</code> or <code>%n</code>), preventing arbitrary memory read/write via printf injection.</li>
           </ul>
         </div>
 
@@ -153,7 +154,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
             Implemented in <code>EscapeValidator</code> (<code>compiler/parser.oc</code>) with zero runtime overhead; its rules are in <a href="checkers.html#taint">OC-CHECKERS(7)</a>:
           </p>
           <ul>
-            <li><strong>Tainted Input Sources (CWE-20):</strong> Values originating from untrusted external interfaces (<code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and helpers returning them) carry a static taint bit.</li>
+            <li><strong>Tainted Input Sources (CWE-20):</strong> Values originating from untrusted external interfaces (<code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_read</code>, <code>file_read_arena</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and helpers returning them) carry a static taint bit.</li>
             <li><strong>Transitive Flow Propagation:</strong> Taint propagates across variable bindings, assignments, struct and array literals, stores into an element or field (<code>a[i] = x</code>, <code>s.f = x</code>, <code>*p = x</code>, so a byte-by-byte copy stays tainted), views (<code>trim</code>, slicing), and function calls. Functions are checked callees first, and each one leaves a summary of what reaches its result, what it stores through its pointer parameters, and which parameters reach a sink: a wrapper such as <code>fn run(c: *u8) { system(c); }</code> is a sink for its callers.</li>
             <li><strong>Enforced Sanitization Barriers:</strong> Tainted strings and pointers cannot be passed to privileged sinks (<code>system</code>, <code>sys_open</code>, <code>sys_unlink</code>, <code>sys_chmod</code>, <code>sys_rmdir</code>), directly or through such a wrapper, until validated via <code>is_safe_path</code> or <code>sanitize_path</code>. <code>cstr_path</code> only NUL-terminates and is not a barrier. The file functions of <code>std/fs</code> are the sanctioned path API and are not treated as path sinks.</li>
             <li><strong>Best effort, not a proof:</strong> the analysis catches common accidental flows; it is not sound. <code>is_safe_path</code> is your own predicate and is trusted by name in an <code>if</code> condition (the compiler does not check what it accepts). Taint is tracked per variable, not per field (a struct holding any tainted field is tainted as a whole), and it is not followed through pointer aliases (<code>let q = &amp;mut p; *q = input;</code> does not taint <code>p</code>), globals, or a call back into a function that is still being checked (recursion).</li>
@@ -191,7 +192,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
               <th>CWE ID</th>
               <th>Vulnerability Class</th>
               <th>Defense Layer</th>
-              <th>oC v1.0 Architectural Mechanism</th>
+              <th>oC v1.1 Architectural Mechanism</th>
               <th>Runtime Cost</th>
             </tr>
           </thead>
@@ -326,11 +327,11 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
         </table>
       </section>
 
-      <!-- SECTION: 13 EXPLOIT POCS -->
+      <!-- SECTION: 14 EXPLOIT POCS -->
       <section id="exploit-catalog">
-        <h2>13 Exploit PoCs vs `occ` Compiler Rejections</h2>
+        <h2>14 Exploit PoCs vs `occ` Compiler Rejections</h2>
         <p>
-          The automated regression suite (verified via <code>./showcase.sh</code>) subjects the <code>occ</code> compiler to 13 malicious exploit proofs-of-concept designed to defeat standard compilers. <strong>All 13 exploits are rejected at compile time:</strong>
+          The automated regression suite (verified via <code>./showcase.sh</code>) subjects the <code>occ</code> compiler to 14 malicious exploit proofs-of-concept designed to defeat standard compilers. <strong>All 14 exploits are rejected at compile time:</strong>
         </p>
 
         <!-- PoC 1 -->

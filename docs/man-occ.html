@@ -104,10 +104,10 @@
 |  [Input .oc Files]                                                                |
 |          |                                                                        |
 |          v                                                                        |
-|  [ModuleLoader]  ---> Recursive import resolution, 64-module cycle deduplication  |
+|  [ModuleLoader]  ---> Recursive import resolution, 128-module cycle deduplication |
 |          |                                                                        |
 |          v                                                                        |
-|  [Lexer]         ---> 15 Keywords, radices (0x, 0b), string escapes, 8-prec tokens|
+|  [Lexer]         ---> 25 Keywords, radices (0x, 0b), floats, 10-prec tokens       |
 |          |                                                                        |
 |          v                                                                        |
 |  [Parser AST]    ---> Pratt precedence climbing, struct layouts, fat slice nodes  |
@@ -123,7 +123,7 @@
 |  - Runtime bounds asserts             - Linux syscalls / KERNEL32 IAT (Win64)     |
 |  - Host cc / MinGW / cross toolchain  - ELF64 or PE32+ Image Assembler            |
 |  - Vectorized SIMD binaries           - Hardware Traps (__trap_overflow, bounds)  |
-|  - Dynamic / Static C binary          - Static ELF64 / PE32+ (&lt; 5 KB, 0 libc)     |
+|  - Dynamic / Static C binary          - Static ELF64 / PE32+ (~19 KB, 0 libc)     |
 +-----------------------------------------------------------------------------------+</div>
 
         <p>
@@ -131,10 +131,10 @@
         </p>
         <ol>
           <li>
-            <strong>Module Ingestion &amp; Deduplication:</strong> Starting at the root compilation unit, <code>ModuleLoader</code> scans top-level <code>import</code> statements, resolves relative paths, and maintains a 64-entry visited registry to prevent circular imports or redundant parsing.
+            <strong>Module Ingestion &amp; Deduplication:</strong> Starting at the root compilation unit, <code>ModuleLoader</code> scans top-level <code>import</code> statements, resolves relative paths, and maintains a 128-entry visited registry to prevent circular imports or redundant parsing.
           </li>
           <li>
-            <strong>Lexical &amp; Syntactic Analysis:</strong> The Pratt parser creates a structured AST rooted at <code>NODE_PROGRAM</code>, holding function declarations, struct definitions, and typed expressions. All allocations occur inside a 32 MB regional bump arena without heap fragmentation.
+            <strong>Lexical &amp; Syntactic Analysis:</strong> The Pratt parser creates a structured AST rooted at <code>NODE_PROGRAM</code>, holding function declarations, struct definitions, and typed expressions. All allocations occur inside a 64 MiB regional bump arena without heap fragmentation.
           </li>
           <li>
             <strong>Active Safety Validation (<code>EscapeValidator</code>):</strong> Before any code emission, the AST is verified for memory safety. The validator analyzes variable lifetimes, detects pointers escaping stack frames, tracks arena lifetimes (flagging Use-After-Free if variables are used after <code>arena_reset</code> or <code>arena_deinit</code>), and catches cross-arena escapes. Violations halt the build immediately with exit code 1.
@@ -169,10 +169,10 @@
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ ls -lh /tmp/native_fib
--rwxr-xr-x 1 user users 4.7K Nov  7 19:20 /tmp/native_fib</code></pre>
+-rwxr-xr-x 1 user users 19K Nov  7 19:20 /tmp/native_fib</code></pre>
             </div>
           </div>
-          <div class="explanation-box"><strong>Outcome:</strong> A standalone, 4.7 KB static ELF64 executable is produced with zero reliance on <code>libc.so</code>.</div>
+          <div class="explanation-box"><strong>Outcome:</strong> A standalone, ~19 KB static ELF64 executable is produced with zero reliance on <code>libc.so</code>.</div>
         </div>
 
         <h3><code>run &lt;input.oc&gt;</code></h3>
@@ -403,13 +403,13 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <tbody>
             <tr>
               <td><strong>Binary Size</strong></td>
-              <td><strong>4.7 KB – 5.2 KB</strong></td>
+              <td><strong>~18 KB – 19 KB</strong></td>
               <td>~16 KB (Dynamic) / ~850 KB (Static)</td>
               <td>16.0 KB (Dynamic)</td>
             </tr>
             <tr>
               <td><strong>Libc Dependency</strong></td>
-              <td><strong>Zero Libc (Linux syscalls; 3 KERNEL32 imports on Windows)</strong></td>
+              <td><strong>Zero Libc (Linux syscalls; 14 KERNEL32 imports on Windows)</strong></td>
               <td>Requires host C library</td>
               <td>Requires glibc</td>
             </tr>
@@ -438,13 +438,13 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
       <section id="native-limits">
         <h3>Native Backend Capabilities &amp; Bounds</h3>
         <p>
-          <code>--backend native</code> is a single-pass x86_64 code generator backed by a 16 MiB compiler arena. Exceeding a table bound reports a structured <code>native codegen error</code> cleanly; every feature needed to self-host <code>occ</code> itself is supported:
+          <code>--backend native</code> is a single-pass x86_64 code generator backed by a 32 MiB+ compiler arena. Exceeding a table bound reports a structured <code>native codegen error</code> cleanly; every feature needed to self-host <code>occ</code> itself is supported:
         </p>
         <ul>
           <li><strong>Arguments:</strong> the first 6 argument words travel in registers and the rest on the stack. A string counts as 2 words, a <code>&lt;= 32 B</code> struct as 1 per 8 bytes, and any <code>&gt; 32 B</code> struct as a pointer argument (copied into the callee frame). <code>win32_*</code> imports and syscalls take at most 6 words.</li>
           <li><strong>Struct values (&gt;32 B supported):</strong> structs up to 32 B pass/return in <code>%rax</code>/<code>%rdx</code>/<code>%rcx</code>/<code>%r8</code>; structs larger than 32 B pass by pointer (callee copy) and return via a hidden <code>__sret</code> caller slot using <code>rep movsb</code> / <code>rep stosq</code>, including <code>T!E</code> error unions and nested struct literals.</li>
           <li><strong>Arena-backed tables:</strong> as many functions and call fixups as the program has, 262144 RIP-relative data/BSS relocations, 4096 IAT fixups, 2048 locals per function, 512 structs (8192 fields), 2048 top-level constants, 8 MiB machine code (<code>.text</code>), and 2 MiB constants/strings (<code>.rodata</code>/<code>.rdata</code>).</li>
-          <li><strong>Targets &amp; Floats:</strong> Linux Static PIE ELF64 (<code>ET_DYN</code>) and Windows PE32+ with strict W^X segments, pure-integer 0-ULP IEEE-754 float parsing (<code>std/sys/float_bits.oc</code>), and hardware overflow/bounds/null/FP traps. No optimization passes are run in single-pass native mode.</li>
+          <li><strong>Targets &amp; Floats:</strong> Linux Static PIE ELF64 (<code>ET_DYN</code>) and Windows PE32+ with strict W^X segments, pure-integer 0-ULP IEEE-754 float parsing (<code>std/sys/float_bits.oc</code>), and hardware overflow/bounds/null/FP traps. Single-pass native mode performs local register allocation, small-function inlining, direct operand folding, proven-check elimination, and bottom-tested aligned loops.</li>
         </ul>
         <p id="limits">
           <strong>Compiler limits (both backends).</strong> The number of functions in a program, imported ones included, is not limited: the checkers size their tables to it. These limits remain; reaching one is an error that names it, at the place that reaches it:
@@ -452,7 +452,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
         <ul>
           <li>16 parameters per function, and 512 parameters and local variables together in one function.</li>
           <li>128 arenas deinitialized in one function, and 1024 instantiations of generic functions and structs in a program.</li>
-          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 70,000 short statements).</li>
+          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 130,000 short statements).</li>
           <li>About 1,000 branches nested in one another, for the checkers. Each arm of a <code>match</code> and each <code>else if</code> is nested in the one before, so this also bounds the arms of one <code>match</code> and the length of an <code>if</code> / <code>else if</code> chain; split a longer one, by ranges of values for instance.</li>
         </ul>
       </section>
@@ -483,21 +483,24 @@ $ cmp build/occ_lin_s1 build/occ_lin_s2</code></pre>
 
         <h3>Regional Arena Memory Footprint</h3>
         <p>
-          The entire self-hosted compilation of all 11 compiler modules is completed inside a single <strong>32 MB regional bump arena</strong> initialized at startup via:
+          The entire self-hosted compilation of all compiler and imported standard-library modules is completed inside a single <strong>64 MiB regional bump arena</strong> initialized at startup via:
         </p>
-        <pre><code>let mut arena: Arena = arena_init(33554432); // 32 megabytes via sys_mmap</code></pre>
+        <pre><code>let mut arena: Arena = arena_init(67108864); // 64 MiB via sys_mmap</code></pre>
         <p>
-          The 11 modular components parsed and compiled are:
+          The modular components parsed and compiled during self-hosting are:
         </p>
         <ul>
           <li><code>std/io.oc</code> — Low-level terminal I/O and integer-to-string formatters</li>
-          <li><code>std/fs.oc</code> — POSIX file reading, writing, and unlinking syscall wrappers</li>
-          <li><code>std/mem.oc</code> — <code>sys_mmap</code> regional bump arena and scrubbing allocators</li>
+          <li><code>std/fs.oc</code> — Hardened file reading, writing, and unlinking wrappers</li>
+          <li><code>std/mem.oc</code> — <code>sys_mmap</code> regional bump arena, <code>MutBytes</code>, and scrubbing allocators</li>
           <li><code>std/os.oc</code> — Canonical OS flags, <code>OC_TARGET_*</code> identifiers and <code>sys_host_target</code></li>
+          <li><code>std/str.oc</code> — String views, slicing, splitting, and integer parsing/formatting</li>
+          <li><code>std/sys/*.oc</code> — Conditional runtime modules (<code>float.oc</code>, <code>float_bits.oc</code>, and <code>linux.oc</code> / <code>windows.oc</code> for native builds)</li>
           <li><code>compiler/token.oc</code> — Lexical token tags and token structures</li>
           <li><code>compiler/lexer.oc</code> — Deterministic lexical scanner and keyword lookup</li>
           <li><code>compiler/ast.oc</code> — AST node representations and allocation arena helpers</li>
-          <li><code>compiler/parser.oc</code> — Pratt expression parser &amp; <code>EscapeValidator</code></li>
+          <li><code>compiler/parser.oc</code> — Pratt expression parser, <code>EscapeValidator</code>, and <code>unsafe</code> checker</li>
+          <li><code>compiler/symbols.oc</code> — Symbol table / <code>--symbols</code> JSON index for <code>occ lsp</code></li>
           <li><code>compiler/codegen.oc</code> — C11 backend code generator and type mapper</li>
           <li><code>compiler/elf.oc</code> — Direct x86_64 machine code generator, ELF64 and PE32+ serializers</li>
           <li><code>compiler/main.oc</code> — Driver, path security sanitizer, <code>--target</code> resolution, and CLI option processor</li>
@@ -575,16 +578,16 @@ error: cannot return reference to local stack variable 'local'
           <div class="example-grid">
             <div class="code-pane">
               <div class="pane-label"><span>SOURCE</span></div>
-              <pre><code>// examples/exploits/UAF_Arena_Reset.oc
-let mut a = arena_init(4096);
-let ptr = arena_alloc(&amp;mut a, 64);
+              <pre><code>// examples/exploits/reset_exploit.oc
+let mut a: Arena = arena_init(4096);
+let buf: MutBytes = arena_bytes(&amp;mut a, 64);
 arena_reset(&amp;mut a);
-ptr[0] = 0xAA; // Illegal access after arena invalidation</code></pre>
+bytes_set(buf, 0, 0xAA); // Illegal access after arena invalidation</code></pre>
             </div>
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
-              <pre><code class="term-trap">$ occ build examples/exploits/UAF_Arena_Reset.oc
-error: use-after-free: variable 'ptr' used after arena 'a' was reset
+              <pre><code class="term-trap">$ occ build examples/exploits/reset_exploit.oc
+error: use-after-free: variable 'buf' used after arena 'a' was reset
 [occ terminated with exit code 1]</code></pre>
             </div>
           </div>

@@ -4,7 +4,7 @@ oC promises memory safety: a program without `unsafe` that `occ` accepts — and
 
 ## Supported Versions
 
-Fixes go to `main` and into the next release. Only the latest release is supported; update with `./bin/occ install` or by rebuilding from the latest commit.
+Fixes go to `main` and into the next release. Only the latest release is supported; update with `occ update` or by rebuilding from the latest commit.
 
 ## Reporting a Vulnerability
 
@@ -23,7 +23,7 @@ These are security issues:
 
 - **A check that is missing or removed:** an out-of-bounds slice access, overflow, null dereference or narrowing cast that should panic but does not, on either backend. This includes the native backend dropping a bounds or null check it wrongly believed was proven.
 - **A hole in the compile-time checks:** a program `occ` accepts that uses arena or stack memory after its lifetime ends, uses a file descriptor or socket after closing it, or passes untrusted input to `system()` or a raw syscall without sanitizing it.
-- **A missing `unsafe` gate:** raw pointer indexing, pointer arithmetic, integer-to-pointer casts (other than literal `(0).as(*T)`), reinterpreting or const-to-mut pointer casts, or calls to `extern fn` / `unsafe fn` accepted outside an `unsafe { ... }` block.
+- **A missing `unsafe` gate:** raw pointer indexing, pointer arithmetic, integer-to-pointer casts (other than literal `(0).as(*T)`), reinterpreting or const-to-mut pointer casts, forging or mutating raw memory descriptors (`MutBytes`, `string`, `Arena`, `__Slice`), or calls to `extern fn` / `unsafe fn` accepted outside an `unsafe { ... }` block.
 - **Memory errors in safe `std/` functions:** a buffer overflow, out-of-bounds read/write, or broken invariant in any non-`unsafe` function in `std/`.
 - **Miscompilation that corrupts memory:** code that the C and native backends compile differently in a way that writes outside an object.
 

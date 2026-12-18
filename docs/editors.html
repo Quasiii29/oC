@@ -126,7 +126,7 @@ use_outside_project_dir=true</code></pre>
         <h2>LIMITS</h2>
         <ul>
           <li>One diagnostic at a time: <code>occ</code> stops at its first error.</li>
-          <li>Each check runs the whole program through every checker, because the checkers follow values across functions. It takes about 15 ms for a small program, 150 ms for one that imports <code>std/</code>, and 2 s for the 18,000 lines of the compiler itself, so on a large program diagnostics lag a moment behind typing.</li>
+          <li>Each check runs the whole program through every checker, because the checkers follow values across functions. It takes about 15 ms for a small program, 150 ms for one that imports <code>std/</code>, and 2 s for the ~21,000 lines of the compiler itself, so on a large program diagnostics lag a moment behind typing.</li>
           <li>References are found in the program of the open file (the file and what it imports), not in other files that import it.</li>
           <li>Unsaved changes are seen in the file being checked, not in the files it imports: those are read from disk.</li>
           <li>Completion after <code>.</code> follows variables and fields, not the results of calls (<code>make().</code> offers nothing).</li>
