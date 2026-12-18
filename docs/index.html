@@ -91,7 +91,7 @@
       <section id="portal-modules" class="man-section">
         <h2>PORTAL DOCUMENTATION MODULES</h2>
         <div class="man-body">
-          <p>Explore the full oC v1.0 manual sections and the interactive hands-on curriculum:</p>
+          <p>Explore the full oC v1.1 manual sections and the interactive hands-on curriculum:</p>
           <div class="grid">
             <div class="card">
               <div>
@@ -235,7 +235,7 @@
 
 <span class="term-cmd">$ occ build arena_demo.oc -o /tmp/arena_demo --backend native</span>
 <span class="term-cmd">$ ls -lh /tmp/arena_demo</span>
-<span class="term-out">-rwxr-xr-x 1 omer users 4.8K Nov  7 19:20 /tmp/arena_demo</span>
+<span class="term-out">-rwxr-xr-x 1 user users 19K Nov  7 19:20 /tmp/arena_demo</span>
 <span class="term-pass">✔ Direct static ELF64 executable: Zero libc dependency</span></code></pre>
               </div>
             </div>
@@ -347,10 +347,10 @@
           <pre><code><span class="cm"># 1. Clone repository</span>
 <span class="kw">git clone</span> https://github.com/Quasiii29/oC.git &amp;&amp; <span class="kw">cd</span> oC
 
-<span class="cm"># 2. Run the self-hosting, native backend, and 13-exploit rejection suite</span>
+<span class="cm"># 2. Run the self-hosting, native backend, and 14-exploit rejection suite</span>
 <span class="kw">./showcase.sh</span>
 
-<span class="cm"># 3. Build a standalone &lt;5 KB static ELF with direct Linux syscalls</span>
+<span class="cm"># 3. Build a standalone ~19 KB static ELF with direct Linux syscalls</span>
 <span class="kw">./bin/occ</span> build examples/native_fibonacci.oc -o /tmp/native_fib --backend native
 <span class="kw">/tmp/native_fib</span></code></pre>
 

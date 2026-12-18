@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TUTORIAL(7) — Learn oC v1.0 Step-by-Step</title>
+  <title>TUTORIAL(7) — Learn oC v1.1 Step-by-Step</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -117,7 +117,7 @@
               </div>
             </div>
             <div class="explanation-box">
-              <strong>Key Takeaway:</strong> <code>fn main() i32</code> defines the entry point. <code>print(...)</code> outputs string slices and scalar values directly to standard output. Returning <code>0</code> informs the Linux kernel of successful execution.
+              <strong>Key Takeaway:</strong> <code>fn main() -&gt; i32</code> defines the entry point. <code>print(...)</code> outputs string slices and scalar values directly to standard output. Returning <code>0</code> informs the Linux kernel of successful execution.
             </div>
           </div>
         </div>
@@ -464,7 +464,7 @@
         <div class="man-body">
           <p>
             Functions in oC are declared with parameters and explicit return types:
-            <code>fn name(param1: Type, param2: Type) ReturnType { ... }</code>.
+            <code>fn name(param1: Type, param2: Type) -&gt; ReturnType { ... }</code>.
           </p>
           <p>
             <strong>CWE-674 Defense (Uncontrolled Recursion Prevention):</strong> Recursive algorithms that traverse untrusted user input can blow the call stack, crashing server daemons or kernel drivers. oC provides tight frame layout and predictable call conventions, allowing deep recursion to be optimized cleanly under <code>-O2</code> or bounded explicitly.
@@ -514,7 +514,7 @@
               </div>
             </div>
             <div class="explanation-box">
-              <strong>Architecture:</strong> Both <code>occ -O2</code> and <code>--backend native</code> generate standard Linux x86_64 System V ABI call frames (<code>%rdi</code>, <code>%rsi</code>, <code>%rdx</code>). On the recursive <code>fib(38)</code> + Collatz benchmark the C backend takes about 2.6x the time of plain C (197 ms vs 77 ms): overflow checks on <code>+</code> keep <code>gcc</code> from removing one of the two recursive calls.
+              <strong>Architecture:</strong> Both <code>occ -O2</code> and <code>--backend native</code> generate standard Linux x86_64 System V ABI call frames (<code>%rdi</code>, <code>%rsi</code>, <code>%rdx</code>). On the recursive <code>fib(38)</code> + Collatz benchmark the C backend takes about 2.7x the time of plain C (211 ms vs 78 ms): overflow checks on <code>+</code> keep <code>gcc</code> from removing one of the two recursive calls.
             </div>
           </div>
         </div>
@@ -590,7 +590,7 @@
               </div>
             </div>
             <div class="explanation-box">
-              <strong>Serialization Guarantee:</strong> A <code>packed struct</code> can be directly mapped over incoming raw socket buffers (e.g., via <code>.as(*PacketHeader)</code>) without risking misalignment crashes or padding information leaks.
+              <strong>Serialization Guarantee:</strong> A <code>packed struct</code> can be directly mapped over incoming raw socket buffers (e.g., via <code>.as(*PacketHeader)</code> inside an <code>unsafe { ... }</code> block) without risking misalignment crashes or padding information leaks.
             </div>
           </div>
         </div>
@@ -630,7 +630,7 @@
 }
 
 <span class="cm">// REJECTED: returning address of stack local</span>
-<span class="cm">// fn bad_escape() *u8 {</span>
+<span class="cm">// fn bad_escape() -&gt; *u8 {</span>
 <span class="cm">//     let local: u8 = 42;</span>
 <span class="cm">//     return &amp;local; // Compile Error: CWE-562</span>
 <span class="cm">// }</span>
@@ -683,7 +683,7 @@
             <li><code>arena_bytes(&amp;mut arena, size)</code> / <code>arena_slice&lt;T&gt;(&amp;mut arena, count)</code> / <code>arena_new&lt;T&gt;(&amp;mut arena)</code>: Constant <code>O(1)</code> bounds-checked bump allocation inside the arena.</li>
             <li><code>arena_reset(&amp;mut arena)</code>: Scrubs active memory to zero (CWE-14 secret cleansing) and resets the bump pointer.</li>
             <li><code>arena_deinit(&amp;mut arena)</code>: Scrubs active memory and returns pages to the kernel via <code>sys_munmap</code>.</li>
-            <li><code>occ --backend native</code>: Compiles the entire binary to a standalone 4.7 KB – 5.0 KB static ELF64 binary with direct Linux syscalls (zero libc, zero gcc, zero crt0.o).</li>
+            <li><code>occ --backend native</code>: Compiles the entire binary to a standalone ~19 KB static ELF64 binary with direct Linux syscalls (zero libc, zero gcc, zero crt0.o).</li>
           </ul>
 
           <div class="example-card">
@@ -735,7 +735,7 @@
 <span class="term-cmd"># Compile to standalone native static ELF64:</span>
 <span class="term-cmd">$ occ build arena_app.oc -o /tmp/arena_app --backend native</span>
 <span class="term-cmd">$ ls -lh /tmp/arena_app</span>
-<span class="term-out">-rwxr-xr-x 1 omer users 4.8K Nov  7 19:28 /tmp/arena_app</span>
+<span class="term-out">-rwxr-xr-x 1 user users 19K Nov  7 19:28 /tmp/arena_app</span>
 <span class="term-cmd">$ file /tmp/arena_app</span>
 <span class="term-pass">/tmp/arena_app: ELF 64-bit LSB executable, x86-64, statically linked</span>
 <span class="term-cmd">$ /tmp/arena_app</span>
