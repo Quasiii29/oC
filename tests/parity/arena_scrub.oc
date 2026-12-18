@@ -3,17 +3,17 @@
 import "std/mem.oc";
 
 fn fill_and_reset(a: *mut Arena, n: usize) {
-    let p: *mut u8 = arena_alloc(a, n);
+    let p: []i8 = arena_slice<i8>(a, n);
     let mut i: usize = 0;
     while i < n {
-        p[i] = ((i % 250) + 1).as(u8);
+        p[i] = ((i % 120) + 1).as(i8);
         i = i + 1;
     }
     arena_reset(a);
 }
 
 fn nonzero_after(a: *mut Arena, n: usize) -> u64 {
-    let q: *mut u8 = arena_alloc(a, n);
+    let q: []i8 = arena_slice<i8>(a, n);
     let mut i: usize = 0;
     let mut count: u64 = 0;
     while i < n {

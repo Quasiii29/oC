@@ -57,12 +57,12 @@ fn main() {
         Ok(nw) => print(nw),
         Err(_) => print("big write err"),
     }
-    let buf: *mut u8 = arena_alloc(&mut io_a, 100000);
-    match file_read("oc_big_io_test.txt", buf, 100000) {
+    let buf: MutBytes = arena_bytes(&mut io_a, 100000);
+    match file_read_bytes("oc_big_io_test.txt", buf) {
         Ok(nr) => {
             print(nr);
-            print(buf[0] == 120);
-            print(buf[99999] == 120);
+            print(bytes_get(buf, 0) == 120);
+            print(bytes_get(buf, 99999) == 120);
         }
         Err(_) => print("big read err"),
     }

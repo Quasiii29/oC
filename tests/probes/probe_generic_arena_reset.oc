@@ -3,7 +3,7 @@
 import "std/mem.oc";
 
 fn alloc_one<T>(a: *mut Arena) -> *mut T {
-    return arena_alloc(a, 8).as(*mut T);
+    return arena_new<T>(a);
 }
 
 fn main() {
