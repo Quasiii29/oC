@@ -1,0 +1,6 @@
+import "std/mem.oc";
+
+fn main() {
+    let s: string = "abcd";
+    print(read_u32_le(s, 2));
+}
