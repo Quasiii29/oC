@@ -920,6 +920,12 @@ fn parse_stmt(p: *mut Parser) -> *mut AstNode {
     if p.current.tag == TOK_LBRACE {
         return parse_block(p);
     }
+    if p.current.tag == TOK_UNSAFE {
+        parser_advance(p);
+        let blk: *mut AstNode = parse_block(p);
+        blk.is_unsafe = true;
+        return blk;
+    }
     if p.current.tag == TOK_MATCH {
         return parse_match_stmt(p);
     }
@@ -993,10 +999,11 @@ fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
     return node;
 }
 
-fn parse_fn_decl(p: *mut Parser) -> *mut AstNode {
+fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
     let fn_tok: Token = parser_expect(p, TOK_FN);
     let name_tok: Token = parser_expect(p, TOK_IDENT);
     let fn_node: *mut AstNode = ast_alloc_node(p.arena, NODE_FN, name_tok);
+    fn_node.is_unsafe = is_unsafe;
     let mut gparams: *mut AstNode = (0).as(*mut AstNode);
     if p.current.tag == TOK_LT { gparams = parse_generic_params(p); }
 
@@ -6755,10 +6762,13 @@ fn parse_program(p: *mut Parser) -> *mut AstNode {
         let mut decl: *mut AstNode = (0).as(*mut AstNode);
 
         if p.current.tag == TOK_FN {
-            decl = parse_fn_decl(p);
+            decl = parse_fn_decl(p, false);
+        } else if p.current.tag == TOK_UNSAFE {
+            parser_advance(p);
+            decl = parse_fn_decl(p, true);
         } else if p.current.tag == TOK_EXTERN {
             parser_advance(p);
-            decl = parse_fn_decl(p);
+            decl = parse_fn_decl(p, false);
         } else if p.current.tag == TOK_ENUM {
             decl = parse_enum_decl(p);
         } else if p.current.tag == TOK_STRUCT {
@@ -7031,6 +7041,7 @@ fn gx_subst(g: *mut Generics, t: string, params: *mut AstNode, args: GArgs) -> s
 fn gx_clone(g: *mut Generics, n: *mut AstNode) -> *mut AstNode {
     if n == (0).as(*mut AstNode) { return n; }
     let c: *mut AstNode = ast_alloc_node(g.arena, n.tag, n.tok);
+    c.is_unsafe = n.is_unsafe;
     c.type_name = n.type_name;
     c.left = gx_clone(g, n.left);
     c.right = gx_clone(g, n.right);
@@ -8095,7 +8106,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
 // The statements of a match arm body (a block or a single statement), lowered.
 fn dz_arm_body(e: *mut Errs, body: *mut AstNode) -> *mut AstNode {
     if body == (0).as(*mut AstNode) { return body; }
-    if body.tag == NODE_BLOCK { return dz_stmts(e, body.left); }
+    if body.tag == NODE_BLOCK && !body.is_unsafe { return dz_stmts(e, body.left); }
     body.next = (0).as(*mut AstNode);
     return dz_stmts(e, body);
 }
@@ -8470,6 +8481,7 @@ fn df_lookup_rename(r: *DfRename, name: string) -> string {
 fn df_clone_node(arena: *mut Arena, n: *mut AstNode, r: *mut DfRename) -> *mut AstNode {
     if n == (0).as(*mut AstNode) { return n; }
     let c: *mut AstNode = ast_alloc_node(arena, n.tag, n.tok);
+    c.is_unsafe = n.is_unsafe;
     c.type_name = n.type_name;
     if n.tag == NODE_BLOCK {
         let mark: usize = r.count;
@@ -9092,6 +9104,7 @@ fn dz_pure(x: *mut AstNode) -> bool {
 fn dz_copy(e: *mut Errs, x: *mut AstNode) -> *mut AstNode {
     if x.tag == NODE_FIELD_ACCESS { return dz_field(e, dz_copy(e, x.left), x.tok.slice, x.tok); }
     let c: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
+    c.is_unsafe = x.is_unsafe;
     c.type_name = x.type_name;
     return c;
 }

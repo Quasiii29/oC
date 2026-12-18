@@ -44,6 +44,7 @@ let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
 
 struct AstNode {
     tag: u32,
+    is_unsafe: bool,
     tok: Token,
     type_name: string,
     left: *mut AstNode,
@@ -77,6 +78,7 @@ fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
         sys_exit(1);
     }
     node.tag = tag;
+    node.is_unsafe = false;
     node.tok = tok;
     node.type_name = "";
     node.left = (0).as(*mut AstNode);
