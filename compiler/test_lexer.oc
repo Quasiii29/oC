@@ -6,16 +6,17 @@ fn main() {
     print("=== oC Self-Hosting Lexer Test ===");
 
     let mut buf: [4096]u8 = [0];
-    let bytes: i64 = read_file("examples/hello.oc", (&mut buf).as(*mut u8), 4095);
-    if bytes <= 0 {
-        print("Error: failed to read examples/hello.oc");
-        return;
+    let dst: MutBytes = bytes_from_array(&mut buf);
+    let r: usize!FsError = file_read_bytes("examples/hello.oc", dst);
+    let mut n: usize = 0;
+    match r {
+        Ok(k) => { n = k; }
+        Err(_) => {
+            print("Error: failed to read examples/hello.oc");
+            return;
+        }
     }
-
-    let src: string = string {
-        ptr: (&mut buf).as(*u8),
-        len: bytes.as(usize),
-    };
+    let src: string = bytes_view(dst)[0..n];
 
     let mut lex: Lexer = lexer_init(src);
     let mut tok: Token = lexer_next(&mut lex);
