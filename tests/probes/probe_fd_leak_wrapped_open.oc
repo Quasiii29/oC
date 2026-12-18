@@ -4,9 +4,11 @@ extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 enum OpenErr { Fail }
 
 fn open_null() -> i32!OpenErr {
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
-    if fd < 0 { return Err(OpenErr.Fail); }
-    return Ok(fd);
+    unsafe {
+        let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+        if fd < 0 { return Err(OpenErr.Fail); }
+        return Ok(fd);
+    }
 }
 
 fn main() {

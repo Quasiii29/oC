@@ -341,9 +341,18 @@ fn load_module_recursive(
 }
 
 fn env_str(name: string) -> string {
-    let p: *u8 = getenv(name.ptr);
-    if p.as(usize) == 0 { return ""; }
-    return cstr_to_string(p);
+    // name is a compile-time literal (NUL-terminated); getenv returns NULL or a NUL-terminated C string.
+    unsafe {
+        let p: *u8 = getenv(name.ptr);
+        if p.as(usize) == 0 { return ""; }
+        return cstr_to_string(p);
+    }
+}
+
+fn main_arg(argc: i32, argv: **u8, i: i32) -> string {
+    if i < 0 || i >= argc { return ""; }
+    // argv holds argc NUL-terminated C strings supplied by the OS runtime.
+    unsafe { return cstr_to_string(argv[i]); }
 }
 
 // Creates a fresh directory only this user can access (mkdtemp, mode 0700) for intermediate
@@ -363,7 +372,10 @@ fn make_private_tmp_dir(arena: *mut Arena, allow_backslash: bool) -> string {
                 Ok(buf) => {
                     let _ = bytes_copy(buf, tmpl) catch 0;
                     bytes_set(buf, tmpl.len, 0);
-                    if sys_mkdtemp(buf.ptr) == 0 {
+                    let mut mk: i32 = -1;
+                    // buf holds a NUL-terminated template of length tmpl.len + 1.
+                    unsafe { mk = sys_mkdtemp(buf.ptr); }
+                    if mk == 0 {
                         return bytes_view(bytes_sub(buf, 0, tmpl.len));
                     }
                 }
@@ -383,7 +395,8 @@ fn remove_private_tmp_dir(arena: *mut Arena, dir: string) {
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
     if cstr_path_buf(dir, pb) {
-        sys_rmdir(bytes_view(pb).ptr);
+        // pb holds a NUL-terminated path validated by cstr_path_buf.
+        unsafe { sys_rmdir(bytes_view(pb).ptr); }
     }
 }
 
@@ -629,7 +642,9 @@ fn run_sys_cmd(cmd: string) -> i32 {
         buf_deinit(&mut b);
         return 1;
     }
-    let ret: i32 = system(bytes_view(b.buffer).ptr);
+    let mut ret: i32 = 1;
+    // b.buffer is NUL-terminated and checked for overflow above.
+    unsafe { ret = system(bytes_view(b.buffer).ptr); }
     buf_deinit(&mut b);
     return ret;
 }
@@ -639,7 +654,9 @@ fn run_sys_cmd(cmd: string) -> i32 {
 fn exe_path(arena: *mut Arena, argv0: string) -> string {
     match arena_try_bytes(arena, 4096) {
         Ok(buf) => {
-            let n: i64 = sys_exe_path(buf.ptr, 4096);
+            let mut n: i64 = 0;
+            // buf has 4096 writable bytes for the executable path.
+            unsafe { n = sys_exe_path(buf.ptr, 4096); }
             if n > 0 {
                 return bytes_view(bytes_sub(buf, 0, n.as(usize)));
             }
@@ -830,7 +847,9 @@ fn install_vscode_extension(host: i32, repo: string) {
 
 // `occ install`, `occ update` and `occ lsp`: they act on the install this binary belongs to.
 fn handle_self_cmd(what: string, argv0: string) -> i32 {
-    let host: i32 = sys_host_target();
+    let mut host: i32 = 0;
+    // Runtime constant identifying the host OS/ABI.
+    unsafe { host = sys_host_target(); }
     let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
     let mut arena: Arena = arena_init(65536);
     let exe: string = exe_path(&mut arena, argv0);
@@ -886,7 +905,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
 
     let mut i: i32 = 1;
     if i < argc {
-        let first: string = cstr_to_string(argv[i]);
+        let first: string = main_arg(argc, argv, i);
         if str_eq(first, "version") {
             print_version();
             return 0;
@@ -900,7 +919,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             print_usage();
             return 0;
         } else if str_eq(first, "update") || str_eq(first, "install") || str_eq(first, "lsp") {
-            return handle_self_cmd(first, cstr_to_string(argv[0]));
+            return handle_self_cmd(first, main_arg(argc, argv, 0));
         } else if str_eq(first, "run") {
             is_run = true;
             i = i + 1;
@@ -913,24 +932,24 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
 
     while i < argc {
-        let arg: string = cstr_to_string(argv[i]);
+        let arg: string = main_arg(argc, argv, i);
         if is_run && str_eq(arg, "--") { // the rest is the program's
             run_args_from = i + 1;
             break;
         }
         if str_eq(arg, "-o") {
             if i + 1 < argc {
-                out_file_str = cstr_to_string(argv[i + 1]);
+                out_file_str = main_arg(argc, argv, i + 1);
                 i = i + 1;
             }
         } else if str_eq(arg, "--emit-c") {
             if i + 1 < argc {
-                emit_c_str = cstr_to_string(argv[i + 1]);
+                emit_c_str = main_arg(argc, argv, i + 1);
                 i = i + 1;
             }
         } else if str_eq(arg, "--backend") {
             if i + 1 < argc {
-                let backend_name: string = cstr_to_string(argv[i + 1]);
+                let backend_name: string = main_arg(argc, argv, i + 1);
                 if str_eq(backend_name, "native") {
                     is_native = true;
                 }
@@ -938,7 +957,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             }
         } else if str_eq(arg, "--target") {
             if i + 1 < argc {
-                target_name = cstr_to_string(argv[i + 1]);
+                target_name = main_arg(argc, argv, i + 1);
                 target_explicit = true;
                 i = i + 1;
             } else {
@@ -959,7 +978,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             panic_loc = true;
         } else if is_check && str_eq(arg, "--assume-path") {
             if i + 1 < argc {
-                assume_path = cstr_to_string(argv[i + 1]);
+                assume_path = main_arg(argc, argv, i + 1);
                 i = i + 1;
             } else {
                 print("error: --assume-path requires a value");
@@ -996,10 +1015,12 @@ fn main(argc: i32, argv: **u8) -> i32 {
         return 1;
     }
 
-    let host: i32 = sys_host_target();
+    let mut host: i32 = 0;
+    // Runtime constant identifying the host OS/ABI.
+    unsafe { host = sys_host_target(); }
     let host_is_windows: bool = host == OC_TARGET_WINDOWS_X86_64;
     if is_check && diag_json && !want_symbols { // a child occ check reports everything from here on; its output becomes JSON
-        return check_as_json(cstr_to_string(argv[0]), in_file_str, assume_path, is_native, target_name, host_is_windows);
+        return check_as_json(main_arg(argc, argv, 0), in_file_str, assume_path, is_native, target_name, host_is_windows);
     }
     let mut target: i32 = host;
     if target_explicit {
@@ -1067,7 +1088,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     // shortcut: no quoting; start the program without a shell if arguments with spaces are needed.
     let mut ra: i32 = run_args_from;
     while run_args_from > 0 && ra < argc {
-        let a: string = cstr_to_string(argv[ra]);
+        let a: string = main_arg(argc, argv, ra);
         if !is_safe_path(a, host_is_windows) {
             print("error: occ run passes the arguments after -- through the shell, so each must be non-empty, without spaces, quotes or shell characters; build the program and run it directly to pass this one:");
             print(a);
@@ -1108,7 +1129,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     // std/ is looked up relative to the real location of this binary (<prefix>/bin/occ finds
     // <prefix>/std), or under $OC_HOME (the directory that contains std/) when that is set.
-    let mut std_root: string = dir_of_path(&mut arena, exe_path(&mut arena, cstr_to_string(argv[0])));
+    let mut std_root: string = dir_of_path(&mut arena, exe_path(&mut arena, main_arg(argc, argv, 0)));
     let oc_home: string = env_str("OC_HOME");
     if oc_home.len > 0 {
         std_root = str_concat(&mut arena, oc_home, "/");
@@ -1396,7 +1417,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
             return 1;
         }
 
-        let ret: i32 = system(bytes_view(cmd_buf.buffer).ptr);
+        let mut ret: i32 = 1;
+        // cmd_buf.buffer is NUL-terminated and checked for overflow above.
+        unsafe { ret = system(bytes_view(cmd_buf.buffer).ptr); }
 
         buf_deinit(&mut cmd_buf);
         buf_deinit(&mut out);
@@ -1436,7 +1459,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
         let mut ak: i32 = run_args_from;
         while run_args_from > 0 && ak < argc {
-            let a: string = cstr_to_string(argv[ak]);
+            let a: string = main_arg(argc, argv, ak);
             if is_safe_path(a, host_is_windows) { // checked above; the shell barrier for this value
                 buf_append_u8(&mut run_cmd, 32);
                 buf_append(&mut run_cmd, a);
@@ -1444,7 +1467,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
             ak = ak + 1;
         }
         buf_append_u8(&mut run_cmd, 0);
-        let raw_ret: i32 = system(bytes_view(run_cmd.buffer).ptr);
+        let mut raw_ret: i32 = 1;
+        // run_cmd.buffer is NUL-terminated and every path/arg passed is_safe_path.
+        unsafe { raw_ret = system(bytes_view(run_cmd.buffer).ptr); }
         buf_deinit(&mut run_cmd);
 
         remove_private_tmp_dir(&mut arena, tmp_dir);

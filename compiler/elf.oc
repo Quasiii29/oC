@@ -1892,10 +1892,13 @@ fn ng_literal_bits(ng: *mut NativeGen, text: string, single: bool) -> u64 {
         i = i + 1;
     }
     let mut bits: u64 = 0;
-    if single {
-        bits = sys_f32_bits(buf[..].ptr);
-    } else {
-        bits = sys_f64_bits(buf[..].ptr);
+    // buf is zero-initialized and text.len <= 63, so buf is NUL-terminated.
+    unsafe {
+        if single {
+            bits = sys_f32_bits(buf[..].ptr);
+        } else {
+            bits = sys_f64_bits(buf[..].ptr);
+        }
     }
     return bits;
 }

@@ -259,13 +259,15 @@ extern fn sys_munmap(addr: *mut u8, len: usize) -&gt; i32;
 
 fn main() -> i32 {
     let msg: string = "[KERNEL] Direct x86_64 syscall execution verified!\n";
-    sys_write(1, msg.ptr, msg.len);
+    unsafe {
+        sys_write(1, msg.ptr, msg.len);
 
-    // Map 4096 bytes anonymously (PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=34)
-    let page: *mut u8 = sys_mmap(0, 4096, 3, 34, -1, 0);
-    *page = 79; // Store ASCII 'O'
-    let unmap_rc: i32 = sys_munmap(page, 4096);
-    return unmap_rc;
+        // Map 4096 bytes anonymously (PROT_READ|PROT_WRITE=3, MAP_PRIVATE|MAP_ANONYMOUS=34)
+        let page: *mut u8 = sys_mmap(0, 4096, 3, 34, -1, 0);
+        *page = 79; // Store ASCII 'O'
+        let unmap_rc: i32 = sys_munmap(page, 4096);
+        return unmap_rc;
+    }
 }</code></pre>
             </div>
             <div class="output-pane">

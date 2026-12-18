@@ -3,6 +3,6 @@ import "std/mem.oc";
 fn mk() -> *mut u8 {
     let mut la: Arena = arena_init(64);
     let lp: *mut Arena = &mut la;
-    return arena_alloc(lp, 8);
+    unsafe { return arena_alloc(lp, 8); }
 }
-fn main() { print(mk()[0]); }
+fn main() { unsafe { print(mk()[0]); } }

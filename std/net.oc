@@ -100,26 +100,33 @@ fn parse_ipv4(s: string) -> u32!NetError {
 }
 
 fn net_close(fd: i32) {
-    let _ = sys_net_close(fd);
+    unsafe { let _ = sys_net_close(fd); } // OS socket close syscall
 }
 
 fn net_set_timeout(fd: i32, timeout_ms: u32) -> i32!NetError {
-    if sys_setsockopt_timeo(fd, 0, timeout_ms) < 0 {
+    let mut rc0: i32 = 0;
+    let mut rc1: i32 = 0;
+    unsafe { rc0 = sys_setsockopt_timeo(fd, 0, timeout_ms); } // OS setsockopt syscall
+    if rc0 < 0 {
         return Err(NetError.TimeoutFailed);
     }
-    if sys_setsockopt_timeo(fd, 1, timeout_ms) < 0 {
+    unsafe { rc1 = sys_setsockopt_timeo(fd, 1, timeout_ms); } // OS setsockopt syscall
+    if rc1 < 0 {
         return Err(NetError.TimeoutFailed);
     }
     return Ok(0);
 }
 
 fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
-    let fd: i32 = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0);
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0); } // OS socket creation syscall
     if fd < 0 {
         return Err(NetError.SocketFailed);
     }
-    if sys_setsockopt_reuseaddr(fd, 1) < 0 {
-        sys_net_close(fd);
+    let mut r_opt: i32 = 0;
+    unsafe { r_opt = sys_setsockopt_reuseaddr(fd, 1); } // OS setsockopt syscall
+    if r_opt < 0 {
+        unsafe { sys_net_close(fd); } // close owned socket fd on error
         return Err(NetError.BindFailed);
     }
     let addr: sockaddr_in = sockaddr_in {
@@ -128,19 +135,24 @@ fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
         sin_addr: addr_nbo,
         sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
     };
-    if sys_bind(fd, &addr, 16) < 0 {
-        sys_net_close(fd);
+    let mut r_bind: i32 = 0;
+    unsafe { r_bind = sys_bind(fd, &addr, 16); } // &addr points to 16-byte packed sockaddr_in
+    if r_bind < 0 {
+        unsafe { sys_net_close(fd); } // close owned socket fd on error
         return Err(NetError.BindFailed);
     }
-    if sys_listen(fd, backlog) < 0 {
-        sys_net_close(fd);
+    let mut r_listen: i32 = 0;
+    unsafe { r_listen = sys_listen(fd, backlog); } // OS listen syscall
+    if r_listen < 0 {
+        unsafe { sys_net_close(fd); } // close owned socket fd on error
         return Err(NetError.ListenFailed);
     }
     return Ok(fd);
 }
 
 fn tcp_accept(listener_fd: i32) -> i32!NetError {
-    let cfd: i32 = sys_accept(listener_fd);
+    let mut cfd: i32 = -1;
+    unsafe { cfd = sys_accept(listener_fd); } // OS accept syscall
     if cfd < 0 {
         return Err(NetError.AcceptFailed);
     }
@@ -148,17 +160,22 @@ fn tcp_accept(listener_fd: i32) -> i32!NetError {
 }
 
 fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
-    let fd: i32 = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0);
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0); } // OS socket creation syscall
     if fd < 0 {
         return Err(NetError.SocketFailed);
     }
     if timeout_ms > 0 {
-        if sys_setsockopt_timeo(fd, 0, timeout_ms) < 0 {
-            sys_net_close(fd);
+        let mut r0: i32 = 0;
+        let mut r1: i32 = 0;
+        unsafe { r0 = sys_setsockopt_timeo(fd, 0, timeout_ms); } // OS setsockopt syscall
+        if r0 < 0 {
+            unsafe { sys_net_close(fd); } // close owned socket fd on error
             return Err(NetError.TimeoutFailed);
         }
-        if sys_setsockopt_timeo(fd, 1, timeout_ms) < 0 {
-            sys_net_close(fd);
+        unsafe { r1 = sys_setsockopt_timeo(fd, 1, timeout_ms); } // OS setsockopt syscall
+        if r1 < 0 {
+            unsafe { sys_net_close(fd); } // close owned socket fd on error
             return Err(NetError.TimeoutFailed);
         }
     }
@@ -168,8 +185,10 @@ fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
         sin_addr: addr_nbo,
         sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
     };
-    if sys_connect(fd, &addr, 16) < 0 {
-        sys_net_close(fd);
+    let mut r_conn: i32 = 0;
+    unsafe { r_conn = sys_connect(fd, &addr, 16); } // &addr points to 16-byte packed sockaddr_in
+    if r_conn < 0 {
+        unsafe { sys_net_close(fd); } // close owned socket fd on error
         return Err(NetError.ConnectFailed);
     }
     return Ok(fd);
@@ -177,7 +196,8 @@ fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
 
 fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
     if dst.len == 0 { return Ok(0); }
-    let n: i64 = sys_net_read(fd, dst.ptr, dst.len);
+    let mut n: i64 = 0;
+    unsafe { n = sys_net_read(fd, dst.ptr, dst.len); } // dst.ptr is valid for dst.len bytes
     if n < 0 { return Err(NetError.IoFailed); }
     return Ok(n.as(usize));
 }
@@ -186,7 +206,8 @@ fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
     let mut got: usize = 0;
     while got < dst.len {
         let rem: MutBytes = bytes_sub(dst, got, dst.len);
-        let n: i64 = sys_net_read(fd, rem.ptr, rem.len);
+        let mut n: i64 = 0;
+        unsafe { n = sys_net_read(fd, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if n < 0 { return Err(NetError.IoFailed); }
         if n == 0 { return Err(NetError.UnexpectedEof); }
         got = got + n.as(usize);
@@ -198,7 +219,8 @@ fn net_send_all(fd: i32, data: string) -> usize!NetError {
     let mut sent: usize = 0;
     while sent < data.len {
         let rem: string = data[sent..data.len];
-        let n: i64 = sys_net_write(fd, rem.ptr, rem.len);
+        let mut n: i64 = 0;
+        unsafe { n = sys_net_write(fd, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if n <= 0 { return Err(NetError.IoFailed); }
         sent = sent + n.as(usize);
     }
@@ -206,7 +228,8 @@ fn net_send_all(fd: i32, data: string) -> usize!NetError {
 }
 
 fn probe_port(port: u16) -> bool {
-    let fd: i32 = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0)
+    let mut fd: i32 = -1
+    unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0) } // OS socket creation syscall
     if fd < 0 {
         return false
     }
@@ -216,7 +239,8 @@ fn probe_port(port: u16) -> bool {
         sin_addr: 0x0100007f,
         sin_zero: [0, 0, 0, 0, 0, 0, 0, 0],
     }
-    let res: i32 = sys_connect(fd, &addr, 16)
-    sys_net_close(fd)
+    let mut res: i32 = -1
+    unsafe { res = sys_connect(fd, &addr, 16) } // &addr points to 16-byte packed sockaddr_in
+    unsafe { sys_net_close(fd) } // close owned socket fd
     return res == 0
 }

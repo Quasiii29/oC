@@ -15,11 +15,14 @@ fn big() -> u8 {
 fn main() -> i32 {
     let x: u8 = 0;
     let sp: usize = (&x).as(usize);
-    let fd: i32 = sys_open("map.bin\0".ptr, 2, 0);
     // 32 MiB of the file, shared, from 40 MiB to 8 MiB below the stack: past an 8 MiB stack limit.
     let want: usize = ((sp - 41943040) / 4096) * 4096;
-    let p: *mut u8 = sys_mmap(want, 33554432, 3, 1, fd, 0);
-    let _ = sys_close(fd); // the mapping stays
+    let mut p: *mut u8 = (0).as(*mut u8);
+    unsafe {
+        let fd: i32 = sys_open("map.bin\0".ptr, 2, 0);
+        p = sys_mmap(want, 33554432, 3, 1, fd, 0);
+        let _ = sys_close(fd); // the mapping stays
+    }
     if p.as(usize) != want { print("mapping not placed"); return 2; }
     print("mapped");
     print(big());

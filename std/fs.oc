@@ -24,7 +24,8 @@ fn cstr_path_buf(path: string, out: MutBytes) -> bool {
     return true;
 }
 
-fn cstr_path_checked(path: string, out_buf: *mut u8) -> bool {
+// Safety: out_buf must point to at least 4096 writable bytes; prefer cstr_path_buf.
+unsafe fn cstr_path_checked(path: string, out_buf: *mut u8) -> bool {
     if path.len == 0 {
         return false;
     }
@@ -36,16 +37,19 @@ fn cstr_path_checked(path: string, out_buf: *mut u8) -> bool {
         if path[i] == 0 {
             return false;
         }
-        out_buf[i] = path[i];
+        unsafe { out_buf[i] = path[i]; } // caller guarantees 4096 writable bytes; i < path.len <= 4095
         i = i + 1;
     }
-    out_buf[path.len] = 0;
+    unsafe { out_buf[path.len] = 0; } // path.len <= 4095 < 4096
     return true;
 }
 
-fn cstr_path(path: string, out_buf: *mut u8) -> *u8 {
-    if !cstr_path_checked(path, out_buf) {
-        out_buf[0] = 0;
+// Safety: out_buf must point to at least 4096 writable bytes; prefer cstr_path_buf.
+unsafe fn cstr_path(path: string, out_buf: *mut u8) -> *u8 {
+    let mut ok: bool = false;
+    unsafe { ok = cstr_path_checked(path, out_buf); } // caller guarantees 4096 writable bytes
+    if !ok {
+        unsafe { out_buf[0] = 0; } // caller guarantees >= 4096 writable bytes
     }
     return out_buf.as(*u8);
 }
@@ -118,15 +122,17 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed);
     }
-    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0);
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0); } // pb is NUL-terminated by cstr_path_buf
     if fd < 0 {
         return Err(FsError.OpenFailed);
     }
-    defer { let _ = sys_close(fd); }
+    defer { unsafe { let _ = sys_close(fd); } } // closes owned descriptor fd
     let mut total: usize = 0;
     while total < dst.len {
         let rem: MutBytes = bytes_sub(dst, total, dst.len);
-        let n: i64 = sys_read(fd, rem.ptr, rem.len);
+        let mut n: i64 = 0;
+        unsafe { n = sys_read(fd, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if n < 0 { return Err(FsError.ReadFailed); }
         if n == 0 { return Ok(total); }
         total = total + n.as(usize);
@@ -134,7 +140,8 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     let mut probe: [1]u8 = [0];
     let prb: MutBytes = bytes_from_array(&mut probe);
     while true {
-        let m: i64 = sys_read(fd, prb.ptr, 1);
+        let mut m: i64 = 0;
+        unsafe { m = sys_read(fd, prb.ptr, 1); } // prb points to 1-byte stack array probe
         if m < 0 { return Err(FsError.ReadFailed); }
         if m > 0 { return Err(FsError.TooLarge); }
         break;
@@ -149,16 +156,18 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed);
     }
-    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0);
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0); } // pb is NUL-terminated by cstr_path_buf
     if fd < 0 {
         return Err(FsError.OpenFailed);
     }
-    defer { let _ = sys_close(fd); }
+    defer { unsafe { let _ = sys_close(fd); } } // closes owned descriptor fd
     if max_bytes == 0 {
         let mut probe: [1]u8 = [0];
         let prb: MutBytes = bytes_from_array(&mut probe);
         while true {
-            let m: i64 = sys_read(fd, prb.ptr, 1);
+            let mut m: i64 = 0;
+            unsafe { m = sys_read(fd, prb.ptr, 1); } // prb points to 1-byte stack array probe
             if m < 0 { return Err(FsError.ReadFailed); }
             if m > 0 { return Err(FsError.TooLarge); }
             break;
@@ -177,7 +186,8 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     let mut total: usize = 0;
     while total < max_bytes {
         let rem: MutBytes = bytes_sub(buf, total, max_bytes);
-        let n: i64 = sys_read(fd, rem.ptr, rem.len);
+        let mut n: i64 = 0;
+        unsafe { n = sys_read(fd, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if n < 0 { return Err(FsError.ReadFailed); }
         if n == 0 { return Ok(bytes_view(bytes_sub(buf, 0, total))); }
         total = total + n.as(usize);
@@ -185,7 +195,8 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     let mut probe2: [1]u8 = [0];
     let prb2: MutBytes = bytes_from_array(&mut probe2);
     while true {
-        let m2: i64 = sys_read(fd, prb2.ptr, 1);
+        let mut m2: i64 = 0;
+        unsafe { m2 = sys_read(fd, prb2.ptr, 1); } // prb2 points to 1-byte stack array probe2
         if m2 < 0 { return Err(FsError.ReadFailed); }
         if m2 > 0 { return Err(FsError.TooLarge); }
         break;
@@ -194,21 +205,24 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
 }
 
 // Reads up to max_len bytes of the file into out_buf; Ok(number of bytes read).
-fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
+// Safety: out_buf must point to at least max_len writable bytes; prefer file_read_bytes or file_read_arena.
+unsafe fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0]
     let pb: MutBytes = bytes_from_array(&mut pbuf)
     if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed)
     }
-    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0)
+    let mut fd: i32 = -1
+    unsafe { fd = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0) } // pb is NUL-terminated by cstr_path_buf
     if fd < 0 {
         return Err(FsError.OpenFailed)
     }
     let mut total: usize = 0
     while total < max_len {
-        let n: i64 = sys_read(fd, (out_buf + total).as(*mut u8), max_len - total)
+        let mut n: i64 = 0
+        unsafe { n = sys_read(fd, (out_buf + total).as(*mut u8), max_len - total) } // caller guarantees max_len bytes
         if n < 0 {
-            sys_close(fd)
+            unsafe { sys_close(fd) } // closes owned descriptor fd on error
             return Err(FsError.ReadFailed)
         }
         if n == 0 {
@@ -216,7 +230,7 @@ fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
         }
         total = total + n.as(usize)
     }
-    sys_close(fd)
+    unsafe { sys_close(fd) } // closes owned descriptor fd
     return Ok(total)
 }
 
@@ -227,27 +241,32 @@ fn file_write(path: string, content: string) -> usize!FsError {
     if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed)
     }
-    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_WRITE_TRUNC, OC_MODE_FILE)
+    let mut fd: i32 = -1
+    unsafe { fd = sys_open(bytes_view(pb).ptr, OC_O_SAFE_WRITE_TRUNC, OC_MODE_FILE) } // pb is NUL-terminated by cstr_path_buf
     if fd < 0 {
         return Err(FsError.OpenFailed)
     }
     let mut written: usize = 0
     while written < content.len {
         let rem: string = content[written..content.len]
-        let n: i64 = sys_write(fd, rem.ptr, rem.len)
+        let mut n: i64 = 0
+        unsafe { n = sys_write(fd, rem.ptr, rem.len) } // rem.ptr is valid for rem.len bytes
         if n <= 0 {
-            sys_close(fd)
+            unsafe { sys_close(fd) } // closes owned descriptor fd on error
             return Err(FsError.WriteFailed)
         }
         written = written + n.as(usize)
     }
-    sys_close(fd)
+    unsafe { sys_close(fd) } // closes owned descriptor fd
     return Ok(content.len)
 }
 
-// Deprecated (kept for one release): use file_read. The byte count, or -1 on failure.
-fn read_file(path: string, out_buf: *mut u8, max_len: usize) -> i64 {
-    match file_read(path, out_buf, max_len) {
+// Deprecated (kept for one release): use file_read_bytes. The byte count, or -1 on failure.
+// Safety: out_buf must point to at least max_len writable bytes.
+unsafe fn read_file(path: string, out_buf: *mut u8, max_len: usize) -> i64 {
+    let mut r: usize!FsError = Err(FsError.OpenFailed);
+    unsafe { r = file_read(path, out_buf, max_len); } // caller upholds out_buf/max_len contract
+    match r {
         Ok(n) => { return n.as(i64) }
         Err(_) => { return -1 }
     }
@@ -269,7 +288,9 @@ fn chmod_exec(path: string) -> bool {
     if !cstr_path_buf(path, pb) {
         return false
     }
-    return sys_chmod(bytes_view(pb).ptr, OC_MODE_EXEC) == 0
+    let mut rc: i32 = -1
+    unsafe { rc = sys_chmod(bytes_view(pb).ptr, OC_MODE_EXEC) } // pb is NUL-terminated by cstr_path_buf
+    return rc == 0
 }
 
 fn unlink_file(path: string) -> bool {
@@ -278,5 +299,7 @@ fn unlink_file(path: string) -> bool {
     if !cstr_path_buf(path, pb) {
         return false
     }
-    return sys_unlink(bytes_view(pb).ptr) == 0
+    let mut rc: i32 = -1
+    unsafe { rc = sys_unlink(bytes_view(pb).ptr) } // pb is NUL-terminated by cstr_path_buf
+    return rc == 0
 }

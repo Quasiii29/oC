@@ -71,14 +71,16 @@ fn main() {
 
     // memory through a pointer, a plain index
     let mut ar = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&mut ar, 16);
-    let mut k: usize = 0;
-    while k < 16 {
-        p[k] = (k * 3).as(u8);
-        k = k + 1;
+    unsafe {
+        let p: *mut u8 = arena_alloc(&mut ar, 16);
+        let mut k: usize = 0;
+        while k < 16 {
+            p[k] = (k * 3).as(u8);
+            k = k + 1;
+        }
+        let j: usize = 7;
+        print(p[j]);
     }
-    let j: usize = 7;
-    print(p[j]);
     arena_deinit(&mut ar);
 
     // arguments: literals and locals into registers, a float parameter still converted

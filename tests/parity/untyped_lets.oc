@@ -22,11 +22,11 @@ fn main() {
     print(g);
     print(h);
     let r: &i64 = &x;
-    print(r[0]);
+    unsafe { print(r[0]); }
     let flag: bool = true;
     let rb: &bool = &flag;
-    if rb[0] { print(1); }
+    unsafe { if rb[0] { print(1); } }
     let m: E = E.B;
     let rm: &E = &m;
-    print(rm[0].as(u32));
+    unsafe { print(rm[0].as(u32)); }
 }

@@ -27,144 +27,180 @@ struct __lin_timeval {
     tv_usec: i64,
 }
 
-fn sys_argc() -> i32 {
-    let argc: usize = *(sys_bss().as(*usize));
+// Safety: reads process argc saved into .bss by _start.
+unsafe fn sys_argc() -> i32 {
+    let mut argc: usize = 0;
+    unsafe { argc = *(sys_bss().as(*usize)); } // _start writes argc at .bss+0
     return argc.as(i32);
 }
 
-fn sys_argv(idx: i32) -> *u8 {
+// Safety: reads process argv pointer from .bss saved by _start; returns null if out of range.
+unsafe fn sys_argv(idx: i32) -> *u8 {
     if idx < 0 { return (0).as(*u8); }
-    let base: usize = sys_bss().as(usize);
-    let argc: usize = *(base.as(*usize));
-    if idx.as(usize) >= argc { return (0).as(*u8); }
-    let argv_ptr: usize = *((base + 8).as(*usize));
-    if argv_ptr == 0 { return (0).as(*u8); }
-    return (*((argv_ptr + idx.as(usize) * 8).as(*usize))).as(*u8);
-}
-
-fn getenv(name: *u8) -> *u8 {
-    if name.as(usize) == 0 { return (0).as(*u8); }
-    let mut nlen: usize = 0;
-    while name[nlen] != 0 { nlen = nlen + 1; }
-    if nlen == 0 { return (0).as(*u8); }
-    let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
-    if envp == 0 { return (0).as(*u8); }
-    let mut ei: usize = 0;
-    while true {
-        let entry_addr: usize = *((envp + ei * 8).as(*usize));
-        if entry_addr == 0 { break; }
-        let entry: *u8 = entry_addr.as(*u8);
-        let mut ok: bool = true;
-        let mut k: usize = 0;
-        while k < nlen {
-            if entry[k] == 0 {
-                ok = false;
-                break;
-            }
-            if entry[k] != name[k] {
-                ok = false;
-                break;
-            }
-            k = k + 1;
-        }
-        if ok {
-            if entry[nlen] == 61 {
-                return (entry_addr + nlen + 1).as(*u8);
-            }
-        }
-        ei = ei + 1;
+    unsafe { // _start writes argc at .bss+0 and argv at .bss+8
+        let base: usize = sys_bss().as(usize);
+        let argc: usize = *(base.as(*usize));
+        if idx.as(usize) >= argc { return (0).as(*u8); }
+        let argv_ptr: usize = *((base + 8).as(*usize));
+        if argv_ptr == 0 { return (0).as(*u8); }
+        return (*((argv_ptr + idx.as(usize) * 8).as(*usize))).as(*u8);
     }
     return (0).as(*u8);
 }
 
-fn sys_accept(fd: i32) -> i32 {
-    let r: i32 = __lin_accept(fd, 0, 0);
+// Safety: name must be null or point to a valid NUL-terminated C string.
+unsafe fn getenv(name: *u8) -> *u8 {
+    if name.as(usize) == 0 { return (0).as(*u8); }
+    unsafe { // walks NUL-terminated name and kernel envp array at .bss+16
+        let mut nlen: usize = 0;
+        while name[nlen] != 0 { nlen = nlen + 1; }
+        if nlen == 0 { return (0).as(*u8); }
+        let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
+        if envp == 0 { return (0).as(*u8); }
+        let mut ei: usize = 0;
+        while true {
+            let entry_addr: usize = *((envp + ei * 8).as(*usize));
+            if entry_addr == 0 { break; }
+            let entry: *u8 = entry_addr.as(*u8);
+            let mut ok: bool = true;
+            let mut k: usize = 0;
+            while k < nlen {
+                if entry[k] == 0 {
+                    ok = false;
+                    break;
+                }
+                if entry[k] != name[k] {
+                    ok = false;
+                    break;
+                }
+                k = k + 1;
+            }
+            if ok {
+                if entry[nlen] == 61 {
+                    return (entry_addr + nlen + 1).as(*u8);
+                }
+            }
+            ei = ei + 1;
+        }
+    }
+    return (0).as(*u8);
+}
+
+// Safety: raw Linux accept syscall wrapper.
+unsafe fn sys_accept(fd: i32) -> i32 {
+    let mut r: i32 = -1;
+    unsafe { r = __lin_accept(fd, 0, 0); } // Linux accept(2) syscall
     if r < 0 { return -1; }
     return r;
 }
 
-fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
+// Safety: raw Linux setsockopt(SO_REUSEADDR) syscall wrapper.
+unsafe fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
     let v: i32 = val;
-    if __lin_setsockopt(fd, 1, 2, (&v).as(*u8), 4) < 0 { return -1; }
+    let mut rc: i32 = -1;
+    unsafe { rc = __lin_setsockopt(fd, 1, 2, (&v).as(*u8), 4); } // &v is 4 bytes of i32
+    if rc < 0 { return -1; }
     return 0;
 }
 
-fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
+// Safety: raw Linux setsockopt(SO_RCVTIMEO/SO_SNDTIMEO) syscall wrapper.
+unsafe fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
     let tv: __lin_timeval = __lin_timeval {
         tv_sec: (ms / 1000).as(i64),
         tv_usec: ((ms % 1000) * 1000).as(i64),
     };
     let mut opt: i32 = 20; // SO_RCVTIMEO
     if is_send != 0 { opt = 21; } // SO_SNDTIMEO
-    if __lin_setsockopt(fd, 1, opt, (&tv).as(*u8), 16) < 0 { return -1; }
+    let mut rc: i32 = -1;
+    unsafe { rc = __lin_setsockopt(fd, 1, opt, (&tv).as(*u8), 16); } // &tv is 16 bytes of __lin_timeval
+    if rc < 0 { return -1; }
     return 0;
 }
 
-fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
-    let r: i64 = __lin_recvfrom(fd, buf, count, 0, 0, 0);
+// Safety: buf must point to at least count writable bytes.
+unsafe fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
+    let mut r: i64 = -1;
+    unsafe { r = __lin_recvfrom(fd, buf, count, 0, 0, 0); } // caller guarantees buf spans count bytes
     if r < 0 { return -1; }
     return r;
 }
 
-fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
-    let r: i64 = __lin_sendto(fd, buf, count, 16384, 0, 0); // MSG_NOSIGNAL = 0x4000
+// Safety: buf must point to at least count readable bytes.
+unsafe fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
+    let mut r: i64 = -1;
+    unsafe { r = __lin_sendto(fd, buf, count, 16384, 0, 0); } // MSG_NOSIGNAL = 0x4000; caller guarantees count bytes
     if r < 0 { return -1; }
     return r;
 }
 
-fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
+// Safety: buf must point to at least cap writable bytes.
+unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
     if cap == 0 { return -1; }
-    let n: i64 = __lin_readlink("/proc/self/exe".ptr, buf, cap - 1);
-    if n <= 0 { return -1; }
-    buf[n.as(usize)] = 0;
-    return n;
+    unsafe { // caller guarantees buf has cap writable bytes; readlink writes at most cap - 1
+        let n: i64 = __lin_readlink("/proc/self/exe".ptr, buf, cap - 1);
+        if n <= 0 { return -1; }
+        buf[n.as(usize)] = 0;
+        return n;
+    }
+    return -1;
 }
 
-fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
+// Safety: tmpl must point to a writable NUL-terminated path buffer ending in 6 template bytes.
+unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
     if tmpl.as(usize) == 0 { return -1; }
     let mut len: usize = 0;
-    while tmpl[len] != 0 { len = len + 1; }
+    unsafe { while tmpl[len] != 0 { len = len + 1; } } // caller guarantees NUL-terminated tmpl
     if len < 6 { return -1; }
     let hex: string = "0123456789abcdef";
     let mut attempt: i32 = 0;
     while attempt < 32 {
         let mut rnd: [6]u8 = [0];
-        if sys_getrandom((&mut rnd).as(*mut u8), 6, 0) != 6 { return -1; }
+        let mut got: i64 = 0;
+        unsafe { got = sys_getrandom((&mut rnd).as(*mut u8), 6, 0); } // rnd is 6 writable stack bytes
+        if got != 6 { return -1; }
         let mut k: usize = 0;
         while k < 6 {
-            tmpl[len - 6 + k] = hex[(rnd[k] & 15).as(usize)];
+            unsafe { tmpl[len - 6 + k] = hex[(rnd[k] & 15).as(usize)]; } // len >= 6 verified above
             k = k + 1;
         }
-        if __lin_mkdir(tmpl.as(*u8), 448) == 0 { return 0; }
+        let mut mk: i32 = -1;
+        unsafe { mk = __lin_mkdir(tmpl.as(*u8), 448); } // tmpl is NUL-terminated
+        if mk == 0 { return 0; }
         attempt = attempt + 1;
     }
     return -1;
 }
 
-fn sys_rmdir(path: *u8) -> i32 {
-    if __lin_rmdir(path) < 0 { return -1; }
+// Safety: path must point to a valid NUL-terminated C string.
+unsafe fn sys_rmdir(path: *u8) -> i32 {
+    let mut rc: i32 = -1;
+    unsafe { rc = __lin_rmdir(path); } // Linux rmdir(2) syscall
+    if rc < 0 { return -1; }
     return 0;
 }
 
-fn system(cmd: *u8) -> i32 {
+// Safety: cmd must be null or point to a valid NUL-terminated shell command string.
+unsafe fn system(cmd: *u8) -> i32 {
     if cmd.as(usize) == 0 { return 1; }
-    let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
-    let mut argv: [4]*u8 = [(0).as(*u8)];
-    argv[0] = "/bin/sh".ptr;
-    argv[1] = "-c".ptr;
-    argv[2] = cmd;
-    argv[3] = (0).as(*u8);
-    let pid: i32 = __lin_fork();
-    if pid < 0 { return -1; }
-    if pid == 0 {
-        let _ = __lin_execve("/bin/sh".ptr, (&argv).as(usize), envp);
-        sys_exit(127);
-    }
     let mut status: i32 = 0;
-    while true {
-        let w: i32 = __lin_wait4(pid, &mut status, 0, 0);
-        if w < 0 { return -1; }
-        break;
+    unsafe { // fork + execve("/bin/sh", ["-c", cmd]) + wait4 syscalls using envp from .bss+16
+        let envp: usize = *((sys_bss().as(usize) + 16).as(*usize));
+        let mut argv: [4]*u8 = [(0).as(*u8)];
+        argv[0] = "/bin/sh".ptr;
+        argv[1] = "-c".ptr;
+        argv[2] = cmd;
+        argv[3] = (0).as(*u8);
+        let pid: i32 = __lin_fork();
+        if pid < 0 { return -1; }
+        if pid == 0 {
+            let _ = __lin_execve("/bin/sh".ptr, (&argv).as(usize), envp);
+            sys_exit(127);
+        }
+        while true {
+            let w: i32 = __lin_wait4(pid, &mut status, 0, 0);
+            if w < 0 { return -1; }
+            break;
+        }
     }
     if (status & 127) == 0 {
         return (status >> 8) & 255;

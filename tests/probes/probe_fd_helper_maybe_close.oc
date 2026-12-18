@@ -2,8 +2,10 @@
 // still has to close it (#146).
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
-fn maybe(fd: i32, c: bool) { if c { let _ = sys_close(fd); } }
+fn maybe(fd: i32, c: bool) { if c { unsafe { let _ = sys_close(fd); } } }
 fn main() {
-    let fd: i32 = sys_open("x\0".ptr, 0, 0);
-    maybe(fd, true);
+    unsafe {
+        let fd: i32 = sys_open("x\0".ptr, 0, 0);
+        maybe(fd, true);
+    }
 }

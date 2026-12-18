@@ -55,8 +55,10 @@ fn main() {
     print(str_repeat(&mut a, "ab", 3));               // ababab
     print(str_repeat(&mut a, "ab", 0).len);           // 0
     let words: [3]string = ["one", "two", "three"];
-    print(str_join(&mut a, (&words).as(*string), 3, ", "));  // one, two, three
-    print(str_join(&mut a, (&words).as(*string), 1, ", "));  // one
+    unsafe {
+        print(str_join(&mut a, (&words).as(*string), 3, ", "));  // one, two, three
+        print(str_join(&mut a, (&words).as(*string), 1, ", "));  // one
+    }
     print(str_replace(&mut a, "a-b-c--d", "-", "+"));        // a+b+c++d
     print(str_replace(&mut a, "aaaa", "aa", "b"));           // bb
     print(str_replace(&mut a, "abc", "x", "yy"));            // abc

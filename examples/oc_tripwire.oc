@@ -10,16 +10,21 @@ fn main() -> i32 {
     print(banner);
 
     // 1. Direct Linux kernel sys_mmap / scrub / sys_munmap verification
-    let page: *mut u8 = sys_mmap(0, 4096, 3, 34, -1, 0);
-    *page = 79;
-    let first_byte: u8 = *page;
-    let mut i: usize = 0;
-    while i < 4096 {
-        page[i] = 0;
-        i = i + 1;
+    let mut first_byte: u8 = 0;
+    let mut scrubbed_byte: u8 = 1;
+    let mut unmap_rc: i32 = -1;
+    unsafe {
+        let page: *mut u8 = sys_mmap(0, 4096, 3, 34, -1, 0);
+        *page = 79;
+        first_byte = *page;
+        let mut i: usize = 0;
+        while i < 4096 {
+            page[i] = 0;
+            i = i + 1;
+        }
+        scrubbed_byte = *page;
+        unmap_rc = sys_munmap(page, 4096);
     }
-    let scrubbed_byte: u8 = *page;
-    let unmap_rc: i32 = sys_munmap(page, 4096);
 
     if first_byte == 79 {
         if scrubbed_byte == 0 {
