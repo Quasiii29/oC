@@ -161,7 +161,7 @@ bin\occ.exe install
 After that, `occ build x.oc` works from any directory. `occ check x.oc` runs every checker without building (add `--diagnostics=json` for machine-readable output; see [the man page](docs/man-occ.html#check)). `occ` locates `std/` relative to its own real location (`<prefix>/bin/occ` uses `<prefix>/std`), also when started through a symlink. To use a different standard library, set `OC_HOME` to the directory that contains `std/`.
 
 ### 6. Editor support (optional)
-`occ lsp` is a language server with the compiler's diagnostics, go to definition, references, hover and completion; editors start it themselves. When VS Code's `code` command is on your PATH, `occ install` also installs the oC extension for VS Code, so `.oc` files get all of this with no setup. Neovim and Geany take one line each: see [OCC-LSP(1)](docs/editors.html).
+`occ lsp` is a language server with the compiler's diagnostics, go to definition, references, hover and completion; editors start it themselves. When VS Code's `code` command is on your PATH, `occ install` also installs the oC extension for VS Code, so `.oc` files get all of this with no setup. Neovim and Geany take a small config snippet each: see [OCC-LSP(1)](docs/editors.html).
 
 ### Updating oC
 To update an existing installation to the latest commit (from any directory):
@@ -206,6 +206,7 @@ This runs:
 
 - **Arena lifetimes:** random programs with arenas, helpers that allocate or reset, structs, arrays, branches and loops. Each is also run abstractly, so the fuzzer knows whether it is safe. An accepted unsafe program is a soundness hole; a rejected safe one a false positive. Every accepted program then runs with `--arena-poison` (memory given up by an arena faults when touched) on both backends and must print exactly the predicted output.
 - **Backend differential:** random integer, float, shift, cast, `wrapping_*`, `MIN / -1`, enum-cast and string-escape expressions, and calls passing arrays as slices (`[]T`), by value (`[N]T`) and by pointer (`*[N]T`); the C and native backends must agree on output, panics and exit status. The lifetime mode also passes arrays of arena strings to functions in those three ways.
+- **Static safety checkers (`escape`, `fd`, `taint`, `stack`, `unsafe`):** random programs testing stack-pointer escapes, linear file-descriptor lifecycles (with a Linux `ptrace` oracle), taint propagation to sinks, call-stack depth, and `unsafe` gating (including safe/unsafe raw-memory descriptor checks) across both backends.
 
 Findings are minimized to a few lines; fixed ones live in `tests/fuzz_regressions/` and run on every build. A nightly CI job runs 10,000 programs per mode with a fresh seed.
 
@@ -253,11 +254,11 @@ The native backend writes x86-64 machine code itself, in one pass over each func
 
 - **Registers:** up to four integer, bool or pointer locals per function live in callee-saved registers, six in a function that calls nothing. The most used ones get them, with uses inside loops counting more.
 - **Inlining:** small functions without loops are compiled into their callers. A struct passed as `&mut s` to an inlined function is then accessed in place.
-- **Operands:** literals, constants, `null`, register locals and fields of struct locals are used directly as instruction operands. An integer comparison in a condition compiles to one compare and jump, and string and slice arguments go straight into argument registers.
-- **Checks the code has just proven:** inside `while i < s.len`, `s[i]` is not bounds-checked again until `i` or `s` changes. After `p != null` was found true, `p.f` is not null-checked again until `p` changes. Every other overflow, bounds and null check stays, and the probe suite tests the cases where they must.
+- **Operands:** literals, constants, null pointer casts (`(0).as(*T)`), register locals and fields of struct locals are used directly as instruction operands. An integer comparison in a condition compiles to one compare and jump, and string and slice arguments go straight into argument registers.
+- **Checks the code has just proven:** inside `while i < s.len`, `s[i]` is not bounds-checked again until `i` or `s` changes. After `p != (0).as(*T)` was found true, `p.f` is not null-checked again until `p` changes. Every other overflow, bounds and null check stays, and the probe suite tests the cases where they must.
 - **Loops** test their condition at the bottom, with their body aligned to 16 bytes.
 
-The native backend on the same machine, before this work (v1.0.8) and now:
+The native backend on the same machine, before (v1.0.8) and after (v1.0.10) this work:
 
 | Workload | v1.0.8 | v1.0.10 |
 |:---|---:|---:|
@@ -277,7 +278,7 @@ Timings depend on the machine and the compiler version: run `./benchmarks/run_be
 
 ## Repository Structure
 
-- `compiler/` - Compiler source code (lexer, parser, escape validator, C codegen, ELF/PE emitter, CLI driver).
+- `compiler/` - Compiler source code (lexer, parser, escape validator, symbol/LSP index, C codegen, ELF/PE emitter, CLI driver).
 - `std/` - Standard library modules (`mem.oc`, `fs.oc`, `io.oc`, `net.oc`, `math.oc`, `os.oc`, `rand.oc`, `fmt.oc`, `str.oc`, and native runtimes in `std/sys/`).
 - `examples/` - Example programs demonstrating arenas, slices, network sockets, and file I/O; `examples/raster/` is the software rasterizer from the showcase above.
 - `tests/` - Probe test suite, exploit rejection cases and fuzzer regressions.
