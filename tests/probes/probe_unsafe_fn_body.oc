@@ -1,0 +1,8 @@
+unsafe fn read_byte(p: *u8) -> u8 {
+    return p[0];
+}
+
+fn main() {
+    let s: string = "abc";
+    unsafe { print(read_byte(s.ptr)); }
+}

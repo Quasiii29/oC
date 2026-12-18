@@ -1,0 +1,5 @@
+extern fn foreign_c_fn(x: i32) -> i32;
+
+fn main() {
+    let _ = foreign_c_fn(1);
+}

@@ -1,0 +1,61 @@
+import "std/mem.oc";
+
+struct Pair { a: i32, b: i32 }
+
+// Caller must pass a pointer with at least 2 readable bytes.
+unsafe fn second_byte(p: *u8) -> u8 {
+    unsafe { return (p + 1)[0]; }
+}
+
+fn main() {
+    // Safe pointer operations outside unsafe: null literal, ptr-to-int, *mut -> *, deref, *[N]T index.
+    let nil: *mut i32 = (0).as(*mut i32);
+    print(nil.as(usize) == 0);
+
+    let mut x: i32 = 7;
+    let pm: *mut i32 = &mut x;
+    let pc: *i32 = pm.as(*i32);
+    print(*pc);
+
+    let mut arr: [3]i32 = [10, 20, 30];
+    let pa: *[3]i32 = &arr;
+    print(pa[2]);
+
+    let pr: Pair = Pair { a: 3, b: 4 };
+    let pp: *Pair = &pr;
+    print(pp.a + pp.b);
+
+    // All 5 gated operations inside unsafe blocks, including nested unsafe and unsafe fn calls.
+    let s: string = "XYZ";
+    let mut a: Arena = arena_init(4096);
+    unsafe {
+        let b1: u8 = second_byte(s.ptr);
+        print(b1);
+
+        let raw: *mut u8 = arena_alloc(&mut a, 16);
+        raw[0] = 11;
+        raw[1] = 22;
+        print(raw[0] + raw[1]);
+
+        let stepped: *mut u8 = raw + 1;
+        print(*stepped);
+
+        let z: usize = 0;
+        let forged_zero: *u8 = z.as(*u8);
+        let forged_addr: *u8 = (64).as(*u8);
+        print(forged_zero.as(usize));
+        print(forged_addr.as(usize));
+
+        let as_bytes: *u8 = (&arr).as(*u8);
+        print(as_bytes[0]);
+
+        let back_mut: *mut i32 = pc.as(*mut i32);
+        *back_mut = 9;
+        print(x);
+
+        unsafe {
+            let _ = sys_write(1, "raw-ok\n".ptr, 7);
+        }
+    }
+    arena_deinit(&mut a);
+}

@@ -1,0 +1,4 @@
+fn main() {
+    let p: *i32 = (64).as(*i32);
+    print(p.as(usize));
+}
