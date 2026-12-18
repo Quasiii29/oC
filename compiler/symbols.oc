@@ -34,6 +34,7 @@ struct SymIndex {
     typ: []string,          // declared type (inferred from the initializer if none); for a function its result
     parent: []i32,          // struct of a field, enum of a variant, function of a parameter or local; -1
     scope_end: []usize,     // parameter or local: byte offset of the '}' closing its scope; else 0
+    is_unsafe: []bool,      // true for `unsafe fn`
     count: usize,
     hash: []u32,            // 1 + symbol: globals by name, fields and variants by owner and name
     brace_key: []usize,     // 1 + byte offset of a '{' ...
@@ -531,6 +532,7 @@ fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         typ: arena_slice<string>(&mut arena, SX_CAP),
         parent: arena_slice<i32>(&mut arena, SX_CAP),
         scope_end: arena_slice<usize>(&mut arena, SX_CAP),
+        is_unsafe: arena_slice<bool>(&mut arena, SX_CAP),
         count: 0,
         hash: arena_slice<u32>(&mut arena, SX_HASH),
         brace_key: arena_slice<usize>(&mut arena, SX_HASH),
@@ -559,7 +561,8 @@ fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
     while d != (0).as(*mut AstNode) {
         let n: *mut AstNode = sx_decl_of(d);
         if n.tag == NODE_FN {
-            sx_add_named(&mut sx, n.tok.slice, SK_FN, n.type_name, -1);
+            let fn_s: i32 = sx_add_named(&mut sx, n.tok.slice, SK_FN, n.type_name, -1);
+            if fn_s >= 0 && n.is_unsafe { sx.is_unsafe[fn_s.as(usize)] = true; }
         } else if n.tag == NODE_STRUCT_DECL {
             let st: i32 = sx_add_named(&mut sx, n.tok.slice, SK_STRUCT, "", -1);
             let mut f: *mut AstNode = n.left;
@@ -647,6 +650,9 @@ fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
             buf_append(&mut sx.out, ",\"scope_end\":[");
             sx_append_place(&mut sx, sx.scope_end[i]);
             buf_append_u8(&mut sx.out, 93);
+        }
+        if sx.is_unsafe[i] {
+            buf_append(&mut sx.out, ",\"unsafe\":true");
         }
         buf_append_u8(&mut sx.out, 125);
         i = i + 1;

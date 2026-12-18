@@ -46,6 +46,7 @@
         <a href="#functions" class="sidebar-link">8. Functions & Intrinsics</a>
         <a href="#control-flow" class="sidebar-link">9. Control Flow</a>
         <a href="#modules" class="sidebar-link">10. Module System</a>
+        <a href="#unsafe" class="sidebar-link">11. Unsafe Blocks</a>
       </div>
       <div class="sidebar-group">
         <div class="sidebar-title">Manual Pages</div>
@@ -83,10 +84,10 @@
 &lt;import_stmt&gt;   ::= "import" &lt;string_literal&gt; ";"
 &lt;top_let&gt;       ::= "let" &lt;ident&gt; [ ":" &lt;type&gt; ] "=" &lt;expr&gt; ";"
 &lt;struct_decl&gt;   ::= [ "packed" ] "struct" &lt;ident&gt; "{" { &lt;ident&gt; ":" &lt;type&gt; [ "," ] }* "}"
-&lt;fn_decl&gt;       ::= [ "extern" ] "fn" &lt;ident&gt; "(" &lt;param_list&gt; ")" [ "-&gt;" &lt;type&gt; ] ( &lt;block&gt; | ";" )
+&lt;fn_decl&gt;       ::= [ "extern" | "unsafe" ] "fn" &lt;ident&gt; "(" &lt;param_list&gt; ")" [ "-&gt;" &lt;type&gt; ] ( &lt;block&gt; | ";" )
 &lt;param_list&gt;    ::= [ &lt;ident&gt; ":" &lt;type&gt; { "," &lt;ident&gt; ":" &lt;type&gt; }* ]
 &lt;block&gt;         ::= "{" &lt;stmt&gt;* "}"
-&lt;stmt&gt;          ::= &lt;let_stmt&gt; | &lt;assign_stmt&gt; | &lt;if_stmt&gt; | &lt;while_stmt&gt; | &lt;return_stmt&gt; | &lt;print_stmt&gt; | &lt;expr&gt; ";"</code></pre>
+&lt;stmt&gt;          ::= &lt;let_stmt&gt; | &lt;assign_stmt&gt; | &lt;if_stmt&gt; | &lt;while_stmt&gt; | &lt;unsafe_block&gt; | &lt;return_stmt&gt; | &lt;print_stmt&gt; | &lt;expr&gt; ";"</code></pre>
       </section>
 
       <!-- Section 2: Lexical Elements & Keywords -->
@@ -165,7 +166,7 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
 
         <h3>Reserved Keywords Table</h3>
         <p>
-          The <code>oC</code> language defines <strong>25 reserved keywords</strong>. They cannot be used as identifier names:
+          The <code>oC</code> language defines <strong>26 reserved keywords</strong>. They cannot be used as identifier names:
         </p>
         <table>
           <thead>
@@ -290,6 +291,11 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
               <td><span class="keyword-pill">catch</span></td>
               <td>Control Flow</td>
               <td>Unwraps an error union, or uses a fallback value. <code>let n: i64 = parse(s) catch 0;</code></td>
+            </tr>
+            <tr>
+              <td><span class="keyword-pill">unsafe</span></td>
+              <td>Safety Boundary</td>
+              <td>Lexically scoped block permitting raw pointer, cast, and foreign-call operations, or marks a function whose callers must uphold a safety contract (<a href="#unsafe">Unsafe Blocks</a>). <code>unsafe { ... }</code>, <code>unsafe fn ...</code></td>
             </tr>
           </tbody>
         </table>
@@ -1350,6 +1356,71 @@ Arena allocated bytes:
             </div>
           </div>
           <div class="explanation-box"><strong>Zero Libc:</strong> <code>arena_init</code> directly invokes <code>sys_mmap</code> (0x0f 0x05) to acquire anonymous memory pages from the Linux kernel. No <code>glibc</code> or <code>ptmalloc</code> heap metadata is linked.</div>
+        </div>
+      </section>
+
+      <!-- Section 11: Unsafe Blocks & Functions -->
+      <section id="unsafe">
+        <h2>11. Unsafe Blocks &amp; Functions</h2>
+        <p>
+          Ordinary oC code cannot perform operations that the compiler cannot bounds-check or verify. The handful of low-level operations that rely on programmer invariants &mdash; syscalls, foreign C calls, custom allocators, and raw byte overlays &mdash; must be placed inside a lexically scoped <code>unsafe { ... }</code> block, and functions whose callers must uphold a safety contract are declared <code>unsafe fn</code>.
+        </p>
+
+        <h3>Operations Requiring <code>unsafe</code></h3>
+        <ul>
+          <li><strong>Indexing a raw pointer:</strong> <code>p[i]</code> on <code>*T</code> or <code>*mut T</code> (including null pointers such as <code>(0).as(*mut u8)[0]</code>). Use slices (<code>[]T</code>), <code>string</code>, <code>MutBytes</code>, or fixed-array pointers (<code>*[N]T</code>) for bounds-checked indexing.</li>
+          <li><strong>Pointer arithmetic:</strong> <code>p + n</code> and <code>p - n</code> on raw pointers. Use slice sub-slicing (<code>s[i..]</code>) or <code>bytes_sub</code> instead.</li>
+          <li><strong>Casting an integer to a pointer:</strong> any integer-to-pointer cast except the syntactic literal <code>(0).as(*T)</code> or <code>(0).as(*mut T)</code> for null. Variables, constants, expressions like <code>(1 - 1)</code>, and non-zero literals require <code>unsafe</code>.</li>
+          <li><strong>Reinterpreting or widening a pointer cast:</strong> casting between different pointee types (<code>*T</code> to <code>*U</code>) or casting away read-only mutability (<code>*T</code> to <code>*mut T</code>).</li>
+          <li><strong>Calling an <code>extern fn</code> or <code>unsafe fn</code>:</strong> all foreign declarations and functions declared <code>unsafe fn</code> (such as <code>arena_alloc</code> and raw <code>sys_*</code> wrappers).</li>
+        </ul>
+
+        <h3>What Stays Safe</h3>
+        <ul>
+          <li>Creating a null pointer with the literal <code>(0).as(*T)</code> or <code>(0).as(*mut T)</code>.</li>
+          <li>Casting a pointer to an integer (<code>p.as(usize)</code>) or restricting mutability with the same pointee type (<code>*mut T</code> to <code>*T</code>).</li>
+          <li>Dereferencing a typed pointer or reference (<code>*p</code>, <code>p.field</code>), which keeps an explicit null comparison check before every access on both backends.</li>
+          <li>Indexing fixed arrays (<code>[N]T</code>), fixed-array pointers (<code>*[N]T</code>), slices (<code>[]T</code>), <code>string</code>, and <code>MutBytes</code>, which keep bounds checks.</li>
+        </ul>
+
+        <h3>Lexical Scoping &amp; <code>unsafe fn</code></h3>
+        <p>
+          An <code>unsafe { ... }</code> block applies strictly to statements inside its braces; code immediately after the closing <code>}</code> is safe again. The body of an <code>unsafe fn</code> is <strong>not</strong> implicitly unsafe &mdash; raw operations inside it still require their own <code>unsafe { ... }</code> blocks so each unchecked site remains visible to review.
+        </p>
+        <p>
+          <strong><code>unsafe</code> disables nothing else:</strong> checked integer arithmetic, division-by-zero checks, explicit null checks, slice and array bounds checks, type checking, stack/arena lifetime checks, file-descriptor tracking, and taint checking all continue to run inside <code>unsafe</code> blocks.
+        </p>
+
+        <div class="example-card">
+          <div class="example-header">
+            <span class="example-title">Example 10: Scoped <code>unsafe</code> and <code>unsafe fn</code></span>
+            <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+          </div>
+          <div class="example-grid">
+            <div class="code-pane">
+              <div class="pane-label"><span>ACCEPTED</span></div>
+              <pre><code>// Safety: p must point to at least two readable bytes.
+unsafe fn second_byte(p: *u8) -&gt; u8 {
+    unsafe { return (p + 1)[0]; }
+}
+
+fn main() {
+    let s: string = "oC";
+    let mut b: u8 = 0;
+    unsafe { b = second_byte(s.ptr); }
+    print(b);
+}</code></pre>
+            </div>
+            <div class="code-pane">
+              <div class="pane-label"><span>REJECTED OUTSIDE <code>unsafe</code></span></div>
+              <pre data-occ-rejects="error: indexing a raw pointer requires an"><code>fn main() {
+    let s: string = "oC";
+    let p: *u8 = s.ptr;
+    print(p[0]);
+}</code></pre>
+            </div>
+          </div>
+          <div class="explanation-box"><strong>Auditable Boundary:</strong> Every place where memory safety depends on the programmer is marked with <code>unsafe</code>, so reviewers can locate all of them with <code>grep -rn unsafe</code>.</div>
         </div>
       </section>
 
