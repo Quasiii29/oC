@@ -756,10 +756,13 @@ fn handle_lsp(host: i32, exe: string, exe_dir: string, arena: *mut Arena) -> i32
         python = "python";
     }
     let script: string = str_concat(arena, exe_dir, rel);
+    let mut probe: [16]u8 = [0];
     let mut script_ok: bool = false;
-    match file_read_arena(arena, script, 1048576) {
-        Ok(s) => { script_ok = s.len > 0; }
-        Err(_) => {}
+    match file_read_bytes(script, bytes_from_array(&mut probe)) {
+        Ok(n) => { script_ok = n > 0; }
+        Err(e) => {
+            if e == FsError.TooLarge { script_ok = true; }
+        }
     }
     if !is_abs_path(exe) || !script_ok {
         print_stderr("error: occ lsp: the language server (tools/lsp/occ_lsp.py) is not next to this occ; it runs from an oC checkout's bin/ directory");

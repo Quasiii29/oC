@@ -1072,8 +1072,7 @@ fn print_u32_raw(n: u32) {
         v = v / 10;
         if v == 0 { break; }
     }
-    let all: string = string { ptr: (&digits).as(*u8), len: 10 };
-    print_str_raw(all[pos..10]);
+    print_str_raw(digits[pos..10]);
 }
 
 // "file:line:col" for a token.
@@ -1205,34 +1204,34 @@ struct FnEffects {
     // A row per function with a body (16 entries per row for the per-parameter tables), in
     // arrays sized to the program: cap rows (#155).
     cap: usize,
-    names: *mut string,
-    index: *mut u32, // open-addressing hash of names, index_cap slots: 1 + slot, 0 = empty
+    names: []string,
+    index: []u32, // open-addressing hash of names, index_cap slots: 1 + slot, 0 = empty
     index_cap: usize,
-    effects: *mut u8,
+    effects: []i8,
     // borrows[f * 16 + n]: the value returned by function f may point into the arena behind
     // its parameter n (f allocates from it, directly or through its callees).
-    borrows: *mut bool,
+    borrows: []bool,
     // views[f * 16 + n]: the value returned by f may point into the memory its parameter n
     // points to (a view such as trim(s) or s[1..]): it borrows whatever argument n borrows.
-    views: *mut bool,
+    views: []bool,
     // outs[f * 16 + m]: bit n set if f stores into what its pointer parameter m points to a
     // view of its parameter n (split_once's out), so that target then borrows argument n too.
-    outs: *mut u32,
+    outs: []u32,
     // The same two summaries counting only addresses of the memory parameter n points to (n
     // itself, &n.f, n[..]), not values loaded through it: storing a string read from *n is not
     // storing a pointer to *n. fx.addr selects them while they are computed.
-    views_addr: *mut bool,
-    outs_addr: *mut u32,
+    views_addr: []bool,
+    outs_addr: []u32,
     // out_allocs[f * 16 + m]: bit n set if f stores, through its pointer parameter m, memory
     // allocated from the arena behind its parameter n (`*out = arena_alloc(a, 8)`), so the
     // caller's target for m then borrows that arena (#146).
-    out_allocs: *mut u32,
+    out_allocs: []u32,
     addr: bool,
     // esc[f]: bit n set if f may store a view of its parameter n where no pointer parameter
     // names the memory (through a pointer read from memory, a pointer held in a struct, or a
     // local merely derived from a parameter): that argument may outlive the call (#138).
-    esc: *mut u32,
-    esc_addr: *mut u32,
+    esc: []u32,
+    esc_addr: []u32,
     // While one function is summarized: for each parameter m, the names viewing it (loose,
     // pnames[(m * 2) * 512 ..]) and holding its address (pnames[(m * 2 + 1) * 512 ..]).
     pnames: [16384]string,
@@ -1243,20 +1242,20 @@ struct FnEffects {
     // make g look to the escape checker as if it escaped into the program.
     decls: DeclIndex,
     esc_now: bool, // set by fx_find_escapes: the parameter being summarized may escape
-    fd_closes: *mut bool,
-    fd_returns: *mut bool,
-    ret_tainted: *mut bool, // syntactic fallback, for a callee not checked yet (recursion)
+    fd_closes: []bool,
+    fd_returns: []bool,
+    ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
     // Taint summaries recorded while each function is checked (callees are checked first):
     // masks over the function's parameters as in VarInfo.cmd_taint. ret_*: what the result
     // may hold; sink_*: parameters that reach a command / path sink; out_*[f * 16 + m]: what f
     // may store into the memory its parameter m points to.
-    checked: *mut bool,
-    ret_cmd: *mut u32,
-    ret_path: *mut u32,
-    sink_cmd: *mut u32,
-    sink_path: *mut u32,
-    out_cmd: *mut u32,
-    out_path: *mut u32,
+    checked: []bool,
+    ret_cmd: []u32,
+    ret_path: []u32,
+    sink_cmd: []u32,
+    sink_path: []u32,
+    out_cmd: []u32,
+    out_path: []u32,
     // names of the function being summarized whose elements are numbers (s: string, p: *u8,
     // buf: [64]u8): s[i] reads a number, never a view
     scalar_names: [512]string,
@@ -1294,7 +1293,7 @@ struct Validator {
     // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
     // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
     snaps: *mut Arena,
-    snap_base: usize, // snaps.offset when this function's checking started (see vsnap_alloc)
+    snap_depth: usize, // live snapshots in `snaps` (see vsnap_alloc)
     stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
 }
 
@@ -1471,7 +1470,7 @@ fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
-    return fx.effects[f.as(usize) * 16 + idx];
+    return fx.effects[f.as(usize) * 16 + idx].as(u8);
 }
 
 // True if the value returned by `fn_name` may point into the arena passed as argument `idx`.
@@ -1782,15 +1781,16 @@ fn fx_is_ptr_name(fx: *mut FnEffects, name: string) -> bool {
     return false;
 }
 
-// True if expr may point into memory reached from one of the names in `names`: through
-// slicing, casts, fields (but not .len), elements, pointer arithmetic, literals that hold it,
-// or calls whose result is a view of such an argument.
-fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, names: *string, count: usize) -> bool {
+// True if expr may point into memory reached from one of the names in fx.pnames[list * 512 ..]:
+// through slicing, casts, fields (but not .len), elements, pointer arithmetic, literals that hold
+// it, or calls whose result is a view of such an argument.
+fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, list: usize, count: usize) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_IDENT {
+        let base: usize = list * 512;
         let mut i: usize = 0;
         while i < count {
-            if str_eq(names[i], expr.tok.slice) { return true; }
+            if str_eq(fx.pnames[base + i], expr.tok.slice) { return true; }
             i = i + 1;
         }
         return false;
@@ -1803,14 +1803,14 @@ fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, names: *string, count: usi
         if load { return false; } // a value read through a pointer, not an address of its memory
         if expr.tag == NODE_ADDRESS_OF || expr.tag == NODE_SLICE {
             fx.addr = false; // &place, place[..]: an address of whatever memory place is in
-            let r: bool = fx_view_of(fx, expr.left, names, count);
+            let r: bool = fx_view_of(fx, expr.left, list, count);
             fx.addr = true;
             return r;
         }
     }
     if expr.tag == NODE_FIELD_ACCESS {
         if str_eq(expr.tok.slice, "len") { return false; }
-        return fx_view_of(fx, expr.left, names, count);
+        return fx_view_of(fx, expr.left, list, count);
     }
     if expr.tag == NODE_CALL {
         let mut a: *mut AstNode = expr.left;
@@ -1819,21 +1819,21 @@ fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, names: *string, count: usi
             let mut viewed: bool = fx_param_views(fx, expr.tok.slice, ai);
             if fx.addr { viewed = fx_param_views_addr(fx, expr.tok.slice, ai); }
             if viewed {
-                if fx_view_of(fx, a, names, count) { return true; }
+                if fx_view_of(fx, a, list, count) { return true; }
             }
             a = a.next;
             ai = ai + 1;
         }
         return false;
     }
-    let mut list: bool = expr.tag == NODE_STRUCT_INIT;
-    if expr.tag == NODE_ARRAY_INIT { list = true; }
-    if list {
+    let mut is_list: bool = expr.tag == NODE_STRUCT_INIT;
+    if expr.tag == NODE_ARRAY_INIT { is_list = true; }
+    if is_list {
         let mut el: *mut AstNode = expr.left;
         while el != (0).as(*mut AstNode) {
             if expr.tag == NODE_STRUCT_INIT {
-                if fx_view_of(fx, el.left, names, count) { return true; }
-            } else if fx_view_of(fx, el, names, count) { return true; }
+                if fx_view_of(fx, el.left, list, count) { return true; }
+            } else if fx_view_of(fx, el, list, count) { return true; }
             el = el.next;
         }
         return false;
@@ -1841,24 +1841,25 @@ fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, names: *string, count: usi
     if expr.tag == NODE_INDEX {
         // s[i] of a string, *u8 or [N]u8 (any container of numbers) is a number, not a view.
         if fx_scalar_container(fx, fx_root_name(expr.left)) { return false; }
-        return fx_view_of(fx, expr.left, names, count);
+        return fx_view_of(fx, expr.left, list, count);
     }
     let mut passes: bool = expr.tag == NODE_SLICE;
     if expr.tag == NODE_CAST { passes = true; }
     if expr.tag == NODE_ADDRESS_OF { passes = true; }
     if expr.tag == NODE_DEREF { passes = true; }
     if expr.tag == NODE_UNARY { passes = true; }
-    if passes { return fx_view_of(fx, expr.left, names, count); }
+    if passes { return fx_view_of(fx, expr.left, list, count); }
     if expr.tag == NODE_BINARY {
         if is_bool_op_tok(expr.tok.tag) { return false; }
-        if fx_view_of(fx, expr.left, names, count) { return true; }
-        return fx_view_of(fx, expr.right, names, count);
+        if fx_view_of(fx, expr.left, list, count) { return true; }
+        return fx_view_of(fx, expr.right, list, count);
     }
     return false;
 }
 
-// Adds to `names` every local (not of a number type) set from a view of a name already in it.
-fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, names: *mut string, count: *mut usize) {
+// Adds to fx.pnames[list * 512 ..] every local (not of a number type) set from a view of a name already in it.
+fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize) {
+    let base: usize = list * 512;
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         let mut lhs: string = "";
@@ -1878,17 +1879,17 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, names: *mut string, count: *mut
             let mut scalar: bool = is_scalar_value_type(lhs_t);
             if is_float_type_name(lhs_t) { scalar = true; }
             if !scalar {
-                if fx_view_of(fx, rhs, names.as(*string), count[0]) {
+                if fx_view_of(fx, rhs, list, *count) {
                     let mut known: bool = false;
                     let mut i: usize = 0;
-                    while i < count[0] {
-                        if str_eq(names[i], lhs) { known = true; }
+                    while i < *count {
+                        if str_eq(fx.pnames[base + i], lhs) { known = true; }
                         i = i + 1;
                     }
                     if !known {
-                        if count[0] < 512 {
-                            names[count[0]] = lhs;
-                            count[0] = count[0] + 1;
+                        if *count < 512 {
+                            fx.pnames[base + *count] = lhs;
+                            *count = *count + 1;
                         } else {
                             fx.overflow = true;
                         }
@@ -1896,24 +1897,24 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, names: *mut string, count: *mut
                 }
             }
         }
-        fx_taint(fx, cur.left, names, count);
-        fx_taint(fx, cur.right, names, count);
+        fx_taint(fx, cur.left, list, count);
+        fx_taint(fx, cur.right, list, count);
         cur = cur.next;
     }
 }
 
-// Sets out (when a return statement under n returns a view of names) and out_ptr[m] (when
-// a store through pointer parameter m stores one) .
-fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, names: *string, count: usize, params: *mut AstNode, rets: *mut bool, outs: *mut bool) {
+// Sets *rets (when a return statement under n returns a view of list) and outs[m] (when
+// a store through pointer parameter m stores one).
+fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usize, params: *mut AstNode, rets: *mut bool, outs: *mut [16]bool) {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_RETURN {
-            if fx_view_of(fx, cur.left, names, count) { rets[0] = true; }
+            if fx_view_of(fx, cur.left, list, count) { *rets = true; }
         }
         if cur.tag == NODE_ASSIGN {
             if cur.left != (0).as(*mut AstNode) {
                 if cur.left.tag != NODE_IDENT {
-                    if fx_view_of(fx, cur.right, names, count) { fx_store_through(fx, params, cur.left, true, outs); }
+                    if fx_view_of(fx, cur.right, list, count) { fx_store_through(fx, params, cur.left, true, outs); }
                 }
             }
         }
@@ -1926,13 +1927,13 @@ fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, names: *string, count: u
                 let mut mask: u32 = fx_param_outs(fx, cur.tok.slice, ti);
                 if fx.addr { mask = fx_param_outs_addr(fx, cur.tok.slice, ti); }
                 if ti < 16 && ((esc_mask >> ti.as(u32)) & 1) != 0 { // the callee may keep it anywhere
-                    if fx_view_of(fx, ta, names, count) { fx.esc_now = true; }
+                    if fx_view_of(fx, ta, list, count) { fx.esc_now = true; }
                 }
                 let mut sa: *mut AstNode = cur.left;
                 let mut si: u32 = 0;
                 while sa != (0).as(*mut AstNode) && mask != 0 {
                     if si < 16 && ((mask >> si) & 1) != 0 {
-                        if fx_view_of(fx, sa, names, count) { fx_store_through(fx, params, ta, false, outs); }
+                        if fx_view_of(fx, sa, list, count) { fx_store_through(fx, params, ta, false, outs); }
                     }
                     sa = sa.next;
                     si = si + 1;
@@ -1941,8 +1942,8 @@ fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, names: *string, count: u
                 ti = ti + 1;
             }
         }
-        fx_find_escapes(fx, cur.left, names, count, params, rets, outs);
-        fx_find_escapes(fx, cur.right, names, count, params, rets, outs);
+        fx_find_escapes(fx, cur.left, list, count, params, rets, outs);
+        fx_find_escapes(fx, cur.right, list, count, params, rets, outs);
         cur = cur.next;
     }
 }
@@ -1953,7 +1954,7 @@ fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, names: *string, count: u
 // holding m's address, is an out of m: the caller knows that memory. A store through a pointer
 // read from memory, held in a struct, or in a local merely derived from a parameter goes
 // somewhere the caller cannot name: the argument escapes (fx.esc_now).
-fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, is_place: bool, outs: *mut bool) {
+fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, is_place: bool, outs: *mut [16]bool) {
     let mut a: *mut AstNode = e;
     while a.tag == NODE_CAST { a = a.left; }
     let mut place: *mut AstNode = a;
@@ -2192,7 +2193,7 @@ fn fx_fill_names(fx: *mut FnEffects, f: *mut AstNode, n: usize, mode: usize) {
     let mut before: usize = 0;
     while before != count { // locals set from locals set from the parameter, ...
         before = count;
-        fx_taint(fx, f.right, (&mut fx.pnames[list * 512]).as(*mut string), &mut count);
+        fx_taint(fx, f.right, list, &mut count);
     }
     fx.pcount[list] = count;
 }
@@ -2225,13 +2226,12 @@ fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, 
     let mut changed: bool = false;
     let mut mode: usize = 0;
     if fx.addr { mode = 1; }
-    let names: *string = (&fx.pnames[(n * 2 + mode) * 512]).as(*string);
-    let count: usize = fx.pcount[n * 2 + mode];
-    let mut rets: [1]bool = [false];
+    let list: usize = n * 2 + mode;
+    let count: usize = fx.pcount[list];
+    let mut rets: bool = false;
     let mut outs: [16]bool = [false];
-    let mut esc: [1]bool = [false];
     fx.esc_now = false;
-    fx_find_escapes(fx, f.right, names, count, f.left, (&mut rets).as(*mut bool), (&mut outs).as(*mut bool));
+    fx_find_escapes(fx, f.right, list, count, f.left, &mut rets, &mut outs);
     let bit: u32 = 1 << n.as(u32);
     if fx.esc_now {
         if fx.addr {
@@ -2239,7 +2239,7 @@ fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, 
         } else if (fx.esc[slot] & bit) == 0 { fx.esc[slot] = fx.esc[slot] | bit; changed = true; }
     }
     let i: usize = slot * 16 + n;
-    if ret_ptr && rets[0] {
+    if ret_ptr && rets {
         if fx.addr {
             if !fx.views_addr[i] { fx.views_addr[i] = true; changed = true; }
         } else if !fx.views[i] { fx.views[i] = true; changed = true; }
@@ -2379,8 +2379,8 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                     while prm != (0).as(*mut AstNode) {
                         if pi < 16 {
                             if str_eq(prm.tok.slice, name) {
-                                if fx.effects[slot * 16 + pi] < eff {
-                                    fx.effects[slot * 16 + pi] = eff;
+                                if fx.effects[slot * 16 + pi].as(u8) < eff {
+                                    fx.effects[slot * 16 + pi] = eff.as(i8);
                                     changed = true;
                                 }
                                 if allocs {
@@ -4376,12 +4376,14 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         // The right side may not run: afterwards, join the states with and without it,
         // as for an `if` without `else` (a sys_close there may not have happened).
         let mark: usize = v.snaps.offset;
+        let depth: usize = v.snap_depth;
         let skipped: *mut VSnap = vsnap_alloc(v, expr.tok);
         if skipped.as(usize) == 0 { return false; }
         vsnap_take(v, skipped);
         if !check_expr_use(v, expr.right) { return false; }
         vsnap_join(v, skipped);
         v.snaps.offset = mark;
+        v.snap_depth = depth;
         return true;
     }
     let mut bitwise: bool = expr.tok.tag == TOK_AMP;
@@ -5543,9 +5545,11 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     // after_then lives until the end; `before` only until the else branch starts, so it is
     // allocated last and given back then: an else-if chain holds one snapshot per `if` (#164).
     let mark: usize = v.snaps.offset;
+    let depth: usize = v.snap_depth;
     let after_then: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if after_then.as(usize) == 0 { return false; }
     let mid: usize = v.snaps.offset;
+    let mid_depth: usize = v.snap_depth;
     let before: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if before.as(usize) == 0 { return false; }
     vsnap_take(v, before);
@@ -5559,6 +5563,7 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     vsnap_take(v, after_then);
     vsnap_restore(v, before);
     v.snaps.offset = mid; // `before` is not needed again
+    v.snap_depth = mid_depth;
     let else_san: string = apply_if_refinement(v, stmt.left, false);
     let mut else_returns: bool = false;
     if stmt.right != (0).as(*mut AstNode) {
@@ -5576,6 +5581,7 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
         vsnap_join(v, after_then);
     }
     v.snaps.offset = mark;
+    v.snap_depth = depth;
     return true;
 }
 
@@ -5584,20 +5590,25 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
 // the right side of && / ||. Every arm of a match and every `else if` is lowered into the
 // `else` of the one before, so a long match or if chain nests as deeply as it is long.
 fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
-    let size: usize = ((64).as(*VSnap) + 1).as(usize) - 64;
     // At most 1024 live at once: below where the arena (about 1360) or, in a compiler built
     // without optimization, the stack (about 1190 levels) would run out, so every build of the
     // compiler stops at the same place with the same message.
-    let mut p: *mut VSnap = (0).as(*mut VSnap);
-    if (v.snaps.offset - v.snap_base) / size < 1024 { p = arena_alloc(v.snaps, size).as(*mut VSnap); }
-    if p.as(usize) == 0 {
-        print_src_loc(v.srcmap, at);
-        print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
-        print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
-        print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
-        v.has_error = true;
+    if v.snap_depth < 1024 {
+        let r: *mut VSnap!MemError = arena_try_new<VSnap>(v.snaps);
+        match r {
+            Ok(p) => {
+                v.snap_depth = v.snap_depth + 1;
+                return p;
+            }
+            Err(_) => {}
+        }
     }
-    return p;
+    print_src_loc(v.srcmap, at);
+    print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
+    print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
+    print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
+    v.has_error = true;
+    return (0).as(*mut VSnap);
 }
 
 fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
@@ -5608,6 +5619,7 @@ fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
         v.loop_depth = v.loop_depth + 1;
     }
     let mark: usize = v.snaps.offset;
+    let depth: usize = v.snap_depth;
     let head: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if head.as(usize) == 0 { return false; }
     let mut running: bool = true;
@@ -5625,6 +5637,7 @@ fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
     }
     if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; }
     v.snaps.offset = mark;
+    v.snap_depth = depth;
     return true;
 }
 
@@ -6335,7 +6348,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         param_count: 0,
         std_fn: in_std_module(m, f.tok),
         snaps: snaps,
-        snap_base: snaps.offset,
+        snap_depth: 0,
         stmt_expr: (0).as(*mut AstNode),
     };
 
@@ -6528,12 +6541,15 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     // summaries (about 500 bytes a function, and 16 a declaration for fx.decls), then if/loop
     // snapshots (v.snaps, 32 MiB)
     let mut fx_arena: Arena = arena_init(33554432 + 1048576 + n_fns * 1024 + n_decls * 16);
-    let fx_raw: *mut u8 = arena_alloc(&mut fx_arena, 1048576);
-    if fx_raw.as(usize) == 0 {
-        arena_deinit(&mut fx_arena);
-        return false;
+    let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
+    let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
+    match fx_r {
+        Ok(p) => { fx = p; }
+        Err(_) => {
+            arena_deinit(&mut fx_arena);
+            return false;
+        }
     }
-    let fx: *mut FnEffects = fx_raw.as(*mut FnEffects);
     fx.scalar_count = 0;
     fx.overflow = false;
     fx.program = root; // struct field types, to tell an embedded field from a pointer (#138)
@@ -6542,27 +6558,27 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     fx.index_cap = n_fns * 2 + 1; // at most half full
     let fa: *mut Arena = &mut fx_arena; // fresh memory: every table starts zeroed
     fx.decls = decl_index_build(fa, root);
-    fx.names = arena_alloc(fa, n_fns * 16).as(*mut string);
-    fx.index = arena_alloc(fa, fx.index_cap * 4).as(*mut u32);
-    fx.effects = arena_alloc(fa, n_fns * 16).as(*mut u8);
-    fx.borrows = arena_alloc(fa, n_fns * 16).as(*mut bool);
-    fx.views = arena_alloc(fa, n_fns * 16).as(*mut bool);
-    fx.views_addr = arena_alloc(fa, n_fns * 16).as(*mut bool);
-    fx.fd_closes = arena_alloc(fa, n_fns * 16).as(*mut bool);
-    fx.outs = arena_alloc(fa, n_fns * 64).as(*mut u32);
-    fx.outs_addr = arena_alloc(fa, n_fns * 64).as(*mut u32);
-    fx.out_allocs = arena_alloc(fa, n_fns * 64).as(*mut u32);
-    fx.out_cmd = arena_alloc(fa, n_fns * 64).as(*mut u32);
-    fx.out_path = arena_alloc(fa, n_fns * 64).as(*mut u32);
-    fx.esc = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.esc_addr = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.ret_cmd = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.ret_path = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.sink_cmd = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.sink_path = arena_alloc(fa, n_fns * 4).as(*mut u32);
-    fx.fd_returns = arena_alloc(fa, n_fns).as(*mut bool);
-    fx.ret_tainted = arena_alloc(fa, n_fns).as(*mut bool);
-    fx.checked = arena_alloc(fa, n_fns).as(*mut bool);
+    fx.names = arena_slice<string>(fa, n_fns);
+    fx.index = arena_slice<u32>(fa, fx.index_cap);
+    fx.effects = arena_slice<i8>(fa, n_fns * 16);
+    fx.borrows = arena_slice<bool>(fa, n_fns * 16);
+    fx.views = arena_slice<bool>(fa, n_fns * 16);
+    fx.views_addr = arena_slice<bool>(fa, n_fns * 16);
+    fx.fd_closes = arena_slice<bool>(fa, n_fns * 16);
+    fx.outs = arena_slice<u32>(fa, n_fns * 16);
+    fx.outs_addr = arena_slice<u32>(fa, n_fns * 16);
+    fx.out_allocs = arena_slice<u32>(fa, n_fns * 16);
+    fx.out_cmd = arena_slice<u32>(fa, n_fns * 16);
+    fx.out_path = arena_slice<u32>(fa, n_fns * 16);
+    fx.esc = arena_slice<u32>(fa, n_fns);
+    fx.esc_addr = arena_slice<u32>(fa, n_fns);
+    fx.ret_cmd = arena_slice<u32>(fa, n_fns);
+    fx.ret_path = arena_slice<u32>(fa, n_fns);
+    fx.sink_cmd = arena_slice<u32>(fa, n_fns);
+    fx.sink_path = arena_slice<u32>(fa, n_fns);
+    fx.fd_returns = arena_slice<bool>(fa, n_fns);
+    fx.ret_tainted = arena_slice<bool>(fa, n_fns);
+    fx.checked = arena_slice<bool>(fa, n_fns);
     let mut decl: *mut AstNode = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
@@ -6659,7 +6675,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
 
     // Callees are checked before their callers, so each call sees the taint summary of the
     // function it calls (a call back into a function still being checked does not).
-    let by_slot: *mut *mut AstNode = arena_alloc(&mut fx_arena, fx.cap * 8).as(*mut *mut AstNode);
+    let by_slot: []*mut AstNode = arena_slice<*mut AstNode>(&mut fx_arena, fx.cap);
     let mut slot_n: usize = 0;
     decl = root.left;
     while decl != (0).as(*mut AstNode) {
@@ -6676,12 +6692,12 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         }
         decl = decl.next;
     }
-    let seen: *mut bool = arena_alloc(&mut fx_arena, fx.cap).as(*mut bool);
-    let order: *mut usize = arena_alloc(&mut fx_arena, fx.cap * 8).as(*mut usize);
+    let seen: []bool = arena_slice<bool>(&mut fx_arena, fx.cap);
+    let order: []usize = arena_slice<usize>(&mut fx_arena, fx.cap);
     let mut order_n: usize = 0;
     let mut si: usize = 0;
     while si < fx.count {
-        callee_first_order(fx, by_slot.as(**mut AstNode), si, seen, order, &mut order_n);
+        callee_first_order(fx, by_slot, si, seen, order, &mut order_n);
         si = si + 1;
     }
     let mut oi: usize = 0;
@@ -6697,15 +6713,15 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
 }
 
 // Appends slot `s` to `order` after every function it calls (depth first, post-order).
-fn callee_first_order(fx: *mut FnEffects, by_slot: **mut AstNode, s: usize, seen: *mut bool, order: *mut usize, order_n: *mut usize) {
+fn callee_first_order(fx: *mut FnEffects, by_slot: []*mut AstNode, s: usize, seen: []bool, order: []usize, order_n: *mut usize) {
     if seen[s] { return; }
     seen[s] = true;
     callee_first_calls(fx, by_slot, by_slot[s].right, seen, order, order_n);
-    order[order_n[0]] = s;
-    order_n[0] = order_n[0] + 1;
+    order[*order_n] = s;
+    *order_n = *order_n + 1;
 }
 
-fn callee_first_calls(fx: *mut FnEffects, by_slot: **mut AstNode, n: *mut AstNode, seen: *mut bool, order: *mut usize, order_n: *mut usize) {
+fn callee_first_calls(fx: *mut FnEffects, by_slot: []*mut AstNode, n: *mut AstNode, seen: []bool, order: []usize, order_n: *mut usize) {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_CALL {
@@ -7532,7 +7548,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         param_count: 0,
         std_fn: false,
         snaps: (0).as(*mut Arena),
-        snap_base: 0,
+        snap_depth: 0,
         stmt_expr: (0).as(*mut AstNode),
     };
     // Every ordinary declaration, including instances appended while this loop runs.
@@ -8182,12 +8198,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         n_variants = n_variants + 1;
         nv = nv.next;
     }
-    let seen: *mut bool = arena_alloc(e.arena, n_variants + 1).as(*mut bool);
-    let mut si: usize = 0;
-    while si <= n_variants {
-        seen[si] = false;
-        si = si + 1;
-    }
+    let seen: []bool = arena_slice<bool>(e.arena, n_variants + 1);
     let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_head: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_tail: *mut AstNode = (0).as(*mut AstNode);
@@ -8933,11 +8944,10 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
         d = d.next;
     }
     if n < 2 { return; }
-    let all: *mut *mut AstNode = arena_alloc(arena, total * 8).as(*mut *mut AstNode);
-    let structs: *mut *mut AstNode = arena_alloc(arena, n * 8).as(*mut *mut AstNode);
-    let sorted: *mut *mut AstNode = arena_alloc(arena, n * 8).as(*mut *mut AstNode);
-    let state: *mut u8 = arena_alloc(arena, n).as(*mut u8);
-    if all.as(usize) == 0 || structs.as(usize) == 0 || sorted.as(usize) == 0 || state.as(usize) == 0 { return; }
+    let all: []*mut AstNode = arena_slice<*mut AstNode>(arena, total);
+    let structs: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
+    let sorted: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
+    let state: []i8 = arena_slice<i8>(arena, n);
     let mut i: usize = 0;
     let mut k: usize = 0;
     d = root.left;
@@ -8975,7 +8985,7 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
     all[total - 1].next = (0).as(*mut AstNode);
 }
 
-fn order_struct_visit(structs: *mut *mut AstNode, state: *mut u8, n: usize, at: usize, sorted: *mut *mut AstNode, done: *mut usize) {
+fn order_struct_visit(structs: []*mut AstNode, state: []i8, n: usize, at: usize, sorted: []*mut AstNode, done: *mut usize) {
     if state[at] != 0 { return; } // placed, or being placed (a struct cannot hold itself by value)
     state[at] = 1;
     let mut f: *mut AstNode = structs[at].left;
@@ -8994,8 +9004,8 @@ fn order_struct_visit(structs: *mut *mut AstNode, state: *mut u8, n: usize, at: 
         f = f.next;
     }
     state[at] = 2;
-    sorted[done[0]] = structs[at];
-    done[0] = done[0] + 1;
+    sorted[*done] = structs[at];
+    *done = *done + 1;
 }
 
 // Slice types: "[]u8" is string; any other "[]T" is the struct __Slice<T> { ptr, len }.
