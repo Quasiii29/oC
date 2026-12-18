@@ -37,7 +37,17 @@ MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
 TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_]\w*)")
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
             "if", "import", "in", "let", "match", "mut", "packed", "print", "return", "struct", "true",
-            "try", "while"]
+            "try", "unsafe", "while"]
+KEYWORD_DOCS = {
+    "unsafe": (
+        "**`unsafe`** — lexically scoped block (`unsafe { ... }`) permitting raw pointer indexing, "
+        "pointer arithmetic, integer-to-pointer casts (other than literal `(0).as(*T)`), reinterpreting "
+        "or const-to-mut pointer casts, and calls to `extern fn` or `unsafe fn`. "
+        "Does not disable overflow, null, slice bounds, lifetime, descriptor, or taint checks.\n\n"
+        "On a function (`unsafe fn`), marks a safety contract callers must uphold; its body is not "
+        "implicitly unsafe."
+    ),
+}
 # LSP CompletionItemKind of each kind of oC symbol
 COMPLETION_KIND = {"function": 3, "struct": 22, "field": 5, "enum": 13, "variant": 20, "constant": 21,
                    "parameter": 6, "variable": 6, "type_parameter": 25}
@@ -210,7 +220,8 @@ class Index:
         if kind == "function":
             tps = [self.syms[i]["name"] for i in self.children(s, "type_parameter")]
             ps = ["%s: %s" % (self.syms[i]["name"], self.syms[i]["type"]) for i in self.children(s, "parameter")]
-            text = "fn %s%s(%s)" % (name, "<%s>" % ", ".join(tps) if tps else "", ", ".join(ps))
+            prefix = "unsafe fn" if sym.get("unsafe") else "fn"
+            text = "%s %s%s(%s)" % (prefix, name, "<%s>" % ", ".join(tps) if tps else "", ", ".join(ps))
             return text + (" -> " + typ if typ else "")
         if kind == "struct":
             fields = ["    %s: %s," % (self.syms[i]["name"], self.syms[i]["type"]) for i in self.children(s, "field")]
@@ -469,10 +480,25 @@ class Server:
         return [self.location(p, l, c, uri, texts) for p, l, c in places]
 
     def hover(self, params):
-        index, s, _ = self.lookup(params)
-        if s is None:
-            return None
-        return {"contents": {"kind": "markdown", "value": "```oc\n%s\n```" % index.signature(s)}}
+        index, s, uri = self.lookup(params)
+        if s is not None:
+            return {"contents": {"kind": "markdown", "value": "```oc\n%s\n```" % index.signature(s)}}
+        with self.cv:
+            text = self.docs.get(uri, "")
+        pos = params["position"]
+        line_text = self.line(text, pos["line"])
+        idx = str_index(line_text, pos["character"])
+        if idx < len(line_text) and (line_text[idx].isalnum() or line_text[idx] == "_"):
+            a = idx
+            while a > 0 and (line_text[a - 1].isalnum() or line_text[a - 1] == "_"):
+                a -= 1
+            b = idx + 1
+            while b < len(line_text) and (line_text[b].isalnum() or line_text[b] == "_"):
+                b += 1
+            doc = KEYWORD_DOCS.get(line_text[a:b])
+            if doc:
+                return {"contents": {"kind": "markdown", "value": doc}}
+        return None
 
     def document_symbols(self, uri):
         with self.cv:

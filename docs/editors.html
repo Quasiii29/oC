@@ -108,7 +108,7 @@ vim.api.nvim_create_autocmd("FileType", {
     vim.lsp.start({ name = "occ", cmd = { "occ", "lsp" }, root_dir = git and vim.fs.dirname(git) or vim.fs.dirname(file) })
   end,
 })</code></pre>
-        <p>The C syntax is a close fit for colors: add <code>vim.cmd("autocmd FileType oc setlocal syntax=c")</code>.</p>
+        <p>Copy <code>editors/neovim/syntax/oc.vim</code> to <code>~/.config/nvim/syntax/oc.vim</code> for oC syntax highlighting (including <code>unsafe</code>), or fall back to C colors with <code>vim.cmd("autocmd FileType oc setlocal syntax=c")</code>.</p>
       </section>
       <section id="geany">
         <h2>Geany</h2>
