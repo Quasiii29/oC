@@ -7,33 +7,41 @@ import "std/fs.oc";
 
 fn main() -> i32 {
     let mut a: Arena = arena_init(65536);
-    let p: *mut u8 = arena_alloc(&mut a, 64);
-    p[0] = 79;
-    p[1] = 75;
-    print(p[0] + p[1]);                                // 154
+    unsafe {
+        let p: *mut u8 = arena_alloc(&mut a, 64);
+        p[0] = 79;
+        p[1] = 75;
+        print(p[0] + p[1]);                                // 154
+    }
 
     print(write_file("oc_win_test.txt", "hello from kernel32\n")); // true
     let mut buf: [64]u8 = [0];
-    let n: i64 = read_file("oc_win_test.txt", (&mut buf).as(*mut u8), 63);
-    print(n);                                          // 20
-    print(buf);                                        // hello from kernel32
-    print(read_file("no_such_file.txt", (&mut buf).as(*mut u8), 63)); // -1
+    unsafe {
+        let n: i64 = read_file("oc_win_test.txt", (&mut buf).as(*mut u8), 63);
+        print(n);                                          // 20
+        print(buf);                                        // hello from kernel32
+        print(read_file("no_such_file.txt", (&mut buf).as(*mut u8), 63)); // -1
+    }
     print(write_file("oc_win_test.txt", "short\n"));   // true (truncates)
     let mut buf2: [64]u8 = [0];
-    print(read_file("oc_win_test.txt", (&mut buf2).as(*mut u8), 63)); // 6
+    unsafe {
+        print(read_file("oc_win_test.txt", (&mut buf2).as(*mut u8), 63)); // 6
+    }
     print(unlink_file("oc_win_test.txt"));             // true
     print(unlink_file("oc_win_test.txt"));             // false
     match file_write("oc_win_test.txt", "error unions\n") {
         Ok(written) => print(written),                 // 13
         Err(_) => print("write failed"),
     }
-    print(file_read("oc_win_test.txt", (&mut buf2).as(*mut u8), 63) catch 0); // 13
-    match file_read("no_such_file.txt", (&mut buf2).as(*mut u8), 63) {
-        Ok(_) => print("read?"),
-        Err(e) => print(e),                            // 0 (FsError.OpenFailed)
+    unsafe {
+        print(file_read("oc_win_test.txt", (&mut buf2).as(*mut u8), 63) catch 0); // 13
+        match file_read("no_such_file.txt", (&mut buf2).as(*mut u8), 63) {
+            Ok(_) => print("read?"),
+            Err(e) => print(e),                            // 0 (FsError.OpenFailed)
+        }
     }
     print(unlink_file("oc_win_test.txt"));             // true
-    sys_write(1, "raw stdout\n".ptr, 11);
+    unsafe { sys_write(1, "raw stdout\n".ptr, 11); }
     arena_reset(&mut a);
     arena_deinit(&mut a);
     return 0;

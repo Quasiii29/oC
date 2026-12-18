@@ -4,7 +4,7 @@
 struct Pair { a: i64, b: i64 }
 
 fn bump(p: *mut i64) -> i64 {
-    p[0] = p[0] + 100;
+    *p = *p + 100;
     return 1;
 }
 

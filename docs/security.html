@@ -511,11 +511,13 @@ struct Container {
 
 fn escape_chunk(container: &amp;mut Container) {
     let mut temp_arena = arena_init(512);
-    let temp_data = arena_alloc(&amp;mut temp_arena, 32);
-    
-    // Storing a short-lived pointer into a longer-lived structure
-    container.cached_ptr = temp_data;
-    
+    unsafe {
+        let temp_data = arena_alloc(&amp;mut temp_arena, 32);
+
+        // Storing a short-lived pointer into a longer-lived structure
+        container.cached_ptr = temp_data;
+    }
+
     arena_deinit(&amp;mut temp_arena);
     // container.cached_ptr now dangles silently
 }
@@ -560,15 +562,17 @@ struct Packet {
 
 fn main() {
     let mut arena = arena_init(1024);
-    let chunk: &amp;mut Packet = arena_alloc(&amp;mut arena, 64).as(&amp;mut Packet);
-    
-    // Legitimate use...
-    chunk.id = 1337;
+    unsafe {
+        let chunk: &amp;mut Packet = arena_alloc(&amp;mut arena, 64).as(&amp;mut Packet);
 
-    arena_deinit(&amp;mut arena); // Backing memory returned to OS / unmapped
-    
-    // CWE-416: Use-After-Free
-    print(chunk.id); // Reading dangling reference to unmapped or recycled page
+        // Legitimate use...
+        chunk.id = 1337;
+
+        arena_deinit(&amp;mut arena); // Backing memory returned to OS / unmapped
+
+        // CWE-416: Use-After-Free
+        print(chunk.id); // Reading dangling reference to unmapped or recycled page
+    }
 }</code></pre>
             </div>
             <div class="output-pane">
@@ -600,8 +604,10 @@ fn main() {
               <pre data-occ-rejects="cannot return reference to local stack variable &#x27;stolen_ptr&#x27;"><code>fn launder_escape() -&gt; &amp;i32 {
     let local: i32 = 1337;
     let raw_addr: usize = (&amp;local) as usize; // Cast pointer to integer
-    let stolen_ptr: &amp;i32 = raw_addr as &amp;i32; // Cast integer back to pointer
-    return stolen_ptr;                       // Blocked at compile time!
+    unsafe {
+        let stolen_ptr: &amp;i32 = raw_addr as &amp;i32; // Cast integer back to pointer
+        return stolen_ptr;                       // Blocked at compile time!
+    }
 }
 
 fn main() {
@@ -678,15 +684,17 @@ fn main() {
 
 fn reset_exploit() {
     let mut arena = arena_init(1024);
-    let p = arena_alloc(&amp;mut arena, 64);
-    p[0] = 65;
+    unsafe {
+        let p = arena_alloc(&amp;mut arena, 64);
+        p[0] = 65;
 
-    arena_reset(&amp;mut arena); // p is invalidated, arena stays active
+        arena_reset(&amp;mut arena); // p is invalidated, arena stays active
 
-    let victim = arena_alloc(&amp;mut arena, 64);
-    victim[0] = 66;
+        let victim = arena_alloc(&amp;mut arena, 64);
+        victim[0] = 66;
 
-    p[0] = 127; // Use-After-Reset: blocked at compile time!
+        p[0] = 127; // Use-After-Reset: blocked at compile time!
+    }
 }
 
 fn main() {
@@ -867,8 +875,10 @@ fn main() {
               <pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked before return"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 
 fn bad_open(p: *u8) -&gt; i32 {
-    let fd: i32 = sys_open(p, 0, 0);
-    return 0;
+    unsafe {
+        let fd: i32 = sys_open(p, 0, 0);
+        return 0;
+    }
 }
 
 fn main() {
@@ -885,7 +895,7 @@ extern fn system(cmd: *u8) -&gt; i32;
 fn main() {
     let mut a: Arena = arena_init(4096);
     let user: string = env_get(&amp;mut a, "USER_CMD");
-    let _ = system(user.ptr);
+    unsafe { let _ = system(user.ptr); }
     arena_deinit(&amp;mut a);
 }</code></pre>
             </div>

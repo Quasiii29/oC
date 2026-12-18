@@ -1,7 +1,9 @@
 import "../std/net.oc";
 
 fn arm_decoy_probe(port: u16) -> bool {
-    let sfd: i32 = sys_socket(2, 1, 0);
+    let mut sfd: i32 = -1;
+    // Open an IPv4 TCP socket directly to exercise the descriptor tracker.
+    unsafe { sfd = sys_socket(2, 1, 0); }
     if sfd < 0 {
         print("Error: socket creation failed");
         return false;
@@ -14,7 +16,7 @@ fn arm_decoy_probe(port: u16) -> bool {
     } else {
         print("[IoB OK] Decoy port closed/idle.");
     }
-    sys_close(sfd);
+    unsafe { sys_close(sfd); }
     return true;
 }
 

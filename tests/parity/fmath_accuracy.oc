@@ -9,7 +9,7 @@ fn within(got: f64, want: f64, tol: f64) -> bool {
 }
 
 fn report(name: string, ok: i32, n: i32) {
-    sys_write(1, name.ptr, name.len);
+    unsafe { sys_write(1, name.ptr, name.len); }
     print(ok);
     print(n);
 }

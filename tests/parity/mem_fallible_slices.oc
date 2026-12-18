@@ -11,18 +11,20 @@ fn main() {
     let mut a: Arena = arena_init(64);
     print(arena_remaining(&a));
 
-    match arena_try_alloc(&mut a, 16) {
-        Ok(p) => {
-            p[0] = 42;
-            print(p[0]);
+    unsafe {
+        match arena_try_alloc(&mut a, 16) {
+            Ok(p) => {
+                p[0] = 42;
+                print(p[0]);
+            }
+            Err(_) => print("alloc err"),
         }
-        Err(_) => print("alloc err"),
-    }
-    print(arena_remaining(&a));
+        print(arena_remaining(&a));
 
-    match arena_try_alloc(&mut a, 100) {
-        Ok(_) => print("bad oom"),
-        Err(e) => print(e),
+        match arena_try_alloc(&mut a, 100) {
+            Ok(_) => print("bad oom"),
+            Err(e) => print(e),
+        }
     }
 
     let s: string = arena_try_copy(&mut a, "hello") catch "fail";

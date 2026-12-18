@@ -2,11 +2,11 @@
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
 struct S { fd: i32 }
-fn main() {
+fn main() { unsafe {
     let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
     if fd < 0 { return; }
     let mut s: S = S { fd: 0 };
     s.fd = fd;
     sys_close(s.fd);
     print(sys_close(fd));
-}
+} }

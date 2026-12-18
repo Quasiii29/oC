@@ -12,11 +12,11 @@ fn main() {
         let mut bl: FzB = FzB { v: &g0 };
         let sl: *mut *u8 = fz_slot(&mut bl);
         *sl = &x;
-        print(bl.v[0]);
+        print(*bl.v);
         let y: u8 = 8;
         let mut s2: *mut *u8 = sl;
         s2 = fz_slot(&mut bl);
         *s2 = &y;
-        print(bl.v[0]);
+        print(*bl.v);
     }
 }

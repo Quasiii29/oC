@@ -7,12 +7,14 @@ enum FzErr { Fail }
 
 fn fz_open(ok: bool) -> i32!FzErr {
     if !ok { return Err(FzErr.Fail); }
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
-    if fd < 0 { return Err(FzErr.Fail); }
-    return Ok(fd);
+    unsafe {
+        let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+        if fd < 0 { return Err(FzErr.Fail); }
+        return Ok(fd);
+    }
 }
 
-fn fz_closer(fd: i32) { let _ = sys_close(fd); }
+fn fz_closer(fd: i32) { unsafe { let _ = sys_close(fd); } }
 
 fn main() {
     match fz_open(false) {

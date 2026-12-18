@@ -6,8 +6,10 @@ fn main() {
     let pa: *u8 = a.ptr;
     let pb: *u8 = b.ptr;
     print(a.len);   // 3
-    print(pa[3]);   // 0
-    print(pb[3]);   // 0
+    unsafe {
+        print(pa[3]);   // 0
+        print(pb[3]);   // 0
+    }
     print(a);       // abc
     print(b);       // xyz
 }

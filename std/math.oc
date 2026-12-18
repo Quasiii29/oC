@@ -9,10 +9,12 @@ extern fn sys_exit(code: i32);
 
 // Stops the program for an argument outside a function's domain, e.g. ilog2_u64(0).
 fn math_domain_error(what: string) {
-    sys_write(2, "panic: math domain error: ".ptr, 26);
-    sys_write(2, what.ptr, what.len);
-    sys_write(2, "\n".ptr, 1);
-    sys_exit(1);
+    unsafe { // syscall stderr panic write + exit; what.ptr is valid for what.len bytes
+        sys_write(2, "panic: math domain error: ".ptr, 26);
+        sys_write(2, what.ptr, what.len);
+        sys_write(2, "\n".ptr, 1);
+        sys_exit(1);
+    }
 }
 
 // ---------------------------------------------------------------------------------------

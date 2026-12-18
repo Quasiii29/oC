@@ -27,16 +27,21 @@ fn run() -> i32!NetError {
     let mut b: [8]u8 = [0];
 
     // No socket at all.
-    print(sys_net_read(-1, (&mut b).as(*mut u8), 8));
-    print(sys_net_write(-1, "x".ptr, 1));
+    unsafe {
+        print(sys_net_read(-1, (&mut b).as(*mut u8), 8));
+        print(sys_net_write(-1, "x".ptr, 1));
+    }
 
     // A closed socket, reached through a number the checker does not take for its descriptor.
-    let s: i32 = sys_socket(2, 1, 0);
+    let mut s: i32 = -1;
+    unsafe { s = sys_socket(2, 1, 0); }
     if s < 0 { return Err(NetError.SocketFailed); }
     let stale: i32 = s + 0;
     net_close(s);
-    print(sys_net_read(stale, (&mut b).as(*mut u8), 8));
-    print(sys_net_write(stale, "x".ptr, 1));
+    unsafe {
+        print(sys_net_read(stale, (&mut b).as(*mut u8), 8));
+        print(sys_net_write(stale, "x".ptr, 1));
+    }
 
     // A port that was bound and closed: nobody listens there now.
     let mut port: u16 = 0;

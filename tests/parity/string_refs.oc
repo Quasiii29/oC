@@ -1,11 +1,11 @@
 // &/* of a single string: locals, parameters, array elements and fields (#113). The native
 // backend keeps a string as { ptr, len } like C, so writes and reads through the pointer agree.
 struct U { name: string, id: i64 }
-fn set(p: *mut string) { p[0] = "ab"; }
+fn set(p: *mut string) { unsafe { p[0] = "ab"; } }
 fn setd(p: *mut string) { *p = "xyz"; }
 fn n(r: &string) -> usize { return r.len; }
 fn pl(p: *string) -> usize { return p.len; }
-fn p0(p: *string) -> usize { return p[0].len; }
+fn p0(p: *string) -> usize { unsafe { return p[0].len; } }
 fn sl(p: *mut []u8) -> usize { return p.len; }
 fn setsl(p: *mut []u8, b: []u8) { *p = b; }
 fn take(s: string) -> usize { let r: *string = &s; return r.len; }

@@ -6,11 +6,11 @@ extern fn system(c: *u8) -> i32;
 
 fn is_safe_path(p: *u8) -> bool {
     if p.as(usize) == 0 { return false; }
-    return p[0] == 116; // only commands starting with 't' (here: "true")
+    return *p == 116; // only commands starting with 't' (here: "true")
 }
 
 fn run_checked(c: *u8) -> i32 {
-    if is_safe_path(c) { return system(c); }
+    if is_safe_path(c) { unsafe { return system(c); } }
     return -1;
 }
 
@@ -23,10 +23,12 @@ fn pick(a: *u8, b: *u8) -> *u8 {
 }
 
 fn main() {
-    let input: *u8 = sys_argv(1);
-    let mut cmd: *u8 = "false".ptr;
-    set_default(&mut cmd, input);
-    print(system(cmd));
-    print(system(pick(input, "true".ptr)));
-    print(run_checked(input));
+    unsafe {
+        let input: *u8 = sys_argv(1);
+        let mut cmd: *u8 = "false".ptr;
+        set_default(&mut cmd, input);
+        print(system(cmd));
+        print(system(pick(input, "true".ptr)));
+        print(run_checked(input));
+    }
 }

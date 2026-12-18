@@ -33,14 +33,16 @@ fn fz_null() -> *u8 { return "/dev/null".ptr; }
 // A descriptor, or an error without one.
 fn fz_open(ok: bool) -> i32!FzErr {
     if !ok { return Err(FzErr.Fail); }
-    let fd: i32 = sys_open(fz_null(), 0, 0);
-    if fd < 0 { return Err(FzErr.Fail); }
-    return Ok(fd);
+    unsafe {
+        let fd: i32 = sys_open(fz_null(), 0, 0);
+        if fd < 0 { return Err(FzErr.Fail); }
+        return Ok(fd);
+    }
 }
 
-fn fz_opener() -> i32 { return sys_open(fz_null(), 0, 0); }
+fn fz_opener() -> i32 { unsafe { return sys_open(fz_null(), 0, 0); } }
 
-fn fz_closer(fd: i32) { let _ = sys_close(fd); }
+fn fz_closer(fd: i32) { unsafe { let _ = sys_close(fd); } }
 
 fn fz_closer2(fd: i32) {
     let _ = fd + 1;
@@ -48,16 +50,16 @@ fn fz_closer2(fd: i32) {
 }
 
 fn fz_close_defer(fd: i32) {
-    defer { let _ = sys_close(fd); }
+    defer { unsafe { let _ = sys_close(fd); } }
     let _ = fd + 1;
 }
 
 fn fz_maybe_close(fd: i32, c: bool) {
-    if c { let _ = sys_close(fd); }
+    if c { unsafe { let _ = sys_close(fd); } }
 }
 
 fn fz_close_both(fd: i32, c: bool) {
-    if c { let _ = sys_close(fd); } else { let _ = sys_close(fd); }
+    if c { unsafe { let _ = sys_close(fd); } } else { unsafe { let _ = sys_close(fd); } }
 }
 '''
 
@@ -98,18 +100,18 @@ class Gen:
             body.append("let s%d: FzFd = FzFd { fd: %s, n: 1 };" % (k, d))
             h = "s%d.fd" % k
         if closing == "defer":
-            body.append("defer { let _ = sys_close(%s); }" % h)
+            body.append("defer { unsafe { let _ = sys_close(%s); } }" % h)
         if early:
             body.append("if %s { %s }" % (cond, ret))
         explicit = {
-            "direct": ["let _ = sys_close(%s);" % h],
+            "direct": ["unsafe { let _ = sys_close(%s); }" % h],
             "helper": ["fz_closer(%s);" % h],
             "chain": ["fz_closer2(%s);" % h],
             "defer_helper": ["fz_close_defer(%s);" % h],
             "maybe": ["fz_maybe_close(%s, %s);" % (h, cond)],
             "both": ["fz_close_both(%s, %s);" % (h, cond)],
             "none": [],
-            "twice": ["let _ = sys_close(%s);" % h, "let _ = sys_close(%s);" % h],
+            "twice": ["unsafe { let _ = sys_close(%s); }" % h, "unsafe { let _ = sys_close(%s); }" % h],
             "defer": [],
         }[closing]
         body += explicit
@@ -142,7 +144,9 @@ class Gen:
                 head = ["let %s: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;" % d]
             else:
                 head = ["let %s: i32 = fz_open(%s) catch -1;" % (d, rng.choice(["true", "false"]))]
-            if opening in ("direct", "opener"):
+            if opening == "direct":
+                lines = ["unsafe {"] + ["    " + l for l in head + ["if %s < 0 { return; }" % d] + body] + ["}"]
+            elif opening == "opener":
                 lines = head + ["if %s < 0 { return; }" % d] + body
             else:
                 lines = head + ["if %s >= 0 {" % d] + ["    " + l for l in body] + ["}"]

@@ -38,9 +38,9 @@ fn fz_pass(s: string) -> string { return s; }
 
 fn fz_put(o: *mut string, v: string) { *o = v; }
 
-fn fz_run(c: *u8) { let _ = system(c); }
+fn fz_run(c: *u8) { unsafe { let _ = system(c); } }
 
-fn fz_rm(p: *u8) { let _ = sys_unlink(p); }
+fn fz_rm(p: *u8) { unsafe { let _ = sys_unlink(p); } }
 '''
 
 STEPS = ["copy", "view", "concat", "field", "array", "out", "pass", "clean_field", "alias"]
@@ -101,9 +101,9 @@ class Gen:
             cur = w
         sink = rng.choice(SINKS)
         call = {
-            "system": "let _ = system(%s.ptr);" % cur,
-            "unlink": "let _ = sys_unlink(%s.ptr);" % cur,
-            "open": "let %s: i32 = sys_open(%s.ptr, 0, 0);\nif %s >= 0 { let _ = sys_close(%s); }" % (
+            "system": "unsafe { let _ = system(%s.ptr); }" % cur,
+            "unlink": "unsafe { let _ = sys_unlink(%s.ptr); }" % cur,
+            "open": "unsafe {\n    let %s: i32 = sys_open(%s.ptr, 0, 0);\n    if %s >= 0 { let _ = sys_close(%s); }\n}" % (
                 ("f%d" % self.n,) + (cur,) + ("f%d" % self.n,) * 2),
             "run": "fz_run(%s.ptr);" % cur,
             "rm": "fz_rm(%s.ptr);" % cur,

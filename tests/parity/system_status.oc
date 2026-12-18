@@ -4,7 +4,9 @@
 extern fn system(cmd: *u8) -> i32;
 
 fn main() {
-    print(system("exit 3".ptr));
-    print(system("exit 0".ptr));
-    print(system("exit 255".ptr));
+    unsafe {
+        print(system("exit 3".ptr));
+        print(system("exit 0".ptr));
+        print(system("exit 255".ptr));
+    }
 }

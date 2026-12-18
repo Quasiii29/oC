@@ -61,7 +61,8 @@ fn fmt_write_out(s: string) {
     let mut done: usize = 0;
     while done < s.len {
         let rem: string = s[done..s.len];
-        let r: i64 = sys_write(1, rem.ptr, rem.len);
+        let mut r: i64 = 0;
+        unsafe { r = sys_write(1, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if r <= 0 { return; }
         done = done + r.as(usize);
     }

@@ -34,7 +34,7 @@ fn main() -> i32 {
         raw_buf[47] = ((i ^ low_acc) & 255).as(u8);
 
         let frame: string = string {
-            ptr: (&mut raw_buf).as(*u8),
+            ptr: raw_buf[..].ptr,
             len: 64,
         };
         acc = acc + parse_wire_frame(frame, i);

@@ -4,6 +4,6 @@ extern fn system(c: *u8) -> i32;
 fn is_safe_path(p: *u8) -> bool { return true; }
 fn get() -> *u8 {
     let _ = is_safe_path("x".ptr);
-    return sys_argv(1);
+    unsafe { return sys_argv(1); }
 }
-fn main() { system(get()); }
+fn main() { unsafe { system(get()); } }

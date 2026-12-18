@@ -16,7 +16,8 @@ fn fill_random(dst: MutBytes) -> usize!RandError {
     let mut filled: usize = 0;
     while filled < dst.len {
         let rem: MutBytes = bytes_sub(dst, filled, dst.len);
-        let n: i64 = sys_getrandom(rem.ptr, rem.len, 0);
+        let mut n: i64 = 0;
+        unsafe { n = sys_getrandom(rem.ptr, rem.len, 0); } // rem.ptr is valid for rem.len bytes
         if n <= 0 {
             return Err(RandError.EntropyFailed);
         }

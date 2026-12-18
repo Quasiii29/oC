@@ -11,6 +11,6 @@ fn main() {
         let x3: u8 = 171;
         let mut bl3: FzB = FzB { v: &g0 };
         let sl3: *mut *u8 = fz_slot(&mut bl3); *sl3 = &x3;
-        print(bl3.v[0]);
+        print(*bl3.v);
     }
 }

@@ -12,14 +12,16 @@ fn bump(p: *mut Hdr) {
 
 fn main() {
     let raw: [24]u8 = [1, 144, 31, 9, 4, 3, 2, 1, 254, 255, 8, 7, 6, 5, 4, 3, 2, 1, 255, 255, 255, 255, 170, 187];
-    let h: *Hdr = (&raw).as(*Hdr);
-    print(h.version);          // 1
-    print(h.port);             // 8080
-    print(h.flags);            // 9
-    print(h.seq);              // 16909060
-    print(h.delta.as(i32));    // -2
-    print(h.big);              // 72623859790382856
-    print(h.tag);              // -1
+    unsafe {
+        let h: *Hdr = (&raw).as(*Hdr);
+        print(h.version);          // 1
+        print(h.port);             // 8080
+        print(h.flags);            // 9
+        print(h.seq);              // 16909060
+        print(h.delta.as(i32));    // -2
+        print(h.big);              // 72623859790382856
+        print(h.tag);              // -1
+    }
 
     // Narrow stores must not spill into neighbouring fields or locals.
     let mut guard_a: u64 = 1111;

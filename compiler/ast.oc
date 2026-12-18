@@ -75,7 +75,8 @@ fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
     let node: *mut AstNode = arena_try_new<AstNode>(arena) catch (0).as(*mut AstNode);
     if node == (0).as(*mut AstNode) { // never a silent exit (#158)
         print("error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files");
-        sys_exit(1);
+        // Terminate immediately after AST arena exhaustion.
+        unsafe { sys_exit(1); }
     }
     node.tag = tag;
     node.is_unsafe = false;
@@ -165,6 +166,25 @@ fn find_decl(ix: DeclIndex, root: *mut AstNode, name: string, tag: u32) -> *mut 
     while ix.slots[h] != (0).as(*mut AstNode) {
         let d: *mut AstNode = ix.slots[h];
         if (tag == 0 || d.tag == tag) && str_eq(d.tok.slice, name) { return d; }
+        h = (h + 1) % ix.cap;
+    }
+    return (0).as(*mut AstNode);
+}
+
+// The first function definition (NODE_FN with a body) named `name`, or null.
+fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode {
+    if ix.cap == 0 {
+        let mut d: *mut AstNode = root.left;
+        while d != (0).as(*mut AstNode) {
+            if d.tag == NODE_FN && d.right != (0).as(*mut AstNode) && str_eq(d.tok.slice, name) { return d; }
+            d = d.next;
+        }
+        return (0).as(*mut AstNode);
+    }
+    let mut h: usize = decl_slot(name, ix.cap);
+    while ix.slots[h] != (0).as(*mut AstNode) {
+        let d: *mut AstNode = ix.slots[h];
+        if d.tag == NODE_FN && d.right != (0).as(*mut AstNode) && str_eq(d.tok.slice, name) { return d; }
         h = (h + 1) % ix.cap;
     }
     return (0).as(*mut AstNode);

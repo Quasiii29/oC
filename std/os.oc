@@ -31,18 +31,22 @@ extern fn sys_argv(idx: i32) -> *u8;
 extern fn getenv(name: *u8) -> *u8;
 
 fn arg_count() -> usize {
-    let n: i32 = sys_argc();
+    let mut n: i32 = 0;
+    unsafe { n = sys_argc(); } // runtime argc syscall/accessor
     if n <= 0 { return 0; }
     return n.as(usize);
 }
 
 fn arg_at(idx: usize) -> string {
     if idx >= arg_count() { return ""; }
-    let p: *u8 = sys_argv(idx.as(i32));
-    if p.as(usize) == 0 { return ""; }
+    let mut p: *u8 = (0).as(*u8);
     let mut n: usize = 0;
-    while p[n] != 0 {
-        n = n + 1;
+    unsafe { // OS argv[idx] is NUL-terminated for idx < sys_argc()
+        p = sys_argv(idx.as(i32));
+        if p.as(usize) == 0 { return ""; }
+        while p[n] != 0 {
+            n = n + 1;
+        }
     }
     return string { ptr: p, len: n };
 }
@@ -69,11 +73,14 @@ fn env_get(arena: *mut Arena, key: string) -> string {
         i = i + 1;
     }
     kbuf[key.len] = 0;
-    let val: *u8 = getenv((&kbuf).as(*u8));
-    if val.as(usize) == 0 { return ""; }
+    let mut val: *u8 = (0).as(*u8);
     let mut vlen: usize = 0;
-    while val[vlen] != 0 {
-        vlen = vlen + 1;
+    unsafe { // kbuf is NUL-terminated; getenv returns null or a NUL-terminated C string
+        val = getenv(kbuf[..].ptr);
+        if val.as(usize) == 0 { return ""; }
+        while val[vlen] != 0 {
+            vlen = vlen + 1;
+        }
     }
     if vlen == 0 { return ""; }
     let r: MutBytes!MemError = arena_try_bytes(arena, vlen);
@@ -84,7 +91,9 @@ fn env_get(arena: *mut Arena, key: string) -> string {
     }
     i = 0;
     while i < vlen {
-        bytes_set(dst, i, val[i]);
+        let mut ch: u8 = 0;
+        unsafe { ch = val[i]; } // i < vlen, measured up to NUL terminator above
+        bytes_set(dst, i, ch);
         i = i + 1;
     }
     return bytes_view(dst);

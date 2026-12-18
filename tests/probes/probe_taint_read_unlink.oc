@@ -3,6 +3,8 @@ extern fn sys_unlink(path: *u8) -> i32;
 
 fn main() -> i32 {
     let mut b: [64]u8 = [0];
-    let _ = sys_read(0, (&mut b).as(*mut u8), 63);
-    return sys_unlink((&b).as(*u8));
+    unsafe {
+        let _ = sys_read(0, (&mut b).as(*mut u8), 63);
+        return sys_unlink((&b).as(*u8));
+    }
 }
