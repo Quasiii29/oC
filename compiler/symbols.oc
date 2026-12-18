@@ -8,15 +8,15 @@ import "compiler/lexer.oc";
 import "compiler/ast.oc";
 import "compiler/codegen.oc";
 
-let SK_FN: u8 = 1;
-let SK_STRUCT: u8 = 2;
-let SK_FIELD: u8 = 3;
-let SK_ENUM: u8 = 4;
-let SK_VARIANT: u8 = 5;
-let SK_CONST: u8 = 6;
-let SK_PARAM: u8 = 7;
-let SK_LOCAL: u8 = 8;
-let SK_TYPE_PARAM: u8 = 9;
+let SK_FN: i8 = 1;
+let SK_STRUCT: i8 = 2;
+let SK_FIELD: i8 = 3;
+let SK_ENUM: i8 = 4;
+let SK_VARIANT: i8 = 5;
+let SK_CONST: i8 = 6;
+let SK_PARAM: i8 = 7;
+let SK_LOCAL: i8 = 8;
+let SK_TYPE_PARAM: i8 = 9;
 
 let SX_CAP: usize = 131072;     // symbols
 let SX_HASH: usize = 262144;    // slots of the name table and of the brace table (powers of two)
@@ -26,19 +26,19 @@ let SX_NEST: usize = 4096;      // nesting of { } in the source
 struct SymIndex {
     src: string,            // the combined source that every token and type name points into
     m: *SourceMap,
-    lines: *mut usize,      // lines[i]: byte offset where combined line i + 1 starts
+    lines: []usize,         // lines[i]: byte offset where combined line i + 1 starts
     line_count: usize,
-    name: *mut string,
-    kind: *mut u8,
-    pos: *mut usize,        // byte offset of the name in src
-    typ: *mut string,       // declared type (inferred from the initializer if none); for a function its result
-    parent: *mut i32,       // struct of a field, enum of a variant, function of a parameter or local; -1
-    scope_end: *mut usize,  // parameter or local: byte offset of the '}' closing its scope; else 0
+    name: []string,
+    kind: []i8,
+    pos: []usize,           // byte offset of the name in src
+    typ: []string,          // declared type (inferred from the initializer if none); for a function its result
+    parent: []i32,          // struct of a field, enum of a variant, function of a parameter or local; -1
+    scope_end: []usize,     // parameter or local: byte offset of the '}' closing its scope; else 0
     count: usize,
-    hash: *mut u32,         // 1 + symbol: globals by name, fields and variants by owner and name
-    brace_key: *mut usize,  // 1 + byte offset of a '{' ...
-    brace_end: *mut usize,  // ... and the byte offset of the '}' that closes it
-    scope: *mut u32,        // the locals in scope, innermost last
+    hash: []u32,            // 1 + symbol: globals by name, fields and variants by owner and name
+    brace_key: []usize,     // 1 + byte offset of a '{' ...
+    brace_end: []usize,     // ... and the byte offset of the '}' that closes it
+    scope: []u32,           // the locals in scope, innermost last
     depth: usize,
     tparams_from: usize,    // type parameters of the generic being walked: symbols [from, to)
     tparams_to: usize,
@@ -73,7 +73,8 @@ fn buf_append_json_str(b: *mut CodeBuffer, s: string) {
 fn write_all_stdout(s: string) {
     let mut done: usize = 0;
     while done < s.len {
-        let n: i64 = sys_write(1, s.ptr + done, s.len - done);
+        let rem: string = s[done..s.len];
+        let n: i64 = sys_write(1, rem.ptr, rem.len);
         if n == -4 { continue; } // EINTR
         if n <= 0 { return; }
         done = done + n.as(usize);
@@ -110,7 +111,7 @@ fn sx_find(sx: *mut SymIndex, name: string, owner: i32) -> i32 {
     return -1;
 }
 
-fn sx_add(sx: *mut SymIndex, name: string, kind: u8, typ: string, parent: i32) -> i32 {
+fn sx_add(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32) -> i32 {
     let off: i64 = sx_off(sx, name);
     if off < 0 { return -1; }
     if sx.count >= SX_CAP {
@@ -129,7 +130,7 @@ fn sx_add(sx: *mut SymIndex, name: string, kind: u8, typ: string, parent: i32) -
 }
 
 // A global, field or variant: findable by name.
-fn sx_add_named(sx: *mut SymIndex, name: string, kind: u8, typ: string, parent: i32) -> i32 {
+fn sx_add_named(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32) -> i32 {
     let s: i32 = sx_add(sx, name, kind, typ, parent);
     if s < 0 { return s; }
     if sx_find(sx, name, parent) >= 0 { return s; } // a duplicate: the first one keeps the name
@@ -140,7 +141,7 @@ fn sx_add_named(sx: *mut SymIndex, name: string, kind: u8, typ: string, parent: 
 }
 
 // A parameter or local, in scope until the byte offset scope_end.
-fn sx_add_local(sx: *mut SymIndex, name: string, kind: u8, typ: string, parent: i32, scope_end: usize) -> i32 {
+fn sx_add_local(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32, scope_end: usize) -> i32 {
     let s: i32 = sx_add(sx, name, kind, typ, parent);
     if s < 0 { return s; }
     sx.scope_end[s.as(usize)] = scope_end;
@@ -196,7 +197,7 @@ fn sx_brace_slot(off: usize) -> usize {
 
 // Pairs every '{' with its '}' in one pass over the tokens of all modules.
 fn sx_scan_braces(sx: *mut SymIndex, arena: *mut Arena) {
-    let open: *mut usize = arena_alloc(arena, SX_NEST * 8).as(*mut usize);
+    let open: []usize = arena_slice<usize>(arena, SX_NEST);
     let mut depth: usize = 0;
     let mut lex: Lexer = lexer_init(sx.src);
     while true {
@@ -246,7 +247,7 @@ fn sx_lookup(sx: *mut SymIndex, name: string) -> i32 {
     return sx_find(sx, name, -1);
 }
 
-fn sx_global_of_kind(sx: *mut SymIndex, name: string, kind: u8) -> i32 {
+fn sx_global_of_kind(sx: *mut SymIndex, name: string, kind: i8) -> i32 {
     let s: i32 = sx_find(sx, name, -1);
     if s >= 0 && sx.kind[s.as(usize)] == kind { return s; }
     return -1;
@@ -484,7 +485,7 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
     }
 }
 
-fn sx_kind_name(k: u8) -> string {
+fn sx_kind_name(k: i8) -> string {
     if k == SK_FN { return "function"; }
     if k == SK_STRUCT { return "struct"; }
     if k == SK_FIELD { return "field"; }
@@ -511,22 +512,28 @@ fn sx_decl_of(d: *mut AstNode) -> *mut AstNode {
 // and columns count from 1; columns count bytes. False if a table of the index was too small.
 fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
     let mut arena: Arena = arena_init(33554432);
+    let mut nl: usize = 1;
+    let mut i: usize = 0;
+    while i < src.len {
+        if src[i] == 10 { nl = nl + 1; }
+        i = i + 1;
+    }
     let mut sx: SymIndex = SymIndex {
         src: src,
         m: m,
-        lines: (0).as(*mut usize),
-        line_count: 0,
-        name: arena_alloc(&mut arena, SX_CAP * 16).as(*mut string),
-        kind: arena_alloc(&mut arena, SX_CAP).as(*mut u8),
-        pos: arena_alloc(&mut arena, SX_CAP * 8).as(*mut usize),
-        typ: arena_alloc(&mut arena, SX_CAP * 16).as(*mut string),
-        parent: arena_alloc(&mut arena, SX_CAP * 4).as(*mut i32),
-        scope_end: arena_alloc(&mut arena, SX_CAP * 8).as(*mut usize),
+        lines: arena_slice<usize>(&mut arena, nl),
+        line_count: 1,
+        name: arena_slice<string>(&mut arena, SX_CAP),
+        kind: arena_slice<i8>(&mut arena, SX_CAP),
+        pos: arena_slice<usize>(&mut arena, SX_CAP),
+        typ: arena_slice<string>(&mut arena, SX_CAP),
+        parent: arena_slice<i32>(&mut arena, SX_CAP),
+        scope_end: arena_slice<usize>(&mut arena, SX_CAP),
         count: 0,
-        hash: arena_alloc(&mut arena, SX_HASH * 4).as(*mut u32),
-        brace_key: arena_alloc(&mut arena, SX_HASH * 8).as(*mut usize),
-        brace_end: arena_alloc(&mut arena, SX_HASH * 8).as(*mut usize),
-        scope: arena_alloc(&mut arena, SX_SCOPE * 4).as(*mut u32),
+        hash: arena_slice<u32>(&mut arena, SX_HASH),
+        brace_key: arena_slice<usize>(&mut arena, SX_HASH),
+        brace_end: arena_slice<usize>(&mut arena, SX_HASH),
+        scope: arena_slice<u32>(&mut arena, SX_SCOPE),
         depth: 0,
         tparams_from: 0,
         tparams_to: 0,
@@ -534,21 +541,7 @@ fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         first_ref: true,
         overflow: false,
     };
-    let mut i: usize = 0;
-    while i < SX_HASH {
-        sx.hash[i] = 0;
-        sx.brace_key[i] = 0;
-        i = i + 1;
-    }
-    let mut nl: usize = 1;
-    i = 0;
-    while i < src.len {
-        if src[i] == 10 { nl = nl + 1; }
-        i = i + 1;
-    }
-    sx.lines = arena_alloc(&mut arena, nl * 8).as(*mut usize);
     sx.lines[0] = 0;
-    sx.line_count = 1;
     i = 0;
     while i < src.len {
         if src[i] == 10 {

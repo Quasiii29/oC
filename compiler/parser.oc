@@ -2761,7 +2761,7 @@ fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
 // it is built (#160).
 fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNode {
     if v.gen == (0).as(*Generics) {
-        let none: DeclIndex = DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 };
+        let none: DeclIndex = decl_index_empty();
         return find_decl(none, v.program, name, tag);
     }
     return find_decl(v.gen.decls, v.program, name, tag);
@@ -9394,7 +9394,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         sym_types: [""],
         sym_count: 0,
         pre: (0).as(*mut AstNode),
-        fns: DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 },
+        fns: decl_index_empty(),
     };
     // Take the enums out of the program.
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
