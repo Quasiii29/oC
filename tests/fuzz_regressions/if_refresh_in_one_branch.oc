@@ -6,12 +6,12 @@ import "std/mem.oc";
 fn main() {
     let mut a0: Arena = arena_init(4096);
     let c1: bool = false;
-    let mut p0: *mut u8 = arena_alloc(&mut a0, 16);
-    p0[0] = 32;
+    let mut p0: MutBytes = arena_bytes(&mut a0, 16);
+    bytes_set(p0, 0, 32);
     arena_reset(&mut a0);
     if c1 {
-        p0 = arena_alloc(&mut a0, 16);
-        p0[0] = 46;
+        p0 = arena_bytes(&mut a0, 16);
+        bytes_set(p0, 0, 46);
     }
-    print(p0[0]);
+    print(bytes_get(p0, 0));
 }

@@ -38,42 +38,42 @@ class LetCond(Stmt):
 
 
 class LetPtr(Stmt):
-    """let mut v: *mut u8 = <alloc from arena a>; v[0] = k;  via: how it is allocated."""
+    """let mut v: MutBytes = <alloc from arena a>; bytes_set(v, 0, k);  via: how it is allocated."""
     def __init__(self, v, a, k, via=None, cond=None):
         self.v, self.a, self.k, self.via, self.cond = v, a, k, via, cond
 
     def call(self):
         if self.via is None:
-            return "arena_alloc(&mut %s, 16)" % self.a
+            return "arena_bytes(&mut %s, 16)" % self.a
         if self.via == "fz_fresh":
             return "fz_fresh(&mut %s, %s)" % (self.a, self.cond)
         return "%s(&mut %s)" % (self.via, self.a)
 
     def render(self, ind):
-        return [ind + "let mut %s: *mut u8 = %s;" % (self.v, self.call()), ind + "%s[0] = %d;" % (self.v, self.k)]
+        return [ind + "let mut %s: MutBytes = %s;" % (self.v, self.call()), ind + "bytes_set(%s, 0, %d);" % (self.v, self.k)]
 
 
 class Realloc(LetPtr):
-    """v = <alloc from arena a>; v[0] = k;  (v is declared already)"""
+    """v = <alloc from arena a>; bytes_set(v, 0, k);  (v is declared already)"""
     def render(self, ind):
-        return [ind + "%s = %s;" % (self.v, self.call()), ind + "%s[0] = %d;" % (self.v, self.k)]
+        return [ind + "%s = %s;" % (self.v, self.call()), ind + "bytes_set(%s, 0, %d);" % (self.v, self.k)]
 
 
 class CopyVar(Stmt):
-    """dst = src;  (between two pointer or string variables)"""
+    """dst = src;  (between two buffer or string variables)"""
     def __init__(self, dst, src): self.dst, self.src = dst, src
     def render(self, ind): return [ind + "%s = %s;" % (self.dst, self.src)]
 
 
 class LetPick(Stmt):
-    """let mut v: *mut u8 = fz_pick(&mut a, &mut b, cond); v[0] = k;"""
+    """let mut v: MutBytes = fz_pick(&mut a, &mut b, cond); bytes_set(v, 0, k);"""
     def __init__(self, v, a, b, cond, k):
         self.v, self.a, self.b, self.cond, self.k = v, a, b, cond, k
 
     def render(self, ind):
         return [
-            ind + "let mut %s: *mut u8 = fz_pick(&mut %s, &mut %s, %s);" % (self.v, self.a, self.b, self.cond),
-            ind + "%s[0] = %d;" % (self.v, self.k),
+            ind + "let mut %s: MutBytes = fz_pick(&mut %s, &mut %s, %s);" % (self.v, self.a, self.b, self.cond),
+            ind + "bytes_set(%s, 0, %d);" % (self.v, self.k),
         ]
 
 
@@ -122,7 +122,7 @@ class LetHolder(Stmt):
 
 class LetArr(Stmt):
     def __init__(self, r, cells): self.r, self.cells = r, cells
-    def render(self, ind): return [ind + "let mut %s: [2]*mut u8 = [%s, %s];" % (self.r, self.cells[0], self.cells[1])]
+    def render(self, ind): return [ind + "let mut %s: [2]MutBytes = [%s, %s];" % (self.r, self.cells[0], self.cells[1])]
 
 
 class LetView(Stmt):
@@ -187,7 +187,7 @@ class Use(Stmt):
         if self.kind == "parts":
             return [ind + "print(%s.len);" % self.cell]
         if self.kind == "ptr":
-            return [ind + "print(%s[0]);" % self.cell]
+            return [ind + "print(bytes_get(%s, 0));" % self.cell]
         return [ind + "print(%s);" % self.cell]
 
 
@@ -250,20 +250,20 @@ class DeferBlock(Stmt):
 
 
 HELPERS = {
-    "fz_alloc": "fn fz_alloc(a: *mut Arena) -> *mut u8 {\n    return arena_alloc(a, 16);\n}",
-    "fz_alloc2": "fn fz_alloc2(a: *mut Arena) -> *mut u8 {\n    return fz_alloc(a);\n}",
-    "fz_alloc3": "fn fz_alloc3(a: *mut Arena) -> *mut u8 {\n    let p: *mut u8 = fz_alloc2(a);\n    return p;\n}",
-    "fz_fresh": "fn fz_fresh(a: *mut Arena, c: bool) -> *mut u8 {\n    if c {\n        arena_reset(a);\n    }\n    return arena_alloc(a, 16);\n}",
+    "fz_alloc": "fn fz_alloc(a: *mut Arena) -> MutBytes {\n    return arena_bytes(a, 16);\n}",
+    "fz_alloc2": "fn fz_alloc2(a: *mut Arena) -> MutBytes {\n    return fz_alloc(a);\n}",
+    "fz_alloc3": "fn fz_alloc3(a: *mut Arena) -> MutBytes {\n    let p: MutBytes = fz_alloc2(a);\n    return p;\n}",
+    "fz_fresh": "fn fz_fresh(a: *mut Arena, c: bool) -> MutBytes {\n    if c {\n        arena_reset(a);\n    }\n    return arena_bytes(a, 16);\n}",
     "fz_reset_if": "fn fz_reset_if(a: *mut Arena, c: bool) {\n    if c {\n        arena_reset(a);\n    }\n}",
     "fz_str": 'fn fz_str(a: *mut Arena, x: string) -> string {\n    return str_concat(a, x, "+");\n}',
-    "fz_first": "fn fz_first(h: *FzHolder) -> u8 {\n    return h.p[0];\n}",
+    "fz_first": "fn fz_first(h: *FzHolder) -> u8 {\n    return bytes_get(h.p, 0);\n}",
     "fz_len": "fn fz_len(s: string) -> usize {\n    return s.len;\n}",
     "fz_view": "fn fz_view(s: string) -> string {\n    return s[0..1];\n}",
     "fz_total": "fn fz_total(ws: []string) -> usize {\n    let mut n: usize = 0;\n    let mut i: usize = 0;\n"
                 "    while i < ws.len {\n        n = n + ws[i].len;\n        i = i + 1;\n    }\n    return n;\n}",
     "fz_firsts": "fn fz_firsts(ws: [2]string) -> string {\n    return ws[0];\n}",
     "fz_ptrs": "fn fz_ptrs(p: *[2]string) -> usize {\n    return p[1].len;\n}",
-    "fz_pick": "fn fz_pick(a: *mut Arena, b: *mut Arena, c: bool) -> *mut u8 {\n    if c {\n        return arena_alloc(a, 16);\n    }\n    return arena_alloc(b, 16);\n}",
+    "fz_pick": "fn fz_pick(a: *mut Arena, b: *mut Arena, c: bool) -> MutBytes {\n    if c {\n        return arena_bytes(a, 16);\n    }\n    return arena_bytes(b, 16);\n}",
     "fz_bump": "fn fz_bump(p: &mut i32) {\n    *p = *p + 1;\n}",
 }
 HELPER_DEPS = {"fz_alloc2": ["fz_alloc"], "fz_alloc3": ["fz_alloc2", "fz_alloc"]}
@@ -298,7 +298,7 @@ def render(body):
             holder = True
     out = ['import "std/str.oc";', ""]
     if holder or "fz_first" in used:
-        out += ["struct FzHolder {", "    p: *mut u8,", "    s: string,", "}", ""]
+        out += ["struct FzHolder {", "    p: MutBytes,", "    s: string,", "}", ""]
     for name in HELPERS:                       # fixed order: dependencies come first
         if name in used:
             out += [HELPERS[name], ""]

@@ -3,7 +3,7 @@ import "std/mem.oc";
 fn leak_via_defer() -> *mut u8 {
     let mut a: Arena = arena_init(4096);
     defer arena_deinit(&mut a);
-    let p: *mut u8 = arena_alloc(&mut a, 8);
+    let p: *mut u8 = arena_new<u8>(&mut a);
     *p = 42;
     return p;
 }

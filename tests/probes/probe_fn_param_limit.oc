@@ -12,7 +12,7 @@ fn sneaky_deinit(
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&mut a, 8);
+    let p: MutBytes = arena_bytes(&mut a, 8);
     sneaky_deinit(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, &mut a);
-    print(p[0]);
+    print(bytes_get(p, 0));
 }
