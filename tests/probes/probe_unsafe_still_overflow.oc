@@ -1,0 +1,7 @@
+fn main() {
+    let mut x: i32 = 2147483647;
+    unsafe {
+        x = x + 1;
+    }
+    print(x);
+}

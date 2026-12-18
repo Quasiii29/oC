@@ -1,0 +1,8 @@
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut u8 = arena_alloc(&mut a, 16);
+    print(p.as(usize) != 0);
+    arena_deinit(&mut a);
+}

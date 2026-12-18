@@ -218,6 +218,19 @@ COMPILE_REJECT=(
   "probe_escape_holder_value.oc|probe_escape_holder_value.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
   "probe_escape_holder_ptr.oc|probe_escape_holder_ptr.oc:15:5: error: borrowed argument 'buf' does not live long enough ('k' may store it through a pointer that outlives it)"
   "probe_escape_returned_ptr_caller.oc|probe_escape_returned_ptr_caller.oc:11:13: error: borrowed pointer escapes enclosing scope"
+  "probe_unsafe_raw_index.oc|error: indexing a raw pointer requires an"
+  "probe_unsafe_null_index.oc|error: indexing a raw pointer requires an"
+  "probe_unsafe_ptr_arith.oc|error: pointer arithmetic requires an"
+  "probe_unsafe_int_to_ptr.oc|error: casting an integer to a pointer requires an"
+  "probe_unsafe_var_zero_to_ptr.oc|error: casting an integer to a pointer requires an"
+  "probe_unsafe_expr_zero_to_ptr.oc|error: casting an integer to a pointer requires an"
+  "probe_unsafe_pointee_cast.oc|error: casting a pointer to a different pointee type requires an"
+  "probe_unsafe_const_to_mut.oc|error: casting a const pointer to a mutable pointer requires an"
+  "probe_unsafe_extern_call.oc|error: calling extern fn 'foreign_c_fn' requires an"
+  "probe_unsafe_fn_call.oc|error: calling unsafe fn 'arena_alloc' requires an"
+  "probe_unsafe_after_block.oc|error: indexing a raw pointer requires an"
+  "probe_unsafe_fn_body.oc|error: indexing a raw pointer requires an"
+  "probe_unsafe_still_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
 )
 
 RUNTIME_TRAP=(
@@ -285,4 +298,6 @@ RUNTIME_TRAP=(
   "probe_read_u64_be_bounds.oc"
   "probe_write_u32_le_bounds.oc"
   "probe_write_u64_be_bounds.oc"
+  "probe_unsafe_still_overflow.oc"
+  "probe_unsafe_still_slice_bounds.oc"
 )
