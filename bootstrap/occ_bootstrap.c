@@ -400,6 +400,7 @@ static const uint32_t TOK_FOR = 92;
 static const uint32_t TOK_IN = 93;
 static const uint32_t TOK_ANDAND = 94;
 static const uint32_t TOK_OROR = 95;
+static const uint32_t TOK_UNSAFE = 96;
 static const uint32_t TOK_ERROR = 99;
 static const uint32_t NODE_PROGRAM = 1;
 static const uint32_t NODE_FN = 2;
@@ -598,6 +599,7 @@ struct Lexer {
 
 struct AstNode {
     uint32_t tag;
+    bool is_unsafe;
     Token tok;
     oc_string type_name;
     AstNode* left;
@@ -1275,7 +1277,7 @@ AstNode* parse_defer_stmt(Parser* p);
 AstNode* parse_for_stmt(Parser* p);
 AstNode* parse_stmt(Parser* p);
 AstNode* parse_struct_decl(Parser* p, bool is_packed);
-AstNode* parse_fn_decl(Parser* p);
+AstNode* parse_fn_decl(Parser* p, bool is_unsafe);
 void print_str_raw(oc_string s);
 void print_u32_raw(uint32_t n);
 void print_src_pos(SourceMap* m, Token tok);
@@ -3980,6 +3982,9 @@ uint32_t check_keyword(oc_string s) {
     if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("in"), .len = sizeof("in") - 1 })) {
     return TOK_IN;
     }
+    if (str_eq(s, (oc_string){ .ptr = (const uint8_t*)("unsafe"), .len = sizeof("unsafe") - 1 })) {
+    return TOK_UNSAFE;
+    }
     return TOK_IDENT;
 }
 
@@ -4478,6 +4483,7 @@ AstNode* ast_alloc_node(Arena* arena, uint32_t tag, Token tok) {
     sys_exit(((int32_t)1));
     }
     ((__oc_notnull(node))->tag) = tag;
+    ((__oc_notnull(node))->is_unsafe) = false;
     ((__oc_notnull(node))->tok) = tok;
     ((__oc_notnull(node))->type_name) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     ((__oc_notnull(node))->left) = ((AstNode*)(0));
@@ -5264,7 +5270,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool __oc_discard_3169_17 = parse_deeper(p);
+    bool __oc_discard_3173_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -5605,6 +5611,12 @@ AstNode* parse_stmt(Parser* p) {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_LBRACE)) {
     return parse_block(p);
     }
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_UNSAFE)) {
+    parser_advance(p);
+    AstNode* blk = parse_block(p);
+    ((__oc_notnull(blk))->is_unsafe) = true;
+    return blk;
+    }
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_MATCH)) {
     return parse_match_stmt(p);
     }
@@ -5687,10 +5699,11 @@ AstNode* parse_struct_decl(Parser* p, bool is_packed) {
     return node;
 }
 
-AstNode* parse_fn_decl(Parser* p) {
+AstNode* parse_fn_decl(Parser* p, bool is_unsafe) {
     Token fn_tok = parser_expect(p, TOK_FN);
     Token name_tok = parser_expect(p, TOK_IDENT);
     AstNode* fn_node = ast_alloc_node(((__oc_notnull(p))->arena), NODE_FN, name_tok);
+    ((__oc_notnull(fn_node))->is_unsafe) = is_unsafe;
     AstNode* gparams = ((AstNode*)(0));
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_LT)) {
     gparams = parse_generic_params(p);
@@ -12916,12 +12929,17 @@ AstNode* parse_program(Parser* p) {
     size_t prev_idx = ((((__oc_notnull(p))->lex)).index);
     AstNode* decl = ((AstNode*)(0));
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_FN)) {
-    decl = parse_fn_decl(p);
+    decl = parse_fn_decl(p, false);
+    }
+    else {
+    if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_UNSAFE)) {
+    parser_advance(p);
+    decl = parse_fn_decl(p, true);
     }
     else {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_EXTERN)) {
     parser_advance(p);
-    decl = parse_fn_decl(p);
+    decl = parse_fn_decl(p, false);
     }
     else {
     if (__OC_SEQ(((((__oc_notnull(p))->current)).tag), ==, TOK_ENUM)) {
@@ -12960,6 +12978,7 @@ AstNode* parse_program(Parser* p) {
     parser_error(p, ((__oc_notnull(p))->current), (oc_string){ .ptr = (const uint8_t*)("parse error: unexpected at top level:"), .len = sizeof("parse error: unexpected at top level:") - 1 });
     ((__oc_notnull(p))->has_error) = true;
     parser_advance(p);
+    }
     }
     }
     }
@@ -13244,6 +13263,7 @@ AstNode* gx_clone(Generics* g, AstNode* n) {
     return n;
     }
     AstNode* c = ast_alloc_node(((__oc_notnull(g))->arena), ((__oc_notnull(n))->tag), ((__oc_notnull(n))->tok));
+    ((__oc_notnull(c))->is_unsafe) = ((__oc_notnull(n))->is_unsafe);
     ((__oc_notnull(c))->type_name) = ((__oc_notnull(n))->type_name);
     ((__oc_notnull(c))->left) = gx_clone(g, ((__oc_notnull(n))->left));
     ((__oc_notnull(c))->right) = gx_clone(g, ((__oc_notnull(n))->right));
@@ -14412,7 +14432,7 @@ AstNode* dz_arm_body(Errs* e, AstNode* body) {
     if (__OC_SEQ(body, ==, ((AstNode*)(0)))) {
     return body;
     }
-    if (__OC_SEQ(((__oc_notnull(body))->tag), ==, NODE_BLOCK)) {
+    if ((__OC_SEQ(((__oc_notnull(body))->tag), ==, NODE_BLOCK) && (!((__oc_notnull(body))->is_unsafe)))) {
     return dz_stmts(e, ((__oc_notnull(body))->left));
     }
     ((__oc_notnull(body))->next) = ((AstNode*)(0));
@@ -14841,6 +14861,7 @@ AstNode* df_clone_node(Arena* arena, AstNode* n, DfRename* r) {
     return n;
     }
     AstNode* c = ast_alloc_node(arena, ((__oc_notnull(n))->tag), ((__oc_notnull(n))->tok));
+    ((__oc_notnull(c))->is_unsafe) = ((__oc_notnull(n))->is_unsafe);
     ((__oc_notnull(c))->type_name) = ((__oc_notnull(n))->type_name);
     if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_BLOCK)) {
     size_t mark = ((__oc_notnull(r))->count);
@@ -15588,6 +15609,7 @@ AstNode* dz_copy(Errs* e, AstNode* x) {
     return ({ __auto_type __oc_arg166_0 = (e); __auto_type __oc_arg166_1 = (dz_copy(e, ((__oc_notnull(x))->left))); __auto_type __oc_arg166_2 = (((((__oc_notnull(x))->tok)).slice)); __auto_type __oc_arg166_3 = (((__oc_notnull(x))->tok)); dz_field(__oc_arg166_0, __oc_arg166_1, __oc_arg166_2, __oc_arg166_3); });
     }
     AstNode* c = ast_alloc_node(((__oc_notnull(e))->arena), ((__oc_notnull(x))->tag), ((__oc_notnull(x))->tok));
+    ((__oc_notnull(c))->is_unsafe) = ((__oc_notnull(x))->is_unsafe);
     ((__oc_notnull(c))->type_name) = ((__oc_notnull(x))->type_name);
     return c;
 }
@@ -27634,7 +27656,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_21532_25 = __err75;
+    size_t __oc_discard_21549_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     if (__OC_SEQ(sys_mkdtemp(((buf).ptr)), ==, ((int32_t)0))) {
     return bytes_view(bytes_sub(buf, ((size_t)0), ((tmpl).len)));
@@ -27939,7 +27961,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_21783_9 = unlink_file(out_path);
+    bool __oc_discard_21800_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg311_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg311_1 = (shown); print_diags_json(__oc_arg311_0, __oc_arg311_1); });
     arena_deinit((&(arena)));
@@ -28066,8 +28088,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_21912_9 = stderr_write(s);
-    __auto_type __oc_discard_21913_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_21929_9 = stderr_write(s);
+    __auto_type __oc_discard_21930_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -28144,7 +28166,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_21988_13 = unlink_file(vsix);
+    bool __oc_discard_22005_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

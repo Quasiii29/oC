@@ -14,6 +14,7 @@ let TOK_FOR: u32 = 92;
 let TOK_IN: u32 = 93;
 let TOK_ANDAND: u32 = 94; // &&
 let TOK_OROR: u32 = 95;  // ||
+let TOK_UNSAFE: u32 = 96;
 let TOK_ERROR: u32 = 99;
 
 struct Lexer {
@@ -98,6 +99,7 @@ fn check_keyword(s: string) -> u32 {
     if str_eq(s, "defer") { return TOK_DEFER; }
     if str_eq(s, "for") { return TOK_FOR; }
     if str_eq(s, "in") { return TOK_IN; }
+    if str_eq(s, "unsafe") { return TOK_UNSAFE; }
     return TOK_IDENT;
 }
 
