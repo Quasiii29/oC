@@ -1,0 +1,5 @@
+fn main() {
+    let x: u8 = 1;
+    let s: string = string { ptr: &x, len: 100 };
+    print(s[99]);
+}

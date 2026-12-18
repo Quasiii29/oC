@@ -231,6 +231,10 @@ COMPILE_REJECT=(
   "probe_unsafe_after_block.oc|error: indexing a raw pointer requires an"
   "probe_unsafe_fn_body.oc|error: indexing a raw pointer requires an"
   "probe_unsafe_still_uaf.oc|use-after-free: variable 'p' used after arena 'a' was reset"
+  "probe_unsafe_forge_mutbytes.oc|error: constructing a raw memory descriptor directly requires an"
+  "probe_unsafe_forge_string.oc|error: constructing a raw memory descriptor directly requires an"
+  "probe_unsafe_mutate_len.oc|error: mutating a raw memory descriptor field requires an"
+  "probe_arena_buffer_uaf.oc|use-after-free: variable 'saved' used after arena 'a' was deinitialized"
 )
 
 RUNTIME_TRAP=(
@@ -300,4 +304,5 @@ RUNTIME_TRAP=(
   "probe_write_u64_be_bounds.oc"
   "probe_unsafe_still_overflow.oc"
   "probe_unsafe_still_slice_bounds.oc"
+  "probe_bytes_from_array_null.oc"
 )
