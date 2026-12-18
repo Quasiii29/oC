@@ -8,37 +8,37 @@ fn main() -> i32 {
     print("Initial Arena Offset:");
     print(arena.offset);
 
-    let chunk1: *mut u8 = arena_alloc(&mut arena, 16);
-    chunk1[0] = 79;
-    chunk1[1] = 67;
-    chunk1[2] = 0;
+    let chunk1: MutBytes = arena_bytes(&mut arena, 16);
+    bytes_set(chunk1, 0, 79);
+    bytes_set(chunk1, 1, 67);
+    bytes_set(chunk1, 2, 0);
 
     print("After allocating 16 bytes, offset:");
     print(arena.offset);
     print("Chunk1 first byte:");
-    print(chunk1[0]);
+    print(bytes_get(chunk1, 0));
     print("Chunk1 second byte:");
-    print(chunk1[1]);
+    print(bytes_get(chunk1, 1));
 
-    let chunk2: *mut u8 = arena_alloc(&mut arena, 32);
-    chunk2[0] = 42;
+    let chunk2: MutBytes = arena_bytes(&mut arena, 32);
+    bytes_set(chunk2, 0, 42);
 
     print("After allocating 32 bytes, offset:");
     print(arena.offset);
     print("Chunk2 first byte:");
-    print(chunk2[0]);
+    print(bytes_get(chunk2, 0));
 
     arena_reset(&mut arena);
     print("After arena_reset, offset:");
     print(arena.offset);
 
-    let chunk3: *mut u8 = arena_alloc(&mut arena, 8);
-    chunk3[0] = 99;
+    let chunk3: MutBytes = arena_bytes(&mut arena, 8);
+    bytes_set(chunk3, 0, 99);
 
     print("After reallocating 8 bytes into reset arena, offset:");
     print(arena.offset);
     print("Chunk3 first byte:");
-    print(chunk3[0]);
+    print(bytes_get(chunk3, 0));
 
     arena_deinit(&mut arena);
     print("Arena backing buffer unmapped successfully.");

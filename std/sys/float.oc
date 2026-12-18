@@ -13,7 +13,7 @@
 extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
 // Writes the decimal digits of v into buf starting at position n; returns the next position.
-fn fmt_put_u64(buf: *mut u8, n: usize, v: u64) -> usize {
+fn fmt_put_u64(buf: *mut [64]u8, n: usize, v: u64) -> usize {
     let mut tmp: [20]u8 = [0];
     let mut count: usize = 0;
     let mut x: u64 = v;
@@ -36,7 +36,7 @@ fn fmt_put_u64(buf: *mut u8, n: usize, v: u64) -> usize {
 }
 
 // Writes v (0 <= v < 1e15) with six digits after the point, rounded to nearest.
-fn fmt_put_fixed6(buf: *mut u8, n: usize, v: f64) -> usize {
+fn fmt_put_fixed6(buf: *mut [64]u8, n: usize, v: f64) -> usize {
     let mut whole: u64 = v.as(u64);
     let frac: f64 = v - whole.as(f64);
     let mut millionths: u64 = ((frac * 1000000.0) + 0.5).as(u64);
@@ -57,10 +57,11 @@ fn fmt_put_fixed6(buf: *mut u8, n: usize, v: f64) -> usize {
 }
 
 // print's write to stdout: sys_write retries an interrupted write; this also finishes a short one.
-fn fmt_write_out(p: *u8, n: usize) {
+fn fmt_write_out(s: string) {
     let mut done: usize = 0;
-    while done < n {
-        let r: i64 = sys_write(1, (p + done).as(*u8), n - done);
+    while done < s.len {
+        let rem: string = s[done..s.len];
+        let r: i64 = sys_write(1, rem.ptr, rem.len);
         if r <= 0 { return; }
         done = done + r.as(usize);
     }
@@ -68,40 +69,39 @@ fn fmt_write_out(p: *u8, n: usize) {
 
 fn fmt_print_f64(x: f64) {
     if !(x <= x) { // only NaN is not <= itself
-        fmt_write_out("NaN\n".ptr, 4);
+        fmt_write_out("NaN\n");
         return;
     }
-    let mut buf: [48]u8 = [0];
-    let b: *mut u8 = (&mut buf).as(*mut u8);
+    let mut buf: [64]u8 = [0];
     let mut n: usize = 0;
     let mut v: f64 = x;
     if (f64_to_bits(x) >> 63) == 1 { // the sign bit: also set for -0.0, where x < 0.0 is false
-        b[0] = 45; // '-'
+        buf[0] = 45; // '-'
         n = 1;
         v = -v;
     }
     if v > 1.7976931348623157e308 {
-        b[n] = 105;     // 'i'
-        b[n + 1] = 110; // 'n'
-        b[n + 2] = 102; // 'f'
+        buf[n] = 105;     // 'i'
+        buf[n + 1] = 110; // 'n'
+        buf[n + 2] = 102; // 'f'
         n = n + 3;
     } else if v < 1.0e15 {
         if v >= 0.0001 {
-            n = fmt_put_fixed6(b, n, v);
+            n = fmt_put_fixed6(&mut buf, n, v);
         } else if v > 0.0 {
-            n = fmt_put_sci(b, n, v);
+            n = fmt_put_sci(&mut buf, n, v);
         } else {
-            n = fmt_put_fixed6(b, n, 0.0);
+            n = fmt_put_fixed6(&mut buf, n, 0.0);
         }
     } else {
-        n = fmt_put_sci(b, n, v);
+        n = fmt_put_sci(&mut buf, n, v);
     }
-    b[n] = 10; // '\n'
-    fmt_write_out(b.as(*u8), n + 1);
+    buf[n] = 10; // '\n'
+    fmt_write_out(buf[0..n + 1]);
 }
 
 // Writes v (finite, > 0) as d.dddddde+XX.
-fn fmt_put_sci(buf: *mut u8, n: usize, v: f64) -> usize {
+fn fmt_put_sci(buf: *mut [64]u8, n: usize, v: f64) -> usize {
     let mut m: f64 = v;
     let mut e: i32 = 0;
     // Bring m into [1, 10). Large steps first keep the rounding error of the scaling small.

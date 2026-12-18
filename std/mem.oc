@@ -93,13 +93,9 @@ fn arena_try_copy(arena: *mut Arena, src: string) -> string!MemError {
     if src.len == 0 {
         return Ok("");
     }
-    let buf: *mut u8 = try arena_try_alloc(arena, src.len);
-    let mut i: usize = 0;
-    while i < src.len {
-        buf[i] = src[i];
-        i = i + 1;
-    }
-    return Ok(string { ptr: buf.as(*u8), len: src.len });
+    let buf: MutBytes = try arena_try_bytes(arena, src.len);
+    let _ = try bytes_copy(buf, src);
+    return Ok(bytes_view(buf));
 }
 
 // Copy of `src` into `arena`; panics when `arena` is full.

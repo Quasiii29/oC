@@ -188,35 +188,27 @@ fn str_grow(arena: *mut Arena, buf: *mut u8, len: usize, cap: usize) -> *mut u8 
 fn str_concat(arena: *mut Arena, a: string, b: string) -> string {
     let total: usize = a.len + b.len;
     if total == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, total);
-    let mut i: usize = 0;
-    while i < a.len {
-        buf[i] = a[i];
-        i = i + 1;
-    }
-    let mut j: usize = 0;
-    while j < b.len {
-        buf[a.len + j] = b[j];
-        j = j + 1;
-    }
-    return string { ptr: buf.as(*u8), len: total };
+    let buf: MutBytes = arena_bytes(arena, total);
+    let _ = bytes_copy(buf, a) catch 0;
+    let _ = bytes_copy(bytes_sub(buf, a.len, total), b) catch 0;
+    return bytes_view(buf);
 }
 
 // s repeated n times.
 fn str_repeat(arena: *mut Arena, s: string, n: usize) -> string {
     let total: usize = s.len * n;
     if total == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, total);
+    let buf: MutBytes = arena_bytes(arena, total);
     let mut pos: usize = 0;
     while pos < total {
-        buf[pos] = s[pos % s.len];
+        bytes_set(buf, pos, s[pos % s.len]);
         pos = pos + 1;
     }
-    return string { ptr: buf.as(*u8), len: total };
+    return bytes_view(buf);
 }
 
 // parts[0], sep, parts[1], sep, ... parts[count - 1]. `parts` points to an array of
-// strings: str_join(&mut a, (&words).as(*string), 3, ", ").
+// strings: str_join(&mut a, (&words).as(*string), 3, ", "). Prefer str_join_slice.
 fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> string {
     if count == 0 { return ""; }
     let mut total: usize = sep.len * (count - 1);
@@ -226,28 +218,20 @@ fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> str
         i = i + 1;
     }
     if total == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, total);
+    let buf: MutBytes = arena_bytes(arena, total);
     let mut pos: usize = 0;
     i = 0;
     while i < count {
         if i > 0 {
-            let mut k: usize = 0;
-            while k < sep.len {
-                buf[pos] = sep[k];
-                pos = pos + 1;
-                k = k + 1;
-            }
+            let _ = bytes_copy(bytes_sub(buf, pos, total), sep) catch 0;
+            pos = pos + sep.len;
         }
         let part: string = parts[i];
-        let mut k: usize = 0;
-        while k < part.len {
-            buf[pos] = part[k];
-            pos = pos + 1;
-            k = k + 1;
-        }
+        let _ = bytes_copy(bytes_sub(buf, pos, total), part) catch 0;
+        pos = pos + part.len;
         i = i + 1;
     }
-    return string { ptr: buf.as(*u8), len: total };
+    return bytes_view(buf);
 }
 
 // s with every occurrence of `from` replaced by `to`, scanning left to right without
@@ -267,7 +251,7 @@ fn str_replace(arena: *mut Arena, s: string, from: string, to: string) -> string
     }
     let total: usize = (s.len - (count * from.len)) + (count * to.len);
     if total == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, total);
+    let buf: MutBytes = arena_bytes(arena, total);
     let mut pos: usize = 0;
     let mut i: usize = 0;
     while i < s.len {
@@ -278,42 +262,38 @@ fn str_replace(arena: *mut Arena, s: string, from: string, to: string) -> string
             }
         }
         if hit {
-            let mut k: usize = 0;
-            while k < to.len {
-                buf[pos] = to[k];
-                pos = pos + 1;
-                k = k + 1;
-            }
+            let _ = bytes_copy(bytes_sub(buf, pos, total), to) catch 0;
+            pos = pos + to.len;
             i = i + from.len;
         } else {
-            buf[pos] = s[i];
+            bytes_set(buf, pos, s[i]);
             pos = pos + 1;
             i = i + 1;
         }
     }
-    return string { ptr: buf.as(*u8), len: total };
+    return bytes_view(buf);
 }
 
 fn str_to_upper(arena: *mut Arena, s: string) -> string {
     if s.len == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, s.len);
+    let buf: MutBytes = arena_bytes(arena, s.len);
     let mut i: usize = 0;
     while i < s.len {
-        buf[i] = to_upper(s[i]);
+        bytes_set(buf, i, to_upper(s[i]));
         i = i + 1;
     }
-    return string { ptr: buf.as(*u8), len: s.len };
+    return bytes_view(buf);
 }
 
 fn str_to_lower(arena: *mut Arena, s: string) -> string {
     if s.len == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, s.len);
+    let buf: MutBytes = arena_bytes(arena, s.len);
     let mut i: usize = 0;
     while i < s.len {
-        buf[i] = to_lower(s[i]);
+        bytes_set(buf, i, to_lower(s[i]));
         i = i + 1;
     }
-    return string { ptr: buf.as(*u8), len: s.len };
+    return bytes_view(buf);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -332,7 +312,7 @@ fn str_to_lower(arena: *mut Arena, s: string) -> string {
 
 struct StrBuf {
     arena: *mut Arena,
-    buf: *mut u8,
+    buf: MutBytes,
     len: usize,
     cap: usize,
 }
@@ -340,34 +320,30 @@ struct StrBuf {
 fn strbuf_init(arena: *mut Arena, cap: usize) -> StrBuf {
     let mut c: usize = cap;
     if c < 16 { c = 16; }
-    return StrBuf { arena: arena, buf: str_alloc(arena, c), len: 0, cap: c };
+    return StrBuf { arena: arena, buf: arena_bytes(arena, c), len: 0, cap: c };
 }
 
 fn strbuf_push(b: *mut StrBuf, c: u8) {
     if b.len == b.cap {
-        b.buf = str_grow(b.arena, b.buf, b.len, b.cap);
         b.cap = b.cap * 2;
+        b.buf = arena_grow_bytes(b.arena, b.buf, b.len, b.cap);
     }
-    b.buf[b.len] = c;
+    bytes_set(b.buf, b.len, c);
     b.len = b.len + 1;
 }
 
 fn strbuf_push_str(b: *mut StrBuf, s: string) {
     while b.len + s.len > b.cap {
-        b.buf = str_grow(b.arena, b.buf, b.len, b.cap);
         b.cap = b.cap * 2;
+        b.buf = arena_grow_bytes(b.arena, b.buf, b.len, b.cap);
     }
-    let mut i: usize = 0;
-    while i < s.len {
-        b.buf[b.len + i] = s[i];
-        i = i + 1;
-    }
+    let _ = bytes_copy(bytes_sub(b.buf, b.len, b.cap), s) catch 0;
     b.len = b.len + s.len;
 }
 
 // A view of what has been pushed so far (no copy).
 fn strbuf_to_string(b: *StrBuf) -> string {
-    return string { ptr: b.buf.as(*u8), len: b.len };
+    return bytes_view(bytes_sub(b.buf, 0, b.len));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -507,13 +483,13 @@ fn parse_i64(s: string) -> ParsedI64 { return parse_i64_radix(s, 10); }
 
 // Writes the digits of v in base `radix` (2 to 16, lowercase) ending just before buf[end];
 // returns the index of the first digit.
-fn fmt_digits_back(buf: *mut u8, end: usize, v: u64, radix: u64) -> usize {
+fn fmt_digits_back(buf: MutBytes, end: usize, v: u64, radix: u64) -> usize {
     let mut pos: usize = end;
     let mut x: u64 = v;
     while pos > 0 {
         pos = pos - 1;
         let d: u64 = x % radix;
-        if d < 10 { buf[pos] = (48 + d).as(u8); } else { buf[pos] = (87 + d).as(u8); }
+        if d < 10 { bytes_set(buf, pos, (48 + d).as(u8)); } else { bytes_set(buf, pos, (87 + d).as(u8)); }
         x = x / radix;
         if x == 0 { break; }
     }
@@ -523,22 +499,18 @@ fn fmt_digits_back(buf: *mut u8, end: usize, v: u64, radix: u64) -> usize {
 // Text of n (base 10, or 16 for the hex variants: lowercase, no 0x prefix, no padding).
 fn int_text(arena: *mut Arena, neg: bool, mag: u64, radix: u64) -> string {
     let mut tmp: [24]u8 = [0];
-    let start: usize = fmt_digits_back((&mut tmp).as(*mut u8), 24, mag, radix);
+    let tb: MutBytes = bytes_from_array(&mut tmp);
+    let start: usize = fmt_digits_back(tb, 24, mag, radix);
     let mut len: usize = 24 - start;
     if neg { len = len + 1; }
-    let buf: *mut u8 = str_alloc(arena, len);
+    let buf: MutBytes = arena_bytes(arena, len);
     let mut pos: usize = 0;
     if neg {
-        buf[0] = 45;
+        bytes_set(buf, 0, 45);
         pos = 1;
     }
-    let mut i: usize = start;
-    while i < 24 {
-        buf[pos] = tmp[i];
-        pos = pos + 1;
-        i = i + 1;
-    }
-    return string { ptr: buf.as(*u8), len: len };
+    let _ = bytes_copy(bytes_sub(buf, pos, len), bytes_view(bytes_sub(tb, start, 24))) catch 0;
+    return bytes_view(buf);
 }
 
 // Magnitude of n as u64, correct for the most negative i64 too.
@@ -558,10 +530,10 @@ fn print_str(s: string) {
 
 fn print_int_text(neg: bool, mag: u64, radix: u64) {
     let mut tmp: [24]u8 = [0];
-    let start: usize = fmt_digits_back((&mut tmp).as(*mut u8), 24, mag, radix);
+    let tb: MutBytes = bytes_from_array(&mut tmp);
+    let start: usize = fmt_digits_back(tb, 24, mag, radix);
     if neg { sys_write(1, "-".ptr, 1); }
-    let all: string = string { ptr: (&tmp).as(*u8), len: 24 };
-    print_str(all[start..24]);
+    print_str(bytes_view(bytes_sub(tb, start, 24)));
 }
 
 fn print_u64(n: u64) { print_int_text(false, n, 10); }
@@ -585,14 +557,6 @@ fn str_panic(msg: string) {
     sys_exit(1);
 }
 
-// Room for n strings in the arena (16 bytes each on both backends), the backing of a
-// []string. An empty slice still gets a valid pointer.
-fn str_parts(arena: *mut Arena, n: usize) -> *mut string {
-    let mut bytes: usize = n * 16;
-    if bytes == 0 { bytes = 16; }
-    return str_alloc(arena, bytes).as(*mut string);
-}
-
 // The parts of s between occurrences of sep, left to right without overlaps:
 // "a,b,,c" at "," is ["a", "b", "", "c"]. A separator at either end gives an empty first
 // or last part, a string without one gives [s], and "" gives [""]. An empty separator is a
@@ -609,7 +573,7 @@ fn str_split(arena: *mut Arena, s: string, sep: string) -> []string {
             i = i + 1;
         }
     }
-    let parts: *mut string = str_parts(arena, n);
+    let parts: []string = arena_slice<string>(arena, n);
     let mut k: usize = 0;
     let mut start: usize = 0;
     i = 0;
@@ -624,7 +588,7 @@ fn str_split(arena: *mut Arena, s: string, sep: string) -> []string {
         }
     }
     parts[k] = s[start..s.len];
-    return __Slice<string> { ptr: parts, len: n };
+    return parts;
 }
 
 // The lines of s without their line breaks ("\n" or "\r\n"). A final line break ends the
@@ -640,7 +604,7 @@ fn str_lines(arena: *mut Arena, s: string) -> []string {
     if s.len > 0 {
         if s[s.len - 1] != 10 { n = n + 1; }
     }
-    let parts: *mut string = str_parts(arena, n);
+    let parts: []string = arena_slice<string>(arena, n);
     let mut k: usize = 0;
     let mut start: usize = 0;
     i = 0;
@@ -661,12 +625,33 @@ fn str_lines(arena: *mut Arena, s: string) -> []string {
         if s[end - 1] == 13 { end = end - 1; }
         parts[k] = s[start..end];
     }
-    return __Slice<string> { ptr: parts, len: n };
+    return parts;
 }
 
 // parts[0], sep, parts[1], ... in one new string: str_join_slice(&mut a, words[0..3], ", ").
 fn str_join_slice(arena: *mut Arena, parts: []string, sep: string) -> string {
-    return str_join(arena, parts.ptr.as(*string), parts.len, sep);
+    if parts.len == 0 { return ""; }
+    let mut total: usize = sep.len * (parts.len - 1);
+    let mut i: usize = 0;
+    while i < parts.len {
+        total = total + parts[i].len;
+        i = i + 1;
+    }
+    if total == 0 { return ""; }
+    let buf: MutBytes = arena_bytes(arena, total);
+    let mut pos: usize = 0;
+    i = 0;
+    while i < parts.len {
+        if i > 0 {
+            let _ = bytes_copy(bytes_sub(buf, pos, total), sep) catch 0;
+            pos = pos + sep.len;
+        }
+        let part: string = parts[i];
+        let _ = bytes_copy(bytes_sub(buf, pos, total), part) catch 0;
+        pos = pos + part.len;
+        i = i + 1;
+    }
+    return bytes_view(buf);
 }
 
 // Index of the first occurrence of needle at or after start, or -1 (also when start is past
@@ -726,44 +711,27 @@ fn str_cmp(a: string, b: string) -> i32 {
 // columns. A string already that wide is returned as it is (a view of s, nothing allocated).
 fn pad_left(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
     if s.len >= width { return s; }
-    let buf: *mut u8 = str_alloc(arena, width);
+    let buf: MutBytes = arena_bytes(arena, width);
     let pad: usize = width - s.len;
-    let mut i: usize = 0;
-    while i < pad {
-        buf[i] = fill;
-        i = i + 1;
-    }
-    while i < width {
-        buf[i] = s[i - pad];
-        i = i + 1;
-    }
-    return string { ptr: buf.as(*u8), len: width };
+    bytes_fill(bytes_sub(buf, 0, pad), fill);
+    let _ = bytes_copy(bytes_sub(buf, pad, width), s) catch 0;
+    return bytes_view(buf);
 }
 
 fn pad_right(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
     if s.len >= width { return s; }
-    let buf: *mut u8 = str_alloc(arena, width);
-    let mut i: usize = 0;
-    while i < s.len {
-        buf[i] = s[i];
-        i = i + 1;
-    }
-    while i < width {
-        buf[i] = fill;
-        i = i + 1;
-    }
-    return string { ptr: buf.as(*u8), len: width };
+    let buf: MutBytes = arena_bytes(arena, width);
+    let _ = bytes_copy(buf, s) catch 0;
+    bytes_fill(bytes_sub(buf, s.len, width), fill);
+    return bytes_view(buf);
 }
 
 // Builder helpers: numbers go straight into the buffer (no temporary string per number).
 fn strbuf_push_u64(b: *mut StrBuf, n: u64) {
     let mut tmp: [24]u8 = [0];
-    let start: usize = fmt_digits_back((&mut tmp).as(*mut u8), 24, n, 10);
-    let mut i: usize = start;
-    while i < 24 {
-        strbuf_push(b, tmp[i]);
-        i = i + 1;
-    }
+    let tb: MutBytes = bytes_from_array(&mut tmp);
+    let start: usize = fmt_digits_back(tb, 24, n, 10);
+    strbuf_push_str(b, bytes_view(bytes_sub(tb, start, 24)));
 }
 
 fn strbuf_push_i64(b: *mut StrBuf, n: i64) {

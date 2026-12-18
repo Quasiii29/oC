@@ -76,12 +76,16 @@ fn env_get(arena: *mut Arena, key: string) -> string {
         vlen = vlen + 1;
     }
     if vlen == 0 { return ""; }
-    let dst: *mut u8 = arena_alloc(arena, vlen);
-    if dst.as(usize) == 0 { return ""; }
+    let r: MutBytes!MemError = arena_try_bytes(arena, vlen);
+    let mut dst: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    match r {
+        Ok(b) => { dst = b; }
+        Err(_) => { return ""; }
+    }
     i = 0;
     while i < vlen {
-        dst[i] = val[i];
+        bytes_set(dst, i, val[i]);
         i = i + 1;
     }
-    return string { ptr: dst.as(*u8), len: vlen };
+    return bytes_view(dst);
 }

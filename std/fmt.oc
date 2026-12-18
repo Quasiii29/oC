@@ -25,7 +25,7 @@ struct FmtExact {
 }
 
 // l[0..n] *= f (f < 2^32), little-endian 32-bit limbs. Returns the new length.
-fn fmt_big_mul(l: *mut u32, n: usize, f: u64) -> usize {
+fn fmt_big_mul(l: []u32, n: usize, f: u64) -> usize {
     let mut carry: u64 = 0;
     let mut i: usize = 0;
     while i < n {
@@ -42,7 +42,7 @@ fn fmt_big_mul(l: *mut u32, n: usize, f: u64) -> usize {
 }
 
 // l[0..n] /= 10^9; returns the remainder.
-fn fmt_big_div1e9(l: *mut u32, n: usize) -> u64 {
+fn fmt_big_div1e9(l: []u32, n: usize) -> u64 {
     let mut rem: u64 = 0;
     let mut i: usize = n;
     while i > 0 {
@@ -57,7 +57,7 @@ fn fmt_big_div1e9(l: *mut u32, n: usize) -> u64 {
 // The exact decimal expansion of v (finite, > 0): its digits go to `d` (no leading zeros)
 // and v = digits / 10^shift. A double is a binary fraction, so the expansion terminates;
 // it has at most 767 digits.
-fn fmt_exact_digits(v: f64, d: *mut u8) -> FmtExact {
+fn fmt_exact_digits(v: f64, d: *mut [800]u8) -> FmtExact {
     // v = mant * 2^e with mant an integer in [2^52, 2^53). Scaling by 2 is exact here.
     let mut m: f64 = v;
     let mut e: i32 = 0;
@@ -75,7 +75,7 @@ fn fmt_exact_digits(v: f64, d: *mut u8) -> FmtExact {
         e = e + 1;
     }
     let mut limbs: [84]u32 = [0]; // 2^53 * 5^1074 needs 80 limbs
-    let l: *mut u32 = (&mut limbs).as(*mut u32);
+    let l: []u32 = limbs[..];
     l[0] = (mant & 4294967295).as(u32);
     l[1] = (mant >> 32).as(u32);
     let mut n: usize = 2;
@@ -131,11 +131,11 @@ fn fmt_exact_digits(v: f64, d: *mut u8) -> FmtExact {
 }
 
 // Writes v (finite, > 0) with p (1 to 40) significant digits, like C's %.<p>g.
-fn fmt_put_g(o: *mut u8, start: usize, v: f64, p: usize) -> usize {
+fn fmt_put_g(o: *mut [64]u8, start: usize, v: f64, p: usize) -> usize {
     let mut dig: [800]u8 = [0];
     // Digits are read back from `dig` itself: copying them out through the pointer would
     // look to the validator like a stack pointer escaping into `o`.
-    let ex: FmtExact = fmt_exact_digits(v, (&mut dig).as(*mut u8));
+    let ex: FmtExact = fmt_exact_digits(v, &mut dig);
     let mut x10: i32 = (ex.len.as(i32) - 1) - ex.shift; // v = d.ddd * 10^x10
     let mut len: usize = ex.len;
     if len > p {
@@ -248,7 +248,7 @@ fn fmt_put_g(o: *mut u8, start: usize, v: f64, p: usize) -> usize {
 
 // Writes x with `digits` significant digits (1 to 40) to o, which must hold 64 bytes; returns
 // the length. The text of print_f64 without the newline.
-fn fmt_format_f64(o: *mut u8, x: f64, digits: u32) -> usize {
+fn fmt_format_f64(o: *mut [64]u8, x: f64, digits: u32) -> usize {
     if !(x <= x) {
         o[0] = 78; // NaN
         o[1] = 97;
@@ -280,34 +280,23 @@ fn fmt_format_f64(o: *mut u8, x: f64, digits: u32) -> usize {
 
 fn print_f64(x: f64, digits: u32) {
     let mut out: [64]u8 = [0];
-    let o: *mut u8 = (&mut out).as(*mut u8);
-    let n: usize = fmt_format_f64(o, x, digits);
-    o[n] = 10;
-    fmt_write_out(o.as(*u8), n + 1);
+    let n: usize = fmt_format_f64(&mut out, x, digits);
+    out[n] = 10;
+    fmt_write_out(out[0..n + 1]);
 }
 
 // Pushes the text of print_f64(x, digits), without the newline, onto a string builder.
 fn strbuf_push_f64(b: *mut StrBuf, x: f64, digits: u32) {
     let mut out: [64]u8 = [0];
-    let n: usize = fmt_format_f64((&mut out).as(*mut u8), x, digits);
-    let mut i: usize = 0;
-    while i < n {
-        strbuf_push(b, out[i]);
-        i = i + 1;
-    }
+    let n: usize = fmt_format_f64(&mut out, x, digits);
+    strbuf_push_str(b, out[0..n]);
 }
 
 // The text of print_f64(x, digits), without the newline, in the arena.
 fn f64_to_str(arena: *mut Arena, x: f64, digits: u32) -> string {
     let mut out: [64]u8 = [0];
-    let n: usize = fmt_format_f64((&mut out).as(*mut u8), x, digits);
-    let buf: *mut u8 = str_alloc(arena, n);
-    let mut i: usize = 0;
-    while i < n {
-        buf[i] = out[i];
-        i = i + 1;
-    }
-    return string { ptr: buf.as(*u8), len: n };
+    let n: usize = fmt_format_f64(&mut out, x, digits);
+    return arena_copy(arena, out[0..n]);
 }
 
 // ---------------------------------------------------------------------------------------
@@ -334,7 +323,7 @@ struct ParsedF64 {
 // Big integers below are little-endian 32-bit limbs; a length counts limbs up to the
 // highest nonzero one.
 
-fn big_norm(l: *mut u32, n: usize) -> usize {
+fn big_norm(l: []u32, n: usize) -> usize {
     let mut len: usize = n;
     while len > 0 {
         if l[len - 1] != 0 { break; }
@@ -344,7 +333,7 @@ fn big_norm(l: *mut u32, n: usize) -> usize {
 }
 
 // l = l * f + add (f, add < 2^32).
-fn big_mul_add(l: *mut u32, n: usize, f: u64, add: u64) -> usize {
+fn big_mul_add(l: []u32, n: usize, f: u64, add: u64) -> usize {
     let mut carry: u64 = add;
     let mut i: usize = 0;
     while i < n {
@@ -360,7 +349,7 @@ fn big_mul_add(l: *mut u32, n: usize, f: u64, add: u64) -> usize {
     return n;
 }
 
-fn big_bitlen(l: *mut u32, n: usize) -> u64 {
+fn big_bitlen(l: []u32, n: usize) -> u64 {
     if n == 0 { return 0; }
     let mut top: u32 = l[n - 1];
     let mut bits: u64 = (n - 1).as(u64) * 32;
@@ -372,7 +361,7 @@ fn big_bitlen(l: *mut u32, n: usize) -> u64 {
 }
 
 // l <<= bits, in place.
-fn big_shl(l: *mut u32, n: usize, bits: u64) -> usize {
+fn big_shl(l: []u32, n: usize, bits: u64) -> usize {
     if n == 0 { return 0; }
     let ls: usize = (bits / 32).as(usize);
     let r: u64 = bits % 32;
@@ -396,7 +385,7 @@ fn big_shl(l: *mut u32, n: usize, bits: u64) -> usize {
 }
 
 // l >>= 1, in place.
-fn big_shr1(l: *mut u32, n: usize) -> usize {
+fn big_shr1(l: []u32, n: usize) -> usize {
     let mut i: usize = 0;
     while i < n {
         let mut v: u64 = l[i].as(u64) >> 1;
@@ -407,7 +396,7 @@ fn big_shr1(l: *mut u32, n: usize) -> usize {
     return big_norm(l, n);
 }
 
-fn big_cmp(a: *mut u32, na: usize, b: *mut u32, nb: usize) -> i32 {
+fn big_cmp(a: []u32, na: usize, b: []u32, nb: usize) -> i32 {
     if na != nb {
         if na > nb { return 1; }
         return -1;
@@ -424,7 +413,7 @@ fn big_cmp(a: *mut u32, na: usize, b: *mut u32, nb: usize) -> i32 {
 }
 
 // a -= b, requires a >= b.
-fn big_sub(a: *mut u32, na: usize, b: *mut u32, nb: usize) -> usize {
+fn big_sub(a: []u32, na: usize, b: []u32, nb: usize) -> usize {
     let mut borrow: u64 = 0;
     let mut i: usize = 0;
     while i < na {
@@ -585,22 +574,22 @@ fn parse_f64_text(s: string, ieee: bool) -> ParsedF64 {
         if mag > 310 {
             result = 1.0e308 * 10.0;
         } else if mag >= -325 {
-            result = fmt_exact_ratio((&mut dig).as(*mut u8), nd, e10, trunc);
+            result = fmt_exact_ratio(dig[0..nd], e10, trunc);
         }
     }
     if neg { result = -result; }
     return ParsedF64 { ok: true, value: result };
 }
 
-// The f64 nearest to D * 10^e10, where D is the integer with decimal digits d[0..nd].
-fn fmt_exact_ratio(d: *mut u8, nd: usize, e10: i64, trunc: bool) -> f64 {
+// The f64 nearest to D * 10^e10, where D is the integer with decimal digits d[0..d.len].
+fn fmt_exact_ratio(d: string, e10: i64, trunc: bool) -> f64 {
     let mut num_l: [136]u32 = [0];
     let mut den_l: [136]u32 = [0];
-    let num: *mut u32 = (&mut num_l).as(*mut u32);
-    let den: *mut u32 = (&mut den_l).as(*mut u32);
+    let num: []u32 = num_l[..];
+    let den: []u32 = den_l[..];
     let mut nn: usize = 0;
     let mut k: usize = 0;
-    while k < nd {
+    while k < d.len {
         nn = big_mul_add(num, nn, 10, d[k].as(u64));
         k = k + 1;
     }
