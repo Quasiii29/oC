@@ -187,7 +187,7 @@ fn main() {
       </section>
       <section id="arena">
         <h2>2. Arena lifetimes (use after reset or deinit)</h2>
-        <p><strong>Tracked:</strong> memory allocated from an arena (<code>arena_alloc</code>, and any function whose summary says its result points into an argument's arena), views of it (<code>trim</code>, <code>substr</code>, slicing), copies, values stored in local arrays and structs, values stored through pointers and through out parameters, and arenas named directly, inside a struct (<code>&amp;mut c.a</code>) or through a pointer alias (<code>let ap = &amp;mut a</code>).</p>
+        <p><strong>Tracked:</strong> memory allocated from an arena (<code>arena_new</code>, <code>arena_slice</code>, <code>arena_bytes</code>, <code>arena_alloc</code>, and any function whose summary says its result points into an argument's arena), views of it (<code>trim</code>, <code>substr</code>, slicing), copies, values stored in local arrays and structs, values stored through pointers and through out parameters, and arenas named directly, inside a struct (<code>&amp;mut c.a</code>) or through a pointer alias (<code>let ap = &amp;mut a</code>).</p>
         <div class="example-card" id="a1">
           <div class="example-header"><span class="example-title">A1. Memory is not used after its arena is reset or deinitialized</span></div>
           <p>After <code>arena_reset(&amp;mut a)</code> or <code>arena_deinit(&amp;mut a)</code>, any later mention of a variable that holds memory of <code>a</code> is an error. Allocating again after the reset is fine.</p>
@@ -196,20 +196,20 @@ fn main() {
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    let mut p: MutBytes = arena_bytes(&amp;mut a, 8);
     arena_reset(&amp;mut a);
-    p = arena_alloc(&amp;mut a, 8);
-    p[0] = 1;
-    print(p[0]);
+    p = arena_bytes(&amp;mut a, 8);
+    bytes_set(p, 0, 1);
+    print(bytes_get(p, 0));
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    let p: MutBytes = arena_bytes(&amp;mut a, 8);
     arena_reset(&amp;mut a);
-    p[0] = 1;
+    bytes_set(p, 0, 1);
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
@@ -224,11 +224,11 @@ fn main() {
 fn main() {
     let mut a: Arena = arena_init(4096);
     let c: bool = true;
-    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    let mut p: MutBytes = arena_bytes(&amp;mut a, 8);
     arena_reset(&amp;mut a);
-    if c { p = arena_alloc(&amp;mut a, 8); } else { p = arena_alloc(&amp;mut a, 8); }
-    p[0] = 1;
-    print(p[0]);
+    if c { p = arena_bytes(&amp;mut a, 8); } else { p = arena_bytes(&amp;mut a, 8); }
+    bytes_set(p, 0, 1);
+    print(bytes_get(p, 0));
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
@@ -236,10 +236,10 @@ fn main() {
 fn main() {
     let mut a: Arena = arena_init(4096);
     let c: bool = true;
-    let mut p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    let mut p: MutBytes = arena_bytes(&amp;mut a, 8);
     arena_reset(&amp;mut a);
-    if c { p = arena_alloc(&amp;mut a, 8); }
-    p[0] = 1;
+    if c { p = arena_bytes(&amp;mut a, 8); }
+    bytes_set(p, 0, 1);
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
@@ -256,9 +256,9 @@ fn clear(a: *mut Arena) { arena_reset(a); }
 fn main() {
     let mut a: Arena = arena_init(4096);
     clear(&amp;mut a);
-    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
-    p[0] = 1;
-    print(p[0]);
+    let p: MutBytes = arena_bytes(&amp;mut a, 8);
+    bytes_set(p, 0, 1);
+    print(bytes_get(p, 0));
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;p&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
@@ -270,9 +270,9 @@ fn clear(a: *mut Arena) {
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+    let p: MutBytes = arena_bytes(&amp;mut a, 8);
     clear(&amp;mut a);
-    p[0] = 1;
+    bytes_set(p, 0, 1);
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
@@ -315,14 +315,14 @@ fn main() {
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
 
-fn put(out: *mut *mut u8, a: *mut Arena) { *out = arena_alloc(a, 8); }
+fn put(out: *mut *mut i32, a: *mut Arena) { *out = arena_new&lt;i32&gt;(a); }
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let mut p: *mut u8 = (0).as(*mut u8);
+    let mut p: *mut i32 = (0).as(*mut i32);
     put(&amp;mut p, &amp;mut a);
-    p[0] = 5;
-    print(p[0]);
+    *p = 5;
+    print(*p);
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: use-after-free: variable &#x27;slot&#x27; used after arena &#x27;a&#x27; was reset</span></div><pre data-occ-rejects="use-after-free: variable &#x27;slot&#x27; used after arena &#x27;a&#x27; was reset"><code>import &quot;std/mem.oc&quot;;
@@ -330,11 +330,11 @@ fn main() {
 fn main() {
     let mut a: Arena = arena_init(4096);
     let mut b: Arena = arena_init(4096);
-    let slot: *mut *mut u8 = arena_alloc(&amp;mut b, 8).as(*mut *mut u8);
-    *slot = arena_alloc(&amp;mut a, 8);
+    let slot: []*mut i32 = arena_slice&lt;*mut i32&gt;(&amp;mut b, 1);
+    slot[0] = arena_new&lt;i32&gt;(&amp;mut a);
     arena_reset(&amp;mut a);
-    let q: *mut u8 = *slot;
-    q[0] = 1;
+    let q: *mut i32 = slot[0];
+    *q = 1;
     arena_deinit(&amp;mut a);
     arena_deinit(&amp;mut b);
 }</code></pre></div>
@@ -347,28 +347,28 @@ fn main() {
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
 
-struct Keep { p: *mut u8 }
+struct Keep { p: *mut i32 }
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let mut keep: Keep = Keep { p: (0).as(*mut u8) };
+    let mut keep: Keep = Keep { p: (0).as(*mut i32) };
     if true {
-        let p: *mut u8 = arena_alloc(&amp;mut a, 8);
+        let p: *mut i32 = arena_new&lt;i32&gt;(&amp;mut a);
         keep.p = p;
     }
-    keep.p[0] = 9;
-    print(keep.p[0]);
+    *keep.p = 9;
+    print(*keep.p);
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: cannot return reference to locally allocated arena &#x27;local&#x27;</span></div><pre data-occ-rejects="cannot return reference to locally allocated arena &#x27;local&#x27;"><code>import &quot;std/mem.oc&quot;;
 
-fn make() -&gt; *mut u8 {
+fn make() -&gt; *mut i32 {
     let mut local: Arena = arena_init(64);
-    return arena_alloc(&amp;mut local, 8);
+    return arena_new&lt;i32&gt;(&amp;mut local);
 }
 
 fn main() {
-    print(make()[0]);
+    print(*make());
 }</code></pre></div>
           </div>
           <p class="tests">Tests: <code>probe_ret_multi_arena_escape</code>, <code>probe_ret_local_arena_alias</code>, <code>probe_arena_inner_escape</code></p>

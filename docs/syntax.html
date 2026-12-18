@@ -493,7 +493,7 @@ All three radices equal 42 decimal!</code></pre>
         <ul>
           <li><strong>Mixed types:</strong> <code>a + b</code> (and <code>- * / % &amp; | ^</code>) is computed in the wider of the two types; at equal width in the unsigned one (<code>i32 + u8</code> is an <code>i32</code>, <code>u16 + u8</code> a <code>u16</code>, <code>u64 - i64</code> a <code>u64</code>). The true result must fit that type or the operation panics with <code>integer overflow</code>, so <code>(5).as(u64) - (-2).as(i64)</code> is 7, not an overflow. Division by zero panics, and so do <code>MIN / -1</code> and <code>MIN % -1</code> of a signed type (the result does not fit; C would raise a hardware fault).</li>
           <li><strong>Literals take the type of their place or partner:</strong> in <code>x + 1</code> with <code>x: u8</code> the 1 is a <code>u8</code>, and in <code>let k: u8 = 3 * 10;</code> the multiplication happens in <code>u8</code>. A literal that does not fit is a compile error (<code>let x: u8 = 300;</code>, <code>x + 300</code>). Arithmetic on literals alone is <code>i64</code> (<code>print(3 * 2147483646)</code> prints 6442450938), or <code>u64</code> when a literal exceeds the <code>i64</code> maximum.</li>
-          <li><strong>Kinds must match:</strong> an integer, a float, a bool, a string and a pointer are different kinds, and a value only goes where its kind does (<code>let b: bool = n;</code> is an error: write <code>n != 0</code>; <code>Ok("text")</code> in a function returning <code>i64!E</code> is <code>Ok(...) expects i64, got string</code>). A struct value goes only where its own type does: not into a pointer to it (pass <code>&amp;s</code>), not into another struct with the same fields. An array goes only where the same array type does (not a longer or shorter one, another element type, or a slice: pass <code>a[..]</code>). A pointer goes only where a pointer to the same type does; reinterpreting memory, such as viewing the <code>*mut u8</code> from <code>arena_alloc</code> as a <code>*mut Packet</code>, is written <code>.as(*mut Packet)</code>. A pointer to <code>[M]T</code> may be passed for a pointer to <code>[N]T</code> with <code>N &lt;= M</code>: it views a prefix.</li>
+          <li><strong>Kinds must match:</strong> an integer, a float, a bool, a string and a pointer are different kinds, and a value only goes where its kind does (<code>let b: bool = n;</code> is an error: write <code>n != 0</code>; <code>Ok("text")</code> in a function returning <code>i64!E</code> is <code>Ok(...) expects i64, got string</code>). A struct value goes only where its own type does: not into a pointer to it (pass <code>&amp;s</code>), not into another struct with the same fields. An array goes only where the same array type does (not a longer or shorter one, another element type, or a slice: pass <code>a[..]</code>). A pointer goes only where a pointer to the same type does; to allocate a typed value or decode wire integers safely, use <code>arena_new&lt;T&gt;</code>, <code>arena_slice&lt;T&gt;</code>, and <code>read_u*</code>/<code>write_u*</code> from <code>std/mem.oc</code> rather than casting raw pointers with <code>.as(*mut T)</code> (reinterpreting pointer casts are unchecked). A pointer to <code>[M]T</code> may be passed for a pointer to <code>[N]T</code> with <code>N &lt;= M</code>: it views a prefix.</li>
           <li><strong>Implicit conversions never lose information:</strong> a value converts implicitly (in an assignment, initializer, argument, return value, struct field or array element) only into a type that holds every value of its type, such as <code>u8</code> into <code>u16</code>, <code>i32</code> or <code>u64</code>. Anything else, such as <code>i64</code> into <code>u8</code> or <code>i32</code> into <code>u32</code>, is a compile error until written <code>.as(T)</code>, which panics if the value does not fit.</li>
           <li><strong>Shifts</strong> are done in the type of the left operand: bits shifted out are dropped (with <code>x: u8 = 200</code>, <code>x &lt;&lt; 3</code> is 64), <code>&gt;&gt;</code> is arithmetic for signed types and logical for unsigned ones, and a count of the type's width or more, or a negative one, panics with <code>shift count out of range</code>. <code>~x</code> and <code>-x</code> keep the type of <code>x</code>.</li>
           <li><strong>Wrapping:</strong> <code>wrapping_add</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code> wrap instead of panicking; a narrow (8 or 16-bit) operand decides their width, then 64-bit beats 32-bit and unsigned beats signed.</li>
@@ -937,7 +937,7 @@ let primes: [4]i32 = [2, 3, 5, 7];</code></pre>
 
         <h3>Slices of Any Type: <code>[]T</code></h3>
         <p>
-          <code>[]T</code> is a view of consecutive values of type <code>T</code>: a pointer and a length, 16 bytes, passed and returned by value. <code>[]u8</code> is the same type as <code>string</code>, and like a string it is read-only: <code>s[i] = v</code> on one is a compile error (write into the array it views, or use <code>[]i8</code> or <code>*mut u8</code> for mutable bytes). A slice comes from slicing an array <code>a[lo..hi]</code>, an array behind a pointer <code>p[lo..hi]</code> (<code>p: *[N]T</code>) or another slice; either bound may be left out (<code>a[1..]</code>, <code>a[..2]</code>, <code>a[..]</code>). Writing <code>s[i] = v</code> on any other slice writes the underlying array. Writing through a <code>*T</code> or <code>&amp;T</code> is an error too: only <code>*mut T</code> and <code>&amp;mut T</code> point to memory you may change. A slice of a local array cannot leave the function, like a reference to it. A raw pointer has no length, so it cannot be sliced.
+          <code>[]T</code> is a view of consecutive values of type <code>T</code>: a pointer and a length, 16 bytes, passed and returned by value. <code>[]u8</code> is the same type as <code>string</code>, and like a string it is read-only: <code>s[i] = v</code> on one is a compile error (write into the array it views, or use <code>MutBytes</code> from <code>std/mem.oc</code> or <code>[]i8</code> for mutable bytes). A slice comes from slicing an array <code>a[lo..hi]</code>, an array behind a pointer <code>p[lo..hi]</code> (<code>p: *[N]T</code>) or another slice; either bound may be left out (<code>a[1..]</code>, <code>a[..2]</code>, <code>a[..]</code>). Writing <code>s[i] = v</code> on any other slice writes the underlying array. Writing through a <code>*T</code> or <code>&amp;T</code> is an error too: only <code>*mut T</code> and <code>&amp;mut T</code> point to memory you may change. A slice of a local array cannot leave the function, like a reference to it. A raw pointer has no length, so it cannot be sliced.
         </p>
         <pre><code>fn total(xs: []i32) -&gt; i32 {
     let mut s: i32 = 0;
@@ -966,7 +966,10 @@ fn main() {
 
         <h3>Index Bounds Verification</h3>
         <p>
-          The index <code>i</code> of <code>s[i]</code> must be an integer, when reading and when writing; a <code>bool</code>, float, struct, string, array or pointer is a compile error. Reading or writing an array or slice element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the slice length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write):
+          The index <code>i</code> of <code>s[i]</code> must be an integer, when reading and when writing; a <code>bool</code>, float, struct, string, array or pointer is a compile error. Reading or writing an array (<code>[N]T</code>), array pointer (<code>*[N]T</code>), or slice (<code>string</code>, <code>[]T</code>) element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write).
+        </p>
+        <p>
+          <strong>Raw pointers are not bounds-checked:</strong> a raw pointer (<code>*T</code> or <code>*mut T</code>) carries no length, so raw-pointer indexing (<code>p[i]</code>), pointer arithmetic (<code>p + n</code>, <code>p - n</code>), integer-to-pointer casts (<code>n.as(*mut u8)</code>), and reinterpreting pointer casts (<code>p.as(*mut U)</code>) are not checked on either backend (only null dereference on <code>*p</code> and <code>p.field</code> is checked). Ordinary code should use the safe memory API in <a href="stdlib.html#std-mem"><code>std/mem.oc</code></a>: <code>arena_new&lt;T&gt;</code> for single values, <code>arena_slice&lt;T&gt;</code> for typed arrays, <code>arena_bytes</code> / <code>MutBytes</code> for mutable byte buffers, sub-slicing <code>s[i..]</code> in place of pointer arithmetic, and <code>read_u{16,32,64}_{le,be}</code> / <code>write_u{16,32,64}_{le,be}</code> in place of pointer casts.
         </p>
 
         <h3>Sub-slicing Syntax: <code>s[start..end]</code></h3>
@@ -1329,20 +1332,21 @@ import "std/mem.oc";
 fn main() -> i32 {
     // Arena allocated in 64 KB page chunk
     let mut arena: Arena = arena_init(65536);
-    let chunk: *mut u8 = arena_alloc(&mut arena, 128);
+    let chunk: MutBytes = arena_bytes(&amp;mut arena, 128);
+    bytes_set(chunk, 0, 79);
 
-    print("Arena allocated chunk at: ");
-    print(chunk.as(usize));
-    print("\n");
+    print("Arena allocated bytes: ");
+    print(chunk.len);
 
-    arena_deinit(&mut arena);
+    arena_deinit(&amp;mut arena);
     return 0;
 }</code></pre>
             </div>
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ occ run arena_demo.oc
-Arena allocated chunk at: 140728198303744</code></pre>
+Arena allocated bytes: 
+128</code></pre>
             </div>
           </div>
           <div class="explanation-box"><strong>Zero Libc:</strong> <code>arena_init</code> directly invokes <code>sys_mmap</code> (0x0f 0x05) to acquire anonymous memory pages from the Linux kernel. No <code>glibc</code> or <code>ptmalloc</code> heap metadata is linked.</div>

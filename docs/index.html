@@ -205,10 +205,10 @@
     <span class="cm">// 1. Allocate a 64 KB kernel-backed arena via direct sys_mmap</span>
     <span class="kw">let mut</span> <span class="ty">arena</span>: <span class="ty">Arena</span> = <span class="fn">arena_init</span>(<span class="num">65536</span>);
 
-    <span class="cm">// 2. Bump allocate 256 bytes for secure payload</span>
-    <span class="kw">let</span> <span class="ty">buf</span>: <span class="ty">*mut u8</span> = <span class="fn">arena_alloc</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>, <span class="num">256</span>);
-    <span class="ty">buf</span>[<span class="num">0</span>] = <span class="num">0x4F</span>; <span class="cm">// 'O'</span>
-    <span class="ty">buf</span>[<span class="num">1</span>] = <span class="num">0x43</span>; <span class="cm">// 'C'</span>
+    <span class="cm">// 2. Bump allocate 256 bounds-checked bytes for secure payload</span>
+    <span class="kw">let</span> <span class="ty">buf</span>: <span class="ty">MutBytes</span> = <span class="fn">arena_bytes</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>, <span class="num">256</span>);
+    <span class="fn">bytes_set</span>(<span class="ty">buf</span>, <span class="num">0</span>, <span class="num">0x4F</span>); <span class="cm">// 'O'</span>
+    <span class="fn">bytes_set</span>(<span class="ty">buf</span>, <span class="num">1</span>, <span class="num">0x43</span>); <span class="cm">// 'C'</span>
 
     <span class="fn">print</span>(<span class="str">"✔ Allocated 256 bytes. Current arena offset:"</span>);
     <span class="fn">print</span>(<span class="ty">arena</span>.<span class="ty">offset</span>);

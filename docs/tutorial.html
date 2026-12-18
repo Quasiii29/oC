@@ -680,7 +680,7 @@
           </p>
           <ul>
             <li><code>arena_init(capacity)</code>: Maps memory directly via kernel <code>sys_mmap</code> (syscall 9).</li>
-            <li><code>arena_alloc(&amp;mut arena, size)</code>: Blazing-fast constant <code>O(1)</code> bump pointer allocation.</li>
+            <li><code>arena_bytes(&amp;mut arena, size)</code> / <code>arena_slice&lt;T&gt;(&amp;mut arena, count)</code> / <code>arena_new&lt;T&gt;(&amp;mut arena)</code>: Constant <code>O(1)</code> bounds-checked bump allocation inside the arena.</li>
             <li><code>arena_reset(&amp;mut arena)</code>: Scrubs active memory to zero (CWE-14 secret cleansing) and resets the bump pointer.</li>
             <li><code>arena_deinit(&amp;mut arena)</code>: Scrubs active memory and returns pages to the kernel via <code>sys_munmap</code>.</li>
             <li><code>occ --backend native</code>: Compiles the entire binary to a standalone 4.7 KB – 5.0 KB static ELF64 binary with direct Linux syscalls (zero libc, zero gcc, zero crt0.o).</li>
@@ -704,10 +704,10 @@
     <span class="cm">// 1. Allocate 64 KB memory arena directly from kernel</span>
     <span class="kw">let mut</span> <span class="ty">arena</span>: <span class="ty">Arena</span> = <span class="fn">arena_init</span>(<span class="num">65536</span>);
 
-    <span class="cm">// 2. Allocate 128 bytes for secret key</span>
-    <span class="kw">let</span> <span class="ty">key_buf</span>: <span class="ty">*mut u8</span> = <span class="fn">arena_alloc</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>, <span class="num">128</span>);
-    <span class="ty">key_buf</span>[<span class="num">0</span>] = <span class="num">0xDE</span>;
-    <span class="ty">key_buf</span>[<span class="num">1</span>] = <span class="num">0xAD</span>;
+    <span class="cm">// 2. Allocate 128 bounds-checked bytes for secret key</span>
+    <span class="kw">let</span> <span class="ty">key_buf</span>: <span class="ty">MutBytes</span> = <span class="fn">arena_bytes</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>, <span class="num">128</span>);
+    <span class="fn">bytes_set</span>(<span class="ty">key_buf</span>, <span class="num">0</span>, <span class="num">0xDE</span>);
+    <span class="fn">bytes_set</span>(<span class="ty">key_buf</span>, <span class="num">1</span>, <span class="num">0xAD</span>);
 
     <span class="fn">print</span>(<span class="str">"Arena allocation offset:"</span>);
     <span class="fn">print</span>(<span class="ty">arena</span>.<span class="ty">offset</span>);

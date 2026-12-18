@@ -17,10 +17,10 @@ fn main() -> i32 {
     // 1. Regional arena allocated directly from the OS kernel
     let mut arena: Arena = arena_init(4096);
 
-    // 2. Bump allocation within the arena
-    let buf: *mut u8 = arena_alloc(&mut arena, 128);
-    buf[0] = 79; // 'O'
-    buf[1] = 67; // 'C'
+    // 2. Bounds-checked byte buffer allocated from the arena
+    let buf: MutBytes = arena_bytes(&mut arena, 128);
+    bytes_set(buf, 0, 79); // 'O'
+    bytes_set(buf, 1, 67); // 'C'
 
     // 3. String slices are fat pointers { ptr: *u8, len: usize } with bounds checks
     let msg: string = "Hello from oC";
@@ -67,7 +67,7 @@ Draw it yourself, and run the rasterizer's pixel-level tests:
 
 - **Regional Arenas & Explicit Lifetime Control:** Dynamic allocations are performed against explicit arenas (`sys_mmap` / `VirtualAlloc`) with `defer` lexical cleanup hooks for leak-free scoping. There are no inline chunk headers, metadata footers, or global heap freelists.
 - **Compile-Time Safety (Layers 1–3):** An AST-level validator enforces stack/arena lifetime & borrow rules (CWE-416/562), **linear file descriptor & socket lifecycle tracking** (rejecting leaks and double/use-after-close at compile time), and **static taint tracking** (blocking untrusted CLI/env/stdin/network inputs at `system()` and raw syscall path sinks until sanitized).
-- **Checked Arithmetic and Slices:** Integer overflow (`+`, `-`, `*`), division by zero, narrowing casts (`.as(T)`), and slice indexing (`s[i]`) are explicitly checked. In the C backend, these map to overflow intrinsics; in the native backend, they lower to hardware condition checks and trap instructions. Code that needs modular arithmetic (hashes, CSPRNG) opts in explicitly with `wrapping_add`, `wrapping_sub` and `wrapping_mul`.
+- **Checked Arithmetic and Slices:** Integer overflow (`+`, `-`, `*`), division by zero, narrowing casts (`.as(T)`), and indexing on fixed arrays (`[N]T`), slices (`string`, `[]T`), and `MutBytes` are explicitly checked. In the C backend, these map to overflow intrinsics; in the native backend, they lower to hardware condition checks and trap instructions. Code that needs modular arithmetic (hashes, CSPRNG) opts in explicitly with `wrapping_add`, `wrapping_sub` and `wrapping_mul`. Raw pointers (`*T`, `*mut T`) carry no length, so raw-pointer indexing, pointer arithmetic, and reinterpreting pointer casts are not bounds-checked; ordinary code should use the safe memory API (`arena_new`, `arena_slice`, `arena_bytes`, `MutBytes`, and `read_u*`/`write_u*` in `std/mem.oc`).
 - **Floating Point:** `f32` and `f64` follow IEEE 754, so their arithmetic is the one place that does not trap (`--fp-trap` makes NaN and infinity results panic). They cannot break memory safety: a float becomes an integer only through `.as(T)`, which panics for NaN, infinity and out-of-range values, and exact `==` on floats is a compile error. Conversions that can round (`i64` to `f64`, `f64` to `f32`) must be written `.as(T)` too.
 - **Zero Required Runtime & Native Self-Hosting:** Programs compiled with `--backend native` have no dependency on libc or an external runtime library, and `occ` itself self-hosts directly to bit-identical Static PIE ELF64 (Linux) and PE32+ (Windows) binaries with no C compiler.
 
