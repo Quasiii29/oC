@@ -2,11 +2,11 @@ import "std/mem.oc";
 
 fn main() -> i32 {
     let mut a: Arena = arena_init(4096);
-    let mut p: *mut u8 = arena_alloc(&mut a, 8);
+    let mut p: *mut u8 = arena_new<u8>(&mut a);
     *p = 1;
     {
         defer arena_reset(&mut a);
-        p = arena_alloc(&mut a, 8);
+        p = arena_new<u8>(&mut a);
         *p = 2;
     }
     print(*p);

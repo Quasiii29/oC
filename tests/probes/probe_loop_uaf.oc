@@ -1,10 +1,10 @@
 import "../../std/mem.oc";
 fn main() -> i32 {
     let mut a: Arena = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&mut a, 16);
+    let p: MutBytes = arena_bytes(&mut a, 16);
     let mut i: i32 = 0;
     while i < 2 {
-        p[0] = 9;
+        bytes_set(p, 0, 9);
         arena_reset(&mut a);
         i = i + 1;
     }
