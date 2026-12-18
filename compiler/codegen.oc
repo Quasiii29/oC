@@ -7,7 +7,7 @@ extern fn sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off:
 extern fn sys_munmap(addr: *mut void, len: usize) -> i32;
 
 struct CodeBuffer {
-    buffer: *mut u8,
+    buffer: MutBytes,
     len: usize,
     capacity: usize,
     ptr_vars: [512]string,
@@ -48,7 +48,7 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         sys_exit(1);
     }
     return CodeBuffer {
-        buffer: raw.as(*mut u8),
+        buffer: MutBytes { ptr: raw.as(*mut u8), len: capacity },
         len: 0,
         capacity: capacity,
         ptr_vars: [""],
@@ -84,7 +84,7 @@ fn buf_init(capacity: usize) -> CodeBuffer {
 
 fn buf_append_u8(buf: *mut CodeBuffer, byte: u8) {
     if buf.len < buf.capacity {
-        buf.buffer[buf.len] = byte;
+        bytes_set(buf.buffer, buf.len, byte);
         buf.len = buf.len + 1;
     } else {
         buf.overflow = true;
@@ -245,17 +245,14 @@ fn buf_append_c_literal(out: *mut CodeBuffer, tok_text: string) {
 }
 
 fn buf_to_string(buf: *mut CodeBuffer) -> string {
-    return string {
-        ptr: buf.buffer.as(*u8),
-        len: buf.len,
-    };
+    return bytes_view(buf.buffer)[0..buf.len];
 }
 
 fn buf_deinit(buf: *mut CodeBuffer) {
     if buf.capacity > 0 {
-        sys_munmap(buf.buffer.as(*mut void), buf.capacity);
+        sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity);
     }
-    buf.buffer = (0).as(*mut u8);
+    buf.buffer = MutBytes { ptr: (0).as(*mut u8), len: 0 };
     buf.len = 0;
     buf.capacity = 0;
 }
@@ -952,7 +949,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         }
         // A decimal literal above the i64 maximum is a u64 in oC; C wants that said out loud
         // ("integer constant is so large that it is unsigned"). Hex and binary need nothing.
-        let digits: string = string { ptr: (out.buffer + lit_start).as(*u8), len: out.len - lit_start };
+        let digits: string = bytes_view(out.buffer)[lit_start..out.len];
         let mut is_decimal: bool = true;
         if digits.len > 1 {
             if digits[0] == 48 {
