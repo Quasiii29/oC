@@ -1,0 +1,6 @@
+import "std/mem.oc";
+
+fn main() {
+    let s: string = "a";
+    print(read_u16_le(s, 0));
+}

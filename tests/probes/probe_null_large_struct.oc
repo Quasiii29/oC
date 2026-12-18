@@ -1,0 +1,9 @@
+struct Huge {
+    pad: [131072]u8,
+    tail: u64,
+}
+
+fn main() {
+    let p: *Huge = (0).as(*Huge);
+    print(p.tail);
+}

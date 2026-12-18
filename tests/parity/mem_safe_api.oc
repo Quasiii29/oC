@@ -1,0 +1,84 @@
+import "std/mem.oc";
+
+struct Big {
+    a: u64,
+    b: u64,
+    c: u64,
+    d: u64,
+    e: u64,
+    tag: u32,
+}
+
+fn main() -> i32 {
+    let mut a: Arena = arena_init(4096);
+    defer arena_deinit(&mut a);
+
+    // 1. arena_new<T> for scalar, small struct, and >32B struct (zeroed)
+    let x: *mut i64 = arena_new<i64>(&mut a);
+    print(*x);
+    *x = 12345;
+    print(*x);
+
+    let big: &mut Big = arena_new<Big>(&mut a);
+    print(big.a);
+    print(big.tag);
+    big.e = 999;
+    big.tag = 77;
+    print(big.e);
+    print(big.tag);
+
+    // 2. arena_try_new<T> OOM returns Err(MemError.OutOfMemory)
+    let mut tiny: Arena = arena_init(16);
+    defer arena_deinit(&mut tiny);
+    match arena_try_new<Big>(&mut tiny) {
+        Ok(_) => { print("unexpected ok"); }
+        Err(e) => {
+            if e == MemError.OutOfMemory { print("try_new oom ok"); }
+        }
+    }
+
+    // 3. arena_copy
+    let copied: string = arena_copy(&mut a, "hello safe mem");
+    print(copied);
+
+    // 4. bytes_fill, bytes_copy_bytes, arena_grow_bytes (in-place and relocated)
+    let mut b: MutBytes = arena_bytes(&mut a, 16);
+    bytes_fill(b, 65);
+    let _ = bytes_copy(b, "ABCD") catch 0;
+    // Grow in-place (b is at arena tip)
+    let off_before: usize = a.offset;
+    b = arena_grow_bytes(&mut a, b, 16, 32);
+    print(b.len);
+    print(a.offset == off_before + 16);
+    print(bytes_get(b, 0));
+    print(bytes_get(b, 4));
+    // Allocate something else so next grow must relocate
+    let _sep: *mut u64 = arena_new<u64>(&mut a);
+    b = arena_grow_bytes(&mut a, b, 16, 48);
+    print(b.len);
+    print(bytes_view(bytes_sub(b, 0, 4)));
+
+    let dst: MutBytes = arena_bytes(&mut a, 8);
+    let n_copied: usize = bytes_copy_bytes(dst, bytes_sub(b, 0, 4)) catch 0;
+    print(n_copied);
+    print(bytes_view(bytes_sub(dst, 0, 4)));
+
+    // 5. Checked multi-byte LE and BE reads & writes directly from std/mem.oc
+    let w: MutBytes = arena_bytes(&mut a, 32);
+    write_u16_le(w, 0, 0x1234);
+    write_u16_be(w, 2, 0x1234);
+    write_u32_le(w, 4, 0x12345678);
+    write_u32_be(w, 8, 0x12345678);
+    write_u64_le(w, 12, 0x0102030405060708);
+    write_u64_be(w, 20, 0x0102030405060708);
+    let v: string = bytes_view(w);
+    print(read_u16_le(v, 0));
+    print(read_u16_be(v, 2));
+    print(read_u32_le(v, 4));
+    print(read_u32_be(v, 8));
+    print(read_u64_le(v, 12));
+    print(read_u64_be(v, 20));
+    print(bytes_get(w, 0));
+    print(bytes_get(w, 2));
+    return 0;
+}

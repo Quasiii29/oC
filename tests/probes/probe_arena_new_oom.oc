@@ -1,0 +1,11 @@
+import "std/mem.oc";
+
+struct Big {
+    data: [64]u64,
+}
+
+fn main() {
+    let mut a: Arena = arena_init(64);
+    defer arena_deinit(&mut a);
+    let _p: *mut Big = arena_new<Big>(&mut a);
+}
