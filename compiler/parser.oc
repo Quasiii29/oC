@@ -2812,23 +2812,25 @@ fn is_raw_index_target(t: string) -> bool {
 fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
     if v.unsafe_depth > 0 { return true; }
     print_src_loc(v.srcmap, tok);
-    print_str_raw("warning: ");
+    print_str_raw("error: ");
     print_str_raw(msg);
     print_str_raw("\n");
-    return true;
+    v.has_error = true;
+    return false;
 }
 
 fn validator_need_unsafe_call(v: *mut Validator, tok: Token, kind: string, name: string, hint: string) -> bool {
     if v.unsafe_depth > 0 { return true; }
     print_src_loc(v.srcmap, tok);
-    print_str_raw("warning: calling ");
+    print_str_raw("error: calling ");
     print_str_raw(kind);
     print_str_raw(" '");
     print_str_raw(name);
     print_str_raw("' requires an `unsafe` block");
     if hint.len > 0 { print_str_raw(hint); }
     print_str_raw("\n");
-    return true;
+    v.has_error = true;
+    return false;
 }
 
 // Functions the compiler implements itself; every other call needs a declaration.
