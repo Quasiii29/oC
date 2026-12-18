@@ -4,12 +4,14 @@ import "std/mem.oc";
 fn main() {
     let mut a: Arena = arena_init(4096);
     let mut b: Arena = arena_init(4096);
-    let slot: *mut *mut u8 = arena_alloc(&mut b, 8).as(*mut *mut u8);
-    *slot = arena_alloc(&mut a, 8);
-    arena_reset(&mut a);
-    let q: *mut u8 = *slot;
-    q[0] = 1;
-    print(q[0]);
+    unsafe {
+        let slot: *mut *mut u8 = arena_alloc(&mut b, 8).as(*mut *mut u8);
+        *slot = arena_alloc(&mut a, 8);
+        arena_reset(&mut a);
+        let q: *mut u8 = *slot;
+        q[0] = 1;
+        print(q[0]);
+    }
     arena_deinit(&mut a);
     arena_deinit(&mut b);
 }

@@ -11,6 +11,8 @@ fn main() {
     print(ps.f[0] + 1.0);
     let a: [2]f32 = [0.25, 4.0];
     print(a[1]);
-    let pa: *f32 = (&a).as(*f32);
-    print(*pa);
+    unsafe {
+        let pa: *f32 = (&a).as(*f32);
+        print(*pa);
+    }
 }

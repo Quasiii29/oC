@@ -42,13 +42,19 @@ struct CodeBuffer {
 }
 
 fn buf_init(capacity: usize) -> CodeBuffer {
-    let raw: *mut void = sys_mmap(0, capacity, 3, 34, -1, 0);
+    let mut raw: *mut void = (0).as(*mut void);
+    // Request an anonymous writable mapping of `capacity` bytes from the OS.
+    unsafe { raw = sys_mmap(0, capacity, 3, 34, -1, 0); }
     if raw.as(usize) == 0 || raw.as(usize) >= 0xfffffffffffff000 {
         print("error: out of memory: the system could not map a compiler buffer");
-        sys_exit(1);
+        // Terminate immediately when the OS cannot back the compiler buffer.
+        unsafe { sys_exit(1); }
     }
+    let mut ptr: *mut u8 = (0).as(*mut u8);
+    // raw is a valid anonymous mapping of `capacity` bytes checked above.
+    unsafe { ptr = raw.as(*mut u8); }
     return CodeBuffer {
-        buffer: MutBytes { ptr: raw.as(*mut u8), len: capacity },
+        buffer: MutBytes { ptr: ptr, len: capacity },
         len: 0,
         capacity: capacity,
         ptr_vars: [""],
@@ -250,7 +256,8 @@ fn buf_to_string(buf: *mut CodeBuffer) -> string {
 
 fn buf_deinit(buf: *mut CodeBuffer) {
     if buf.capacity > 0 {
-        sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity);
+        // buf.buffer.ptr and buf.capacity came from sys_mmap in buf_init.
+        unsafe { sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity); }
     }
     buf.buffer = MutBytes { ptr: (0).as(*mut u8), len: 0 };
     buf.len = 0;

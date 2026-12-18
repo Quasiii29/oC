@@ -2,8 +2,10 @@
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 
 fn opener() -> i32 {
-    let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
-    return fd;
+    unsafe {
+        let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+        return fd;
+    }
 }
 
 fn main() {

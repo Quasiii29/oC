@@ -74,7 +74,9 @@ fn write_all_stdout(s: string) {
     let mut done: usize = 0;
     while done < s.len {
         let rem: string = s[done..s.len];
-        let n: i64 = sys_write(1, rem.ptr, rem.len);
+        let mut n: i64 = 0;
+        // rem.ptr is valid for rem.len bytes; fd 1 is stdout.
+        unsafe { n = sys_write(1, rem.ptr, rem.len); }
         if n == -4 { continue; } // EINTR
         if n <= 0 { return; }
         done = done + n.as(usize);

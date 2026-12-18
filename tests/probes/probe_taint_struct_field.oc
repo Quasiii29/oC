@@ -2,7 +2,7 @@
 extern fn sys_argv(idx: i32) -> *u8;
 extern fn system(c: *u8) -> i32;
 struct S { p: *u8 }
-fn main() {
+fn main() { unsafe {
     let s: S = S { p: sys_argv(1) };
     system(s.p);
-}
+} }

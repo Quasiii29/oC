@@ -3,5 +3,5 @@
 extern fn system(cmd: *u8) -> i32;
 
 fn main() {
-    print(system("kill -9 $$".ptr));
+    unsafe { print(system("kill -9 $$".ptr)); }
 }

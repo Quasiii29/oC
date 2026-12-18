@@ -40,7 +40,9 @@ fn main() {
     print("Compiling and executing via gcc:");
 
     let cmd: string = "gcc /tmp/hello_self.c -o /tmp/hello_self_bin && /tmp/hello_self_bin";
-    let ret: i32 = system(cmd.ptr);
+    let mut ret: i32 = 1;
+    // cmd is a constant NUL-terminated shell command.
+    unsafe { ret = system(cmd.ptr); }
     if ret != 0 {
         print("Error: execution of emitted code failed");
         return;

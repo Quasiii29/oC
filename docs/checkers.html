@@ -98,13 +98,13 @@ fn main() {
           <div class="example-header"><span class="example-title">E2. A reference is not stored where it outlives the local</span></div>
           <p>A reference may be kept in anything that ends no later than the local: a variable of the same or an inner block, or a function that only reads it. Storing it into a variable of an outer block, or into something a call stores it into (a holder passed by pointer), is rejected.</p>
           <div class="example-grid">
-          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>struct B { v: *u8 }
+          <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>struct B { v: []u8 }
 
-fn sum(p: *u8) -&gt; u8 { return p[0] + p[1]; }
+fn sum(s: []u8) -&gt; u8 { return s[0] + s[1]; }
 
 fn main() {
-    let buf: [2]u8 = [3, 4];
-    let b: B = B { v: (&amp;buf).as(*u8) };
+    let mut buf: [2]u8 = [3, 4];
+    let b: B = B { v: buf[..] };
     print(sum(b.v));
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)</span></div><pre data-occ-rejects="borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)"><code>struct B { v: *u8 }
@@ -137,7 +137,7 @@ fn main() {
     let x: u8 = 7;
     let mut b: B = B { v: (0).as(*u8) };
     put(&amp;mut b, &amp;x);
-    print(b.v[0]);
+    print(*b.v);
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)</span></div><pre data-occ-rejects="borrowed argument &#x27;x&#x27; does not live long enough (escapes into &#x27;b&#x27;)"><code>struct B { v: *u8 }
 
@@ -164,11 +164,11 @@ fn main() {
           <div class="code-pane"><div class="pane-label"><span>REJECTED: cannot return reference to local stack variable &#x27;raw&#x27;</span></div><pre data-occ-rejects="cannot return reference to local stack variable &#x27;raw&#x27;"><code>fn f() -&gt; *u8 {
     let x: u8 = 7;
     let raw: usize = (&amp;x).as(usize);
-    return raw.as(*u8);
+    unsafe { return raw.as(*u8); }
 }
 
 fn main() {
-    print(f()[0]);
+    print(*f());
 }</code></pre></div>
           </div>
           <p class="tests">Tests: security.html exploit #7 (<code>launder_escape</code>)</p>
@@ -395,17 +395,21 @@ fn main() {
 extern fn sys_close(fd: i32) -&gt; i32;
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    if fd &lt; 0 { return; }
-    defer { let _ = sys_close(fd); }
-    print(fd &gt;= 0);
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        if fd &lt; 0 { return; }
+        defer { let _ = sys_close(fd); }
+        print(fd &gt;= 0);
+    }
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: file descriptor &#x27;fd&#x27; leaked at end of scope</span></div><pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked at end of scope"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 extern fn sys_close(fd: i32) -&gt; i32;
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    print(fd);
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        print(fd);
+    }
 }</code></pre></div>
           </div>
           <p class="tests">Tests: <code>probe_fd_leak_scope</code>, <code>probe_fd_leak_return</code>, <code>probe_fd_branch_leak</code>, <code>probe_fd_leak_catch</code>; parity <code>fd_catch</code>, <code>fd_and_taint_clean</code></p>
@@ -418,20 +422,24 @@ fn main() {
 extern fn sys_close(fd: i32) -&gt; i32;
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    if fd &lt; 0 { return; }
-    let g: i32 = fd;
-    print(sys_close(g));
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        if fd &lt; 0 { return; }
+        let g: i32 = fd;
+        print(sys_close(g));
+    }
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: double close of file descriptor &#x27;g&#x27;</span></div><pre data-occ-rejects="double close of file descriptor &#x27;g&#x27;"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 extern fn sys_close(fd: i32) -&gt; i32;
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    if fd &lt; 0 { return; }
-    let g: i32 = fd;
-    let _ = sys_close(fd);
-    let _ = sys_close(g);
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        if fd &lt; 0 { return; }
+        let g: i32 = fd;
+        let _ = sys_close(fd);
+        let _ = sys_close(g);
+    }
 }</code></pre></div>
           </div>
           <p class="tests">Tests: <code>probe_fd_double_close</code>, <code>probe_fd_double_close_copy</code>, <code>probe_fd_double_close_field</code>, <code>probe_fd_use_after_close</code>; parity <code>fd_copies</code></p>
@@ -443,23 +451,27 @@ fn main() {
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 extern fn sys_close(fd: i32) -&gt; i32;
 
-fn closer(fd: i32) { let _ = sys_close(fd); }
+fn closer(fd: i32) { unsafe { let _ = sys_close(fd); } }
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    if fd &lt; 0 { return; }
-    closer(fd);
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        if fd &lt; 0 { return; }
+        closer(fd);
+    }
 }</code></pre></div>
           <div class="code-pane"><div class="pane-label"><span>REJECTED: file descriptor &#x27;fd&#x27; leaked at end of scope</span></div><pre data-occ-rejects="file descriptor &#x27;fd&#x27; leaked at end of scope"><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 extern fn sys_close(fd: i32) -&gt; i32;
 
 fn maybe_close(fd: i32, c: bool) {
-    if c { let _ = sys_close(fd); }
+    if c { unsafe { let _ = sys_close(fd); } }
 }
 
 fn main() {
-    let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
-    maybe_close(fd, true);
+    unsafe {
+        let fd: i32 = sys_open(&quot;data.txt&quot;.ptr, 0, 0);
+        maybe_close(fd, true);
+    }
 }</code></pre></div>
           </div>
           <p class="tests">Tests: <code>probe_fd_helper_maybe_close</code>, <code>probe_fd_helper_early_return</code>, <code>probe_fd_helper_andand_close</code>, <code>probe_fd_helper_double_close</code>, <code>probe_fd_helper_use_after_close</code>; parity <code>fd_helpers</code></p>
@@ -495,7 +507,7 @@ fn main() {
     let mut a: Arena = arena_init(4096);
     let v: string = env_get(&amp;mut a, &quot;CMD&quot;);
     if is_safe_path(v, false) {
-        let _ = system(v.ptr);
+        unsafe { let _ = system(v.ptr); }
     }
     arena_deinit(&amp;mut a);
 }</code></pre></div>
@@ -504,7 +516,7 @@ import &quot;std/os.oc&quot;;
 
 extern fn system(cmd: *u8) -&gt; i32;
 
-fn run(c: *u8) { let _ = system(c); }
+fn run(c: *u8) { unsafe { let _ = system(c); } }
 
 fn main() {
     let mut a: Arena = arena_init(4096);

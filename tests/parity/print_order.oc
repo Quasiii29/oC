@@ -5,9 +5,9 @@ extern fn sys_exit(code: i32);
 
 fn main() {
     print("one");
-    sys_write(1, "two\n".ptr, 4);
+    unsafe { sys_write(1, "two\n".ptr, 4); }
     print(3);
-    sys_write(1, "four\n".ptr, 5);
+    unsafe { sys_write(1, "four\n".ptr, 5); }
     print("five");
-    sys_exit(0);
+    unsafe { sys_exit(0); }
 }

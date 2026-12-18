@@ -30,7 +30,7 @@ fn check_mem_fs_io() -> i32!FsError {
         Err(_) => { print("blocked_dash"); }
     }
     let clean_p: *u8 = try sanitize_path(&mut a, "ok/sub/file.txt");
-    if clean_p[0] == 111 { print("sanitized_ok"); }
+    if *clean_p == 111 { print("sanitized_ok"); }
 
     let tmp_path: string = "_oc_test_bytes_fs.tmp";
     let _ul0: bool = unlink_file(tmp_path);

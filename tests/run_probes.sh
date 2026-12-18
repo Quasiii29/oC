@@ -164,7 +164,7 @@ fi
 # The code is stable: the same diagnostic about another name has the same code; a CWE is its code.
 TOTAL=$((TOTAL + 1))
 code_of() { { "$OCC" check "$1" --diagnostics=json || true; } | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["code"])'; }
-printf 'extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;\nfn main() {\n    let fd: i32 = sys_open("x".ptr, 0, 0);\n    print(fd);\n}\n' > "$WORK/leak.oc"
+printf 'extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;\nfn main() {\n    unsafe {\n        let fd: i32 = sys_open("x".ptr, 0, 0);\n        print(fd);\n    }\n}\n' > "$WORK/leak.oc"
 if [ "$(code_of "$WORK/bad.oc")" = "$(code_of "$WORK/app.oc")" ] && [ "$(code_of "$WORK/leak.oc")" = "CWE-775" ]; then
   echo "  [PASS] diagnostic codes: one per kind of diagnostic, CWE-775 for a descriptor leak"
   PASS=$((PASS + 1))

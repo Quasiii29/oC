@@ -1,7 +1,7 @@
 // Issue #84: a byte-by-byte copy of input is still input.
 extern fn sys_argv(idx: i32) -> *u8;
 extern fn system(c: *u8) -> i32;
-fn main() {
+fn main() { unsafe {
     let s: *u8 = sys_argv(1);
     let mut b: [64]u8 = [0];
     let mut i: usize = 0;
@@ -11,4 +11,4 @@ fn main() {
         i = i + 1;
     }
     system((&b).as(*u8));
-}
+} }

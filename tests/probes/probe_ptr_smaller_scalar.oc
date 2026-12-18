@@ -1,4 +1,4 @@
-fn f(p: *mut i64) { p[0] = 500; }
+fn f(p: *mut i64) { *p = 500; }
 fn main() {
     let mut x: u8 = 1;
     f(&mut x);

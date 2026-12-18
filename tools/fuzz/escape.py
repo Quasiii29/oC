@@ -72,7 +72,7 @@ def helpers_of(line):
 
 
 def read_line(tgt):
-    return {"b": "print(b.v[0]);", "t": "print(t[0]);", "s": "print(s.s);"}[tgt]
+    return {"b": "print(*b.v);", "t": "print(*t);", "s": "print(s.s);"}[tgt]
 
 
 class Action:
@@ -176,7 +176,7 @@ class Gen:
         path = self.rng.choice(PATHS["b"])
         line = store_line("b", path, "&x%d" % k, False, k).replace("&mut b,", "&mut bl%d," % k).replace("&mut b)", "&mut bl%d)" % k).replace("b.v =", "bl%d.v =" % k)
         lines = ["if true {", "    let x%d: u8 = %d;" % (k, v), "    let mut bl%d: FzB = FzB { v: &g0 };" % k,
-                 "    " + line, "    print(bl%d.v[0]);" % k, "}"]
+                 "    " + line, "    print(*bl%d.v);" % k, "}"]
 
         def run(st, out):
             out.append(shown)
@@ -254,7 +254,7 @@ def render(acts):
             "    let mut s: FzS = FzS { s: \"ok\" };"]
     for a in acts:
         out += ["    " + l for l in a.lines]
-    out.append("    print(g1 > 0 && t[0] > 0 && b.v[0] > 0 && s.s.len > 0);")
+    out.append("    print(g1 > 0 && *t > 0 && *b.v > 0 && s.s.len > 0);")
     out.append("}")
     return "\n".join(out) + "\n"
 

@@ -11,20 +11,22 @@ fn stream_cat(path: string) {
 
     // sys_open needs a NUL-terminated path: copy it instead of relying on how `path` is stored.
     let mut pbuf: [4096]u8 = [0];
-    let fd: i32 = sys_open(cstr_path(path, (&mut pbuf).as(*mut u8)), 0, 0);
-    if fd < 0 {
-        print("Error: unable to open file");
-        return;
-    }
+    unsafe {
+        let fd: i32 = sys_open(cstr_path(path, (&mut pbuf).as(*mut u8)), 0, 0);
+        if fd < 0 {
+            print("Error: unable to open file");
+            return;
+        }
 
-    let mut chunk: [512]u8 = [0];
-    let mut n: i64 = sys_read(fd, (&mut chunk).as(*mut u8), 512);
-    while n > 0 {
-        sys_write(1, (&chunk).as(*u8), n.as(usize));
-        n = sys_read(fd, (&mut chunk).as(*mut u8), 512);
-    }
+        let mut chunk: [512]u8 = [0];
+        let mut n: i64 = sys_read(fd, (&mut chunk).as(*mut u8), 512);
+        while n > 0 {
+            sys_write(1, (&chunk).as(*u8), n.as(usize));
+            n = sys_read(fd, (&mut chunk).as(*mut u8), 512);
+        }
 
-    sys_close(fd);
+        sys_close(fd);
+    }
     print("=== EOF reached ===");
 }
 

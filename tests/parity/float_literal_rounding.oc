@@ -5,8 +5,12 @@
 import "std/sys/float_bits.oc";
 
 fn check(text: string, f64_bits: u64, f32_bits: u64, fails: *mut i32) {
-    let d: u64 = __fb_parse_ieee(text.ptr, false);
-    let f: u64 = __fb_parse_ieee(text.ptr, true);
+    let mut d: u64 = 0;
+    let mut f: u64 = 0;
+    unsafe {
+        d = __fb_parse_ieee(text.ptr, false);
+        f = __fb_parse_ieee(text.ptr, true);
+    }
     if d != f64_bits || f != f32_bits {
         print("mismatch:");
         print(text[0..min_len(text.len, 60)]);

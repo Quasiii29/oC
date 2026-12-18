@@ -4,7 +4,7 @@
 import "std/mem.oc";
 
 fn bump(p: *mut i64) -> i64 {
-    p[0] = p[0] + 100;
+    *p = *p + 100;
     return 1;
 }
 
@@ -99,18 +99,20 @@ fn main() {
 
     // stores of a literal and of a register local through an address
     let mut ar = arena_init(4096);
-    let p: *mut u8 = arena_alloc(&mut ar, 8);
-    let q: *mut i64 = arena_alloc(&mut ar, 64).as(*mut i64);
-    let mut j: usize = 0;
-    let mut v: i64 = 40;
-    while j < 8 {
-        p[j] = 9;
-        q[j] = v;
-        v = v + 1;
-        j = j + 1;
+    unsafe {
+        let p: *mut u8 = arena_alloc(&mut ar, 8);
+        let q: *mut i64 = arena_alloc(&mut ar, 64).as(*mut i64);
+        let mut j: usize = 0;
+        let mut v: i64 = 40;
+        while j < 8 {
+            p[j] = 9;
+            q[j] = v;
+            v = v + 1;
+            j = j + 1;
+        }
+        print(p[7]);
+        print(q[0] + q[7]);
     }
-    print(p[7]);
-    print(q[0] + q[7]);
     arena_deinit(&mut ar);
 
     let mut flag: bool = false;

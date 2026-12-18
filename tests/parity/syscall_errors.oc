@@ -8,17 +8,21 @@ extern fn sys_unlink(path: *u8) -> i32;
 
 // The null device of the platform the test runs on.
 fn null_dev() -> *u8 {
-    if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    unsafe {
+        if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { return "NUL".ptr; }
+    }
     return "/dev/null".ptr;
 }
 fn main() {
-    print(sys_close(12345));
-    print(sys_open("/nonexistent/x".ptr, 0, 0));
-    let mut b: [4]u8 = [0];
-    print(sys_read(-3, (&mut b).as(*mut u8), 4));
-    print(sys_unlink("/nonexistent/x".ptr));
-    let fd: i32 = sys_open(null_dev(), 0, 0);
-    if fd < 0 { return; }
-    print(fd >= 0);
-    print(sys_close(fd));
+    unsafe {
+        print(sys_close(12345));
+        print(sys_open("/nonexistent/x".ptr, 0, 0));
+        let mut b: [4]u8 = [0];
+        print(sys_read(-3, (&mut b).as(*mut u8), 4));
+        print(sys_unlink("/nonexistent/x".ptr));
+        let fd: i32 = sys_open(null_dev(), 0, 0);
+        if fd < 0 { return; }
+        print(fd >= 0);
+        print(sys_close(fd));
+    }
 }

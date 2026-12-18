@@ -4,10 +4,12 @@ struct H { p: *mut u8 }
 fn main() {
     let mut a: Arena = arena_init(4096);
     let mut b: Arena = arena_init(4096);
-    let h: *mut H = arena_alloc(&mut b, 8).as(*mut H);
-    h.p = arena_alloc(&mut a, 8);
-    arena_reset(&mut a);
-    h.p[0] = 1;
+    unsafe {
+        let h: *mut H = arena_alloc(&mut b, 8).as(*mut H);
+        h.p = arena_alloc(&mut a, 8);
+        arena_reset(&mut a);
+        h.p[0] = 1;
+    }
     arena_deinit(&mut a);
     arena_deinit(&mut b);
 }

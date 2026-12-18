@@ -106,10 +106,13 @@ fn substr(s: string, start: usize, len: usize) -> string {
 }
 
 // A view of a NUL-terminated C string (the terminator is not included).
-fn cstr_to_string(cstr: *u8) -> string {
+// Safety: cstr must point to a valid NUL-terminated byte sequence.
+unsafe fn cstr_to_string(cstr: *u8) -> string {
     let mut len: usize = 0;
-    while cstr[len] != 0 {
-        len = len + 1;
+    unsafe { // caller guarantees cstr is NUL-terminated
+        while cstr[len] != 0 {
+            len = len + 1;
+        }
     }
     return string { ptr: cstr, len: len };
 }
@@ -160,26 +163,32 @@ fn to_lower(c: u8) -> u8 {
 // ---------------------------------------------------------------------------------------
 
 // n bytes from the arena; panics when it is full.
-fn str_alloc(arena: *mut Arena, n: usize) -> *mut u8 {
-    let p: *mut u8 = arena_alloc(arena, n);
+// Safety: caller must not read or write past the returned `n` bytes; prefer arena_bytes.
+unsafe fn str_alloc(arena: *mut Arena, n: usize) -> *mut u8 {
+    let mut p: *mut u8 = (0).as(*mut u8);
+    unsafe { p = arena_alloc(arena, n); } // caller upholds str_alloc size contract
     if p.as(usize) == 0 {
-        sys_write(2, "panic: arena out of memory\n".ptr, 27);
-        sys_exit(1);
+        unsafe { // stderr OOM panic + exit
+            sys_write(2, "panic: arena out of memory\n".ptr, 27);
+            sys_exit(1);
+        }
     }
     return p;
 }
 
 // Grows an arena buffer from cap to 2 * cap bytes, in place when it is the arena's most
 // recent allocation, otherwise by copying len bytes. Panics when the arena is full.
-fn str_grow(arena: *mut Arena, buf: *mut u8, len: usize, cap: usize) -> *mut u8 {
+// Safety: buf must point to at least len readable bytes of a cap-byte allocation in arena; prefer arena_grow_bytes.
+unsafe fn str_grow(arena: *mut Arena, buf: *mut u8, len: usize, cap: usize) -> *mut u8 {
     if buf.as(usize) + cap == arena.buffer.as(usize) + arena.offset {
-        str_alloc(arena, cap); // lands right after buf
+        unsafe { str_alloc(arena, cap); } // lands right after buf
         return buf;
     }
-    let bigger: *mut u8 = str_alloc(arena, cap * 2);
+    let mut bigger: *mut u8 = (0).as(*mut u8);
+    unsafe { bigger = str_alloc(arena, cap * 2); } // 2 * cap bytes in arena
     let mut i: usize = 0;
     while i < len {
-        bigger[i] = buf[i];
+        unsafe { bigger[i] = buf[i]; } // caller guarantees len <= cap readable/writable bytes
         i = i + 1;
     }
     return bigger;
@@ -208,13 +217,14 @@ fn str_repeat(arena: *mut Arena, s: string, n: usize) -> string {
 }
 
 // parts[0], sep, parts[1], sep, ... parts[count - 1]. `parts` points to an array of
-// strings: str_join(&mut a, (&words).as(*string), 3, ", "). Prefer str_join_slice.
-fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> string {
+// strings: prefer str_join_slice.
+// Safety: parts must point to at least count valid string values.
+unsafe fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> string {
     if count == 0 { return ""; }
     let mut total: usize = sep.len * (count - 1);
     let mut i: usize = 0;
     while i < count {
-        total = total + parts[i].len;
+        unsafe { total = total + parts[i].len; } // caller guarantees count valid strings
         i = i + 1;
     }
     if total == 0 { return ""; }
@@ -226,7 +236,8 @@ fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> str
             let _ = bytes_copy(bytes_sub(buf, pos, total), sep) catch 0;
             pos = pos + sep.len;
         }
-        let part: string = parts[i];
+        let mut part: string = "";
+        unsafe { part = parts[i]; } // i < count guaranteed by caller
         let _ = bytes_copy(bytes_sub(buf, pos, total), part) catch 0;
         pos = pos + part.len;
         i = i + 1;
@@ -375,8 +386,10 @@ fn num_check_radix(radix: u32) {
     let mut bad: bool = radix < 2;
     if radix > 16 { bad = true; }
     if bad {
-        sys_write(2, "panic: radix must be 2 to 16\n".ptr, 29);
-        sys_exit(1);
+        unsafe { // stderr radix panic + exit
+            sys_write(2, "panic: radix must be 2 to 16\n".ptr, 29);
+            sys_exit(1);
+        }
     }
 }
 
@@ -525,14 +538,14 @@ fn u64_to_hex(arena: *mut Arena, n: u64) -> string { return int_text(arena, fals
 
 // Writing without a newline, to build a line piece by piece (print() always adds one).
 fn print_str(s: string) {
-    sys_write(1, s.ptr, s.len);
+    unsafe { sys_write(1, s.ptr, s.len); } // s.ptr is valid for s.len bytes
 }
 
 fn print_int_text(neg: bool, mag: u64, radix: u64) {
     let mut tmp: [24]u8 = [0];
     let tb: MutBytes = bytes_from_array(&mut tmp);
     let start: usize = fmt_digits_back(tb, 24, mag, radix);
-    if neg { sys_write(1, "-".ptr, 1); }
+    if neg { unsafe { sys_write(1, "-".ptr, 1); } } // static 1-byte string literal
     print_str(bytes_view(bytes_sub(tb, start, 24)));
 }
 
@@ -551,10 +564,12 @@ fn print_hex(n: u64) { print_int_text(false, n, 16); }
 
 // A caller bug (as for substr out of range): stop with the message.
 fn str_panic(msg: string) {
-    sys_write(2, "panic: ".ptr, 7);
-    sys_write(2, msg.ptr, msg.len);
-    sys_write(2, "\n".ptr, 1);
-    sys_exit(1);
+    unsafe { // stderr panic write + exit; msg.ptr is valid for msg.len bytes
+        sys_write(2, "panic: ".ptr, 7);
+        sys_write(2, msg.ptr, msg.len);
+        sys_write(2, "\n".ptr, 1);
+        sys_exit(1);
+    }
 }
 
 // The parts of s between occurrences of sep, left to right without overlaps:

@@ -135,35 +135,41 @@ fn get_precedence(tag: u32) -> u32 {
 }
 
 fn parse_type(p: *mut Parser) -> string {
-    let start_ptr: *u8 = p.current.slice.ptr;
-    let mut end_ptr: *u8 = start_ptr + p.current.slice.len;
+    if p.current.tag == TOK_EOF {
+        parser_error(p, p.current, "parse error: expected a type, found");
+        p.has_error = true;
+        return "";
+    }
+    let base: usize = p.lex.source.ptr.as(usize);
+    let start_off: usize = p.current.slice.ptr.as(usize) - base;
+    let mut end_off: usize = start_off + p.current.slice.len;
 
     let mut cont: bool = true;
     while cont {
         if p.current.tag == TOK_STAR {
-            end_ptr = p.current.slice.ptr + p.current.slice.len;
+            end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
             parser_advance(p);
             if p.current.tag == TOK_MUT {
-                end_ptr = p.current.slice.ptr + p.current.slice.len;
+                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
                 parser_advance(p);
             }
         } else if p.current.tag == TOK_AMP {
-            end_ptr = p.current.slice.ptr + p.current.slice.len;
+            end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
             parser_advance(p);
             if p.current.tag == TOK_MUT {
-                end_ptr = p.current.slice.ptr + p.current.slice.len;
+                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
                 parser_advance(p);
             }
         } else if p.current.tag == TOK_LBRACKET {
-            end_ptr = p.current.slice.ptr + p.current.slice.len;
+            end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
             parser_advance(p);
             while p.current.tag != TOK_RBRACKET {
                 if p.current.tag == TOK_EOF { break; }
-                end_ptr = p.current.slice.ptr + p.current.slice.len;
+                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
                 parser_advance(p);
             }
             if p.current.tag == TOK_RBRACKET {
-                end_ptr = p.current.slice.ptr + p.current.slice.len;
+                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
                 parser_advance(p);
             }
         } else {
@@ -176,7 +182,7 @@ fn parse_type(p: *mut Parser) -> string {
         p.has_error = true;
         return "";
     }
-    end_ptr = p.current.slice.ptr + p.current.slice.len;
+    end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
     parser_advance(p);
     if p.current.tag == TOK_LT { // a generic struct type: Pair<i32, u8>
         let mut depth: i32 = 0;
@@ -188,7 +194,7 @@ fn parse_type(p: *mut Parser) -> string {
             if t == TOK_SHR { depth = depth - 2; } // `>>` closes two levels
             if t == TOK_EOF { scanning = false; }
             if scanning {
-                end_ptr = p.current.slice.ptr + p.current.slice.len;
+                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
                 parser_advance(p);
                 if depth <= 0 { scanning = false; }
             }
@@ -198,14 +204,11 @@ fn parse_type(p: *mut Parser) -> string {
     if p.current.tag == TOK_BANG { // an error union: i64!ParseError
         parser_advance(p);
         let err_t: string = parse_type(p);
-        end_ptr = err_t.ptr + err_t.len;
+        if err_t.len == 0 { return ""; }
+        end_off = err_t.ptr.as(usize) - base + err_t.len;
     }
 
-    let len: usize = end_ptr.as(usize) - start_ptr.as(usize);
-    return string {
-        ptr: start_ptr,
-        len: len,
-    };
+    return p.lex.source[start_off..end_off];
 }
 
 extern fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode;
@@ -244,8 +247,9 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
 fn parser_try_type_args(p: *mut Parser) -> string {
     let saved_lex: Lexer = p.lex;
     let saved_cur: Token = p.current;
-    let start: *u8 = p.current.slice.ptr + 1;
-    let mut end: *u8 = start;
+    let base: usize = p.lex.source.ptr.as(usize);
+    let start_off: usize = p.current.slice.ptr.as(usize) - base + 1;
+    let mut end_off: usize = start_off;
     let mut depth: i32 = 0;
     let mut ok: bool = true;
     let mut scanning: bool = true;
@@ -256,12 +260,12 @@ fn parser_try_type_args(p: *mut Parser) -> string {
         if t == TOK_GT {
             depth = depth - 1;
             allowed = true;
-            if depth == 0 { end = p.current.slice.ptr; }
+            if depth == 0 { end_off = p.current.slice.ptr.as(usize) - base; }
         }
         if t == TOK_SHR {
             depth = depth - 2;
             allowed = true;
-            if depth == 0 { end = p.current.slice.ptr + 1; }
+            if depth == 0 { end_off = p.current.slice.ptr.as(usize) - base + 1; }
         }
         if t == TOK_IDENT { allowed = true; }
         if t == TOK_INT { allowed = true; }
@@ -284,14 +288,14 @@ fn parser_try_type_args(p: *mut Parser) -> string {
         if p.current.tag == TOK_LBRACE { ok = p.allow_struct_init; }
     }
     if ok {
-        if end.as(usize) <= start.as(usize) { ok = false; } // `<>`
+        if end_off <= start_off { ok = false; } // `<>`
     }
     if !ok {
         p.lex = saved_lex;
         p.current = saved_cur;
         return "";
     }
-    return string { ptr: start, len: end.as(usize) - start.as(usize) };
+    return p.lex.source[start_off..end_off];
 }
 
 fn parse_primary(p: *mut Parser) -> *mut AstNode {
@@ -1066,7 +1070,8 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
 extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
 fn print_str_raw(s: string) {
-    sys_write(1, s.ptr, s.len);
+    // s.ptr is valid for s.len bytes; fd 1 is stdout.
+    unsafe { sys_write(1, s.ptr, s.len); }
 }
 
 fn print_u32_raw(n: u32) {
@@ -1302,6 +1307,7 @@ struct Validator {
     snaps: *mut Arena,
     snap_depth: usize, // live snapshots in `snaps` (see vsnap_alloc)
     stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
+    unsafe_depth: u32, // lexical nesting depth inside `unsafe { ... }` blocks
 }
 
 fn validator_find_var(v: *mut Validator, name: string) -> i32 {
@@ -2013,13 +2019,13 @@ fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, i
 fn fx_place_walk(fx: *mut FnEffects, e: *mut AstNode, root_t: string, t_out: *mut string) -> u8 {
     if e == (0).as(*mut AstNode) { return 3; }
     if e.tag == NODE_IDENT {
-        t_out[0] = root_t;
+        *t_out = root_t;
         if root_t.len == 0 { return 3; }
         return 0;
     }
     if e.tag == NODE_CAST {
         let ck: u8 = fx_place_walk(fx, e.left, root_t, t_out);
-        t_out[0] = e.type_name;
+        *t_out = e.type_name;
         return ck;
     }
     let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
@@ -2051,7 +2057,7 @@ fn fx_place_walk(fx: *mut FnEffects, e: *mut AstNode, root_t: string, t_out: *mu
     } else { // e.tag == NODE_INDEX on an array value
         t = array_elem_type(bt);
     }
-    t_out[0] = t;
+    *t_out = t;
     if t.len == 0 { return 3; }
     return k;
 }
@@ -2776,6 +2782,53 @@ fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNod
 
 fn validator_find_fn(v: *mut Validator, name: string) -> *mut AstNode {
     return validator_find_decl(v, name, NODE_FN);
+}
+
+fn validator_find_fn_def(v: *mut Validator, name: string) -> *mut AstNode {
+    let mut ix: DeclIndex = decl_index_empty();
+    if v.fx != (0).as(*mut FnEffects) { ix = v.fx.decls; }
+    return find_fn_def(ix, v.program, name);
+}
+
+fn is_ptr_type_name(t: string) -> bool {
+    if t.len < 2 { return false; }
+    return t[0] == 42 || t[0] == 38;
+}
+
+fn is_mut_ptr_type_name(t: string) -> bool {
+    if t.len <= 5 { return false; }
+    if t[0] != 42 && t[0] != 38 { return false; }
+    return str_eq(t[1..5], "mut ");
+}
+
+// Raw pointer whose indexing is unchecked (not a fixed-array pointer `*[N]T`).
+fn is_raw_index_target(t: string) -> bool {
+    if !is_ptr_type_name(t) { return false; }
+    let pt: string = strip_ptr_type(t);
+    if pt.len > 1 && pt[0] == 91 && pt[1] != 93 { return false; } // *[N]T is bounds-checked
+    return true;
+}
+
+fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
+    if v.unsafe_depth > 0 { return true; }
+    print_src_loc(v.srcmap, tok);
+    print_str_raw("warning: ");
+    print_str_raw(msg);
+    print_str_raw("\n");
+    return true;
+}
+
+fn validator_need_unsafe_call(v: *mut Validator, tok: Token, kind: string, name: string, hint: string) -> bool {
+    if v.unsafe_depth > 0 { return true; }
+    print_src_loc(v.srcmap, tok);
+    print_str_raw("warning: calling ");
+    print_str_raw(kind);
+    print_str_raw(" '");
+    print_str_raw(name);
+    print_str_raw("' requires an `unsafe` block");
+    if hint.len > 0 { print_str_raw(hint); }
+    print_str_raw("\n");
+    return true;
 }
 
 // Functions the compiler implements itself; every other call needs a declaration.
@@ -3615,7 +3668,7 @@ fn int_literal_mag(text: string, out: *mut u64) -> bool {
         }
         i = i + 1;
     }
-    out[0] = val;
+    *out = val;
     return true;
 }
 
@@ -4430,6 +4483,14 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
             if side == expr.right { break; }
             side = expr.right;
         }
+        // Pointer arithmetic (p + n, p - n, etc.) is not bounds-checked; skip compiler slice lowerings.
+        if !expr.is_unsafe {
+            let plt: string = validator_expr_type(v, expr.left);
+            let prt: string = validator_expr_type(v, expr.right);
+            if is_ptr_type_name(plt) || is_ptr_type_name(prt) || expr.left.tag == NODE_ADDRESS_OF || expr.right.tag == NODE_ADDRESS_OF {
+                if !validator_need_unsafe(v, expr.tok, "pointer arithmetic requires an `unsafe` block (use slice sub-slicing `s[i..]` or `bytes_sub` instead)") { return false; }
+            }
+        }
     }
     if !validator_type_int_operands(v, expr) { return false; }
     let mut float_operand: bool = validator_is_float(v, expr.left);
@@ -4848,6 +4909,18 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
 
         let callee: *mut AstNode = validator_find_fn(v, expr.tok.slice);
         if callee != (0).as(*mut AstNode) {
+            let def: *mut AstNode = validator_find_fn_def(v, expr.tok.slice);
+            if def != (0).as(*mut AstNode) {
+                if def.is_unsafe {
+                    let mut hint: string = "";
+                    if str_eq(called, "arena_alloc") || str_eq(called, "arena_try_alloc") {
+                        hint = " (use `arena_new`, `arena_slice`, or `arena_bytes` instead)";
+                    }
+                    if !validator_need_unsafe_call(v, expr.tok, "unsafe fn", called, hint) { return false; }
+                }
+            } else {
+                if !validator_need_unsafe_call(v, expr.tok, "extern fn", called, "") { return false; }
+            }
             let np: usize = node_list_len(callee.left);
             let na: usize = node_list_len(expr.left);
             if np != na { // native would read a missing argument from a stale register
@@ -5009,6 +5082,12 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_INDEX {
         if !check_expr_use(v, expr.left) { return false; }
         if !check_index_type(v, expr) { return false; }
+        if !expr.is_unsafe {
+            let bt: string = validator_expr_type(v, expr.left);
+            if is_raw_index_target(bt) {
+                if !validator_need_unsafe(v, expr.tok, "indexing a raw pointer requires an `unsafe` block (use a slice `[]T`, `string`, or `MutBytes` for bounds-checked indexing)") { return false; }
+            }
+        }
         return check_expr_use(v, expr.right);
     }
     if expr.tag == NODE_UNARY {
@@ -5038,6 +5117,31 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_DEREF { return check_expr_use(v, expr.left); }
     if expr.tag == NODE_CAST {
         bind_to_target(expr.type_name, expr.left); // (0.1).as(f32) is the f32 nearest to 0.1
+        if !expr.is_unsafe && is_ptr_type_name(expr.type_name) {
+            let src_t: string = validator_expr_type(v, expr.left);
+            let src_is_ptr: bool = is_ptr_type_name(src_t) || expr.left.tag == NODE_ADDRESS_OF;
+            if !src_is_ptr {
+                // Only syntactic literal `0` is allowed as a safe null pointer; any variable,
+                // expression, or non-zero literal requires `unsafe`.
+                let is_lit_zero: bool = expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_INT && str_eq(expr.left.tok.slice, "0");
+                if !is_lit_zero {
+                    if !validator_need_unsafe(v, expr.tok, "casting an integer to a pointer requires an `unsafe` block (only literal `(0).as(*T)` for null is safe)") { return false; }
+                }
+            } else {
+                let src_pt: string = strip_ptr_type(src_t);
+                let dst_pt: string = strip_ptr_type(expr.type_name);
+                if !str_eq(src_pt, dst_pt) {
+                    if !validator_need_unsafe(v, expr.tok, "casting a pointer to a different pointee type requires an `unsafe` block (use `arena_new<T>`, `arena_slice<T>`, or `read_u*`/`write_u*` instead)") { return false; }
+                } else {
+                    let mut src_mut: bool = is_mut_ptr_type_name(src_t);
+                    if expr.left.tag == NODE_ADDRESS_OF && str_eq(expr.left.type_name, "mut") { src_mut = true; }
+                    let dst_mut: bool = is_mut_ptr_type_name(expr.type_name);
+                    if !src_mut && dst_mut {
+                        if !validator_need_unsafe(v, expr.tok, "casting a const pointer to a mutable pointer requires an `unsafe` block") { return false; }
+                    }
+                }
+            }
+        }
         return check_expr_use(v, expr.left);
     }
     if expr.tag == NODE_ADDRESS_OF {
@@ -5267,7 +5371,7 @@ fn fd_owner_idx(v: *mut Validator, expr: *mut AstNode) -> i32 {
 // `field` is set when it is held in that field of a struct (`S { fd: fd }`, or a copy of such
 // a struct); otherwise the variable is a copy of the descriptor itself.
 fn fd_link_of(v: *mut Validator, rhs: *mut AstNode, field: *mut string) -> usize {
-    field[0] = "";
+    *field = "";
     if rhs == (0).as(*mut AstNode) { return 0; }
     if rhs.tag == NODE_STRUCT_INIT {
         if starts_with(rhs.tok.slice, "__ErrorUnion") { return 0; }
@@ -5280,14 +5384,14 @@ fn fd_link_of(v: *mut Validator, rhs: *mut AstNode, field: *mut string) -> usize
                 if v.vars[o.as(usize)].fd_source {
                     held = held + 1;
                     owner = o.as(usize) + 1;
-                    field[0] = f.tok.slice;
+                    *field = f.tok.slice;
                 }
             }
             f = f.next;
         }
         // shortcut: a struct holding two descriptors is not linked, track per field if needed.
         if held != 1 {
-            field[0] = "";
+            *field = "";
             return 0;
         }
         return owner;
@@ -5298,7 +5402,7 @@ fn fd_link_of(v: *mut Validator, rhs: *mut AstNode, field: *mut string) -> usize
     if ov.fd_source { return o.as(usize) + 1; }
     if ov.fd_owner > 0 {
         if rhs.tag == NODE_IDENT { // a copy of a struct that holds one
-            field[0] = ov.fd_field;
+            *field = ov.fd_field;
             return ov.fd_owner;
         }
     }
@@ -6255,17 +6359,23 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
 
     if stmt.tag == NODE_BLOCK {
         v.scope_depth = v.scope_depth + 1;
+        if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth + 1; }
         let prev_len: usize = v.vars_count;
         let mut s: *mut AstNode = stmt.left;
         while s != (0).as(*mut AstNode) {
-            if !validate_stmt(v, s) { return false; }
+            if !validate_stmt(v, s) {
+                if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth - 1; }
+                return false;
+            }
             s = s.next;
         }
         if !block_always_returns(stmt) {
             if !check_fd_leaks_range(v, prev_len, v.vars_count, stmt.tok, "at end of scope") {
+                if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth - 1; }
                 return false;
             }
         }
+        if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth - 1; }
         v.scope_depth = v.scope_depth - 1;
         v.vars_count = prev_len;
         return true;
@@ -6357,6 +6467,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         snaps: snaps,
         snap_depth: 0,
         stmt_expr: (0).as(*mut AstNode),
+        unsafe_depth: 0,
     };
 
     let mut p: *mut AstNode = f.left;
@@ -7561,6 +7672,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         snaps: (0).as(*mut Arena),
         snap_depth: 0,
         stmt_expr: (0).as(*mut AstNode),
+        unsafe_depth: 0,
     };
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;
@@ -9144,6 +9256,7 @@ fn dz_lower_index(e: *mut Errs, x: *mut AstNode) {
     let idx: *mut AstNode = x.right;
     x.right = dz_call2(e, "__oc_bound", idx, dz_field(e, dz_copy(e, base), "len", x.tok), x.tok);
     x.left = dz_field(e, base, "ptr", x.tok);
+    x.is_unsafe = true; // compiler-generated bounds-checked slice index
 }
 
 // a[lo..hi] on a: [N]T, p: *[N]T or s: []T (T not u8) is the slice
@@ -9181,6 +9294,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
         total = dz_field(e, dz_copy(e, base), "len", at);
     } else {
         first = ast_alloc_node(e.arena, NODE_CAST, dz_tok(at, TOK_IDENT, "as"));
+        first.is_unsafe = true; // compiler-generated array-to-element slice base
         first.type_name = str_concat(e.arena, "*mut ", elem);
         if is_ptr {
             first.left = base;
@@ -9196,6 +9310,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     lo.next = hi;
     hi.next = total;
     let ptr_val: *mut AstNode = dz_bin(e, TOK_PLUS, "+", first, range, at);
+    ptr_val.is_unsafe = true; // compiler-generated bounds-checked slice offset
     let len_val: *mut AstNode = dz_bin(e, TOK_MINUS, "-", dz_copy(e, hi), dz_copy(e, lo), at);
     let lit: *mut AstNode = ast_alloc_node(e.arena, NODE_STRUCT_INIT, dz_tok(at, TOK_IDENT, "__Slice"));
     lit.type_name = elem;
