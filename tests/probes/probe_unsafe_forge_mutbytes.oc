@@ -1,0 +1,7 @@
+import "std/mem.oc";
+
+fn main() {
+    let mut x: u8 = 1;
+    let b: MutBytes = MutBytes { ptr: &mut x, len: 100 };
+    bytes_set(b, 99, 1);
+}

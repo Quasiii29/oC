@@ -50,11 +50,11 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         // Terminate immediately when the OS cannot back the compiler buffer.
         unsafe { sys_exit(1); }
     }
-    let mut ptr: *mut u8 = (0).as(*mut u8);
+    let mut mb: MutBytes = bytes_empty();
     // raw is a valid anonymous mapping of `capacity` bytes checked above.
-    unsafe { ptr = raw.as(*mut u8); }
+    unsafe { mb = MutBytes { ptr: raw.as(*mut u8), len: capacity }; }
     return CodeBuffer {
-        buffer: MutBytes { ptr: ptr, len: capacity },
+        buffer: mb,
         len: 0,
         capacity: capacity,
         ptr_vars: [""],
@@ -259,7 +259,7 @@ fn buf_deinit(buf: *mut CodeBuffer) {
         // buf.buffer.ptr and buf.capacity came from sys_mmap in buf_init.
         unsafe { sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity); }
     }
-    buf.buffer = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    buf.buffer = bytes_empty();
     buf.len = 0;
     buf.capacity = 0;
 }

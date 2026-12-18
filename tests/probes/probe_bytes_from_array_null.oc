@@ -1,0 +1,6 @@
+import "std/mem.oc";
+
+fn main() {
+    let b: MutBytes = bytes_from_array<8>((0).as(*mut [8]u8));
+    bytes_set(b, 0, 1);
+}

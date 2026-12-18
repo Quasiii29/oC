@@ -2420,6 +2420,23 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                 }
             }
         }
+        if ret_ptr && cur.tag == NODE_FIELD_ACCESS && str_eq(cur.tok.slice, "buffer") {
+            let bname: string = fx_alias_root(fx, get_arena_arg_name(cur.left));
+            let mut prm: *mut AstNode = params;
+            let mut pi: usize = 0;
+            while prm != (0).as(*mut AstNode) {
+                if pi < 16 && str_eq(prm.tok.slice, bname) {
+                    let mut pt: string = prm.type_name;
+                    if is_ptr_type_name(pt) { pt = strip_ptr_type(pt); }
+                    if str_eq(pt, "Arena") && !fx.borrows[slot * 16 + pi] {
+                        fx.borrows[slot * 16 + pi] = true;
+                        changed = true;
+                    }
+                }
+                prm = prm.next;
+                pi = pi + 1;
+            }
+        }
         if cur.tag == NODE_RETURN {
             if cur.left != (0).as(*mut AstNode) {
                 if cur.left.tag != NODE_STRUCT_INIT {
@@ -2596,6 +2613,14 @@ fn get_expr_arena_borrow(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr.tag == NODE_FIELD_ACCESS { is_load = true; }
     if expr.tag == NODE_DEREF { is_load = true; }
     if is_load {
+        // Reading `a.buffer` on an Arena (or pointer to Arena) borrows from that arena.
+        if expr.tag == NODE_FIELD_ACCESS && str_eq(expr.tok.slice, "buffer") {
+            let mut abt: string = validator_expr_type(v, expr.left);
+            if is_ptr_type_name(abt) { abt = strip_ptr_type(abt); }
+            if str_eq(abt, "Arena") {
+                return v_arena_arg_name(v, expr.left);
+            }
+        }
         // A pointer, string or struct read out of a local array or struct (ptrs[0], h.p)
         // inherits what the aggregate borrows, and one read through a pointer (*slot, q[i],
         // h.p with h a pointer) what the pointer leads to (#146). Scalars (s.len, bytes[i])
@@ -2807,6 +2832,15 @@ fn is_raw_index_target(t: string) -> bool {
     let pt: string = strip_ptr_type(t);
     if pt.len > 1 && pt[0] == 91 && pt[1] != 93 { return false; } // *[N]T is bounds-checked
     return true;
+}
+
+// Built-in memory-carrying structs whose raw pointer/length or backing-buffer invariants cannot
+// be checked if constructed or mutated field-by-field in safe code.
+fn is_raw_mem_struct(name: string) -> bool {
+    if str_eq(name, "string") { return true; }
+    if str_eq(name, "MutBytes") { return true; }
+    if str_eq(name, "Arena") { return true; }
+    return starts_with(name, "__Slice");
 }
 
 fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
@@ -4444,7 +4478,8 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
         vsnap_take(v, skipped);
         if !check_expr_use(v, expr.right) { return false; }
         vsnap_join(v, skipped);
-        v.snaps.offset = mark;
+        // Rewind snapshot arena to saved mark after short-circuit branch check.
+        unsafe { v.snaps.offset = mark; }
         v.snap_depth = depth;
         return true;
     }
@@ -5147,6 +5182,13 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         return check_expr_use(v, expr.left);
     }
     if expr.tag == NODE_ADDRESS_OF {
+        if str_eq(expr.type_name, "mut") && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_FIELD_ACCESS {
+            let mut fbt: string = validator_expr_type(v, expr.left.left);
+            if is_ptr_type_name(fbt) { fbt = strip_ptr_type(fbt); }
+            if is_raw_mem_struct(fbt) {
+                if !validator_need_unsafe(v, expr.tok, "taking a mutable pointer to a raw memory descriptor field requires an `unsafe` block") { return false; }
+            }
+        }
         let root: string = fx_root_name(expr.left);
         if root.len > 0 && validator_find_var(v, root) < 0 && program_find_global(v.program, root) != (0).as(*mut AstNode) {
             print_src_loc(v.srcmap, expr.tok); // native keeps a constant as an immediate (#130)
@@ -5159,6 +5201,9 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         return check_expr_use(v, expr.left);
     }
     if expr.tag == NODE_STRUCT_INIT {
+        if !expr.is_unsafe && is_raw_mem_struct(expr.tok.slice) {
+            if !validator_need_unsafe(v, expr.tok, "constructing a raw memory descriptor directly requires an `unsafe` block (use slices, string literals, `arena_init`, `arena_bytes`, `bytes_from_array`, or `bytes_empty` instead)") { return false; }
+        }
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
             if !validator_has_field(v, expr.tok.slice, f.tok.slice, f.tok) { return false; }
@@ -5675,7 +5720,8 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     let then_returns: bool = block_always_returns(stmt.right);
     vsnap_take(v, after_then);
     vsnap_restore(v, before);
-    v.snaps.offset = mid; // `before` is not needed again
+    // Rewind snapshot arena to mid mark; `before` is no longer needed.
+    unsafe { v.snaps.offset = mid; }
     v.snap_depth = mid_depth;
     let else_san: string = apply_if_refinement(v, stmt.left, false);
     let mut else_returns: bool = false;
@@ -5693,7 +5739,8 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     } else if !then_returns {
         vsnap_join(v, after_then);
     }
-    v.snaps.offset = mark;
+    // Rewind snapshot arena to saved mark after if-statement merge.
+    unsafe { v.snaps.offset = mark; }
     v.snap_depth = depth;
     return true;
 }
@@ -5749,7 +5796,8 @@ fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
         running = vsnap_changed(v, head, pre_vars_len);
     }
     if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; }
-    v.snaps.offset = mark;
+    // Rewind snapshot arena to saved mark after while-loop fixed point.
+    unsafe { v.snaps.offset = mark; }
     v.snap_depth = depth;
     return true;
 }
@@ -5957,6 +6005,13 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if stmt.tag == NODE_ASSIGN {
         if !check_expr_use(v, stmt.right) { return false; }
         if !validator_check_conversion(v, validator_expr_type(v, stmt.left), stmt.right, "an assignment") { return false; }
+        if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_FIELD_ACCESS {
+            let mut lbt: string = validator_expr_type(v, stmt.left.left);
+            if is_ptr_type_name(lbt) { lbt = strip_ptr_type(lbt); }
+            if is_raw_mem_struct(lbt) {
+                if !validator_need_unsafe(v, stmt.tok, "mutating a raw memory descriptor field requires an `unsafe` block") { return false; }
+            }
+        }
         let mut is_direct_ident: bool = false;
         if stmt.left != (0).as(*mut AstNode) {
             if stmt.left.tag == NODE_IDENT {
@@ -9323,6 +9378,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     fp.next = fl;
     lit.left = fp;
     x.tag = NODE_STRUCT_INIT;
+    x.is_unsafe = true; // compiler-generated bounds-checked slice descriptor
     x.tok = lit.tok;
     x.type_name = lit.type_name;
     x.left = lit.left;

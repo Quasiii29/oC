@@ -98,8 +98,11 @@ struct DeclIndex {
 }
 
 fn decl_index_empty() -> DeclIndex {
-    let empty: []*mut AstNode = __Slice<*mut AstNode> { ptr: (0).as(*mut *mut AstNode), len: 0 };
-    return DeclIndex { slots: empty, cap: 0 };
+    // Empty slice has len 0 and null ptr.
+    unsafe {
+        let empty: []*mut AstNode = __Slice<*mut AstNode> { ptr: (0).as(*mut *mut AstNode), len: 0 };
+        return DeclIndex { slots: empty, cap: 0 };
+    }
 }
 
 fn decl_slot(name: string, cap: usize) -> usize {

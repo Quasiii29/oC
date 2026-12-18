@@ -113,8 +113,8 @@ unsafe fn cstr_to_string(cstr: *u8) -> string {
         while cstr[len] != 0 {
             len = len + 1;
         }
+        return string { ptr: cstr, len: len };
     }
-    return string { ptr: cstr, len: len };
 }
 
 // ---------------------------------------------------------------------------------------
