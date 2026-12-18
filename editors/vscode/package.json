@@ -2,7 +2,7 @@
   "name": "oc-language",
   "displayName": "oC",
   "description": "The oC language (.oc): syntax highlighting, and diagnostics, go to definition, references, hover and completion from the oC compiler's language server (occ lsp).",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "publisher": "oc-lang",
   "license": "MIT OR Apache-2.0",
   "engines": { "vscode": "^1.75.0" },
