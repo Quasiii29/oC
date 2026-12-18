@@ -985,6 +985,7 @@ struct SymIndex {
     __Slice__string typ;
     __Slice__i32 parent;
     __Slice__usize scope_end;
+    __Slice__bool is_unsafe;
     size_t count;
     __Slice__u32 hash;
     __Slice__usize brace_key;
@@ -27498,7 +27499,7 @@ bool dump_symbols(AstNode* prog, oc_string src, SourceMap* m) {
     }
     i = __OC_ADD(i, ((size_t)1));
     }
-    SymIndex sx = (SymIndex){ .src = src, .m = m, .lines = arena_slice__usize((&(arena)), nl), .line_count = ((size_t)1), .name = arena_slice__string((&(arena)), SX_CAP), .kind = arena_slice__i8((&(arena)), SX_CAP), .pos = arena_slice__usize((&(arena)), SX_CAP), .typ = arena_slice__string((&(arena)), SX_CAP), .parent = arena_slice__i32((&(arena)), SX_CAP), .scope_end = arena_slice__usize((&(arena)), SX_CAP), .count = ((size_t)0), .hash = arena_slice__u32((&(arena)), SX_HASH), .brace_key = arena_slice__usize((&(arena)), SX_HASH), .brace_end = arena_slice__usize((&(arena)), SX_HASH), .scope = arena_slice__u32((&(arena)), SX_SCOPE), .depth = ((size_t)0), .tparams_from = ((size_t)0), .tparams_to = ((size_t)0), .out = buf_init(((size_t)67108864)), .first_ref = true, .overflow = false };
+    SymIndex sx = (SymIndex){ .src = src, .m = m, .lines = arena_slice__usize((&(arena)), nl), .line_count = ((size_t)1), .name = arena_slice__string((&(arena)), SX_CAP), .kind = arena_slice__i8((&(arena)), SX_CAP), .pos = arena_slice__usize((&(arena)), SX_CAP), .typ = arena_slice__string((&(arena)), SX_CAP), .parent = arena_slice__i32((&(arena)), SX_CAP), .scope_end = arena_slice__usize((&(arena)), SX_CAP), .is_unsafe = arena_slice__bool((&(arena)), SX_CAP), .count = ((size_t)0), .hash = arena_slice__u32((&(arena)), SX_HASH), .brace_key = arena_slice__usize((&(arena)), SX_HASH), .brace_end = arena_slice__usize((&(arena)), SX_HASH), .scope = arena_slice__u32((&(arena)), SX_SCOPE), .depth = ((size_t)0), .tparams_from = ((size_t)0), .tparams_to = ((size_t)0), .out = buf_init(((size_t)67108864)), .first_ref = true, .overflow = false };
     __OC_AT((((((sx).lines)).ptr)), (__oc_bound(0, ((((sx).lines)).len)))) = ((size_t)0);
     i = ((size_t)0);
     while (__OC_SEQ(i, <, ((src).len))) {
@@ -27513,7 +27514,10 @@ bool dump_symbols(AstNode* prog, oc_string src, SourceMap* m) {
     while (__OC_SEQ(d, !=, ((AstNode*)(0)))) {
     AstNode* n = sx_decl_of(d);
     if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_FN)) {
-    sx_add_named((&(sx)), ((((__oc_notnull(n))->tok)).slice), SK_FN, ((__oc_notnull(n))->type_name), ((int32_t)(-(int64_t)1)));
+    int32_t fn_s = sx_add_named((&(sx)), ((((__oc_notnull(n))->tok)).slice), SK_FN, ((__oc_notnull(n))->type_name), ((int32_t)(-(int64_t)1)));
+    if ((__OC_SEQ(fn_s, >=, ((int32_t)0)) && ((__oc_notnull(n))->is_unsafe))) {
+    __OC_AT((((((sx).is_unsafe)).ptr)), (__oc_bound(({ __auto_type _v = (fn_s); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((sx).is_unsafe)).len)))) = true;
+    }
     }
     else {
     if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_STRUCT_DECL)) {
@@ -27624,6 +27628,9 @@ bool dump_symbols(AstNode* prog, oc_string src, SourceMap* m) {
     buf_append((&(((sx).out))), (oc_string){ .ptr = (const uint8_t*)(",\042scope_end\042:["), .len = sizeof(",\042scope_end\042:[") - 1 });
     ({ __auto_type __oc_arg310_0 = ((&(sx))); __auto_type __oc_arg310_1 = (__OC_AT((((((sx).scope_end)).ptr)), (__oc_bound(i, ((((sx).scope_end)).len))))); sx_append_place(__oc_arg310_0, __oc_arg310_1); });
     buf_append_u8((&(((sx).out))), ((uint8_t)93));
+    }
+    if (__OC_AT((((((sx).is_unsafe)).ptr)), (__oc_bound(i, ((((sx).is_unsafe)).len))))) {
+    buf_append((&(((sx).out))), (oc_string){ .ptr = (const uint8_t*)(",\042unsafe\042:true"), .len = sizeof(",\042unsafe\042:true") - 1 });
     }
     buf_append_u8((&(((sx).out))), ((uint8_t)125));
     i = __OC_ADD(i, ((size_t)1));
@@ -28076,7 +28083,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_21802_25 = __err75;
+    size_t __oc_discard_21808_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -28387,7 +28394,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_22057_9 = unlink_file(out_path);
+    bool __oc_discard_22063_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg311_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg311_1 = (shown); print_diags_json(__oc_arg311_0, __oc_arg311_1); });
     arena_deinit((&(arena)));
@@ -28520,8 +28527,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_22190_9 = stderr_write(s);
-    __auto_type __oc_discard_22191_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_22196_9 = stderr_write(s);
+    __auto_type __oc_discard_22197_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -28598,7 +28605,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_22266_13 = unlink_file(vsix);
+    bool __oc_discard_22272_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

@@ -24,7 +24,7 @@
     "keyword": {
       "patterns": [
         { "name": "keyword.control.oc", "match": "\\b(if|else|while|for|in|return|break|continue|match|try|catch|defer)\\b" },
-        { "name": "keyword.other.oc", "match": "\\b(fn|let|mut|struct|packed|enum|extern|import|as|print)\\b" },
+        { "name": "keyword.other.oc", "match": "\\b(fn|let|mut|struct|packed|enum|extern|import|as|print|unsafe)\\b" },
         { "name": "constant.language.oc", "match": "\\b(true|false)\\b" }
       ]
     },

@@ -263,7 +263,7 @@ def completion(c, d):
     check("completion after Shape.: the enum's variants", got == {"Dot", "Line"}, got)
     got = labels(c.request("textDocument/completion", at(nav, 5, 10)))
     check("completion of a name: locals in scope, globals and keywords",
-          {"p", "s", "make", "add", "main", "Point", "Box", "Shape", "let", "while"} <= got, got)
+          {"p", "s", "make", "add", "main", "Point", "Box", "Shape", "let", "while", "unsafe"} <= got, got)
     check("completion of a name: not another function's parameters, not fields",
           not ({"x", "a", "b", "w"} & got), got)
     got = labels(c.request("textDocument/completion", at(nav, 0, 8)))
@@ -288,6 +288,16 @@ def completion(c, d):
     check("a struct holding structs checks clean", c.diagnostics(nav) == [], "diagnostics")
     got = labels(c.request("textDocument/completion", at(nav, 6, 17)))
     check("completion after g.from.: through the field's type", got == {"x", "y"}, got)
+
+    un_uri = (d / "unsafe_lsp.oc").as_uri()
+    un_src = "unsafe fn raw_id(x: i32) -> i32 { return x; }\nfn main() { unsafe { print(raw_id(1)); } }\n"
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": un_uri, "languageId": "oc", "version": 1, "text": un_src}})
+    check("unsafe program checks clean", c.diagnostics(un_uri) == [], "diagnostics")
+    h_kw = c.request("textDocument/hover", at(un_uri, 1, 14))
+    check("hover on unsafe keyword", h_kw and "unsafe" in h_kw["contents"]["value"], h_kw)
+    h_fn = c.request("textDocument/hover", at(un_uri, 1, 29))
+    check("hover on unsafe fn shows unsafe fn signature",
+          h_fn and "unsafe fn raw_id(x: i32) -> i32" in h_fn["contents"]["value"], h_fn)
 
 
 if __name__ == "__main__":
