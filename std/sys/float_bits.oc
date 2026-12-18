@@ -9,10 +9,10 @@
 // 128 words hold the largest numbers this needs: up to 10^1130 (800 digits of a value near
 // the smallest subnormal, about 3760 bits), doubled.
 
-fn __fb_shl1(a: *mut u32, n: usize) {
+fn __fb_shl1(a: []u32) {
     let mut carry: u64 = 0;
     let mut i: usize = 0;
-    while i < n {
+    while i < a.len {
         let v: u64 = ((a[i].as(u64)) << 1) | carry;
         a[i] = (v & 4294967295).as(u32);
         carry = v >> 32;
@@ -21,10 +21,10 @@ fn __fb_shl1(a: *mut u32, n: usize) {
 }
 
 // a = a * m + add (m and add below 2^32).
-fn __fb_mul_add(a: *mut u32, n: usize, m: u64, add: u64) {
+fn __fb_mul_add(a: []u32, m: u64, add: u64) {
     let mut carry: u64 = add;
     let mut i: usize = 0;
-    while i < n {
+    while i < a.len {
         let v: u64 = (a[i].as(u64)) * m + carry;
         a[i] = (v & 4294967295).as(u32);
         carry = v >> 32;
@@ -32,8 +32,8 @@ fn __fb_mul_add(a: *mut u32, n: usize, m: u64, add: u64) {
     }
 }
 
-fn __fb_cmp(a: *u32, b: *u32, n: usize) -> i32 {
-    let mut i: usize = n;
+fn __fb_cmp(a: []u32, b: []u32) -> i32 {
+    let mut i: usize = a.len;
     while i > 0 {
         i = i - 1;
         if a[i] < b[i] { return -1; }
@@ -42,10 +42,10 @@ fn __fb_cmp(a: *u32, b: *u32, n: usize) -> i32 {
     return 0;
 }
 
-fn __fb_sub(a: *mut u32, b: *u32, n: usize) {
+fn __fb_sub(a: []u32, b: []u32) {
     let mut borrow: i64 = 0;
     let mut i: usize = 0;
-    while i < n {
+    while i < a.len {
         let mut v: i64 = (a[i].as(i64)) - (b[i].as(i64)) - borrow;
         if v < 0 {
             v = v + 4294967296;
@@ -88,7 +88,7 @@ fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
                         if seen_dot { exp10 = exp10 - 1; }
                     }
                 } else if nd < 800 {
-                    __fb_mul_add((&mut num).as(*mut u32), 128, 10, d);
+                    __fb_mul_add(num[..], 10, d);
                     nd = nd + 1;
                     if seen_dot { exp10 = exp10 - 1; }
                 } else {
@@ -145,25 +145,25 @@ fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
 
     let mut e: i32 = exp10;
     while e >= 4 {
-        __fb_mul_add((&mut num).as(*mut u32), 128, 625, 0);
+        __fb_mul_add(num[..], 625, 0);
         e = e - 4;
     }
     while e > 0 {
-        __fb_mul_add((&mut num).as(*mut u32), 128, 5, 0);
+        __fb_mul_add(num[..], 5, 0);
         e = e - 1;
     }
     while e <= -4 {
-        __fb_mul_add((&mut den).as(*mut u32), 128, 625, 0);
+        __fb_mul_add(den[..], 625, 0);
         e = e + 4;
     }
     while e < 0 {
-        __fb_mul_add((&mut den).as(*mut u32), 128, 5, 0);
+        __fb_mul_add(den[..], 5, 0);
         e = e + 1;
     }
 
     let mut bexp: i32 = exp10;
-    while __fb_cmp((&num).as(*u32), (&den).as(*u32), 128) < 0 {
-        __fb_shl1((&mut num).as(*mut u32), 128);
+    while __fb_cmp(num[..], den[..]) < 0 {
+        __fb_shl1(num[..]);
         bexp = bexp - 1;
     }
     let mut k: usize = 0;
@@ -171,10 +171,10 @@ fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
         den2[k] = den[k];
         k = k + 1;
     }
-    __fb_shl1((&mut den2).as(*mut u32), 128);
-    while __fb_cmp((&num).as(*u32), (&den2).as(*u32), 128) >= 0 {
-        __fb_shl1((&mut den).as(*mut u32), 128);
-        __fb_shl1((&mut den2).as(*mut u32), 128);
+    __fb_shl1(den2[..]);
+    while __fb_cmp(num[..], den2[..]) >= 0 {
+        __fb_shl1(den[..]);
+        __fb_shl1(den2[..]);
         bexp = bexp + 1;
     }
 
@@ -199,11 +199,11 @@ fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
         while s < steps {
             let mut bit: u64 = 0;
             if s >= shift_sub {
-                if __fb_cmp((&num).as(*u32), (&den).as(*u32), 128) >= 0 {
-                    __fb_sub((&mut num).as(*mut u32), (&den).as(*u32), 128);
+                if __fb_cmp(num[..], den[..]) >= 0 {
+                    __fb_sub(num[..], den[..]);
                     bit = 1;
                 }
-                __fb_shl1((&mut num).as(*mut u32), 128);
+                __fb_shl1(num[..]);
             }
             mant = (mant << 1) | bit;
             s = s + 1;
@@ -214,11 +214,11 @@ fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
         let steps: u32 = mbits + 3;
         while s < steps {
             let mut bit: u64 = 0;
-            if __fb_cmp((&num).as(*u32), (&den).as(*u32), 128) >= 0 {
-                __fb_sub((&mut num).as(*mut u32), (&den).as(*u32), 128);
+            if __fb_cmp(num[..], den[..]) >= 0 {
+                __fb_sub(num[..], den[..]);
                 bit = 1;
             }
-            __fb_shl1((&mut num).as(*mut u32), 128);
+            __fb_shl1(num[..]);
             mant = (mant << 1) | bit;
             s = s + 1;
         }

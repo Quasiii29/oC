@@ -8,6 +8,22 @@ extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 extern fn sys_chmod(path: *u8, mode: u32) -> i32;
 extern fn sys_unlink(path: *u8) -> i32;
 
+fn cstr_path_buf(path: string, out: MutBytes) -> bool {
+    if path.len == 0 || path.len >= out.len {
+        return false;
+    }
+    let mut i: usize = 0;
+    while i < path.len {
+        if path[i] == 0 {
+            return false;
+        }
+        bytes_set(out, i, path[i]);
+        i = i + 1;
+    }
+    bytes_set(out, path.len, 0);
+    return true;
+}
+
 fn cstr_path_checked(path: string, out_buf: *mut u8) -> bool {
     if path.len == 0 {
         return false;
@@ -81,40 +97,44 @@ fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
         }
         i = i + 1;
     }
-    let raw: *mut u8 = arena_alloc(arena, path.len + 1);
-    if raw.as(usize) == 0 {
-        return Err(FsError.TooLarge);
+    let rb: MutBytes!MemError = arena_try_bytes(arena, path.len + 1);
+    let mut buf: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    match rb {
+        Ok(b) => { buf = b; }
+        Err(_) => { return Err(FsError.TooLarge); }
     }
-    i = 0;
-    while i < path.len {
-        raw[i] = path[i];
-        i = i + 1;
+    match bytes_copy(buf, path) {
+        Ok(_) => {}
+        Err(_) => { return Err(FsError.TooLarge); }
     }
-    raw[path.len] = 0;
-    return Ok(raw.as(*u8));
+    bytes_set(buf, path.len, 0);
+    return Ok(bytes_view(buf).ptr);
 }
 
 // Reads the entire file into `dst`; returns TooLarge if more than `dst.len` bytes exist.
 fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0];
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf);
+    if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed);
     }
-    let fd: i32 = sys_open((&pbuf).as(*u8), OC_O_SAFE_READ, 0);
+    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0);
     if fd < 0 {
         return Err(FsError.OpenFailed);
     }
     defer { let _ = sys_close(fd); }
     let mut total: usize = 0;
     while total < dst.len {
-        let n: i64 = sys_read(fd, (dst.ptr + total).as(*mut u8), dst.len - total);
+        let rem: MutBytes = bytes_sub(dst, total, dst.len);
+        let n: i64 = sys_read(fd, rem.ptr, rem.len);
         if n < 0 { return Err(FsError.ReadFailed); }
         if n == 0 { return Ok(total); }
         total = total + n.as(usize);
     }
     let mut probe: [1]u8 = [0];
+    let prb: MutBytes = bytes_from_array(&mut probe);
     while true {
-        let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
+        let m: i64 = sys_read(fd, prb.ptr, 1);
         if m < 0 { return Err(FsError.ReadFailed); }
         if m > 0 { return Err(FsError.TooLarge); }
         break;
@@ -125,18 +145,20 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
 // Reads the entire file into `arena` up to `max_bytes`; fails with TooLarge cleanly on cap or OOM.
 fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!FsError {
     let mut pbuf: [4096]u8 = [0];
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf);
+    if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed);
     }
-    let fd: i32 = sys_open((&pbuf).as(*u8), OC_O_SAFE_READ, 0);
+    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0);
     if fd < 0 {
         return Err(FsError.OpenFailed);
     }
     defer { let _ = sys_close(fd); }
     if max_bytes == 0 {
         let mut probe: [1]u8 = [0];
+        let prb: MutBytes = bytes_from_array(&mut probe);
         while true {
-            let m: i64 = sys_read(fd, (&mut probe).as(*mut u8), 1);
+            let m: i64 = sys_read(fd, prb.ptr, 1);
             if m < 0 { return Err(FsError.ReadFailed); }
             if m > 0 { return Err(FsError.TooLarge); }
             break;
@@ -146,35 +168,39 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
     if max_bytes > arena_remaining(arena) {
         return Err(FsError.TooLarge);
     }
-    let buf: *mut u8 = arena_alloc(arena, max_bytes);
-    if buf.as(usize) == 0 {
-        return Err(FsError.TooLarge);
+    let rb: MutBytes!MemError = arena_try_bytes(arena, max_bytes);
+    let mut buf: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    match rb {
+        Ok(b) => { buf = b; }
+        Err(_) => { return Err(FsError.TooLarge); }
     }
     let mut total: usize = 0;
     while total < max_bytes {
-        let n: i64 = sys_read(fd, (buf + total).as(*mut u8), max_bytes - total);
+        let rem: MutBytes = bytes_sub(buf, total, max_bytes);
+        let n: i64 = sys_read(fd, rem.ptr, rem.len);
         if n < 0 { return Err(FsError.ReadFailed); }
-        if n == 0 { return Ok(string { ptr: buf.as(*u8), len: total }); }
+        if n == 0 { return Ok(bytes_view(bytes_sub(buf, 0, total))); }
         total = total + n.as(usize);
     }
     let mut probe2: [1]u8 = [0];
+    let prb2: MutBytes = bytes_from_array(&mut probe2);
     while true {
-        let m2: i64 = sys_read(fd, (&mut probe2).as(*mut u8), 1);
+        let m2: i64 = sys_read(fd, prb2.ptr, 1);
         if m2 < 0 { return Err(FsError.ReadFailed); }
         if m2 > 0 { return Err(FsError.TooLarge); }
         break;
     }
-    return Ok(string { ptr: buf.as(*u8), len: total });
+    return Ok(bytes_view(bytes_sub(buf, 0, total)));
 }
 
 // Reads up to max_len bytes of the file into out_buf; Ok(number of bytes read).
 fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0]
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf)
+    if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed)
     }
-    let p: *u8 = (&pbuf).as(*u8)
-    let fd: i32 = sys_open(p, OC_O_SAFE_READ, 0)
+    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_READ, 0)
     if fd < 0 {
         return Err(FsError.OpenFailed)
     }
@@ -197,17 +223,18 @@ fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
 // Creates or truncates the file and writes content; Ok(content.len).
 fn file_write(path: string, content: string) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0]
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf)
+    if !cstr_path_buf(path, pb) {
         return Err(FsError.OpenFailed)
     }
-    let p: *u8 = (&pbuf).as(*u8)
-    let fd: i32 = sys_open(p, OC_O_SAFE_WRITE_TRUNC, OC_MODE_FILE)
+    let fd: i32 = sys_open(bytes_view(pb).ptr, OC_O_SAFE_WRITE_TRUNC, OC_MODE_FILE)
     if fd < 0 {
         return Err(FsError.OpenFailed)
     }
     let mut written: usize = 0
     while written < content.len {
-        let n: i64 = sys_write(fd, (content.ptr + written).as(*u8), content.len - written)
+        let rem: string = content[written..content.len]
+        let n: i64 = sys_write(fd, rem.ptr, rem.len)
         if n <= 0 {
             sys_close(fd)
             return Err(FsError.WriteFailed)
@@ -238,16 +265,18 @@ fn write_file(path: string, content: string) -> bool {
 
 fn chmod_exec(path: string) -> bool {
     let mut pbuf: [4096]u8 = [0]
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf)
+    if !cstr_path_buf(path, pb) {
         return false
     }
-    return sys_chmod((&pbuf).as(*u8), OC_MODE_EXEC) == 0
+    return sys_chmod(bytes_view(pb).ptr, OC_MODE_EXEC) == 0
 }
 
 fn unlink_file(path: string) -> bool {
     let mut pbuf: [4096]u8 = [0]
-    if !cstr_path_checked(path, (&mut pbuf).as(*mut u8)) {
+    let pb: MutBytes = bytes_from_array(&mut pbuf)
+    if !cstr_path_buf(path, pb) {
         return false
     }
-    return sys_unlink((&pbuf).as(*u8)) == 0
+    return sys_unlink(bytes_view(pb).ptr) == 0
 }

@@ -15,7 +15,8 @@ enum RandError {
 fn fill_random(dst: MutBytes) -> usize!RandError {
     let mut filled: usize = 0;
     while filled < dst.len {
-        let n: i64 = sys_getrandom((dst.ptr + filled).as(*mut u8), dst.len - filled, 0);
+        let rem: MutBytes = bytes_sub(dst, filled, dst.len);
+        let n: i64 = sys_getrandom(rem.ptr, rem.len, 0);
         if n <= 0 {
             return Err(RandError.EntropyFailed);
         }
@@ -26,15 +27,9 @@ fn fill_random(dst: MutBytes) -> usize!RandError {
 
 fn random_u64() -> u64!RandError {
     let mut buf: [8]u8 = [0];
-    let mb: MutBytes = MutBytes { ptr: (&mut buf).as(*mut u8), len: 8 };
+    let mb: MutBytes = bytes_from_array(&mut buf);
     let _ = try fill_random(mb);
-    let mut v: u64 = 0;
-    let mut i: usize = 0;
-    while i < 8 {
-        v = v | ((buf[i].as(u64)) << ((i * 8).as(u32)));
-        i = i + 1;
-    }
-    return Ok(v);
+    return Ok(read_u64_le(bytes_view(mb), 0));
 }
 
 // Rejection-sampled uniform integer in [0, bound); returns 0 if bound <= 1.
