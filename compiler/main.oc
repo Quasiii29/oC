@@ -629,7 +629,7 @@ fn run_sys_cmd(cmd: string) -> i32 {
         buf_deinit(&mut b);
         return 1;
     }
-    let ret: i32 = system(b.buffer.as(*u8));
+    let ret: i32 = system(bytes_view(b.buffer).ptr);
     buf_deinit(&mut b);
     return ret;
 }
@@ -1393,7 +1393,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             return 1;
         }
 
-        let ret: i32 = system(cmd_buf.buffer.as(*u8));
+        let ret: i32 = system(bytes_view(cmd_buf.buffer).ptr);
 
         buf_deinit(&mut cmd_buf);
         buf_deinit(&mut out);
@@ -1441,7 +1441,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
             ak = ak + 1;
         }
         buf_append_u8(&mut run_cmd, 0);
-        let raw_ret: i32 = system(run_cmd.buffer.as(*u8));
+        let raw_ret: i32 = system(bytes_view(run_cmd.buffer).ptr);
         buf_deinit(&mut run_cmd);
 
         remove_private_tmp_dir(&mut arena, tmp_dir);
