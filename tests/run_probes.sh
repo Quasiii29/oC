@@ -385,15 +385,15 @@ python3 -c '
 import sys
 with open(sys.argv[1], "w") as f:
     f.write("fn id(a: i64) -> i64 { return a; }\nfn main() {\n    let mut t: i64 = 0;\n")
-    f.write("    t = t + id(1);\n" * 70000)
+    f.write("t=t+id(1);\n" * 130000)
     f.write("    print(t);\n}\n")
 ' "$WORK/big.oc"
 got="$({ "$OCC" check "$WORK/big.oc" --backend native 2>&1 || true; })"
 if [ "$got" = "error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files" ]; then
-  echo "  [PASS] 70,000 statements on the native backend: a compiler-limit error"
+  echo "  [PASS] 130,000 statements on the native backend: a compiler-limit error"
   PASS=$((PASS + 1))
 else
-  echo "  [FAIL] 70,000 statements on the native backend printed: $got"
+  echo "  [FAIL] 130,000 statements on the native backend printed: $got"
   exit 1
 fi
 rm -rf "$WORK"
