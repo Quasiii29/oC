@@ -61,14 +61,7 @@ struct ModuleLoader {
 }
 
 fn arena_dup_str(arena: *mut Arena, s: string) -> string {
-    if s.len == 0 { return ""; }
-    let buf: *mut u8 = str_alloc(arena, s.len);
-    let mut i: usize = 0;
-    while i < s.len {
-        buf[i] = s[i];
-        i = i + 1;
-    }
-    return string { ptr: buf.as(*u8), len: s.len };
+    return arena_copy(arena, s);
 }
 
 fn is_path_sep(c: u8) -> bool {
@@ -141,6 +134,17 @@ fn c_compiler_for(target: i32, host: i32) -> string {
     return "";
 }
 
+fn try_read_module(path: string, dst: MutBytes, too_large: *mut bool) -> i64 {
+    match file_read_bytes(path, dst) {
+        Ok(n) => { return n.as(i64); }
+        Err(e) => {
+            if e == FsError.TooLarge { *too_large = true; }
+            return -1;
+        }
+    }
+    return -1;
+}
+
 fn load_module_recursive(
     path: string,
     base_dir: string,
@@ -157,23 +161,24 @@ fn load_module_recursive(
         i = i + 1;
     }
 
-    let file_buf: *mut u8 = str_alloc(arena, 2097152);
+    let file_buf: MutBytes = arena_bytes(arena, 2097151);
     let mut bytes: i64 = -1;
+    let mut too_large: bool = false;
     let mut resolved_path: string = path;
     let mut shown_path: string = path; // name used in diagnostics
-    let mut text: *u8 = file_buf.as(*u8);
+    let mut from_mem: bool = false;
     if loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path) {
         // The text of the file being checked comes from memory (an editor's unsaved buffer);
         // its imports resolve from P's directory, as for the file itself.
-        text = loader.main_src.ptr;
+        from_mem = true;
         bytes = loader.main_src.len.as(i64);
     }
 
-    if base_dir.len > 0 {
+    if !from_mem && base_dir.len > 0 {
         if path.len > 0 {
             if !is_abs_path(path) {
                 let cand1: string = str_concat(arena, base_dir, path);
-                bytes = read_file(cand1, file_buf, 2097152);
+                bytes = try_read_module(cand1, file_buf, &mut too_large);
                 if bytes >= 0 {
                     resolved_path = cand1;
                     shown_path = cand1;
@@ -182,55 +187,55 @@ fn load_module_recursive(
         }
     }
 
-    if bytes < 0 {
-        bytes = read_file(path, file_buf, 2097152);
+    if !from_mem && bytes < 0 && !too_large {
+        bytes = try_read_module(path, file_buf, &mut too_large);
         if bytes >= 0 {
             resolved_path = path;
         }
     }
 
-    if bytes < 0 {
+    if !from_mem && bytes < 0 && !too_large {
         if exe_dir.len > 0 {
             let cand2: string = str_concat(arena, exe_dir, path);
-            bytes = read_file(cand2, file_buf, 2097152);
+            bytes = try_read_module(cand2, file_buf, &mut too_large);
             if bytes >= 0 {
                 resolved_path = cand2;
             }
         }
     }
 
-    if bytes < 0 {
+    if !from_mem && bytes < 0 && !too_large {
         if exe_dir.len > 0 {
             let up1: string = str_concat(arena, exe_dir, "../");
             let cand3: string = str_concat(arena, up1, path);
-            bytes = read_file(cand3, file_buf, 2097152);
+            bytes = try_read_module(cand3, file_buf, &mut too_large);
             if bytes >= 0 {
                 resolved_path = cand3;
             }
         }
     }
 
-    if bytes < 0 {
+    if !from_mem && bytes < 0 && !too_large {
         if exe_dir.len > 0 {
             let up2: string = str_concat(arena, exe_dir, "../../");
             let cand4: string = str_concat(arena, up2, path);
-            bytes = read_file(cand4, file_buf, 2097152);
+            bytes = try_read_module(cand4, file_buf, &mut too_large);
             if bytes >= 0 {
                 resolved_path = cand4;
             }
         }
     }
 
+    if too_large || bytes >= 2097152 {
+        print_str_raw("error: source file '");
+        print_str_raw(path);
+        print("' exceeds the 2 MiB module limit");
+        return false;
+    }
     if bytes < 0 {
         print_str_raw("error: failed to read file '");
         print_str_raw(path);
         print("'");
-        return false;
-    }
-    if bytes >= 2097152 {
-        print_str_raw("error: source file '");
-        print_str_raw(path);
-        print("' exceeds the 2 MiB module limit");
         return false;
     }
 
@@ -255,10 +260,10 @@ fn load_module_recursive(
 
     let cur_dir: string = dir_of_path(arena, resolved_path);
 
-    let mut src: string = string {
-        ptr: text,
-        len: bytes.as(usize),
-    };
+    let mut src: string = loader.main_src;
+    if !from_mem {
+        src = bytes_view(bytes_sub(file_buf, 0, bytes.as(usize)));
+    }
     // A UTF-8 byte order mark (EF BB BF), which some Windows editors and PowerShell 5.1's
     // `Set-Content -Encoding UTF8` write first, is not part of the source.
     if src.len >= 3 && src[0] == 239 && src[1] == 187 && src[2] == 191 {
@@ -354,17 +359,15 @@ fn make_private_tmp_dir(arena: *mut Arena, allow_backslash: bool) -> string {
         // The path ends up on a shell command line, so an unsafe base is skipped, not quoted.
         if is_safe_path(bases[i], allow_backslash) {
             let tmpl: string = str_concat(arena, bases[i], "/occ_XXXXXX");
-            let buf: *mut u8 = arena_alloc(arena, tmpl.len + 1);
-            if buf.as(usize) != 0 {
-                let mut k: usize = 0;
-                while k < tmpl.len {
-                    buf[k] = tmpl[k];
-                    k = k + 1;
+            match arena_try_bytes(arena, tmpl.len + 1) {
+                Ok(buf) => {
+                    let _ = bytes_copy(buf, tmpl) catch 0;
+                    bytes_set(buf, tmpl.len, 0);
+                    if sys_mkdtemp(buf.ptr) == 0 {
+                        return bytes_view(bytes_sub(buf, 0, tmpl.len));
+                    }
                 }
-                buf[tmpl.len] = 0;
-                if sys_mkdtemp(buf) == 0 {
-                    return string { ptr: buf.as(*u8), len: tmpl.len };
-                }
+                Err(_) => {}
             }
         }
         i = i + 1;
@@ -378,7 +381,10 @@ fn remove_private_tmp_dir(arena: *mut Arena, dir: string) {
     unlink_file(str_concat(arena, dir, "/run"));
     unlink_file(str_concat(arena, dir, "/run.exe"));
     let mut pbuf: [4096]u8 = [0];
-    sys_rmdir(cstr_path(dir, (&mut pbuf).as(*mut u8)));
+    let pb: MutBytes = bytes_from_array(&mut pbuf);
+    if cstr_path_buf(dir, pb) {
+        sys_rmdir(bytes_view(pb).ptr);
+    }
 }
 
 // Cheap textual test for floating point in a program: the type names f32 / f64, or a literal
@@ -471,7 +477,7 @@ fn append_diag_code(b: *mut CodeBuffer, msg: string) {
         h = h / 16;
     }
     buf_append(b, "\"OC");
-    buf_append(b, string { ptr: (&digits).as(*u8), len: 8 });
+    buf_append(b, digits[..]);
     buf_append(b, "\"");
 }
 
@@ -604,12 +610,11 @@ fn check_as_json(argv0: string, in_file: string, assume_path: string, is_native:
     buf_append(&mut cmd, " 2>&1");
     let rc: i32 = run_sys_cmd(buf_to_string(&mut cmd));
     buf_deinit(&mut cmd);
-    let buf: *mut u8 = str_alloc(&mut arena, 1048576);
-    let mut n: i64 = read_file(out_path, buf, 1048576);
+    let buf: MutBytes = arena_bytes(&mut arena, 1048576);
+    let n: usize = file_read_bytes(out_path, buf) catch 0;
     let _ = unlink_file(out_path);
     remove_private_tmp_dir(&mut arena, tmp);
-    if n < 0 { n = 0; }
-    print_diags_json(string { ptr: buf.as(*u8), len: n.as(usize) }, shown);
+    print_diags_json(bytes_view(bytes_sub(buf, 0, n)), shown);
     arena_deinit(&mut arena);
     if rc == 0 { return 0; }
     return 1;
@@ -632,12 +637,14 @@ fn run_sys_cmd(cmd: string) -> i32 {
 // Absolute path of the running occ binary with symlinks resolved, so the install is found when
 // occ is started by name from PATH or through a symlink. Falls back to argv[0].
 fn exe_path(arena: *mut Arena, argv0: string) -> string {
-    let buf: *mut u8 = arena_alloc(arena, 4096);
-    if buf.as(usize) != 0 {
-        let n: i64 = sys_exe_path(buf, 4096);
-        if n > 0 {
-            return string { ptr: buf.as(*u8), len: n.as(usize) };
+    match arena_try_bytes(arena, 4096) {
+        Ok(buf) => {
+            let n: i64 = sys_exe_path(buf.ptr, 4096);
+            if n > 0 {
+                return bytes_view(bytes_sub(buf, 0, n.as(usize)));
+            }
         }
+        Err(_) => {}
     }
     return argv0;
 }
@@ -749,8 +756,12 @@ fn handle_lsp(host: i32, exe: string, exe_dir: string, arena: *mut Arena) -> i32
         python = "python";
     }
     let script: string = str_concat(arena, exe_dir, rel);
-    let probe: *mut u8 = str_alloc(arena, 16);
-    if !is_abs_path(exe) || read_file(script, probe, 16) <= 0 {
+    let mut script_ok: bool = false;
+    match file_read_arena(arena, script, 1048576) {
+        Ok(s) => { script_ok = s.len > 0; }
+        Err(_) => {}
+    }
+    if !is_abs_path(exe) || !script_ok {
         print_stderr("error: occ lsp: the language server (tools/lsp/occ_lsp.py) is not next to this occ; it runs from an oC checkout's bin/ directory");
         return 1;
     }
@@ -1121,16 +1132,19 @@ fn main(argc: i32, argv: **u8) -> i32 {
                 }
             }
         } else {
-            let check_buf: *mut u8 = str_alloc(&mut arena, 2097152);
-            let n: i64 = read_file(in_file_str, check_buf, 2097152);
-            if n < 0 || n >= 2097152 {
-                print_str_raw("error: failed to read file '");
-                print_str_raw(in_file_str);
-                print("'");
-                arena_deinit(&mut arena);
-                return 1;
+            let check_buf: MutBytes = arena_bytes(&mut arena, 2097151);
+            match file_read_bytes(in_file_str, check_buf) {
+                Ok(n) => {
+                    loader.main_src = bytes_view(bytes_sub(check_buf, 0, n));
+                }
+                Err(_) => {
+                    print_str_raw("error: failed to read file '");
+                    print_str_raw(in_file_str);
+                    print("'");
+                    arena_deinit(&mut arena);
+                    return 1;
+                }
             }
-            loader.main_src = string { ptr: check_buf.as(*u8), len: n.as(usize) };
         }
         loader.main_path = assume_path;
         in_file_str = assume_path;
@@ -1222,7 +1236,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         root: prog,
         last: (0).as(*mut AstNode),
         ok: true,
-        decls: DeclIndex { slots: (0).as(*mut *mut AstNode), cap: 0 },
+        decls: decl_index_empty(),
     };
     if !desugar_errors(prog, &mut arena, &loader.map) {
         buf_deinit(&mut combined_buf);

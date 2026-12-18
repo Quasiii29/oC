@@ -168,11 +168,6 @@ fn arena_try_bytes(arena: *mut Arena, len: usize) -> MutBytes!MemError {
         return Ok(MutBytes { ptr: (0).as(*mut u8), len: 0 });
     }
     let p: *mut u8 = try arena_try_alloc(arena, len);
-    let mut i: usize = 0;
-    while i < len {
-        p[i] = 0;
-        i = i + 1;
-    }
     return Ok(MutBytes { ptr: p, len: len });
 }
 

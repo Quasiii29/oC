@@ -71,12 +71,11 @@ fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
 }
 
 fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
-    let raw: *mut u8 = arena_alloc(arena, 128);
-    if raw.as(usize) == 0 { // never a silent exit (#158)
+    let node: *mut AstNode = arena_try_new<AstNode>(arena) catch (0).as(*mut AstNode);
+    if node == (0).as(*mut AstNode) { // never a silent exit (#158)
         print("error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files");
         sys_exit(1);
     }
-    let node: *mut AstNode = raw.as(*mut AstNode);
     node.tag = tag;
     node.tok = tok;
     node.type_name = "";
@@ -91,8 +90,13 @@ fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
 // probing over cap > 2 * declarations slots; declarations that share a name sit along one
 // probe sequence in program order, so a lookup finds the first. cap 0: no index.
 struct DeclIndex {
-    slots: *mut *mut AstNode, // null = empty
+    slots: []*mut AstNode, // null = empty
     cap: usize,
+}
+
+fn decl_index_empty() -> DeclIndex {
+    let empty: []*mut AstNode = __Slice<*mut AstNode> { ptr: (0).as(*mut *mut AstNode), len: 0 };
+    return DeclIndex { slots: empty, cap: 0 };
 }
 
 fn decl_slot(name: string, cap: usize) -> usize {
@@ -108,14 +112,15 @@ fn decl_slot(name: string, cap: usize) -> usize {
 // An empty index for up to n declarations; no index (cap 0) if `a` has no room for it.
 fn decl_index_init(a: *mut Arena, n: usize) -> DeclIndex {
     let cap: usize = n * 2 + 1;
-    let slots: *mut *mut AstNode = arena_alloc(a, cap * 8).as(*mut *mut AstNode);
-    if slots.as(usize) == 0 { return DeclIndex { slots: slots, cap: 0 }; }
-    let mut i: usize = 0;
-    while i < cap {
-        slots[i] = (0).as(*mut AstNode);
-        i = i + 1;
+    match arena_try_slice<*mut AstNode>(a, cap) {
+        Ok(slots) => {
+            return DeclIndex { slots: slots, cap: cap };
+        }
+        Err(_) => {
+            return decl_index_empty();
+        }
     }
-    return DeclIndex { slots: slots, cap: cap };
+    return decl_index_empty();
 }
 
 // Adds d under its name. The index must have room: at most the n it was made for.
