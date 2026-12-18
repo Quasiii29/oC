@@ -8122,10 +8122,11 @@ bool validator_need_unsafe(Validator* v, Token tok, oc_string msg) {
     return true;
     }
     print_src_loc(((__oc_notnull(v))->srcmap), tok);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("warning: "), .len = sizeof("warning: ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: "), .len = sizeof("error: ") - 1 });
     print_str_raw(msg);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
-    return true;
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
 }
 
 bool validator_need_unsafe_call(Validator* v, Token tok, oc_string kind, oc_string name, oc_string hint) {
@@ -8133,7 +8134,7 @@ bool validator_need_unsafe_call(Validator* v, Token tok, oc_string kind, oc_stri
     return true;
     }
     print_src_loc(((__oc_notnull(v))->srcmap), tok);
-    print_str_raw((oc_string){ .ptr = (const uint8_t*)("warning: calling "), .len = sizeof("warning: calling ") - 1 });
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: calling "), .len = sizeof("error: calling ") - 1 });
     print_str_raw(kind);
     print_str_raw((oc_string){ .ptr = (const uint8_t*)(" '"), .len = sizeof(" '") - 1 });
     print_str_raw(name);
@@ -8142,7 +8143,8 @@ bool validator_need_unsafe_call(Validator* v, Token tok, oc_string kind, oc_stri
     print_str_raw(hint);
     }
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
-    return true;
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
 }
 
 bool is_builtin_fn(oc_string name) {
@@ -28074,7 +28076,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_21800_25 = __err75;
+    size_t __oc_discard_21802_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -28385,7 +28387,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_22055_9 = unlink_file(out_path);
+    bool __oc_discard_22057_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg311_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg311_1 = (shown); print_diags_json(__oc_arg311_0, __oc_arg311_1); });
     arena_deinit((&(arena)));
@@ -28518,8 +28520,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_22188_9 = stderr_write(s);
-    __auto_type __oc_discard_22189_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_22190_9 = stderr_write(s);
+    __auto_type __oc_discard_22191_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -28596,7 +28598,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_22264_13 = unlink_file(vsix);
+    bool __oc_discard_22266_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
