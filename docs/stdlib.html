@@ -395,27 +395,34 @@ fn main() -> i32 {
         </div>
 
         <div class="fn-box">
-          <h3>arena_alloc</h3>
-          <div class="fn-sig">fn arena_alloc(arena: *mut Arena, size: usize) *mut u8</div>
+          <h3>Safe Arena Allocation: arena_new, arena_slice, arena_bytes, arena_copy, arena_grow_bytes</h3>
+          <div class="fn-sig">enum MemError { OutOfMemory }<br>fn arena_new&lt;T&gt;(arena: *mut Arena) -&gt; *mut T &nbsp; fn arena_try_new&lt;T&gt;(arena: *mut Arena) -&gt; *mut T!MemError<br>fn arena_slice&lt;T&gt;(arena: *mut Arena, count: usize) -&gt; []T &nbsp; fn arena_try_slice&lt;T&gt;(arena: *mut Arena, count: usize) -&gt; []T!MemError<br>fn arena_bytes(arena: *mut Arena, len: usize) -&gt; MutBytes &nbsp; fn arena_try_bytes(arena: *mut Arena, len: usize) -&gt; MutBytes!MemError<br>fn arena_copy(arena: *mut Arena, src: string) -&gt; string &nbsp; fn arena_try_copy(arena: *mut Arena, src: string) -&gt; string!MemError<br>fn arena_grow_bytes(arena: *mut Arena, b: MutBytes, used: usize, new_len: usize) -&gt; MutBytes &nbsp; fn arena_try_grow_bytes(...) -&gt; MutBytes!MemError<br>fn arena_remaining(arena: *Arena) -&gt; usize</div>
           <p>
-            Carves out a contiguous slice of <code>size</code> bytes from the arena. Guarantees 8-byte alignment and executes an explicit capacity guard: if <code>arena.offset + size &gt; arena.capacity</code>, it safely aborts or returns <code>(0).as(*mut u8)</code> to prevent out-of-bounds pointer fabrication.
+            The safe allocation API for ordinary code. Every allocation returns zeroed memory backed by <code>arena</code> and tracked by <code>EscapeValidator</code>. The non-<code>try</code> forms panic with <code>panic: arena out of memory</code> when the arena is full; the <code>try</code> forms return <code>Err(MemError.OutOfMemory)</code>. <code>arena_new&lt;T&gt;</code> allocates a single typed value; <code>arena_slice&lt;T&gt;</code> allocates a bounds-checked mutable slice <code>[]T</code> (for mutable bytes, use <code>arena_bytes</code> or <code>[]i8</code>, since <code>[]u8</code> is read-only <code>string</code>); <code>arena_copy</code> copies a <code>string</code> into the arena; <code>arena_grow_bytes</code> extends a <code>MutBytes</code> buffer in place when it is the arena's latest allocation and copies otherwise.
           </p>
         </div>
 
         <div class="fn-box">
-          <h3>arena_reset</h3>
-          <div class="fn-sig">fn arena_reset(arena: *mut Arena) void</div>
+          <h3>MutBytes &amp; Checked Multi-Byte Codecs</h3>
+          <div class="fn-sig">struct MutBytes { ptr: *mut u8, len: usize }<br>fn bytes_from_array&lt;const N: usize&gt;(arr: *mut [N]u8) -&gt; MutBytes &nbsp; fn bytes_view(b: MutBytes) -&gt; string &nbsp; fn bytes_sub(b: MutBytes, lo: usize, hi: usize) -&gt; MutBytes<br>fn bytes_get(b: MutBytes, idx: usize) -&gt; u8 &nbsp; fn bytes_set(b: MutBytes, idx: usize, val: u8) &nbsp; fn bytes_fill(dst: MutBytes, val: u8)<br>fn bytes_copy(dst: MutBytes, src: string) -&gt; usize!MemError &nbsp; fn bytes_copy_bytes(dst: MutBytes, src: MutBytes) -&gt; usize!MemError<br>fn read_u16_le/be, read_u32_le/be, read_u64_le/be(s: string, off: usize) -&gt; u16/u32/u64<br>fn write_u16_le/be, write_u32_le/be, write_u64_le/be(b: MutBytes, off: usize, v: u16/u32/u64)</div>
           <p>
-            Active Defense CWE-14 Scrubbing: Iterates across the allocated buffer from index <code>0</code> up to <code>arena.offset</code>, setting every byte to <code>0</code> to destroy transient cryptographic keys or passwords in RAM. Resets <code>arena.offset = 0</code>. Backing kernel pages remain mapped for high-throughput reuse. The compiler's <code>EscapeValidator</code> statically invalidates all previously borrowed pointers to this arena.
+            <code>MutBytes</code> is the bounds-checked mutable byte buffer counterpart to read-only <code>string</code>, usable with arena buffers or stack arrays via <code>bytes_from_array</code> while still tracked by <code>EscapeValidator</code>. Out-of-bounds reads, writes, and sub-slices panic with <code>slice index out of bounds</code>. The endian-explicit <code>read_u*</code> and <code>write_u*</code> codecs decode and encode 16-, 32-, and 64-bit integers directly from/into checked slices, replacing raw pointer casts (re-exported by <code>std/net.oc</code>).
           </p>
         </div>
 
         <div class="fn-box">
-        <div class="fn-box">
-          <h3>arena_deinit &amp; MutBytes</h3>
-          <div class="fn-sig">fn arena_deinit(arena: *mut Arena) void<br>struct MutBytes { ptr: *mut u8, len: usize }<br>fn arena_bytes(arena: *mut Arena, len: usize) MutBytes &nbsp; fn bytes_from_array&lt;const N: usize&gt;(arr: *mut [N]u8) MutBytes<br>fn bytes_view(b: MutBytes) string &nbsp; fn bytes_sub(b: MutBytes, lo: usize, hi: usize) MutBytes &nbsp; fn bytes_get/bytes_set &nbsp; fn bytes_copy(dst: MutBytes, src: string) usize!MemError</div>
+          <h3>arena_reset &amp; arena_deinit</h3>
+          <div class="fn-sig">fn arena_reset(arena: *mut Arena) void &nbsp; fn arena_deinit(arena: *mut Arena) void</div>
           <p>
-            <code>arena_deinit</code> performs CWE-14 zero-scrubbing across <code>[0..arena.offset]</code> and unmaps pages via <code>sys_munmap</code>. <code>MutBytes</code> provides a bounds-checked mutable slice counterpart to read-only <code>string</code>, usable with arena buffers or stack arrays via <code>bytes_from_array</code> while still tracked by <code>EscapeValidator</code>.
+            Active Defense CWE-14 Scrubbing: <code>arena_reset</code> zeroes <code>[0..arena.offset]</code> to destroy transient secrets in RAM and resets <code>arena.offset = 0</code> while keeping kernel pages mapped for reuse. <code>arena_deinit</code> zeroes <code>[0..arena.offset]</code> and unmaps pages via <code>sys_munmap</code>. <code>EscapeValidator</code> statically invalidates all slices, buffers, and pointers borrowed from the arena.
+          </p>
+        </div>
+
+        <div class="fn-box">
+          <h3>arena_alloc &amp; arena_try_alloc (low-level raw pointer)</h3>
+          <div class="fn-sig">fn arena_alloc(arena: *mut Arena, size: usize) -&gt; *mut u8 &nbsp; fn arena_try_alloc(arena: *mut Arena, size: usize) -&gt; *mut u8!MemError</div>
+          <p>
+            Low-level 8-byte aligned bump allocation returning a raw <code>*mut u8</code> with no length (returns null or <code>Err(MemError.OutOfMemory)</code> if <code>arena</code> is full). Indexing a raw pointer is <strong>not</strong> bounds-checked; ordinary code should use <code>arena_new</code>, <code>arena_slice</code>, or <code>arena_bytes</code> instead.
           </p>
         </div>
 
@@ -437,12 +444,12 @@ fn main() {
     // 1. Initialize a 64 KB regional arena backed by sys_mmap
     let mut arena: Arena = arena_init(65536);
 
-    // 2. Fast bump allocation (no per-allocation metadata)
-    let chunk: *mut u8 = arena_alloc(&amp;mut arena, 16);
-    chunk[0] = 79; // 'O'
-    chunk[1] = 67; // 'C'
-    print(chunk[0]);
-    print(chunk[1]);
+    // 2. Bounds-checked allocation (no per-allocation metadata)
+    let chunk: MutBytes = arena_bytes(&amp;mut arena, 16);
+    bytes_set(chunk, 0, 79); // 'O'
+    bytes_set(chunk, 1, 67); // 'C'
+    print(bytes_get(chunk, 0));
+    print(bytes_get(chunk, 1));
 
     // 3. Reset arena (scrubs memory with zeroes, resets bump pointer)
     arena_reset(&amp;mut arena);
@@ -464,7 +471,7 @@ fn main() {
             </div>
           </div>
           <div class="explanation-box">
-            <strong>Lifetime Invariant:</strong> Attempting to access <code>chunk[0]</code> after <code>arena_reset(&amp;mut arena)</code> or <code>arena_deinit(&amp;mut arena)</code> causes <code>occ</code> to reject compilation with <code>error: use-after-free: variable 'chunk' used after arena 'arena' was reset/deinitialized</code>.
+            <strong>Lifetime Invariant:</strong> Attempting to access <code>bytes_get(chunk, 0)</code> after <code>arena_reset(&amp;mut arena)</code> or <code>arena_deinit(&amp;mut arena)</code> causes <code>occ</code> to reject compilation with <code>error: use-after-free: variable 'chunk' used after arena 'arena' was reset/deinitialized</code>.
           </div>
         </div>
       </section>
@@ -547,13 +554,13 @@ fn main() {
         Err(_) =&gt; print("write failed"),
     }
 
-    // 2. Safe read with 4096-byte bounded path buffer (CWE-170)
+    // 2. Safe bounds-checked read into a stack buffer
     let mut buf: [64]u8 = [0];
-    let bytes: usize = file_read(file_path, (&amp;mut buf).as(*mut u8), 63) catch 0;
+    let dst: MutBytes = bytes_from_array(&amp;mut buf);
+    let bytes: usize = file_read_bytes(file_path, dst) catch 0;
     if bytes &gt; 0 {
-        buf[bytes] = 0;
         print("Read content:");
-        print(buf);
+        print(bytes_view(dst)[0..bytes]);
     }
 
     // 3. Securely unlink temporary artifact
@@ -635,7 +642,7 @@ fn main() {
 
         <div class="fn-box">
           <h3>StrBuf: building a string piece by piece</h3>
-          <div class="fn-sig">struct StrBuf { arena: *mut Arena, buf: *mut u8, len: usize, cap: usize }<br>fn strbuf_init(arena: *mut Arena, cap: usize) -&gt; StrBuf<br>fn strbuf_push(b: *mut StrBuf, c: u8) &nbsp; fn strbuf_push_str(b: *mut StrBuf, s: string)<br>fn strbuf_to_string(b: *StrBuf) -&gt; string &nbsp; fn strbuf_len(b: *StrBuf) -&gt; usize &nbsp; fn strbuf_clear(b: *mut StrBuf)<br>fn strbuf_push_i64(b: *mut StrBuf, n: i64) &nbsp; fn strbuf_push_u64(b: *mut StrBuf, n: u64) &nbsp; fn strbuf_push_f64(b: *mut StrBuf, x: f64, digits: u32) (<code>std/fmt.oc</code>)</div>
+          <div class="fn-sig">struct StrBuf { arena: *mut Arena, buf: MutBytes, len: usize, cap: usize }<br>fn strbuf_init(arena: *mut Arena, cap: usize) -&gt; StrBuf<br>fn strbuf_push(b: *mut StrBuf, c: u8) &nbsp; fn strbuf_push_str(b: *mut StrBuf, s: string)<br>fn strbuf_to_string(b: *StrBuf) -&gt; string &nbsp; fn strbuf_len(b: *StrBuf) -&gt; usize &nbsp; fn strbuf_clear(b: *mut StrBuf)<br>fn strbuf_push_i64(b: *mut StrBuf, n: i64) &nbsp; fn strbuf_push_u64(b: *mut StrBuf, n: u64) &nbsp; fn strbuf_push_f64(b: *mut StrBuf, x: f64, digits: u32) (<code>std/fmt.oc</code>)</div>
           <p>
             The <code>strbuf_push_*</code> number functions write digits straight into the buffer, with no temporary string per number (<code>strbuf_push_f64</code> uses the format of <code>print_f64</code>). <code>strbuf_clear</code> empties the buffer and keeps its memory, so a view taken earlier with <code>strbuf_to_string</code> shows whatever is pushed next; copy it with <code>str_concat</code> first if it must stay. A growable buffer in an arena (at least 16 bytes to start). When full it doubles, in place if it is the arena's latest allocation, so pushing <em>n</em> bytes costs O(<em>n</em>) in total; a chain of <code>str_concat</code> calls copies the whole string every time. <code>strbuf_to_string</code> is a view of the bytes pushed so far, not a copy. The validator treats a <code>StrBuf</code> like any arena string: using it after <code>arena_reset</code> is a compile error.
           </p>
