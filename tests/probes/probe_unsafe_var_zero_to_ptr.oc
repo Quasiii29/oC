@@ -1,0 +1,5 @@
+fn main() {
+    let z: usize = 0;
+    let p: *i32 = z.as(*i32);
+    print(p.as(usize));
+}

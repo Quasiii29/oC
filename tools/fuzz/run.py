@@ -62,6 +62,7 @@ import lifetime    # noqa: E402
 import syscount    # noqa: E402
 import stack       # noqa: E402
 import taint       # noqa: E402
+import unsafe_check  # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
@@ -413,9 +414,43 @@ def minimize_actions(acts, verdict, category, work):
 
 
 # ---------------------------------------------------------------------------------------
+# unsafe mode
+# ---------------------------------------------------------------------------------------
+
+def unsafe_verdict(prog, work):
+    lab = unsafe_check.label(prog)
+    src = unsafe_check.render(prog)
+    ok_any = False
+    for backend in ("c", "native"):
+        path = os.path.join(work, "u_" + backend)
+        ok, msg = build(src, path, backend)
+        ok_any = ok
+        if not ok:
+            if "requires an `unsafe` block" not in msg:
+                return "gen-error", "%s: %s" % (backend, first_error(msg)), lab, ok
+            if lab == unsafe_check.ACCEPT:
+                return "false-positive", "%s: %s" % (backend, first_error(msg)), lab, ok
+        else:
+            if lab == unsafe_check.REJECT:
+                return "hole", "%s: accepted gated operation outside unsafe" % backend, lab, ok
+            rc, _, err = execute(path)
+            if rc != 0:
+                return "runtime-fail", "%s: exit %s, stderr %r" % (backend, rc, err[:120]), lab, ok
+    return None, "", lab, ok_any
+
+
+def unsafe_job(args):
+    seed, = args
+    prog = unsafe_check.generate(seed)
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = unsafe_verdict(prog, work)
+    return {"mode": "unsafe", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+# ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job}
+         "stack": stack_job, "unsafe": unsafe_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -483,6 +518,10 @@ def main():
                 elif mode == "stack":
                     fns, depth, _, _ = stack.generate(r["seed"])
                     src = stack.render(fns, depth)   # small already: one chain
+                elif mode == "unsafe":
+                    prog = unsafe_check.generate(r["seed"])
+                    eps = minimize_actions(prog.episodes, lambda es, w: unsafe_verdict(unsafe_check.Program(prog.helpers, es), w), cat, work)
+                    src = unsafe_check.render(unsafe_check.Program(prog.helpers, eps))
                 else:
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
