@@ -24,7 +24,8 @@ struct Arena {
     buffer: *mut u8,
 }
 
-fn arena_init(capacity: usize) -> Arena {
+// Safety: caller owns the returned mapping of `capacity` bytes and must unmap or poison it.
+unsafe fn arena_mmap(capacity: usize) -> *mut u8 {
     let mut buf: *mut u8 = (0).as(*mut u8);
     unsafe { // OS anonymous mapping of capacity bytes
         let raw: *mut void = sys_mmap(0, capacity, OC_PROT_RW, OC_MAP_PRIVATE_ANON, -1, 0);
@@ -36,11 +37,18 @@ fn arena_init(capacity: usize) -> Arena {
             sys_exit(1);
         }
     }
-    return Arena {
-        offset: 0,
-        capacity: capacity,
-        buffer: buf,
-    };
+    return buf;
+}
+
+fn arena_init(capacity: usize) -> Arena {
+    unsafe { // buf is a verified anonymous mapping of `capacity` bytes
+        let buf: *mut u8 = arena_mmap(capacity);
+        return Arena {
+            offset: 0,
+            capacity: capacity,
+            buffer: buf,
+        };
+    }
 }
 
 // Safety: caller must not read or write past the returned `size` bytes; prefer arena_new/arena_slice/arena_bytes.
@@ -65,8 +73,10 @@ unsafe fn arena_alloc(arena: *mut Arena, size: usize) -> *mut u8 {
         }
     }
     let mut ptr: *mut u8 = (0).as(*mut u8);
-    unsafe { ptr = (arena.buffer + arena.offset).as(*mut u8); } // offset + size <= capacity checked above
-    arena.offset = arena.offset + aligned;
+    unsafe { // offset + aligned <= capacity checked above
+        ptr = (arena.buffer + arena.offset).as(*mut u8);
+        arena.offset = arena.offset + aligned;
+    }
     return ptr;
 }
 
@@ -151,6 +161,10 @@ fn arena_new<T>(arena: *mut Arena) -> *mut T {
 // Fallible allocation of a bounds-checked mutable slice `[]T` of `count` zeroed elements.
 // (`[]u8` is read-only `string`; use `[]i8` or `arena_try_bytes` for mutable bytes.)
 fn arena_try_slice<T>(arena: *mut Arena, count: usize) -> []T!MemError {
+    if count == 0 {
+        // Empty slice has len 0 and null ptr.
+        unsafe { return Ok(__Slice<T> { ptr: (0).as(*mut T), len: 0 }); }
+    }
     let mut elem_sz: usize = 0;
     unsafe { elem_sz = (((64).as(*T)) + 1).as(usize) - 64; } // sizeof(T) via non-dereferenced stride
     if elem_sz > 0 {
@@ -160,9 +174,10 @@ fn arena_try_slice<T>(arena: *mut Arena, count: usize) -> []T!MemError {
     }
     let mut raw: *mut u8 = (0).as(*mut u8);
     unsafe { raw = try arena_try_alloc(arena, count * elem_sz); } // count * elem_sz verified not to overflow above
-    let mut typed: *mut T = (0).as(*mut T);
-    unsafe { typed = raw.as(*mut T); } // raw holds count elements of T, wrapped with len = count
-    return Ok(__Slice<T> { ptr: typed, len: count });
+    unsafe { // raw holds count elements of T, wrapped with len = count
+        let typed: *mut T = raw.as(*mut T);
+        return Ok(__Slice<T> { ptr: typed, len: count });
+    }
 }
 
 // Bounds-checked mutable slice `[]T` of `count` zeroed elements; panics when `arena` is full.
@@ -177,7 +192,8 @@ fn arena_slice<T>(arena: *mut Arena, count: usize) -> []T {
             }
         }
     }
-    return __Slice<T> { ptr: (0).as(*mut T), len: 0 };
+    // Unreachable fallback after exit; empty slice has len 0 and null ptr.
+    unsafe { return __Slice<T> { ptr: (0).as(*mut T), len: 0 }; }
 }
 
 // Bounds-checked mutable byte buffer view (unlike read-only `string`).
@@ -186,13 +202,21 @@ struct MutBytes {
     len: usize,
 }
 
+// Empty mutable byte buffer (`len == 0`, null `ptr`).
+fn bytes_empty() -> MutBytes {
+    // Empty buffer has len 0 and null ptr.
+    unsafe { return MutBytes { ptr: (0).as(*mut u8), len: 0 }; }
+}
+
 fn arena_try_bytes(arena: *mut Arena, len: usize) -> MutBytes!MemError {
     if len == 0 {
-        return Ok(MutBytes { ptr: (0).as(*mut u8), len: 0 });
+        return Ok(bytes_empty());
     }
     let mut p: *mut u8 = (0).as(*mut u8);
-    unsafe { p = try arena_try_alloc(arena, len); } // wrapped immediately in bounds-checked MutBytes of length len
-    return Ok(MutBytes { ptr: p, len: len });
+    unsafe { // p is valid for len writable bytes in arena
+        p = try arena_try_alloc(arena, len);
+        return Ok(MutBytes { ptr: p, len: len });
+    }
 }
 
 fn arena_bytes(arena: *mut Arena, len: usize) -> MutBytes {
@@ -206,29 +230,44 @@ fn arena_bytes(arena: *mut Arena, len: usize) -> MutBytes {
             }
         }
     }
-    return MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    return bytes_empty();
 }
 
 fn bytes_from_array<const N: usize>(arr: *mut [N]u8) -> MutBytes {
-    let mut p: *mut u8 = (0).as(*mut u8);
-    unsafe { p = arr.as(*mut u8); } // arr points to N mutable bytes; wrapped with len = N
-    return MutBytes { ptr: p, len: N };
+    if N == 0 {
+        return bytes_empty();
+    }
+    if arr.as(usize) == 0 {
+        unsafe { // reject null pointer before constructing a non-empty MutBytes
+            sys_write(2, "panic: null pointer dereference\n".ptr, 32);
+            sys_exit(1);
+        }
+    }
+    unsafe { // arr is non-null and points to N mutable bytes
+        let p: *mut u8 = arr.as(*mut u8);
+        return MutBytes { ptr: p, len: N };
+    }
 }
 
 fn bytes_view(b: MutBytes) -> string {
-    return string { ptr: b.ptr.as(*u8), len: b.len };
+    // b holds a valid pointer for b.len bytes.
+    unsafe { return string { ptr: b.ptr.as(*u8), len: b.len }; }
 }
 
 fn bytes_sub(b: MutBytes, lo: usize, hi: usize) -> MutBytes {
-    let s: string = string { ptr: b.ptr.as(*u8), len: b.len };
+    let s: string = bytes_view(b);
     let sub: string = s[lo..hi];
-    let mut p: *mut u8 = (0).as(*mut u8);
-    unsafe { p = sub.ptr.as(*mut u8); } // sub is a bounds-checked subrange of mutable buffer b
-    return MutBytes { ptr: p, len: sub.len };
+    if sub.len == 0 {
+        return bytes_empty();
+    }
+    unsafe { // sub is a non-empty bounds-checked subrange of mutable buffer b
+        let p: *mut u8 = sub.ptr.as(*mut u8);
+        return MutBytes { ptr: p, len: sub.len };
+    }
 }
 
 fn bytes_get(b: MutBytes, idx: usize) -> u8 {
-    let s: string = string { ptr: b.ptr.as(*u8), len: b.len };
+    let s: string = bytes_view(b);
     return s[idx];
 }
 
@@ -278,10 +317,12 @@ fn arena_try_grow_bytes(arena: *mut Arena, b: MutBytes, used: usize, new_len: us
     if new_len <= b.len {
         return Ok(bytes_sub(b, 0, new_len));
     }
-    if b.len > 0 && b.ptr.as(usize) + b.len == arena.buffer.as(usize) + arena.offset {
+    if b.len > 0 && b.ptr.as(usize) >= arena.buffer.as(usize) && b.ptr.as(usize) + b.len == arena.buffer.as(usize) + arena.offset {
         let extra: usize = new_len - b.len;
-        unsafe { let _ = try arena_try_alloc(arena, extra); } // extends b in place inside arena up to new_len
-        return Ok(MutBytes { ptr: b.ptr, len: new_len });
+        unsafe { // extends b in place inside arena up to new_len
+            let _ = try arena_try_alloc(arena, extra);
+            return Ok(MutBytes { ptr: b.ptr, len: new_len });
+        }
     }
     let bigger: MutBytes = try arena_try_bytes(arena, new_len);
     let _ = try bytes_copy(bigger, bytes_view(bytes_sub(b, 0, used)));
@@ -300,7 +341,7 @@ fn arena_grow_bytes(arena: *mut Arena, b: MutBytes, used: usize, new_len: usize)
             }
         }
     }
-    return MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    return bytes_empty();
 }
 
 // Bounds-checked multi-byte integer reads (from `string`) and writes (into `MutBytes`).
@@ -401,13 +442,14 @@ fn arena_reset(arena: *mut Arena) {
     unsafe { poison = sys_arena_poison(); } // runtime flag accessor
     if poison {
         arena_poison_region(arena);
-        let fresh: Arena = arena_init(arena.capacity);
-        arena.buffer = fresh.buffer;
-        arena.offset = 0;
+        unsafe { // replace poisoned backing buffer with fresh mapping of same capacity
+            arena.buffer = arena_mmap(arena.capacity);
+            arena.offset = 0;
+        }
         return;
     }
     arena_scrub(arena);
-    arena.offset = 0
+    unsafe { arena.offset = 0; } // all bytes up to old offset were scrubbed above
 }
 
 fn arena_deinit(arena: *mut Arena) {
@@ -415,14 +457,18 @@ fn arena_deinit(arena: *mut Arena) {
     unsafe { poison = sys_arena_poison(); } // runtime flag accessor
     if poison {
         arena_poison_region(arena);
-        arena.buffer = (0).as(*mut u8);
-        arena.capacity = 0;
-        arena.offset = 0;
+        unsafe { // clear descriptor after poisoning backing pages
+            arena.buffer = (0).as(*mut u8);
+            arena.capacity = 0;
+            arena.offset = 0;
+        }
         return;
     }
     arena_scrub(arena);
-    unsafe { sys_munmap(arena.buffer.as(*mut void), arena.capacity); } // unmaps the exact sys_mmap region
-    arena.buffer = (0).as(*mut u8)
-    arena.capacity = 0
-    arena.offset = 0
+    unsafe { // unmap the exact sys_mmap region and clear descriptor
+        sys_munmap(arena.buffer.as(*mut void), arena.capacity);
+        arena.buffer = (0).as(*mut u8);
+        arena.capacity = 0;
+        arena.offset = 0;
+    }
 }

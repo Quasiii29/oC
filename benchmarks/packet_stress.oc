@@ -33,10 +33,8 @@ fn main() -> i32 {
         raw_buf[23] = ((i >> 3) & 255).as(u8);
         raw_buf[47] = ((i ^ low_acc) & 255).as(u8);
 
-        let frame: string = string {
-            ptr: raw_buf[..].ptr,
-            len: 64,
-        };
+        let mut frame: string = "";
+        unsafe { frame = string { ptr: raw_buf[..].ptr, len: 64 }; }
         acc = acc + parse_wire_frame(frame, i);
         i = i + 1;
     }

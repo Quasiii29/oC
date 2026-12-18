@@ -102,7 +102,7 @@ fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
         i = i + 1;
     }
     let rb: MutBytes!MemError = arena_try_bytes(arena, path.len + 1);
-    let mut buf: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    let mut buf: MutBytes = bytes_empty();
     match rb {
         Ok(b) => { buf = b; }
         Err(_) => { return Err(FsError.TooLarge); }
@@ -178,7 +178,7 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
         return Err(FsError.TooLarge);
     }
     let rb: MutBytes!MemError = arena_try_bytes(arena, max_bytes);
-    let mut buf: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    let mut buf: MutBytes = bytes_empty();
     match rb {
         Ok(b) => { buf = b; }
         Err(_) => { return Err(FsError.TooLarge); }

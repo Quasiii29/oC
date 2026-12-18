@@ -47,8 +47,8 @@ fn arg_at(idx: usize) -> string {
         while p[n] != 0 {
             n = n + 1;
         }
+        return string { ptr: p, len: n };
     }
-    return string { ptr: p, len: n };
 }
 
 fn args_slice(arena: *mut Arena) -> []string!MemError {
@@ -84,7 +84,7 @@ fn env_get(arena: *mut Arena, key: string) -> string {
     }
     if vlen == 0 { return ""; }
     let r: MutBytes!MemError = arena_try_bytes(arena, vlen);
-    let mut dst: MutBytes = MutBytes { ptr: (0).as(*mut u8), len: 0 };
+    let mut dst: MutBytes = bytes_empty();
     match r {
         Ok(b) => { dst = b; }
         Err(_) => { return ""; }

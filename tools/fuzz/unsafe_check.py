@@ -34,6 +34,9 @@ GATED_MAIN = [
     "let _ = pc.as(*mut i32).as(usize);",
     "let _ = sys_host_target();",
     "let _ = arena_alloc(&mut a, 8).as(usize);",
+    "let _ = MutBytes { ptr: (0).as(*mut u8), len: 0 };",
+    "let _ = string { ptr: s.ptr, len: 1 };",
+    "if false { let mut mb: MutBytes = bytes_empty(); mb.len = 0; }",
 ]
 
 GATED_HELPER = [
