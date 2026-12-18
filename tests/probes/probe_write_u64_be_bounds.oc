@@ -1,0 +1,8 @@
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    defer arena_deinit(&mut a);
+    let b: MutBytes = arena_bytes(&mut a, 7);
+    write_u64_be(b, 0, 1);
+}

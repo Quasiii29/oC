@@ -1,0 +1,6 @@
+import "std/mem.oc";
+
+fn main() {
+    let s: string = "1234567";
+    print(read_u64_be(s, 0));
+}
