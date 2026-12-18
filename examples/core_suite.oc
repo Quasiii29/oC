@@ -18,12 +18,12 @@ fn main() {
 
     // 2. Memory & Arena
     let mut arena: Arena = arena_init(256)
-    let chunk: *mut u8 = arena_alloc(&mut arena, 16)
-    chunk[0] = 79
-    chunk[1] = 67
-    chunk[2] = 0
+    let chunk: MutBytes = arena_bytes(&mut arena, 16)
+    bytes_set(chunk, 0, 79)
+    bytes_set(chunk, 1, 67)
+    bytes_set(chunk, 2, 0)
     print("Arena chunk byte 0:")
-    print(chunk[0])
+    print(bytes_get(chunk, 0))
     arena_deinit(&mut arena)
     print("Arena deinitialized.")
 
@@ -38,11 +38,10 @@ fn main() {
     }
 
     let mut read_buf: [64]u8 = [0]
-    let bytes_read: usize = file_read(test_path, (&mut read_buf).as(*mut u8), 63) catch 0
+    let bytes_read: usize = file_read_bytes(test_path, bytes_from_array(&mut read_buf)) catch 0
     if bytes_read > 0 {
-        read_buf[bytes_read] = 0
         print("Read from file:")
-        print(read_buf)
+        print(read_buf[0..bytes_read])
     }
 
     // 4. Network Probe

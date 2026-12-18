@@ -6828,7 +6828,7 @@ struct GArgs {
 // The text of a finished StrBuf. (Taking it by value: the validator cannot tell that
 // strbuf_to_string(&sb) points into the arena rather than into the local sb.)
 fn gx_done(sb: StrBuf) -> string {
-    return string { ptr: sb.buf.as(*u8), len: sb.len };
+    return bytes_view(bytes_sub(sb.buf, 0, sb.len));
 }
 
 fn gx_err(g: *mut Generics, tok: Token, msg: string, name: string) {
@@ -6856,7 +6856,7 @@ fn gx_canon_arena(arena: *mut Arena, t: string) -> string {
         if is_space(c) {
             let mut keep: bool = sb.len > 0;
             if keep {
-                let prev: u8 = sb.buf[sb.len - 1];
+                let prev: u8 = bytes_get(sb.buf, sb.len - 1);
                 if !gx_is_ident_char(prev) { keep = false; }
             }
             let mut j: usize = i;

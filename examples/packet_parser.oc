@@ -1,3 +1,5 @@
+import "std/mem.oc"
+
 packed struct PacketHeader {
     version: u8,
     port: u16,
@@ -11,12 +13,16 @@ fn inspect_port(header: *PacketHeader) {
 fn main() {
     // Raw bytes: 0x01 (version), 0x90, 0x1f (port 8080 in little-endian), 0x00
     let raw_bytes: [4]u8 = [1, 144, 31, 0]
-    let header = raw_bytes.as(*PacketHeader)
+    let wire: string = raw_bytes[..]
+    let header: PacketHeader = PacketHeader {
+        version: wire[0],
+        port: read_u16_le(wire, 1),
+    }
 
     print("Version from raw bytes:")
     print(header.version)
     print("Port from raw bytes:")
     print(header.port)
 
-    inspect_port(header)
+    inspect_port(&header)
 }

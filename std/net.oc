@@ -185,7 +185,8 @@ fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
 fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
     let mut got: usize = 0;
     while got < dst.len {
-        let n: i64 = sys_net_read(fd, (dst.ptr + got).as(*mut u8), dst.len - got);
+        let rem: MutBytes = bytes_sub(dst, got, dst.len);
+        let n: i64 = sys_net_read(fd, rem.ptr, rem.len);
         if n < 0 { return Err(NetError.IoFailed); }
         if n == 0 { return Err(NetError.UnexpectedEof); }
         got = got + n.as(usize);
@@ -196,7 +197,8 @@ fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
 fn net_send_all(fd: i32, data: string) -> usize!NetError {
     let mut sent: usize = 0;
     while sent < data.len {
-        let n: i64 = sys_net_write(fd, (data.ptr + sent).as(*u8), data.len - sent);
+        let rem: string = data[sent..data.len];
+        let n: i64 = sys_net_write(fd, rem.ptr, rem.len);
         if n <= 0 { return Err(NetError.IoFailed); }
         sent = sent + n.as(usize);
     }
