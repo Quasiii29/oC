@@ -600,8 +600,10 @@ struct Lexer {
 struct AstNode {
     uint32_t tag;
     bool is_unsafe;
+    uint16_t var_id;
     Token tok;
     oc_string type_name;
+    oc_string resolved_type;
     AstNode* left;
     AstNode* right;
     AstNode* next;
@@ -1400,6 +1402,8 @@ bool check_type_names(AstNode* program, SourceMap* m, Generics* g, int32_t inst,
 bool check_node_types(AstNode* program, SourceMap* m, Generics* g, int32_t inst, AstNode* n);
 bool check_calls_resolved(DeclIndex ix, AstNode* program, SourceMap* m, AstNode* node);
 oc_string validator_expr_type(Validator* v, AstNode* expr);
+void stamp_expr(Validator* v, AstNode* expr);
+void stamp_place(Validator* v, AstNode* expr);
 bool is_int_literal(AstNode* expr);
 bool is_untyped_float(AstNode* expr);
 void bind_float_literals(AstNode* expr, oc_string t);
@@ -1508,13 +1512,13 @@ bool validate_let(Validator* v, AstNode* stmt);
 bool validate_assign(Validator* v, AstNode* stmt);
 bool validate_return(Validator* v, AstNode* stmt);
 bool validate_stmt(Validator* v, AstNode* stmt);
-bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps);
+bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, Arena* arena, SourceMap* m, Generics* g, Arena* snaps);
 bool bind_free_ints(Validator* v, AstNode* n);
 bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k);
 bool check_const_value(SourceMap* m, AstNode* k);
 oc_string const_literal_type(AstNode* e);
 bool is_const_literal(AstNode* e);
-bool validate_program(AstNode* root, SourceMap* m, Generics* g);
+bool validate_program(AstNode* root, Arena* arena, SourceMap* m, Generics* g);
 oc_string gx_done(StrBuf sb);
 void gx_err(Generics* g, Token tok, oc_string msg, oc_string name);
 bool gx_is_ident_char(uint8_t c);
@@ -4676,8 +4680,10 @@ AstNode* ast_alloc_node(Arena* arena, uint32_t tag, Token tok) {
     }
     ((__oc_notnull(node))->tag) = tag;
     ((__oc_notnull(node))->is_unsafe) = false;
+    ((__oc_notnull(node))->var_id) = ((uint16_t)0);
     ((__oc_notnull(node))->tok) = tok;
     ((__oc_notnull(node))->type_name) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    ((__oc_notnull(node))->resolved_type) = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     ((__oc_notnull(node))->left) = ((AstNode*)(0));
     ((__oc_notnull(node))->right) = ((AstNode*)(0));
     ((__oc_notnull(node))->next) = ((AstNode*)(0));
@@ -5737,7 +5743,7 @@ AstNode* parse_expr(Parser* p, uint32_t min_prec) {
     else {
     Token op_tok = ((__oc_notnull(p))->current);
     parser_advance(p);
-    bool __oc_discard_3515_17 = parse_deeper(p);
+    bool __oc_discard_3519_17 = parse_deeper(p);
     AstNode* right = parse_expr(p, __OC_ADD(prec, ((uint32_t)1)));
     AstNode* bin = ast_alloc_node(((__oc_notnull(p))->arena), NODE_BINARY, op_tok);
     ((__oc_notnull(bin))->left) = left;
@@ -7762,7 +7768,7 @@ bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool all
     int32_t n = ({ __auto_type __oc_arg41_0 = (params); __auto_type __oc_arg41_1 = (({ __auto_type __oc_arg42_0 = (fx); __auto_type __oc_arg42_1 = (fx_bare_name(aj)); fx_alias_root(__oc_arg42_0, __oc_arg42_1); })); fx_param_index(__oc_arg41_0, __oc_arg41_1); });
     uint32_t one = ((uint32_t)1);
     if (__OC_SEQ(n, >=, ((int32_t)0))) {
-    bits = __OC_BIT(bits, |, __OC_SHL(uint32_t, one, ((uint32_t)(n))));
+    bits = __OC_BIT(bits, |, __OC_SHL(uint32_t, one, ({ __auto_type _v = (n); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; })));
     }
     }
     aj = ((__oc_notnull(aj))->next);
@@ -8572,6 +8578,11 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
+    if ((__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0)) && __OC_SEQ(((__oc_notnull(expr))->tag), !=, NODE_UNARY))) {
+    if ((!(__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY) && is_shift_tok(((((__oc_notnull(expr))->tok)).tag))))) {
+    return ((__oc_notnull(expr))->resolved_type);
+    }
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FLOAT)) {
     if (__OC_SEQ(((((__oc_notnull(expr))->type_name)).len), >, ((size_t)0))) {
     return ((__oc_notnull(expr))->type_name);
@@ -8763,6 +8774,50 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
+void stamp_expr(Validator* v, AstNode* expr) {
+    if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
+    return;
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
+    int32_t idx = validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice));
+    if (__OC_SEQ(idx, >=, ((int32_t)0))) {
+    ((__oc_notnull(expr))->var_id) = ({ __auto_type _v = (__OC_ADD(idx, ((int32_t)1))); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
+    ((__oc_notnull(expr))->resolved_type) = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).type_name);
+    return;
+    }
+    AstNode* k = validator_find_decl(v, ((((__oc_notnull(expr))->tok)).slice), NODE_LET);
+    if ((__OC_SEQ(k, !=, ((AstNode*)(0))) && __OC_SEQ(((((__oc_notnull(k))->type_name)).len), >, ((size_t)0)))) {
+    ((__oc_notnull(expr))->resolved_type) = ((__oc_notnull(k))->type_name);
+    }
+    return;
+    }
+    if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INT)) {
+    if (__OC_SEQ(((((__oc_notnull(expr))->type_name)).len), >, ((size_t)0))) {
+    ((__oc_notnull(expr))->resolved_type) = ((__oc_notnull(expr))->type_name);
+    }
+    return;
+    }
+    oc_string rt = validator_expr_type(v, expr);
+    if ((__OC_SEQ(((rt).len), ==, ((size_t)0)) && __OC_SEQ(((((__oc_notnull(expr))->type_name)).len), >, ((size_t)0)))) {
+    if ((__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_UNARY) || __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY))) {
+    rt = ((__oc_notnull(expr))->type_name);
+    }
+    }
+    if (__OC_SEQ(((rt).len), >, ((size_t)0))) {
+    ((__oc_notnull(expr))->resolved_type) = rt;
+    }
+}
+
+void stamp_place(Validator* v, AstNode* expr) {
+    if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
+    return;
+    }
+    if ((((__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INDEX)) || __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_DEREF)) || __OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_CAST))) {
+    stamp_place(v, ((__oc_notnull(expr))->left));
+    }
+    stamp_expr(v, expr);
+}
+
 bool is_int_literal(AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return false;
@@ -8825,15 +8880,18 @@ void bind_float_literals(AstNode* expr, oc_string t) {
     if (__OC_SEQ(((((__oc_notnull(expr))->type_name)).len), ==, ((size_t)0))) {
     ((__oc_notnull(expr))->type_name) = t;
     }
+    ((__oc_notnull(expr))->resolved_type) = t;
     return;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_UNARY)) {
     bind_float_literals(((__oc_notnull(expr))->left), t);
+    ((__oc_notnull(expr))->resolved_type) = t;
     return;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
     bind_float_literals(((__oc_notnull(expr))->left), t);
     bind_float_literals(((__oc_notnull(expr))->right), t);
+    ((__oc_notnull(expr))->resolved_type) = t;
     }
 }
 
@@ -9236,6 +9294,9 @@ bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, 
     el = ((__oc_notnull(el))->next);
     }
     }
+    if (__OC_SEQ(((target).len), >, ((size_t)0))) {
+    ((__oc_notnull(value))->resolved_type) = target;
+    }
     return true;
     }
     if ((!validator_check_no_float_to_int(v, target, value, place))) {
@@ -9531,12 +9592,15 @@ bool bind_int_literals(Validator* v, AstNode* expr, oc_string t, oc_string place
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_INT)) {
     ((__oc_notnull(expr))->type_name) = t;
+    ((__oc_notnull(expr))->resolved_type) = t;
     return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_UNARY)) {
     ((__oc_notnull(expr))->type_name) = t;
+    ((__oc_notnull(expr))->resolved_type) = t;
     if (negative) {
     ((__oc_notnull(lit))->type_name) = t;
+    ((__oc_notnull(lit))->resolved_type) = t;
     return true;
     }
     return bind_int_literals(v, ((__oc_notnull(expr))->left), t, place);
@@ -9545,7 +9609,11 @@ bool bind_int_literals(Validator* v, AstNode* expr, oc_string t, oc_string place
     if ((!bind_int_literals(v, ((__oc_notnull(expr))->left), t, place))) {
     return false;
     }
-    return bind_int_literals(v, ((__oc_notnull(((__oc_notnull(expr))->left)))->next), t, place);
+    if ((!bind_int_literals(v, ((__oc_notnull(((__oc_notnull(expr))->left)))->next), t, place))) {
+    return false;
+    }
+    ((__oc_notnull(expr))->resolved_type) = t;
+    return true;
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
     if ((!bind_int_literals(v, ((__oc_notnull(expr))->left), t, place))) {
@@ -9553,9 +9621,14 @@ bool bind_int_literals(Validator* v, AstNode* expr, oc_string t, oc_string place
     }
     if (is_shift_tok(((((__oc_notnull(expr))->tok)).tag))) {
     ((__oc_notnull(expr))->type_name) = t;
+    ((__oc_notnull(expr))->resolved_type) = t;
     return true;
     }
-    return bind_int_literals(v, ((__oc_notnull(expr))->right), t, place);
+    if ((!bind_int_literals(v, ((__oc_notnull(expr))->right), t, place))) {
+    return false;
+    }
+    ((__oc_notnull(expr))->resolved_type) = t;
+    return true;
     }
     return true;
 }
@@ -11341,10 +11414,17 @@ bool check_expr_use(Validator* v, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return true;
     }
+    bool ok = false;
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_BINARY)) {
-    return check_binary_use(v, expr);
+    ok = check_binary_use(v, expr);
     }
-    return check_expr_use_node(v, expr);
+    else {
+    ok = check_expr_use_node(v, expr);
+    }
+    if ((ok && __OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), ==, ((size_t)0)))) {
+    stamp_expr(v, expr);
+    }
+    return ok;
 }
 
 bool check_binary_use(Validator* v, AstNode* expr) {
@@ -11572,13 +11652,17 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     }
     int32_t idx = validator_find_var(v, ((((__oc_notnull(expr))->tok)).slice));
     if (__OC_SEQ(idx, <, ((int32_t)0))) {
-    if (__OC_SEQ(program_find_global(((__oc_notnull(v))->program), ((((__oc_notnull(expr))->tok)).slice)), ==, ((AstNode*)(0)))) {
+    AstNode* g_decl = validator_find_decl(v, ((((__oc_notnull(expr))->tok)).slice), NODE_LET);
+    if (__OC_SEQ(g_decl, ==, ((AstNode*)(0)))) {
     print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(expr))->tok));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: undefined variable '"), .len = sizeof("error: undefined variable '") - 1 });
     print_str_raw(((((__oc_notnull(expr))->tok)).slice));
     print_str_raw((oc_string){ .ptr = (const uint8_t*)("'\012"), .len = sizeof("'\012") - 1 });
     ((__oc_notnull(v))->has_error) = true;
     return false;
+    }
+    if (__OC_SEQ(((((__oc_notnull(g_decl))->type_name)).len), >, ((size_t)0))) {
+    ((__oc_notnull(expr))->resolved_type) = ((__oc_notnull(g_decl))->type_name);
     }
     }
     if (__OC_SEQ(idx, >=, ((int32_t)0))) {
@@ -11616,6 +11700,8 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     ((__oc_notnull(v))->has_error) = true;
     return false;
     }
+    ((__oc_notnull(expr))->var_id) = ({ __auto_type _v = (__OC_ADD(i, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
+    ((__oc_notnull(expr))->resolved_type) = ((__OC_AT((((__oc_notnull(v))->vars)), (i))).type_name);
     }
     return true;
     }
@@ -13320,6 +13406,8 @@ bool validate_let(Validator* v, AstNode* stmt) {
     }
     __OC_AT((((__oc_notnull(v))->vars)), (((__oc_notnull(v))->vars_count))) = (VarInfo){ .name = ((((__oc_notnull(stmt))->tok)).slice), .type_name = inferred_type, .scope_depth = ((__oc_notnull(v))->scope_depth), .is_stack_local = true, .points_to_stack_local = points_to_local, .deref_stack = let_deref, .borrowed_from_arena = arena_source, .borrowed_from_var = var_source, .is_invalidated = false, .is_mut = __OC_SEQ(((((__oc_notnull(stmt))->tok)).tag), ==, TOK_MUT), .fd_open = let_fd_open, .fd_closed = false, .fd_source = let_fd_src, .cmd_taint = let_cmd_taint, .path_taint = let_path_taint, .fd_owner = let_fd_owner, .fd_field = let_fd_field, .arena_ref = let_arena_ref, .stack_ref_kinds = let_srk, .min_mut_depth = let_mmd };
     ((__oc_notnull(v))->vars_count) = __OC_ADD(((__oc_notnull(v))->vars_count), ((size_t)1));
+    ((__oc_notnull(stmt))->var_id) = ({ __auto_type _v = (((__oc_notnull(v))->vars_count)); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
+    ((__oc_notnull(stmt))->resolved_type) = inferred_type;
     return true;
 }
 
@@ -13395,6 +13483,7 @@ bool validate_assign(Validator* v, AstNode* stmt) {
     }
     }
     }
+    stamp_place(v, ((__oc_notnull(stmt))->left));
     oc_string src_opt = get_underlying_address_of(((__oc_notnull(stmt))->right));
     if (__OC_SEQ(((src_opt).len), ==, ((size_t)0))) {
     src_opt = get_local_array_slice_source(v, ((__oc_notnull(stmt))->right));
@@ -13943,11 +14032,11 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     return true;
 }
 
-bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m, Generics* g, Arena* snaps) {
+bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, Arena* arena, SourceMap* m, Generics* g, Arena* snaps) {
     if (__OC_SEQ(((__oc_notnull(f))->right), ==, ((AstNode*)(0)))) {
     return true;
     }
-    Validator v = (Validator){ .fx = fx, .program = program, .ret_type = ((__oc_notnull(f))->type_name), .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = ((((__oc_notnull(f))->tok)).slice), .gen = g, .arena = ((__oc_notnull(g))->arena), .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = fx_lookup(fx, ((((__oc_notnull(f))->tok)).slice)), .param_count = ((size_t)0), .std_fn = in_std_module(m, ((__oc_notnull(f))->tok)), .snaps = snaps, .snap_depth = ((size_t)0), .stmt_expr = ((AstNode*)(0)), .unsafe_depth = ((uint32_t)0) };
+    Validator v = (Validator){ .fx = fx, .program = program, .ret_type = ((__oc_notnull(f))->type_name), .vars = { (VarInfo){ .name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth = ((uint32_t)0), .is_stack_local = false, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = false, .fd_open = false, .fd_closed = false, .fd_source = false } }, .vars_count = ((size_t)0), .deinit_arenas = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .deinit_count = ((size_t)0), .scope_depth = ((uint32_t)1), .has_error = false, .initializing_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap = m, .fn_name = ((((__oc_notnull(f))->tok)).slice), .gen = g, .arena = arena, .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .sanitized_arr = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .fn_slot = fx_lookup(fx, ((((__oc_notnull(f))->tok)).slice)), .param_count = ((size_t)0), .std_fn = in_std_module(m, ((__oc_notnull(f))->tok)), .snaps = snaps, .snap_depth = ((size_t)0), .stmt_expr = ((AstNode*)(0)), .unsafe_depth = ((uint32_t)0) };
     AstNode* p = ((__oc_notnull(f))->left);
     size_t pi = ((size_t)0);
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
@@ -13988,6 +14077,7 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, SourceMap* m
     }
     __OC_AT((((v).vars)), (((v).vars_count))) = (VarInfo){ .name = ((((__oc_notnull(p))->tok)).slice), .type_name = ((__oc_notnull(p))->type_name), .scope_depth = ((uint32_t)0), .is_stack_local = param_is_local, .points_to_stack_local = false, .borrowed_from_arena = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .borrowed_from_var = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .is_invalidated = false, .is_mut = param_is_mut, .fd_open = false, .fd_closed = false, .fd_source = false, .cmd_taint = param_taint, .path_taint = param_taint };
     ((v).vars_count) = __OC_ADD(((v).vars_count), ((size_t)1));
+    ((__oc_notnull(p))->var_id) = ({ __auto_type _v = (((v).vars_count)); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
     p = ((__oc_notnull(p))->next);
     pi = __OC_ADD(pi, ((size_t)1));
     }
@@ -14160,7 +14250,7 @@ bool is_const_literal(AstNode* e) {
     return false;
 }
 
-bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
+bool validate_program(AstNode* root, Arena* arena, SourceMap* m, Generics* g) {
     if ((!check_unique_names(root, m))) {
     return false;
     }
@@ -14349,7 +14439,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     while (__OC_SEQ(decl, !=, ((AstNode*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(decl))->tag), ==, NODE_FN)) {
     if (__OC_SEQ(((__oc_notnull(decl))->right), ==, ((AstNode*)(0)))) {
-    if ((!validate_function(decl, fx, root, m, g, (&(fx_arena))))) {
+    if ((!validate_function(decl, fx, root, arena, m, g, (&(fx_arena))))) {
     arena_deinit((&(fx_arena)));
     return false;
     }
@@ -14373,7 +14463,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     }
     size_t oi = ((size_t)0);
     while (__OC_SEQ(oi, <, order_n)) {
-    if ((!({ __auto_type __oc_arg75_0 = (__OC_AT((((by_slot).ptr)), (({ __auto_type __oc_arg76_0 = (__OC_AT((((order).ptr)), (__oc_bound(oi, ((order).len))))); __auto_type __oc_arg76_1 = (((by_slot).len)); __oc_bound(__oc_arg76_0, __oc_arg76_1); })))); __auto_type __oc_arg75_1 = (fx); __auto_type __oc_arg75_2 = (root); __auto_type __oc_arg75_3 = (m); __auto_type __oc_arg75_4 = (g); __auto_type __oc_arg75_5 = ((&(fx_arena))); validate_function(__oc_arg75_0, __oc_arg75_1, __oc_arg75_2, __oc_arg75_3, __oc_arg75_4, __oc_arg75_5); }))) {
+    if ((!({ __auto_type __oc_arg75_0 = (__OC_AT((((by_slot).ptr)), (({ __auto_type __oc_arg76_0 = (__OC_AT((((order).ptr)), (__oc_bound(oi, ((order).len))))); __auto_type __oc_arg76_1 = (((by_slot).len)); __oc_bound(__oc_arg76_0, __oc_arg76_1); })))); __auto_type __oc_arg75_1 = (fx); __auto_type __oc_arg75_2 = (root); __auto_type __oc_arg75_3 = (arena); __auto_type __oc_arg75_4 = (m); __auto_type __oc_arg75_5 = (g); __auto_type __oc_arg75_6 = ((&(fx_arena))); validate_function(__oc_arg75_0, __oc_arg75_1, __oc_arg75_2, __oc_arg75_3, __oc_arg75_4, __oc_arg75_5, __oc_arg75_6); }))) {
     arena_deinit((&(fx_arena)));
     return false;
     }
@@ -17911,6 +18001,9 @@ oc_string cg_expr_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
+    if (__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0))) {
+    return ((__oc_notnull(expr))->resolved_type);
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_IDENT)) {
     return cg_var_type(out, ((((__oc_notnull(expr))->tok)).slice));
     }
@@ -18025,6 +18118,9 @@ bool is_expr_string(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return false;
     }
+    if (__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0))) {
+    return is_type_str(((__oc_notnull(expr))->resolved_type));
+    }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_STRING)) {
     return true;
     }
@@ -18077,6 +18173,9 @@ bool is_expr_string(AstNode* expr, CodeBuffer* out) {
 bool is_expr_pointer(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return false;
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0))) {
+    return is_type_ptr(((__oc_notnull(expr))->resolved_type));
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_ADDRESS_OF)) {
     return true;
@@ -18167,6 +18266,12 @@ oc_string cg_flt_lookup(CodeBuffer* out, oc_string name) {
 
 oc_string cg_float_type(AstNode* expr, CodeBuffer* out) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0))) {
+    if (is_float_type(((__oc_notnull(expr))->resolved_type))) {
+    return ((__oc_notnull(expr))->resolved_type);
+    }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_FLOAT)) {
@@ -19336,6 +19441,9 @@ void codegen_stmt(AstNode* stmt, CodeBuffer* out) {
     if (__OC_SEQ(((__oc_notnull(stmt))->tag), ==, NODE_LET)) {
     if (__OC_SEQ(((__oc_notnull(out))->var_types_len), <, ((size_t)512))) {
     oc_string let_type = ((__oc_notnull(stmt))->type_name);
+    if (__OC_SEQ(((let_type).len), ==, ((size_t)0))) {
+    let_type = ((__oc_notnull(stmt))->resolved_type);
+    }
     if (__OC_SEQ(((let_type).len), ==, ((size_t)0))) {
     let_type = cg_float_type(((__oc_notnull(stmt))->left), out);
     }
@@ -21012,6 +21120,9 @@ int32_t ng_int_class(oc_string t) {
 oc_string ng_expr_type(NativeGen* ng, AstNode* expr) {
     if (__OC_SEQ(expr, ==, ((AstNode*)(0)))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    if (__OC_SEQ(((((__oc_notnull(expr))->resolved_type)).len), >, ((size_t)0))) {
+    return ((__oc_notnull(expr))->resolved_type);
     }
     if (__OC_SEQ(((__oc_notnull(expr))->tag), ==, NODE_STRING)) {
     return (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 };
@@ -25656,6 +25767,9 @@ void ng_emit_stmt(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* st
     ng_nn_kill(ng, ((((__oc_notnull(stmt))->tok)).slice));
     oc_string t_name = ((__oc_notnull(stmt))->type_name);
     if (__OC_SEQ(((t_name).len), ==, ((size_t)0))) {
+    t_name = ((__oc_notnull(stmt))->resolved_type);
+    }
+    if (__OC_SEQ(((t_name).len), ==, ((size_t)0))) {
     t_name = ng_expr_type(ng, ((__oc_notnull(stmt))->left));
     }
     bool is_slice = false;
@@ -29061,7 +29175,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_22969_25 = __err75;
+    size_t __oc_discard_23047_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -29362,7 +29476,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_23224_9 = unlink_file(out_path);
+    bool __oc_discard_23302_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg322_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg322_1 = (shown); print_diags_json(__oc_arg322_0, __oc_arg322_1); });
     arena_deinit((&(arena)));
@@ -29495,8 +29609,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_23357_9 = stderr_write(s);
-    __auto_type __oc_discard_23358_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_23435_9 = stderr_write(s);
+    __auto_type __oc_discard_23436_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -29573,7 +29687,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_23433_13 = unlink_file(vsix);
+    bool __oc_discard_23511_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
@@ -30008,7 +30122,7 @@ int main(int argc, char** argv) {
     }
     order_structs(prog, (&(arena)));
     ((gen).decls) = decl_index_build((&(arena)), prog);
-    bool valid = validate_program(prog, (&(((loader).map))), (&(gen)));
+    bool valid = validate_program(prog, (&(arena)), (&(((loader).map))), (&(gen)));
     ((((gen).decls)).cap) = ((size_t)0);
     if ((!valid)) {
     buf_deinit((&(combined_buf)));
