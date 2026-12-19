@@ -430,12 +430,13 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
     } else if tag == NODE_BLOCK {
         sx_block(sx, s, fn_sym);
     } else if tag == NODE_IF {
-        sx_expr(sx, s.left);
-        sx_block(sx, s.right, fn_sym);
-        let alt: *mut AstNode = s.right.next; // else: a block or another if
-        if alt != (0).as(*mut AstNode) {
-            if alt.tag == NODE_IF { sx_stmt(sx, alt, fn_sym, end); } else { sx_block(sx, alt, fn_sym); }
+        let mut ic: *mut AstNode = s;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            sx_expr(sx, ic.left);
+            sx_block(sx, ic.right, fn_sym);
+            if ic.right != (0).as(*mut AstNode) { ic = ic.right.next; } else { ic = (0).as(*mut AstNode); }
         }
+        if ic != (0).as(*mut AstNode) { sx_block(sx, ic, fn_sym); }
     } else if tag == NODE_WHILE {
         sx_expr(sx, s.left);
         sx_block(sx, s.right, fn_sym);
