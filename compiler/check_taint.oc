@@ -910,25 +910,20 @@ fn taint_join_edge(
     return changed;
 }
 
-fn check_taint_cfg(
+fn check_taint_cfg_in(
     f: *mut AstNode,
     cfg: *Cfg,
     fx: *mut FnEffects,
     m: *SourceMap,
-    scratch: *mut Arena,
+    ws: *mut Arena,
     std_fn: bool,
     emit: bool,
+    track_alias: bool,
+    alias_words: usize,
     out_sum: *mut TaintSummary,
 ) -> bool {
-    *out_sum = taint_summary_empty();
     let n: usize = cfg.block_count;
-    if n == 0 { return true; }
-
     let v_cnt: usize = cfg.max_vars;
-    let track_alias: bool = taint_cfg_needs_alias(cfg);
-    let mut alias_words: usize = 0;
-    if track_alias { alias_words = (v_cnt + 63) >> 6; }
-
     let mut ctx: TaintCtx = TaintCtx {
         fx: fx,
         srcmap: m,
@@ -941,10 +936,9 @@ fn check_taint_cfg(
         sum: taint_summary_empty(),
     };
 
-    let mark: usize = scratch.offset;
-    let has_in: []bool = arena_slice<bool>(scratch, n);
-    let dirty: []bool = arena_slice<bool>(scratch, n);
-    let in_san: []i16 = arena_slice<i16>(scratch, n);
+    let has_in: []bool = arena_slice<bool>(ws, n);
+    let dirty: []bool = arena_slice<bool>(ws, n);
+    let in_san: []i16 = arena_slice<i16>(ws, n);
     let mut zi: usize = 0;
     while zi < n {
         has_in[zi] = false;
@@ -955,12 +949,12 @@ fn check_taint_cfg(
 
     let mut total_v: usize = n * v_cnt;
     if total_v == 0 { total_v = 1; }
-    let in_cmd: []u32 = arena_slice<u32>(scratch, total_v);
-    let in_path: []u32 = arena_slice<u32>(scratch, total_v);
+    let in_cmd: []u32 = arena_slice<u32>(ws, total_v);
+    let in_path: []u32 = arena_slice<u32>(ws, total_v);
     let mut work_v: usize = v_cnt;
     if work_v == 0 { work_v = 1; }
-    let w_cmd: []u32 = arena_slice<u32>(scratch, work_v);
-    let w_path: []u32 = arena_slice<u32>(scratch, work_v);
+    let w_cmd: []u32 = arena_slice<u32>(ws, work_v);
+    let w_path: []u32 = arena_slice<u32>(ws, work_v);
 
     let mut total_a: usize = 1;
     let mut work_a: usize = 1;
@@ -968,8 +962,8 @@ fn check_taint_cfg(
         total_a = n * v_cnt * alias_words;
         work_a = v_cnt * alias_words;
     }
-    let in_alias: []u64 = arena_slice<u64>(scratch, total_a);
-    let w_alias: []u64 = arena_slice<u64>(scratch, work_a);
+    let in_alias: []u64 = arena_slice<u64>(ws, total_a);
+    let w_alias: []u64 = arena_slice<u64>(ws, work_a);
 
     // Initialize entry block (bb = 0) state from parameters.
     let mut init_i: usize = 0;
@@ -1058,7 +1052,6 @@ fn check_taint_cfg(
             let oend: usize = oi + blk.op_count.as(usize);
             while oi < oend {
                 if !taint_exec_op(&mut ctx, &mut work, cfg.ops[oi]) {
-                    unsafe { scratch.offset = mark; }
                     return false;
                 }
                 oi = oi + 1;
@@ -1068,6 +1061,47 @@ fn check_taint_cfg(
     }
 
     *out_sum = ctx.sum;
-    unsafe { scratch.offset = mark; }
     return !ctx.has_error;
+}
+
+fn check_taint_cfg(
+    f: *mut AstNode,
+    cfg: *Cfg,
+    fx: *mut FnEffects,
+    m: *SourceMap,
+    scratch: *mut Arena,
+    std_fn: bool,
+    emit: bool,
+    out_sum: *mut TaintSummary,
+) -> bool {
+    *out_sum = taint_summary_empty();
+    let n: usize = cfg.block_count;
+    if n == 0 { return true; }
+
+    let v_cnt: usize = cfg.max_vars;
+    let track_alias: bool = taint_cfg_needs_alias(cfg);
+    let mut alias_words: usize = 0;
+    if track_alias { alias_words = (v_cnt + 63) >> 6; }
+
+    let mut need: usize = n * 4 + (n + 1) * v_cnt * 8 + 4096;
+    if track_alias && v_cnt > 0 && alias_words > 0 {
+        need = need + (n + 1) * v_cnt * alias_words * 8;
+    }
+    if n > 2000000 || need > 268435456 {
+        if emit {
+            print_src_loc(m, f.tok);
+            print("error: compiler limit: CFG taint state for this function exceeds 256 MiB; split the function");
+        }
+        return false;
+    }
+    if need <= arena_remaining(scratch) {
+        let mark: usize = scratch.offset;
+        let ok: bool = check_taint_cfg_in(f, cfg, fx, m, scratch, std_fn, emit, track_alias, alias_words, out_sum);
+        unsafe { scratch.offset = mark; }
+        return ok;
+    }
+    let mut spill: Arena = arena_init(need);
+    let ok: bool = check_taint_cfg_in(f, cfg, fx, m, &mut spill, std_fn, emit, track_alias, alias_words, out_sum);
+    arena_deinit(&mut spill);
+    return ok;
 }
