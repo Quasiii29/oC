@@ -7339,9 +7339,9 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
         n_decls = n_decls + 1;
         cd = cd.next;
     }
-    // summaries (about 500 bytes a function, and 16 a declaration for fx.decls), then if/loop
-    // snapshots (v.snaps, 32 MiB)
-    let mut fx_arena: Arena = arena_init(33554432 + 1048576 + n_fns * 1024 + n_decls * 16);
+    // summaries (about 510 bytes a function, and 16 a declaration for fx.decls), then if/loop
+    // snapshots (v.snaps, 56 MiB: >1400 VSnaps, above the 1024 snap_depth limit)
+    let mut fx_arena: Arena = arena_init(58720256 + 1048576 + n_fns * 1024 + n_decls * 16);
     let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
     let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
     match fx_r {
