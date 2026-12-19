@@ -10,5 +10,5 @@ fn main() {
         let sl: *mut *u8 = fz_slot(&mut b);
         *sl = &x;
     }
-    print(b.v[0]);
+    unsafe { print(b.v[0]); }
 }

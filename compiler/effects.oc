@@ -1002,46 +1002,6 @@ fn get_arena_arg_name(arg: *mut AstNode) -> string {
     return get_ident_name(arg);
 }
 
-// The arena an argument stands for: `&mut a`, or a local pointer that holds `&mut a`
-// (`let ap: *mut Arena = &mut a;`), so memory allocated or reset through the alias is
-// attributed to `a` itself.
-// True if one of the arenas in a comma-separated list is a local declared in a scope deeper
-// than `depth`, so it ends before something at that depth.
-fn arena_list_deeper(v: *mut Validator, list: string, depth: u32) -> bool {
-    let mut start: usize = 0;
-    let mut k: usize = 0;
-    while k <= list.len {
-        let mut at_end: bool = k == list.len;
-        if !at_end { at_end = list[k] == 44; } // ','
-        if at_end {
-            if k > start {
-                let a_idx: i32 = validator_find_var(v, list[start..k]);
-                if a_idx >= 0 {
-                    if v.vars[a_idx.as(usize)].scope_depth > depth { return true; }
-                }
-            }
-            start = k + 1;
-        }
-        k = k + 1;
-    }
-    return false;
-}
-
-fn v_arena_arg_name(v: *mut Validator, arg: *mut AstNode) -> string {
-    let name: string = get_arena_arg_name(arg);
-    let mut e: *mut AstNode = arg;
-    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
-    if e != (0).as(*mut AstNode) && e.tag == NODE_ADDRESS_OF {
-        if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT { return name; }
-    }
-    let idx: i32 = validator_find_var(v, name);
-    if idx >= 0 {
-        if v.vars[idx.as(usize)].borrowed_from_var.len > 0 { return v.vars[idx.as(usize)].borrowed_from_var; }
-        if v.vars[idx.as(usize)].arena_ref.len > 0 { return v.vars[idx.as(usize)].arena_ref; }
-    }
-    return name;
-}
-
 // Folds the effects of every call under `n` into the summary of function `slot` when the
 // affected argument is one of its own parameters. Returns true if the summary grew.
 // `ret_ptr` says the function returns something that can hold a pointer (not a scalar, not
