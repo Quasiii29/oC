@@ -1,0 +1,1964 @@
+import "std/mem.oc";
+import "std/str.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+import "compiler/typecheck.oc";
+import "compiler/validate.oc";
+
+// -------------------------------------------------------------
+// Error unions, enums and match (desugar_errors)
+//
+// Runs before expand_generics and turns the new constructs into ordinary code:
+// - `enum E { A, B }`: E is a u32 and E.A, E.B are 0, 1.
+// - `T!E` is the struct __ErrorUnion<T, E> { code: u64, value: T }: code 0 means Ok,
+//   code k means Err with error value k - 1. (One word of tag keeps a 24-byte payload
+//   inside the 32 bytes the native backend returns.)
+// - Ok(v) / Err(e), where the expected type is known (a return value, an annotated let,
+//   an assignment, an argument), become that struct.
+// - match, try and catch become a temporary plus ifs.
+// The payload is reachable only through match, try and catch: reading the fields directly,
+// or ignoring a returned error union, is an error.
+// -------------------------------------------------------------
+
+struct Errs {
+    enums: [64]*mut AstNode,
+    enum_count: usize,
+    arena: *mut Arena,
+    m: *SourceMap,
+    root: *mut AstNode,
+    ok: bool,
+    tmp_n: u32,
+    fn_ret: string,
+    syms: [512]string,
+    sym_types: [512]string,
+    sym_count: usize,
+    pre: *mut AstNode, // statements hoisted out of the statement being lowered (try, catch)
+    fns: DeclIndex,    // functions by name, generic ones included (#160)
+}
+
+fn dz_err(e: *mut Errs, tok: Token, msg: string, name: string, tail: string) {
+    print_src_loc(e.m, tok);
+    print_str_raw("error: ");
+    print_str_raw(msg);
+    print_str_raw(name);
+    print_str_raw(tail);
+    print_str_raw("\n");
+    e.ok = false;
+}
+
+fn dz_enum(e: *mut Errs, name: string) -> *mut AstNode {
+    let mut i: usize = 0;
+    while i < e.enum_count {
+        let en: *mut AstNode = e.enums[i];
+        if str_eq(en.tok.slice, name) { return en; }
+        i = i + 1;
+    }
+    return (0).as(*mut AstNode);
+}
+
+fn dz_variant(en: *mut AstNode, name: string) -> i32 {
+    let mut v: *mut AstNode = en.left;
+    let mut k: i32 = 0;
+    while v != (0).as(*mut AstNode) {
+        if str_eq(v.tok.slice, name) { return k; }
+        v = v.next;
+        k = k + 1;
+    }
+    return -1;
+}
+
+// Position of the '!' of an error union type ("i64!ParseError"), -1 if none.
+fn dz_bang(t: string) -> i64 {
+    let mut depth: i32 = 0;
+    let mut i: usize = 0;
+    while i < t.len {
+        if t[i] == 60 { depth = depth + 1; }
+        if t[i] == 62 { depth = depth - 1; }
+        if t[i] == 33 { if depth == 0 { return i.as(i64); } }
+        i = i + 1;
+    }
+    return -1;
+}
+
+fn dz_ok_type(t: string) -> string { return trim(t[0..dz_bang(t).as(usize)]); }
+fn dz_err_type(t: string) -> string { return trim(t[dz_bang(t).as(usize) + 1..t.len]); }
+
+fn dz_sym_add(e: *mut Errs, name: string, t: string) {
+    if e.sym_count >= 512 { return; }
+    e.syms[e.sym_count] = name;
+    e.sym_types[e.sym_count] = t;
+    e.sym_count = e.sym_count + 1;
+}
+
+fn dz_sym(e: *mut Errs, name: string) -> string {
+    let mut i: usize = e.sym_count;
+    while i > 0 {
+        i = i - 1;
+        if str_eq(e.syms[i], name) { return e.sym_types[i]; }
+    }
+    return "";
+}
+
+// Declared type of an expression, as far as the error constructs need it: variables,
+// calls, and enum values.
+fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
+    if x == (0).as(*mut AstNode) { return ""; }
+    if x.tag == NODE_IDENT { return dz_sym(e, x.tok.slice); }
+    if x.tag == NODE_CALL {
+        let f: *mut AstNode = program_find_fn(e.root, x.tok.slice);
+        if f != (0).as(*mut AstNode) { return f.type_name; }
+        if x.type_name.len > 0 {
+            let mut d: *mut AstNode = e.root.left;
+            while d != (0).as(*mut AstNode) {
+                if d.tag == NODE_GENERIC {
+                    if d.right != (0).as(*mut AstNode) {
+                        if d.right.tag == NODE_FN {
+                            if str_eq(d.tok.slice, x.tok.slice) {
+                                return gx_subst_arena(e.arena, d.right.type_name, d.left, gx_split_arena(e.arena, x.type_name));
+                            }
+                        }
+                    }
+                }
+                d = d.next;
+            }
+        }
+        return "";
+    }
+    if x.tag == NODE_FIELD_ACCESS {
+        if x.left != (0).as(*mut AstNode) {
+            if x.left.tag == NODE_IDENT {
+                if dz_enum(e, x.left.tok.slice) != (0).as(*mut AstNode) { return x.left.tok.slice; }
+            }
+            let mut st: string = dz_type_of(e, x.left);
+            if starts_with(st, "*mut ") { st = st[5..st.len]; }
+            if starts_with(st, "*") { st = st[1..st.len]; }
+            if str_eq(st, "string") {
+                if str_eq(x.tok.slice, "len") { return "usize"; }
+                if str_eq(x.tok.slice, "ptr") { return "*u8"; }
+            }
+            if dz_is_slice_type(st) {
+                if str_eq(x.tok.slice, "len") { return "usize"; }
+                if str_eq(x.tok.slice, "ptr") { return str_concat(e.arena, "*mut ", trim(st[2..st.len])); }
+            }
+            let mut d: *mut AstNode = e.root.left;
+            while d != (0).as(*mut AstNode) {
+                if d.tag == NODE_STRUCT_DECL {
+                    if str_eq(d.tok.slice, st) {
+                        let mut f: *mut AstNode = d.left;
+                        while f != (0).as(*mut AstNode) {
+                            if str_eq(f.tok.slice, x.tok.slice) { return f.type_name; }
+                            f = f.next;
+                        }
+                    }
+                }
+                d = d.next;
+            }
+        }
+    }
+    if x.tag == NODE_CAST { return x.type_name; }
+    if x.tag == NODE_INDEX { return dz_elem_type(dz_type_of(e, x.left)); }
+    if x.tag == NODE_SLICE {
+        let bt: string = dz_type_of(e, x.left);
+        let el: string = dz_elem_type(bt);
+        if el.len == 0 { return ""; }
+        if str_eq(el, "u8") { return "string"; }
+        return str_concat(e.arena, "[]", el);
+    }
+    if x.tag == NODE_STRUCT_INIT {
+        if str_eq(x.tok.slice, "__Slice") { return str_concat(e.arena, "[]", x.type_name); }
+    }
+    return "";
+}
+
+fn dz_tok(at: Token, tag: u32, text: string) -> Token {
+    let mut t: Token = at;
+    t.tag = tag;
+    t.slice = text;
+    return t;
+}
+
+fn dz_node(e: *mut Errs, tag: u32, at: Token, text: string) -> *mut AstNode {
+    return ast_alloc_node(e.arena, tag, dz_tok(at, at.tag, text));
+}
+
+fn dz_ident(e: *mut Errs, name: string, at: Token) -> *mut AstNode {
+    return ast_alloc_node(e.arena, NODE_IDENT, dz_tok(at, TOK_IDENT, name));
+}
+
+fn dz_field(e: *mut Errs, obj: *mut AstNode, field: string, at: Token) -> *mut AstNode {
+    let f: *mut AstNode = ast_alloc_node(e.arena, NODE_FIELD_ACCESS, dz_tok(at, TOK_IDENT, field));
+    f.left = obj;
+    return f;
+}
+
+fn dz_bin(e: *mut Errs, tag: u32, op: string, l: *mut AstNode, r: *mut AstNode, at: Token) -> *mut AstNode {
+    let b: *mut AstNode = ast_alloc_node(e.arena, NODE_BINARY, dz_tok(at, tag, op));
+    b.left = l;
+    b.right = r;
+    return b;
+}
+
+fn dz_int(e: *mut Errs, text: string, at: Token) -> *mut AstNode {
+    return ast_alloc_node(e.arena, NODE_INT, dz_tok(at, TOK_INT, text));
+}
+
+fn dz_let(e: *mut Errs, name: string, t: string, init: *mut AstNode, mutable: bool, at: Token) -> *mut AstNode {
+    let mut tag: u32 = TOK_IDENT;
+    if mutable { tag = TOK_MUT; }
+    let l: *mut AstNode = ast_alloc_node(e.arena, NODE_LET, dz_tok(at, tag, name));
+    l.type_name = t;
+    l.left = init;
+    dz_sym_add(e, name, t);
+    return l;
+}
+
+fn dz_assign(e: *mut Errs, lhs: *mut AstNode, rhs: *mut AstNode, at: Token) -> *mut AstNode {
+    let a: *mut AstNode = ast_alloc_node(e.arena, NODE_ASSIGN, dz_tok(at, TOK_EQUAL, "="));
+    a.left = lhs;
+    a.right = rhs;
+    return a;
+}
+
+fn dz_block(e: *mut Errs, stmts: *mut AstNode, at: Token) -> *mut AstNode {
+    let b: *mut AstNode = ast_alloc_node(e.arena, NODE_BLOCK, dz_tok(at, TOK_LBRACE, "{"));
+    b.left = stmts;
+    return b;
+}
+
+fn dz_if(e: *mut Errs, cond: *mut AstNode, then_stmts: *mut AstNode, else_node: *mut AstNode, at: Token) -> *mut AstNode {
+    let i: *mut AstNode = ast_alloc_node(e.arena, NODE_IF, dz_tok(at, TOK_IF, "if"));
+    i.left = cond;
+    i.right = dz_block(e, then_stmts, at);
+    i.right.next = else_node;
+    return i;
+}
+
+fn dz_tmp(e: *mut Errs) -> string {
+    e.tmp_n = e.tmp_n + 1;
+    let mut sb: StrBuf = strbuf_init(e.arena, 16);
+    strbuf_push_str(&mut sb, "__err");
+    let mut digits: [10]u8 = [0];
+    let mut k: usize = 10;
+    let mut v: u32 = e.tmp_n;
+    while k > 0 {
+        k = k - 1;
+        digits[k] = (48 + (v % 10)).as(u8);
+        v = v / 10;
+        if v == 0 { break; }
+    }
+    while k < 10 {
+        strbuf_push(&mut sb, digits[k]);
+        k = k + 1;
+    }
+    return gx_done(sb);
+}
+
+// __ErrorUnion<T, E> { code: <code>, value: <value> } for union type `ut`.
+fn dz_union_lit(e: *mut Errs, ut: string, code: *mut AstNode, value: *mut AstNode, at: Token) -> *mut AstNode {
+    let s: *mut AstNode = ast_alloc_node(e.arena, NODE_STRUCT_INIT, dz_tok(at, TOK_IDENT, "__ErrorUnion"));
+    s.type_name = str_concat(e.arena, str_concat(e.arena, dz_ok_type(ut), ", "), dz_err_type(ut));
+    let fc: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "code"));
+    fc.left = code;
+    s.left = fc;
+    if value != (0).as(*mut AstNode) {
+        let fv: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "value"));
+        fv.left = value;
+        fc.next = fv;
+    }
+    return s;
+}
+
+extern fn dz_expr(e: *mut Errs, x: *mut AstNode);
+extern fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode;
+extern fn dz_stmt(e: *mut Errs, s: *mut AstNode) -> *mut AstNode;
+extern fn dz_try(e: *mut Errs, t: *mut AstNode);
+extern fn dz_catch(e: *mut Errs, c: *mut AstNode);
+extern fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode;
+extern fn df_check(e: *mut Errs, n: *mut AstNode, loop_depth: i32);
+
+// The type of x for a mismatch message: literals by kind, everything else as dz_type_of.
+fn dz_value_type(e: *mut Errs, x: *mut AstNode) -> string {
+    if x.tag == NODE_STRING { return "string"; }
+    if x.tag == NODE_BOOL { return "bool"; }
+    if x.tag == NODE_FLOAT { return "f64"; }
+    if is_untyped_int(x) { return "an integer"; }
+    return dz_type_of(e, x);
+}
+
+// An expression in a place whose type is `expected`: Ok(..) / Err(..) become the union.
+fn dz_expect(e: *mut Errs, x: *mut AstNode, expected: string) {
+    if x == (0).as(*mut AstNode) { return; }
+    let want: *mut AstNode = dz_enum(e, expected);
+    if want != (0).as(*mut AstNode) {
+        if x.tag == NODE_INT {
+            dz_err(e, x.tok, "values of ", expected, str_concat(e.arena, " are written as ", str_concat(e.arena, expected, ".Variant, not as numbers")));
+            return;
+        }
+        let got: string = dz_type_of(e, x);
+        if dz_enum(e, got) != (0).as(*mut AstNode) {
+            if !str_eq(got, expected) {
+                dz_err(e, x.tok, "expected ", expected, str_concat(e.arena, ", found ", got));
+                return;
+            }
+        }
+    }
+    if x.tag == NODE_CALL {
+        let is_ok: bool = str_eq(x.tok.slice, "Ok");
+        let is_err: bool = str_eq(x.tok.slice, "Err");
+        let mut ctor: bool = is_ok;
+        if is_err { ctor = true; }
+        if ctor {
+            if dz_bang(expected) < 0 {
+                dz_err(e, x.tok, x.tok.slice, "(...) needs an error-union type (T!E) here: return it, or store it in a variable declared with one", "");
+                return;
+            }
+            let arg: *mut AstNode = x.left;
+            if arg == (0).as(*mut AstNode) {
+                dz_err(e, x.tok, x.tok.slice, "(...) takes one value", "");
+                return;
+            }
+            let mut lit: *mut AstNode = (0).as(*mut AstNode);
+            let want: string = dz_ok_type(expected);
+            let mut want_t: string = dz_err_type(expected);
+            if is_ok { want_t = want; }
+            let got: string = dz_value_type(e, arg);
+            let mut wrong: bool = false;
+            if is_ok {
+                let wk: string = type_kind(want);
+                let mut gk: string = type_kind(got);
+                if str_eq(got, "an integer") { gk = "int"; }
+                if wk.len > 0 {
+                    if gk.len > 0 {
+                        wrong = !str_eq(wk, gk);
+                        if str_eq(wk, "float") { if str_eq(gk, "int") { wrong = false; } }
+                    }
+                }
+            } else if dz_enum(e, want_t) != (0).as(*mut AstNode) {
+                let mut gk: string = type_kind(got);
+                if str_eq(got, "an integer") { gk = "int"; }
+                if gk.len > 0 { wrong = true; } // a number is caught below with its own message
+                if str_eq(gk, "int") { wrong = false; }
+            }
+            if wrong {
+                dz_err(e, arg.tok, x.tok.slice, str_concat(e.arena, "(...) expects ", want_t), str_concat(e.arena, ", got ", got));
+                return;
+            }
+            if is_ok {
+                dz_expect(e, arg, dz_ok_type(expected));
+                lit = dz_union_lit(e, expected, dz_int(e, "0", x.tok), arg, x.tok);
+            } else {
+                dz_expect(e, arg, dz_err_type(expected));
+                let as_code: *mut AstNode = dz_node(e, NODE_CAST, arg.tok, arg.tok.slice);
+                as_code.type_name = "u64";
+                as_code.left = arg;
+                lit = dz_union_lit(e, expected, dz_bin(e, TOK_PLUS, "+", as_code, dz_int(e, "1", x.tok), x.tok), (0).as(*mut AstNode), x.tok);
+            }
+            // Turn the call node itself into the struct literal (its parent points at it).
+            x.tag = lit.tag;
+            x.tok = lit.tok;
+            x.type_name = lit.type_name;
+            x.left = lit.left;
+            x.right = (0).as(*mut AstNode);
+            return;
+        }
+    }
+    dz_expr(e, x);
+}
+
+fn dz_expr(e: *mut Errs, x: *mut AstNode) {
+    if x == (0).as(*mut AstNode) { return; }
+    if x.tag == NODE_BINARY {
+        if is_logical_tok(x.tok.tag) {
+            dz_expr(e, x.left);
+            let held: *mut AstNode = e.pre;
+            e.pre = (0).as(*mut AstNode);
+            dz_expr(e, x.right);
+            if e.pre != (0).as(*mut AstNode) { // hoisted statements would run before the left side decides
+                dz_err(e, x.tok, "try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call (they would run even when the left side decides the result): compute the value first", "", "");
+            }
+            e.pre = held;
+            return;
+        }
+    }
+    if x.tag == NODE_TRY {
+        dz_try(e, x);
+        return;
+    }
+    if x.tag == NODE_CATCH {
+        dz_catch(e, x);
+        return;
+    }
+    if x.tag == NODE_FIELD_ACCESS {
+        if x.left != (0).as(*mut AstNode) {
+            if x.left.tag == NODE_IDENT {
+                let en: *mut AstNode = dz_enum(e, x.left.tok.slice);
+                if en != (0).as(*mut AstNode) { // Enum.Variant -> its number
+                    let k: i32 = dz_variant(en, x.tok.slice);
+                    if k < 0 {
+                        dz_err(e, x.tok, "no such variant in ", en.tok.slice, str_concat(e.arena, ": ", x.tok.slice));
+                        return;
+                    }
+                    let num: *mut AstNode = dz_int(e, "0", x.tok);
+                    let mut digits: [10]u8 = [0];
+                    let mut pos: usize = 10;
+                    let mut val: u32 = k.as(u32);
+                    while pos > 0 {
+                        pos = pos - 1;
+                        digits[pos] = (48 + (val % 10)).as(u8);
+                        val = val / 10;
+                        if val == 0 { break; }
+                    }
+                    let mut sb: StrBuf = strbuf_init(e.arena, 12);
+                    while pos < 10 {
+                        strbuf_push(&mut sb, digits[pos]);
+                        pos = pos + 1;
+                    }
+                    x.tag = NODE_INT;
+                    x.tok = num.tok;
+                    x.tok.slice = gx_done(sb);
+                    x.left = (0).as(*mut AstNode);
+                    return;
+                }
+                if dz_bang(dz_sym(e, x.left.tok.slice)) >= 0 {
+                    let mut internal: bool = str_eq(x.tok.slice, "code");
+                    if str_eq(x.tok.slice, "value") { internal = true; }
+                    if internal {
+                        if !starts_with(x.left.tok.slice, "__err") {
+                            dz_err(e, x.tok, "the payload of an error union is read with match, try or catch, not .", x.tok.slice, "");
+                            return;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if x.tag == NODE_CALL {
+        let mut is_ctor: bool = str_eq(x.tok.slice, "Ok");
+        if str_eq(x.tok.slice, "Err") { is_ctor = true; }
+        if is_ctor {
+            dz_expect(e, x, "");
+            return;
+        }
+        let f: *mut AstNode = dz_find_fn(e, x.tok.slice);
+        let mut prm: *mut AstNode = (0).as(*mut AstNode);
+        if f != (0).as(*mut AstNode) { prm = f.left; }
+        let mut a: *mut AstNode = x.left;
+        while a != (0).as(*mut AstNode) {
+            if prm != (0).as(*mut AstNode) {
+                if starts_with(prm.tok.slice, "__arg_") {
+                    dz_expr(e, a);
+                    dz_pass_array(e, a, prm.type_name[1..prm.type_name.len]);
+                } else {
+                    dz_expect(e, a, prm.type_name);
+                }
+                prm = prm.next;
+            } else {
+                dz_expr(e, a);
+            }
+            a = a.next;
+        }
+        return;
+    }
+    let mut is_list: bool = x.tag == NODE_STRUCT_INIT;
+    if x.tag == NODE_ARRAY_INIT { is_list = true; }
+    if is_list {
+        let mut el: *mut AstNode = x.left;
+        while el != (0).as(*mut AstNode) {
+            if x.tag == NODE_STRUCT_INIT { dz_expr(e, el.left); } else { dz_expr(e, el); }
+            el = el.next;
+        }
+        return;
+    }
+    if x.tag == NODE_CAST {
+        let target: *mut AstNode = dz_enum(e, x.type_name);
+        if target != (0).as(*mut AstNode) {
+            // x.as(E) keeps its type E, but checks that the value is one of E's variants.
+            dz_expr(e, x.left);
+            let mut checked: bool = false;
+            if x.left != (0).as(*mut AstNode) {
+                if x.left.tag == NODE_CALL { checked = str_eq(x.left.tok.slice, "__oc_enum"); }
+            }
+            if !checked {
+                let mut count: i32 = 0;
+                let mut v: *mut AstNode = target.left;
+                while v != (0).as(*mut AstNode) {
+                    count = count + 1;
+                    v = v.next;
+                }
+                let mut digits: [10]u8 = [0];
+                let mut pos: usize = 10;
+                let mut val: u32 = count.as(u32);
+                while pos > 0 {
+                    pos = pos - 1;
+                    digits[pos] = (48 + (val % 10)).as(u8);
+                    val = val / 10;
+                    if val == 0 { break; }
+                }
+                let mut sb: StrBuf = strbuf_init(e.arena, 12);
+                while pos < 10 {
+                    strbuf_push(&mut sb, digits[pos]);
+                    pos = pos + 1;
+                }
+                x.left = dz_call2(e, "__oc_enum", x.left, dz_int(e, gx_done(sb), x.tok), x.tok);
+            }
+            return;
+        }
+    }
+    if x.tag == NODE_SLICE {
+        dz_expr(e, x.left);
+        if x.right != (0).as(*mut AstNode) {
+            dz_expr(e, x.right.left);
+            dz_expr(e, x.right.right);
+        }
+        dz_lower_slice(e, x);
+        return;
+    }
+    dz_expr(e, x.left);
+    dz_expr(e, x.right);
+    if x.tag == NODE_INDEX { dz_lower_index(e, x); }
+}
+
+// The statements of a match arm body (a block or a single statement), lowered.
+fn dz_arm_body(e: *mut Errs, body: *mut AstNode) -> *mut AstNode {
+    if body == (0).as(*mut AstNode) { return body; }
+    if body.tag == NODE_BLOCK && !body.is_unsafe { return dz_stmts(e, body.left); }
+    body.next = (0).as(*mut AstNode);
+    return dz_stmts(e, body);
+}
+
+fn dz_append(first: *mut AstNode, more: *mut AstNode) -> *mut AstNode {
+    if first == (0).as(*mut AstNode) { return more; }
+    let mut t: *mut AstNode = first;
+    while t.next != (0).as(*mut AstNode) { t = t.next; }
+    t.next = more;
+    return first;
+}
+
+// A list of statements that grows at its end. Rebuilding a block with dz_append walked all of
+// it for each statement, which made lowering quadratic in the length of a block (#159).
+struct StmtList {
+    head: *mut AstNode,
+    tail: *mut AstNode,
+}
+
+// Appends the statements `more` (a list, possibly empty) at the end of l.
+fn stmts_push(l: *mut StmtList, more: *mut AstNode) {
+    if more == (0).as(*mut AstNode) { return; }
+    if l.head == (0).as(*mut AstNode) { l.head = more; } else { l.tail.next = more; }
+    let mut t: *mut AstNode = more;
+    while t.next != (0).as(*mut AstNode) { t = t.next; }
+    l.tail = t;
+}
+
+fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    dz_expr(e, s.left);
+    let st: string = dz_type_of(e, s.left);
+    let tmp: string = dz_tmp(e);
+    let at: Token = s.tok;
+    if dz_bang(st) >= 0 {
+        let mut ok_arm: *mut AstNode = (0).as(*mut AstNode);
+        let mut err_arm: *mut AstNode = (0).as(*mut AstNode);
+        let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
+        let mut a: *mut AstNode = s.right;
+        while a != (0).as(*mut AstNode) {
+            if str_eq(a.tok.slice, "Ok") {
+                if ok_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "Ok is matched twice", "", ""); }
+                ok_arm = a;
+            } else if str_eq(a.tok.slice, "Err") {
+                if err_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "Err is matched twice", "", ""); }
+                err_arm = a;
+            } else if str_eq(a.tok.slice, "_") {
+                any_arm = a;
+            } else {
+                dz_err(e, a.tok, "a match on an error union has Ok(..) and Err(..) arms, not ", a.tok.slice, "");
+            }
+            a = a.next;
+        }
+        if ok_arm == (0).as(*mut AstNode) { ok_arm = any_arm; }
+        if err_arm == (0).as(*mut AstNode) { err_arm = any_arm; }
+        if ok_arm == (0).as(*mut AstNode) {
+            dz_err(e, at, "this match does not handle Ok(..)", "", "");
+            return s;
+        }
+        if err_arm == (0).as(*mut AstNode) {
+            dz_err(e, at, "this match does not handle Err(..): every error must be handled (or add `_ =>`)", "", "");
+            return s;
+        }
+        let head: *mut AstNode = dz_let(e, tmp, st, s.left, false, at);
+        let mut ok_stmts: *mut AstNode = (0).as(*mut AstNode);
+        if str_eq(ok_arm.tok.slice, "Ok") {
+            if ok_arm.type_name.len > 0 {
+                if !str_eq(ok_arm.type_name, "_") {
+                    ok_stmts = dz_let(e, ok_arm.type_name, dz_ok_type(st), dz_field(e, dz_ident(e, tmp, at), "value", at), false, ok_arm.tok);
+                }
+            }
+        }
+        ok_stmts = dz_append(ok_stmts, dz_arm_body(e, ok_arm.left));
+        let mut err_stmts: *mut AstNode = (0).as(*mut AstNode);
+        if str_eq(err_arm.tok.slice, "Err") {
+            if err_arm.type_name.len > 0 {
+                if !str_eq(err_arm.type_name, "_") {
+                    let minus: *mut AstNode = dz_bin(e, TOK_MINUS, "-", dz_field(e, dz_ident(e, tmp, at), "code", at), dz_int(e, "1", at), at);
+                    let as_e: *mut AstNode = dz_node(e, NODE_CAST, at, "as");
+                    as_e.type_name = dz_err_type(st);
+                    as_e.left = minus;
+                    err_stmts = dz_let(e, err_arm.type_name, dz_err_type(st), as_e, false, err_arm.tok);
+                }
+            }
+        }
+        err_stmts = dz_append(err_stmts, dz_arm_body(e, err_arm.left));
+        let cond: *mut AstNode = dz_bin(e, TOK_EQEQ, "==", dz_field(e, dz_ident(e, tmp, at), "code", at), dz_int(e, "0", at), at);
+        head.next = dz_if(e, cond, ok_stmts, dz_block(e, err_stmts, at), at);
+        return head;
+    }
+    let en: *mut AstNode = dz_enum(e, st);
+    if en == (0).as(*mut AstNode) {
+        dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", "");
+        return s;
+    }
+    // Enum: one `if` per arm, `_` (or nothing, when every variant has an arm) as the else.
+    // seen[k]: variant k has an arm; sized to the enum (#157: a fixed 64 dropped arms past it).
+    let mut n_variants: usize = 0;
+    let mut nv: *mut AstNode = en.left;
+    while nv != (0).as(*mut AstNode) {
+        n_variants = n_variants + 1;
+        nv = nv.next;
+    }
+    let seen: []bool = arena_slice<bool>(e.arena, n_variants + 1);
+    let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
+    let mut chain_head: *mut AstNode = (0).as(*mut AstNode);
+    let mut chain_tail: *mut AstNode = (0).as(*mut AstNode);
+    let mut a: *mut AstNode = s.right;
+    while a != (0).as(*mut AstNode) {
+        if str_eq(a.tok.slice, "_") {
+            any_arm = a;
+        } else {
+            if a.right != (0).as(*mut AstNode) {
+                if !str_eq(a.right.tok.slice, en.tok.slice) {
+                    dz_err(e, a.tok, "this match is on ", en.tok.slice, str_concat(e.arena, ", not ", a.right.tok.slice));
+                    a = a.next;
+                    continue;
+                }
+            }
+            let k: i32 = dz_variant(en, a.tok.slice);
+            if k < 0 {
+                dz_err(e, a.tok, "no such variant in ", en.tok.slice, str_concat(e.arena, ": ", a.tok.slice));
+            } else {
+                if seen[k.as(usize)] { dz_err(e, a.tok, "variant matched twice: ", a.tok.slice, ""); }
+                seen[k.as(usize)] = true;
+                let mut pos: usize = 10;
+                let mut digits: [10]u8 = [0];
+                let mut val: u32 = k.as(u32);
+                while pos > 0 {
+                    pos = pos - 1;
+                    digits[pos] = (48 + (val % 10)).as(u8);
+                    val = val / 10;
+                    if val == 0 { break; }
+                }
+                let mut sb: StrBuf = strbuf_init(e.arena, 12);
+                while pos < 10 {
+                    strbuf_push(&mut sb, digits[pos]);
+                    pos = pos + 1;
+                }
+                let cond: *mut AstNode = dz_bin(e, TOK_EQEQ, "==", dz_ident(e, tmp, at), dz_int(e, gx_done(sb), a.tok), a.tok);
+                let arm_if: *mut AstNode = dz_if(e, cond, dz_arm_body(e, a.left), (0).as(*mut AstNode), a.tok);
+                if chain_head == (0).as(*mut AstNode) { chain_head = arm_if; } else { chain_tail.right.next = arm_if; }
+                chain_tail = arm_if;
+            }
+        }
+        a = a.next;
+    }
+    if any_arm == (0).as(*mut AstNode) {
+        let mut v: *mut AstNode = en.left;
+        let mut k: usize = 0;
+        while v != (0).as(*mut AstNode) {
+            if !seen[k] {
+                dz_err(e, at, str_concat(e.arena, str_concat(e.arena, "this match on ", en.tok.slice), " does not handle "), v.tok.slice, " (add its arm, or `_ =>`)");
+            }
+            v = v.next;
+            k = k + 1;
+        }
+    } else {
+        let rest: *mut AstNode = dz_block(e, dz_arm_body(e, any_arm.left), at);
+        if chain_head == (0).as(*mut AstNode) {
+            chain_head = rest;
+        } else {
+            chain_tail.right.next = rest;
+        }
+    }
+    let head: *mut AstNode = dz_let(e, tmp, st, s.left, false, at);
+    head.next = chain_head;
+    return head;
+}
+
+// `try u`: `let __errN: T!E = u; if __errN.code != 0 { return <that error>; }` is hoisted in
+// front of the statement, and the expression becomes __errN.value.
+fn dz_try(e: *mut Errs, t: *mut AstNode) {
+    let at: Token = t.tok;
+    let call: *mut AstNode = t.left;
+    dz_expr(e, call);
+    let ut: string = dz_type_of(e, call);
+    if dz_bang(ut) < 0 {
+        dz_err(e, at, "try needs an error union (T!E)", "", "");
+        return;
+    }
+    if dz_bang(e.fn_ret) < 0 {
+        dz_err(e, at, "try passes the error on to the caller, so this function must return an error union (T!E)", "", "");
+        return;
+    }
+    if !str_eq(dz_err_type(ut), dz_err_type(e.fn_ret)) {
+        dz_err(e, at, "try passes on errors of type ", dz_err_type(ut), str_concat(e.arena, ", but this function's errors are ", dz_err_type(e.fn_ret)));
+        return;
+    }
+    let tmp: string = dz_tmp(e);
+    let head: *mut AstNode = dz_let(e, tmp, ut, call, false, at);
+    let fail: *mut AstNode = dz_bin(e, TOK_NEQ, "!=", dz_field(e, dz_ident(e, tmp, at), "code", at), dz_int(e, "0", at), at);
+    let ret: *mut AstNode = ast_alloc_node(e.arena, NODE_RETURN, dz_tok(at, TOK_RETURN, "return"));
+    ret.left = dz_union_lit(e, e.fn_ret, dz_field(e, dz_ident(e, tmp, at), "code", at), (0).as(*mut AstNode), at);
+    head.next = dz_if(e, fail, ret, (0).as(*mut AstNode), at);
+    e.pre = dz_append(e.pre, head);
+    let value: *mut AstNode = dz_field(e, dz_ident(e, tmp, at), "value", at);
+    t.tag = NODE_FIELD_ACCESS;
+    t.tok = value.tok;
+    t.left = value.left;
+    t.right = (0).as(*mut AstNode);
+}
+
+// `u catch d`: `let __errN: T!E = u; let mut __errM: T = __errN.value;
+// if __errN.code != 0 { __errM = d; }` is hoisted, and the expression becomes __errM.
+// d is evaluated only on an error (anything it hoists goes inside that if).
+fn dz_catch(e: *mut Errs, c: *mut AstNode) {
+    let at: Token = c.tok;
+    dz_expr(e, c.left);
+    let ut: string = dz_type_of(e, c.left);
+    if dz_bang(ut) < 0 {
+        dz_err(e, at, "catch needs an error union (T!E) on its left", "", "");
+        return;
+    }
+    let ok_t: string = dz_ok_type(ut);
+    let tmp: string = dz_tmp(e);
+    let val: string = dz_tmp(e);
+    let head: *mut AstNode = dz_let(e, tmp, ut, c.left, false, at);
+    let v: *mut AstNode = dz_let(e, val, ok_t, dz_field(e, dz_ident(e, tmp, at), "value", at), true, at);
+    head.next = v;
+    let outer: *mut AstNode = e.pre;
+    e.pre = (0).as(*mut AstNode);
+    dz_expect(e, c.right, ok_t);
+    let on_err: *mut AstNode = dz_append(e.pre, dz_assign(e, dz_ident(e, val, at), c.right, at));
+    e.pre = outer;
+    let fail: *mut AstNode = dz_bin(e, TOK_NEQ, "!=", dz_field(e, dz_ident(e, tmp, at), "code", at), dz_int(e, "0", at), at);
+    v.next = dz_if(e, fail, on_err, (0).as(*mut AstNode), at);
+    e.pre = dz_append(e.pre, head);
+    c.tag = NODE_IDENT;
+    c.tok = dz_tok(at, TOK_IDENT, val);
+    c.left = (0).as(*mut AstNode);
+    c.right = (0).as(*mut AstNode);
+}
+
+fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    let at: Token = s.tok;
+    let scope: usize = e.sym_count;
+    let mut is_range: bool = false;
+    if s.left != (0).as(*mut AstNode) {
+        if s.left.tag == NODE_PARAM {
+            if str_eq(s.left.type_name, "..") { is_range = true; }
+        }
+    }
+    if is_range {
+        let start: *mut AstNode = s.left.left;
+        let end: *mut AstNode = s.left.right;
+        dz_expr(e, start);
+        dz_expr(e, end);
+        let mut rt: string = dz_type_of(e, start);
+        if rt.len == 0 { rt = dz_type_of(e, end); }
+        if rt.len == 0 { rt = "i32"; }
+        dz_expect(e, start, rt);
+        dz_expect(e, end, rt);
+        let idx_v: string = dz_tmp(e);
+        let end_v: string = dz_tmp(e);
+        let init_i: *mut AstNode = dz_let(e, idx_v, rt, start, true, at);
+        let init_e: *mut AstNode = dz_let(e, end_v, rt, end, false, at);
+        let cond: *mut AstNode = dz_bin(e, TOK_LT, "<", dz_ident(e, idx_v, at), dz_ident(e, end_v, at), at);
+        let bind_v: *mut AstNode = dz_let(e, s.tok.slice, rt, dz_ident(e, idx_v, at), false, s.tok);
+        let step: *mut AstNode = dz_assign(e, dz_ident(e, idx_v, at), dz_bin(e, TOK_PLUS, "+", dz_ident(e, idx_v, at), dz_int(e, "1", at), at), at);
+        let mut body_stmts: *mut AstNode = (0).as(*mut AstNode);
+        if s.right != (0).as(*mut AstNode) { body_stmts = dz_stmts(e, s.right.left); }
+        let inner: *mut AstNode = dz_block(e, body_stmts, at);
+        bind_v.next = step;
+        step.next = inner;
+        let w: *mut AstNode = ast_alloc_node(e.arena, NODE_WHILE, dz_tok(at, TOK_WHILE, "while"));
+        w.left = cond;
+        w.right = dz_block(e, bind_v, at);
+        init_i.next = init_e;
+        init_e.next = w;
+        e.sym_count = scope;
+        return dz_block(e, init_i, at);
+    }
+
+    // Collection loop: string, []T, [N]T, or *[N]T
+    dz_expr(e, s.left);
+    let ct: string = dz_type_of(e, s.left);
+    let mut valid_coll: bool = str_eq(ct, "string");
+    if dz_is_slice_type(ct) { valid_coll = true; }
+    if dz_array_len(ct).len > 0 { valid_coll = true; }
+    if !valid_coll {
+        dz_err(e, s.tok, "for-in needs a range (a..b), string, slice ([]T) or array ([N]T)", "", "");
+        e.sym_count = scope;
+        return s;
+    }
+    let et: string = dz_elem_type(ct);
+    let arr_n: string = dz_array_len(ct);
+    let mut head: *mut AstNode = (0).as(*mut AstNode);
+    let mut base: *mut AstNode = s.left;
+    if !dz_pure(base) {
+        let coll_v: string = dz_tmp(e);
+        head = dz_let(e, coll_v, ct, base, false, at);
+        base = dz_ident(e, coll_v, at);
+    }
+    let mut len_expr: *mut AstNode = (0).as(*mut AstNode);
+    if arr_n.len > 0 {
+        len_expr = dz_len_expr(e, arr_n, at);
+    } else {
+        len_expr = dz_field(e, dz_copy(e, base), "len", at);
+    }
+    let len_v: string = dz_tmp(e);
+    let k_v: string = dz_tmp(e);
+    let init_n: *mut AstNode = dz_let(e, len_v, "usize", len_expr, false, at);
+    let init_k: *mut AstNode = dz_let(e, k_v, "usize", dz_int(e, "0", at), true, at);
+    let mut idx_name: string = s.type_name;
+    if idx_name.len == 0 { idx_name = dz_tmp(e); }
+    let bind_idx: *mut AstNode = dz_let(e, idx_name, "usize", dz_ident(e, k_v, at), false, at);
+    let step_k: *mut AstNode = dz_assign(e, dz_ident(e, k_v, at), dz_bin(e, TOK_PLUS, "+", dz_ident(e, k_v, at), dz_int(e, "1", at), at), at);
+    let idx_node: *mut AstNode = ast_alloc_node(e.arena, NODE_INDEX, at);
+    idx_node.left = dz_copy(e, base);
+    idx_node.right = dz_ident(e, idx_name, at);
+    dz_lower_index(e, idx_node);
+    let bind_el: *mut AstNode = dz_let(e, s.tok.slice, et, idx_node, false, s.tok);
+    let mut body_stmts: *mut AstNode = (0).as(*mut AstNode);
+    if s.right != (0).as(*mut AstNode) { body_stmts = dz_stmts(e, s.right.left); }
+    let inner: *mut AstNode = dz_block(e, body_stmts, at);
+    bind_idx.next = step_k;
+    step_k.next = bind_el;
+    bind_el.next = inner;
+    let cond: *mut AstNode = dz_bin(e, TOK_LT, "<", dz_ident(e, k_v, at), dz_ident(e, len_v, at), at);
+    let w: *mut AstNode = ast_alloc_node(e.arena, NODE_WHILE, dz_tok(at, TOK_WHILE, "while"));
+    w.left = cond;
+    w.right = dz_block(e, bind_idx, at);
+    init_n.next = init_k;
+    init_k.next = w;
+    head = dz_append(head, init_n);
+    e.sym_count = scope;
+    return dz_block(e, head, at);
+}
+
+fn df_check(e: *mut Errs, n: *mut AstNode, loop_depth: i32) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_RETURN {
+            dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+        } else if cur.tag == NODE_TRY {
+            dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+        } else if cur.tag == NODE_BREAK {
+            if loop_depth <= 0 {
+                dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+            }
+        } else if cur.tag == NODE_CONTINUE {
+            if loop_depth <= 0 {
+                dz_err(e, cur.tok, "cannot jump out of a defer block with return, try, break or continue", "", "");
+            }
+        } else {
+            let mut sub_depth: i32 = loop_depth;
+            if cur.tag == NODE_WHILE { sub_depth = sub_depth + 1; }
+            if cur.tag == NODE_FOR { sub_depth = sub_depth + 1; }
+            df_check(e, cur.left, sub_depth);
+            df_check(e, cur.right, sub_depth);
+        }
+        cur = cur.next;
+    }
+}
+
+struct DfRename {
+    old_names: [64]string,
+    new_names: [64]string,
+    count: usize,
+    tag: string,
+}
+
+fn df_lookup_rename(r: *DfRename, name: string) -> string {
+    let mut i: usize = r.count;
+    while i > 0 {
+        i = i - 1;
+        if str_eq(r.old_names[i], name) { return r.new_names[i]; }
+    }
+    return name;
+}
+
+fn df_clone_node(arena: *mut Arena, n: *mut AstNode, r: *mut DfRename) -> *mut AstNode {
+    if n == (0).as(*mut AstNode) { return n; }
+    let c: *mut AstNode = ast_alloc_node(arena, n.tag, n.tok);
+    c.is_unsafe = n.is_unsafe;
+    c.type_name = n.type_name;
+    if n.tag == NODE_BLOCK {
+        let mark: usize = r.count;
+        c.left = df_clone_node(arena, n.left, r);
+        r.count = mark;
+        c.right = df_clone_node(arena, n.right, r);
+        c.next = df_clone_node(arena, n.next, r);
+        return c;
+    }
+    if n.tag == NODE_LET {
+        c.left = df_clone_node(arena, n.left, r);
+        if n.tok.slice.len > 0 {
+            let renamed: string = str_concat(arena, n.tok.slice, r.tag);
+            if r.count < 64 {
+                r.old_names[r.count] = n.tok.slice;
+                r.new_names[r.count] = renamed;
+                r.count = r.count + 1;
+            }
+            c.tok.slice = renamed;
+        }
+        c.right = df_clone_node(arena, n.right, r);
+        c.next = df_clone_node(arena, n.next, r);
+        return c;
+    }
+    if n.tag == NODE_IDENT {
+        c.tok.slice = df_lookup_rename(r, n.tok.slice);
+    }
+    c.left = df_clone_node(arena, n.left, r);
+    c.right = df_clone_node(arena, n.right, r);
+    c.next = df_clone_node(arena, n.next, r);
+    return c;
+}
+
+struct DeferCtx {
+    e: *mut Errs,
+    defers: [128]*mut AstNode,
+    defer_mark: [128]usize, // names count when each defer was written
+    count: usize,
+    names: [256]Token,      // variables declared by let, innermost last, while in scope
+    name_count: usize,
+    loop_base: [32]usize,
+    loop_depth: usize,
+    clone_id: u32,
+}
+
+fn df_emit_range(ctx: *mut DeferCtx, hi: usize, lo: usize) -> *mut AstNode {
+    let mut head: *mut AstNode = (0).as(*mut AstNode);
+    let mut k: usize = hi;
+    while k > lo {
+        k = k - 1;
+        ctx.clone_id = ctx.clone_id + 1;
+        let mut digits: [10]u8 = [0];
+        let mut pos: usize = 10;
+        let mut v: u32 = ctx.clone_id;
+        while pos > 0 {
+            pos = pos - 1;
+            digits[pos] = (48 + (v % 10)).as(u8);
+            v = v / 10;
+            if v == 0 { break; }
+        }
+        let mut sb: StrBuf = strbuf_init(ctx.e.arena, 16);
+        strbuf_push_str(&mut sb, "__df");
+        while pos < 10 {
+            strbuf_push(&mut sb, digits[pos]);
+            pos = pos + 1;
+        }
+        let mut rn: DfRename = DfRename { old_names: [""], new_names: [""], count: 0, tag: gx_done(sb) };
+        let orig: *mut AstNode = ctx.defers[k];
+        // The copy resolves names here, not where the defer was written: a declaration made
+        // since then and still in scope would silently change what the deferred code uses.
+        let mut j: usize = ctx.defer_mark[k];
+        while j < ctx.name_count {
+            let nt: Token = ctx.names[j];
+            if nt.slice.len > 0 {
+                if df_uses_name(orig, nt.slice) {
+                    dz_err(ctx.e, nt, "'", nt.slice, "' shadows a name used by a pending defer, which runs where this declaration is visible; rename it");
+                    ctx.names[j].slice = ""; // report it once, not at every exit
+                }
+            }
+            j = j + 1;
+        }
+        let mut cloned: *mut AstNode = (0).as(*mut AstNode);
+        if orig != (0).as(*mut AstNode) {
+            cloned = dz_block(ctx.e, df_clone_node(ctx.e.arena, orig.left, &mut rn), orig.tok);
+        }
+        head = dz_append(head, cloned);
+    }
+    return head;
+}
+
+fn df_always_exits(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    if s.tag == NODE_RETURN { return true; }
+    if s.tag == NODE_BREAK { return true; }
+    if s.tag == NODE_CONTINUE { return true; }
+    if s.tag == NODE_BLOCK {
+        let mut cur: *mut AstNode = s.left;
+        while cur != (0).as(*mut AstNode) {
+            if df_always_exits(cur) { return true; }
+            cur = cur.next;
+        }
+        return false;
+    }
+    if s.tag == NODE_IF {
+        let mut ic: *mut AstNode = s;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if ic.right == (0).as(*mut AstNode) { return false; }
+            if ic.right.next == (0).as(*mut AstNode) { return false; }
+            if !df_always_exits(ic.right) { return false; }
+            ic = ic.right.next;
+        }
+        return df_always_exits(ic);
+    }
+    if s.tag == NODE_WHILE {
+        if s.left == (0).as(*mut AstNode) { return false; }
+        if s.left.tag != NODE_BOOL { return false; }
+        if !str_eq(s.left.tok.slice, "true") { return false; }
+        return !dz_has_break(s.right);
+    }
+    return false;
+}
+
+extern fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode);
+
+fn df_uses_name(n: *mut AstNode, name: string) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        let mut named: bool = cur.tag == NODE_IDENT;
+        if cur.tag == NODE_CALL { named = true; } // defer h(): a later `let h` hides fn h
+        if named {
+            if str_eq(cur.tok.slice, name) { return true; }
+        }
+        if df_uses_name(cur.left, name) { return true; }
+        if df_uses_name(cur.right, name) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+fn df_expand_if(ctx: *mut DeferCtx, if_node: *mut AstNode) {
+    let mut cur: *mut AstNode = if_node;
+    while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+        df_expand_block(ctx, cur.right);
+        if cur.right == (0).as(*mut AstNode) { return; }
+        cur = cur.right.next;
+    }
+    if cur != (0).as(*mut AstNode) && cur.tag == NODE_BLOCK {
+        df_expand_block(ctx, cur);
+    }
+}
+
+fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
+    if blk == (0).as(*mut AstNode) { return; }
+    let base: usize = ctx.count;
+    let name_base: usize = ctx.name_count;
+    let mut out: StmtList = StmtList { head: (0).as(*mut AstNode), tail: (0).as(*mut AstNode) };
+    let mut s: *mut AstNode = blk.left;
+    while s != (0).as(*mut AstNode) {
+        let nxt: *mut AstNode = s.next;
+        s.next = (0).as(*mut AstNode);
+        if s.tag == NODE_DEFER {
+            if s.left != (0).as(*mut AstNode) {
+                df_expand_block(ctx, s.left);
+                if ctx.count < 128 {
+                    ctx.defers[ctx.count] = s.left;
+                    ctx.defer_mark[ctx.count] = ctx.name_count;
+                    ctx.count = ctx.count + 1;
+                } else {
+                    dz_err(ctx.e, s.tok, "too many active defer statements in one function (128)", "", "");
+                }
+            }
+        } else if s.tag == NODE_BLOCK {
+            df_expand_block(ctx, s);
+            stmts_push(&mut out, s);
+        } else if s.tag == NODE_LET {
+            // Only declarations made while a defer is pending can shadow its names.
+            // shortcut: past 256 such names in scope the check stops, raise the cap if a real function hits it.
+            if ctx.count > 0 {
+                if ctx.name_count < 256 {
+                    ctx.names[ctx.name_count] = s.tok;
+                    ctx.name_count = ctx.name_count + 1;
+                }
+            }
+            stmts_push(&mut out, s);
+        } else if s.tag == NODE_IF {
+            df_expand_if(ctx, s);
+            stmts_push(&mut out, s);
+        } else if s.tag == NODE_WHILE {
+            if ctx.loop_depth < 32 {
+                ctx.loop_base[ctx.loop_depth] = ctx.count;
+                ctx.loop_depth = ctx.loop_depth + 1;
+                df_expand_block(ctx, s.right);
+                ctx.loop_depth = ctx.loop_depth - 1;
+            } else {
+                df_expand_block(ctx, s.right);
+            }
+            stmts_push(&mut out, s);
+        } else if s.tag == NODE_BREAK {
+            let mut lo: usize = 0;
+            if ctx.loop_depth > 0 { lo = ctx.loop_base[ctx.loop_depth - 1]; }
+            if ctx.count > lo {
+                let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
+                chain = dz_append(chain, s);
+                stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
+            } else {
+                stmts_push(&mut out, s);
+            }
+        } else if s.tag == NODE_CONTINUE {
+            let mut lo: usize = 0;
+            if ctx.loop_depth > 0 { lo = ctx.loop_base[ctx.loop_depth - 1]; }
+            if ctx.count > lo {
+                let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, lo);
+                chain = dz_append(chain, s);
+                stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
+            } else {
+                stmts_push(&mut out, s);
+            }
+        } else if s.tag == NODE_RETURN {
+            if ctx.count > 0 {
+                let mut has_val: bool = false;
+                if s.left != (0).as(*mut AstNode) {
+                    if ctx.e.fn_ret.len > 0 {
+                        if !str_eq(ctx.e.fn_ret, "void") { has_val = true; }
+                    }
+                }
+                if has_val {
+                    let tmp: string = dz_tmp(ctx.e);
+                    let mut ret_let: *mut AstNode = dz_let(ctx.e, tmp, ctx.e.fn_ret, s.left, false, s.tok);
+                    let chain: *mut AstNode = df_emit_range(ctx, ctx.count, 0);
+                    let ret_stmt: *mut AstNode = ast_alloc_node(ctx.e.arena, NODE_RETURN, s.tok);
+                    ret_stmt.left = dz_ident(ctx.e, tmp, s.tok);
+                    ret_let.next = chain;
+                    ret_let = dz_append(ret_let, ret_stmt);
+                    stmts_push(&mut out, dz_block(ctx.e, ret_let, s.tok));
+                } else {
+                    let mut chain: *mut AstNode = df_emit_range(ctx, ctx.count, 0);
+                    chain = dz_append(chain, s);
+                    stmts_push(&mut out, dz_block(ctx.e, chain, s.tok));
+                }
+            } else {
+                stmts_push(&mut out, s);
+            }
+        } else {
+            stmts_push(&mut out, s);
+        }
+        s = nxt;
+    }
+    if ctx.count > base {
+        let mut exits: bool = false;
+        let mut chk: *mut AstNode = out.head;
+        while chk != (0).as(*mut AstNode) {
+            if df_always_exits(chk) { exits = true; break; }
+            chk = chk.next;
+        }
+        if !exits {
+            stmts_push(&mut out, df_emit_range(ctx, ctx.count, base));
+        }
+    }
+    ctx.count = base;
+    ctx.name_count = name_base;
+    blk.left = out.head;
+}
+
+fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
+    if f.right == (0).as(*mut AstNode) { return; }
+    let mut ctx: DeferCtx = DeferCtx {
+        e: e,
+        defers: [(0).as(*mut AstNode)],
+        defer_mark: [0],
+        count: 0,
+        names: [Token { tag: 0, slice: "", line: 0, col: 0 }],
+        name_count: 0,
+        loop_base: [0],
+        loop_depth: 0,
+        clone_id: 0,
+    };
+    df_expand_block(&mut ctx, f.right);
+}
+
+// One statement, lowered; may become several.
+fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    if s.tag == NODE_BLOCK {
+        s.left = dz_stmts(e, s.left);
+        return s;
+    }
+    if s.tag == NODE_IF {
+        let mut cur: *mut AstNode = s;
+        let mut prev_if: *mut AstNode = (0).as(*mut AstNode);
+        while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+            let saved_pre: *mut AstNode = e.pre;
+            if prev_if != (0).as(*mut AstNode) { e.pre = (0).as(*mut AstNode); }
+            dz_expr(e, cur.left);
+            cur.right.left = dz_stmts(e, cur.right.left);
+            let els: *mut AstNode = cur.right.next;
+            if prev_if != (0).as(*mut AstNode) {
+                let pre_head: *mut AstNode = e.pre;
+                e.pre = saved_pre;
+                if pre_head != (0).as(*mut AstNode) {
+                    prev_if.right.next = dz_block(e, dz_append(pre_head, cur), cur.tok);
+                }
+            }
+            prev_if = cur;
+            cur = els;
+        }
+        if cur != (0).as(*mut AstNode) && cur.tag == NODE_BLOCK {
+            cur.left = dz_stmts(e, cur.left);
+        }
+        return s;
+    }
+    if s.tag == NODE_WHILE {
+        dz_expr(e, s.left);
+        if e.pre != (0).as(*mut AstNode) {
+            dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call (it is evaluated again on every iteration): compute the value in the loop body", "", "");
+        }
+        if s.right != (0).as(*mut AstNode) { s.right.left = dz_stmts(e, s.right.left); }
+        return s;
+    }
+    if s.tag == NODE_FOR { return dz_for(e, s); }
+    if s.tag == NODE_DEFER {
+        if s.left != (0).as(*mut AstNode) {
+            df_check(e, s.left.left, 0);
+            s.left.left = dz_stmts(e, s.left.left);
+        }
+        return s;
+    }
+    if s.tag == NODE_MATCH { return dz_match(e, s); }
+    if s.tag == NODE_TRY { // the value is not used: only the check remains
+        dz_try(e, s);
+        return (0).as(*mut AstNode);
+    }
+    if s.tag == NODE_LET {
+        if s.type_name.len == 0 {
+            if s.left != (0).as(*mut AstNode) {
+                let mut inner: *mut AstNode = (0).as(*mut AstNode);
+                if s.left.tag == NODE_TRY { inner = s.left.left; }
+                if s.left.tag == NODE_CATCH { inner = s.left.left; }
+                if inner != (0).as(*mut AstNode) {
+                    let ut: string = dz_type_of(e, inner);
+                    if dz_bang(ut) >= 0 { s.type_name = dz_ok_type(ut); }
+                }
+            }
+        }
+        dz_expect(e, s.left, s.type_name);
+        let mut t: string = s.type_name;
+        if t.len == 0 { t = dz_type_of(e, s.left); }
+        dz_sym_add(e, s.tok.slice, t);
+        return s;
+    }
+    if s.tag == NODE_ASSIGN {
+        dz_expr(e, s.left);
+        dz_expect(e, s.right, dz_type_of(e, s.left));
+        return s;
+    }
+    if s.tag == NODE_RETURN {
+        if s.left != (0).as(*mut AstNode) {
+            if s.left.tag == NODE_TRY {
+                if dz_bang(e.fn_ret) >= 0 { // `return try u;` returns Ok(the value)
+                    let value: *mut AstNode = s.left;
+                    dz_expr(e, value);
+                    s.left = dz_union_lit(e, e.fn_ret, dz_int(e, "0", s.tok), value, s.tok);
+                    return s;
+                }
+            }
+        }
+        dz_expect(e, s.left, e.fn_ret);
+        return s;
+    }
+    if s.tag == NODE_CALL {
+        let rt: string = dz_type_of(e, s);
+        if dz_bang(rt) >= 0 {
+            dz_err(e, s.tok, "the error union returned by ", s.tok.slice, " is ignored: handle it with match, try or catch");
+        }
+    }
+    dz_expr(e, s);
+    return s;
+}
+
+fn dz_stmt(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    let outer: *mut AstNode = e.pre;
+    e.pre = (0).as(*mut AstNode);
+    let lowered: *mut AstNode = dz_stmt_in(e, s);
+    let out: *mut AstNode = dz_append(e.pre, lowered);
+    e.pre = outer;
+    return out;
+}
+
+fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode {
+    let scope: usize = e.sym_count; // names declared in this block end with it
+    let mut out: StmtList = StmtList { head: (0).as(*mut AstNode), tail: (0).as(*mut AstNode) };
+    let mut s: *mut AstNode = first;
+    while s != (0).as(*mut AstNode) {
+        let nxt: *mut AstNode = s.next;
+        s.next = (0).as(*mut AstNode);
+        stmts_push(&mut out, dz_stmt(e, s));
+        s = nxt;
+    }
+    e.sym_count = scope;
+    return out.head;
+}
+
+// "i64!ParseError" -> "__ErrorUnion<i64,u32>"; every enum name -> u32.
+fn dz_type(e: *mut Errs, t: string) -> string {
+    if t.len == 0 { return t; }
+    let mut sb: StrBuf = strbuf_init(e.arena, t.len + 24);
+    let mut i: usize = 0;
+    while i < t.len {
+        if gx_is_ident_char(t[i]) {
+            let mut j: usize = i;
+            while j < t.len {
+                if !gx_is_ident_char(t[j]) { break; }
+                j = j + 1;
+            }
+            if dz_enum(e, t[i..j]) != (0).as(*mut AstNode) {
+                strbuf_push_str(&mut sb, "u32");
+            } else {
+                strbuf_push_str(&mut sb, t[i..j]);
+            }
+            i = j;
+        } else {
+            strbuf_push(&mut sb, t[i]);
+            i = i + 1;
+        }
+    }
+    let s1: string = gx_done(sb);
+    let b: i64 = dz_bang(s1);
+    if b < 0 { return dz_slice_types(e, s1); }
+    let mut u: StrBuf = strbuf_init(e.arena, s1.len + 24);
+    strbuf_push_str(&mut u, "__ErrorUnion<");
+    strbuf_push_str(&mut u, dz_type(e, trim(s1[0..b.as(usize)])));
+    strbuf_push_str(&mut u, ",");
+    strbuf_push_str(&mut u, dz_type(e, trim(s1[b.as(usize) + 1..s1.len])));
+    strbuf_push_str(&mut u, ">");
+    return gx_done(u);
+}
+
+// C sees the prototypes of the libc headers it includes, so a function the program defines with
+// one of their names (div, read, ...) cannot keep it in C (#132): it becomes name__oc, at its
+// definition and at every call. For the C backend only, after the checks (messages keep the name).
+fn rename_libc_clashes(root: *mut AstNode, m: *SourceMap, arena: *mut Arena) {
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN && d.right != (0).as(*mut AstNode) && is_libc_name(d.tok.slice) && !in_std_module(m, d.tok) {
+            let old: string = d.tok.slice;
+            let new: string = str_concat(arena, old, "__oc");
+            let mut f: *mut AstNode = root.left;
+            while f != (0).as(*mut AstNode) {
+                if f.tag == NODE_FN && str_eq(f.tok.slice, old) { f.tok.slice = new; } // and a forward declaration
+                f = f.next;
+            }
+            rename_calls(root.left, old, new);
+        }
+        d = d.next;
+    }
+}
+
+fn rename_calls(n: *mut AstNode, old: string, new: string) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL && str_eq(cur.tok.slice, old) { cur.tok.slice = new; }
+        rename_calls(cur.left, old, new);
+        rename_calls(cur.right, old, new);
+        cur = cur.next;
+    }
+}
+
+fn is_libc_name(name: string) -> bool {
+    let names: string = " abort abs atexit atof atoi atol atoll bsearch calloc div exit free getenv labs ldiv llabs lldiv malloc qsort rand realloc srand strtod strtof strtol strtoll strtoul strtoull system aligned_alloc quick_exit mkstemp mkdtemp realpath setenv unsetenv putenv random srandom printf fprintf sprintf snprintf scanf fscanf sscanf puts fputs putc putchar fputc getc getchar fgetc gets fgets fopen fclose fread fwrite fflush fseek ftell rewind feof ferror perror remove rename tmpfile tmpnam setvbuf setbuf ungetc clearerr fileno popen pclose vprintf vfprintf vsprintf vsnprintf getline dprintf memcpy memmove memset memcmp memchr strcpy strncpy strcat strncat strcmp strncmp strchr strrchr strstr strlen strtok strdup strndup strerror strspn strcspn strpbrk strcoll strxfrm strnlen read write close open creat fcntl lseek unlink rmdir chdir getcwd getpid getppid fork execv execve execvp pipe dup dup2 sleep usleep access link symlink readlink isatty sync truncate ftruncate getuid alarm pause chown nice stat fstat lstat mkdir chmod umask ";
+    let mut i: usize = 0;
+    while i + name.len + 1 < names.len {
+        if names[i] == 32 && names[i + name.len + 1] == 32 && str_eq(names[i + 1..i + 1 + name.len], name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Puts struct definitions in an order where each comes after the structs it holds by value: a
+// generic instance such as __Slice__i64 is appended after its first use, but both backends lay
+// a struct out, and C defines it, from the ones before it (#125). The other declarations keep
+// their places; the structs take the places structs had.
+fn order_structs(root: *mut AstNode, arena: *mut Arena) {
+    let mut total: usize = 0;
+    let mut n: usize = 0;
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        total = total + 1;
+        if d.tag == NODE_STRUCT_DECL { n = n + 1; }
+        d = d.next;
+    }
+    if n < 2 { return; }
+    let all: []*mut AstNode = arena_slice<*mut AstNode>(arena, total);
+    let structs: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
+    let sorted: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
+    let state: []i8 = arena_slice<i8>(arena, n);
+    let mut i: usize = 0;
+    let mut k: usize = 0;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        all[i] = d;
+        if d.tag == NODE_STRUCT_DECL {
+            structs[k] = d;
+            state[k] = 0;
+            k = k + 1;
+        }
+        i = i + 1;
+        d = d.next;
+    }
+    let mut done: usize = 0;
+    k = 0;
+    while k < n {
+        order_struct_visit(structs, state, n, k, sorted, &mut done);
+        k = k + 1;
+    }
+    k = 0;
+    i = 0;
+    while i < total {
+        if all[i].tag == NODE_STRUCT_DECL {
+            all[i] = sorted[k];
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+    root.left = all[0];
+    i = 0;
+    while i + 1 < total {
+        all[i].next = all[i + 1];
+        i = i + 1;
+    }
+    all[total - 1].next = (0).as(*mut AstNode);
+}
+
+fn order_struct_visit(structs: []*mut AstNode, state: []i8, n: usize, at: usize, sorted: []*mut AstNode, done: *mut usize) {
+    if state[at] != 0 { return; } // placed, or being placed (a struct cannot hold itself by value)
+    state[at] = 1;
+    let mut f: *mut AstNode = structs[at].left;
+    while f != (0).as(*mut AstNode) {
+        let mut t: string = f.type_name; // [N]S holds S by value too
+        while starts_with(t, "[") && !starts_with(t, "[]") {
+            let el: string = array_elem_type(t);
+            if el.len == 0 { break; }
+            t = el;
+        }
+        let mut j: usize = 0;
+        while j < n {
+            if str_eq(structs[j].tok.slice, t) { order_struct_visit(structs, state, n, j, sorted, done); }
+            j = j + 1;
+        }
+        f = f.next;
+    }
+    state[at] = 2;
+    sorted[*done] = structs[at];
+    *done = *done + 1;
+}
+
+// Slice types: "[]u8" is string; any other "[]T" is the struct __Slice<T> { ptr, len }.
+// Rewrites every "[]X" in t, X up to the end of its type ("Pair<[]i32, u8>" too).
+fn dz_slice_types(e: *mut Errs, t: string) -> string {
+    let mut cur: string = t;
+    let mut from: usize = 0;
+    while from + 1 < cur.len {
+        if cur[from] == 91 {
+            if cur[from + 1] == 93 {
+                let mut j: usize = from + 2;
+                let mut depth: i32 = 0;
+                while j < cur.len {
+                    if cur[j] == 60 { depth = depth + 1; }
+                    if cur[j] == 62 {
+                        if depth == 0 { break; }
+                        depth = depth - 1;
+                    }
+                    if cur[j] == 44 { if depth == 0 { break; } }
+                    j = j + 1;
+                }
+                let elem: string = dz_slice_types(e, trim(cur[from + 2..j]));
+                let mut repl: string = "string";
+                if !str_eq(elem, "u8") {
+                    repl = str_concat(e.arena, str_concat(e.arena, "__Slice<", elem), ">");
+                }
+                cur = str_concat(e.arena, str_concat(e.arena, cur[0..from], repl), cur[j..cur.len]);
+                from = from + repl.len;
+                continue;
+            }
+        }
+        from = from + 1;
+    }
+    return cur;
+}
+
+// "[]T" with T other than u8 (a __Slice); "[]u8" is a string and needs no lowering.
+fn dz_is_slice_type(t: string) -> bool {
+    if !starts_with(t, "[]") { return false; }
+    return !str_eq(trim(t[2..t.len]), "u8");
+}
+
+// Element type of "[N]T", "[]T", "*[N]T", "*mut [N]T", "*T", string; "" otherwise.
+fn dz_elem_type(t: string) -> string {
+    let mut u: string = t;
+    if starts_with(u, "*mut ") { u = u[5..u.len]; } else if starts_with(u, "*") { u = u[1..u.len]; }
+    if str_eq(u, "string") { return "u8"; }
+    if starts_with(u, "[") {
+        let mut close: usize = 1;
+        while close < u.len {
+            if u[close] == 93 { break; }
+            close = close + 1;
+        }
+        if close + 1 <= u.len { return trim(u[close + 1..u.len]); }
+        return "";
+    }
+    if u.len < t.len { return u; } // *T
+    return "";
+}
+
+// N of "[N]T" or "*[N]T" ("" for anything else).
+fn dz_array_len(t: string) -> string {
+    let mut u: string = t;
+    if starts_with(u, "*mut ") { u = u[5..u.len]; } else if starts_with(u, "*") { u = u[1..u.len]; }
+    if !dz_is_array_type(u) { return ""; }
+    let mut close: usize = 1;
+    while close < u.len {
+        if u[close] == 93 { break; }
+        close = close + 1;
+    }
+    return trim(u[1..close]);
+}
+
+// An expression with no effects that can be evaluated twice: a variable, a literal, or a
+// field of one.
+fn dz_pure(x: *mut AstNode) -> bool {
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_IDENT { return true; }
+    if x.tag == NODE_INT { return true; }
+    if x.tag == NODE_FIELD_ACCESS { return dz_pure(x.left); }
+    return false;
+}
+
+fn dz_copy(e: *mut Errs, x: *mut AstNode) -> *mut AstNode {
+    if x.tag == NODE_FIELD_ACCESS { return dz_field(e, dz_copy(e, x.left), x.tok.slice, x.tok); }
+    let c: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
+    c.is_unsafe = x.is_unsafe;
+    c.type_name = x.type_name;
+    return c;
+}
+
+// x itself if it can be evaluated twice, else a temporary of type t holding it.
+fn dz_reusable(e: *mut Errs, x: *mut AstNode, t: string) -> *mut AstNode {
+    if dz_pure(x) { return x; }
+    let tmp: string = dz_tmp(e);
+    let init: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
+    init.type_name = x.type_name;
+    init.left = x.left;
+    init.right = x.right;
+    e.pre = dz_append(e.pre, dz_let(e, tmp, t, init, false, x.tok));
+    return dz_ident(e, tmp, x.tok);
+}
+
+fn dz_call2(e: *mut Errs, name: string, a: *mut AstNode, b: *mut AstNode, at: Token) -> *mut AstNode {
+    let c: *mut AstNode = ast_alloc_node(e.arena, NODE_CALL, dz_tok(at, TOK_IDENT, name));
+    c.left = a;
+    a.next = b;
+    return c;
+}
+
+// The length N of an array type as an expression (a literal, or a const parameter).
+fn dz_len_expr(e: *mut Errs, n: string, at: Token) -> *mut AstNode {
+    if n.len > 0 {
+        if is_digit(n[0]) { return dz_int(e, n, at); }
+    }
+    return dz_ident(e, n, at);
+}
+
+// s[i] on a slice s: []T is s.ptr[__oc_bound(i, s.len)].
+fn dz_lower_index(e: *mut Errs, x: *mut AstNode) {
+    let bt: string = dz_type_of(e, x.left);
+    if !dz_is_slice_type(bt) { return; }
+    let base: *mut AstNode = dz_reusable(e, x.left, bt);
+    let idx: *mut AstNode = x.right;
+    x.right = dz_call2(e, "__oc_bound", idx, dz_field(e, dz_copy(e, base), "len", x.tok), x.tok);
+    x.left = dz_field(e, base, "ptr", x.tok);
+    x.is_unsafe = true; // compiler-generated bounds-checked slice index
+}
+
+// a[lo..hi] on a: [N]T, p: *[N]T or s: []T (T not u8) is the slice
+// __Slice<T> { ptr: <first element> + __oc_range(lo, hi, len), len: hi - lo }.
+fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
+    let bt: string = dz_type_of(e, x.left);
+    let elem: string = dz_elem_type(bt);
+    if elem.len == 0 { return; }
+    if str_eq(elem, "u8") { return; } // a string: both backends slice it
+    let n: string = dz_array_len(bt);
+    let is_slice: bool = dz_is_slice_type(bt);
+    let mut is_ptr: bool = starts_with(bt, "*") || starts_with(bt, "&");
+    if n.len == 0 {
+        if !is_slice { return; }
+        is_ptr = false;
+    }
+    let at: Token = x.tok;
+    if is_ptr && !starts_with(bt, "*mut ") && !starts_with(bt, "&mut ") {
+        dz_err(e, at, "cannot take a mutable slice of a read-only pointer (", bt, "); use *mut or &mut");
+        return;
+    }
+    let base: *mut AstNode = dz_reusable(e, x.left, bt);
+    let mut lo: *mut AstNode = (0).as(*mut AstNode);
+    let mut hi: *mut AstNode = (0).as(*mut AstNode);
+    if x.right != (0).as(*mut AstNode) {
+        lo = x.right.left;
+        hi = x.right.right;
+    }
+    if lo == (0).as(*mut AstNode) { lo = dz_int(e, "0", at); }
+    if hi == (0).as(*mut AstNode) {
+        if is_slice { hi = dz_field(e, dz_copy(e, base), "len", at); } else { hi = dz_len_expr(e, n, at); }
+    }
+    lo = dz_reusable(e, lo, "usize");
+    hi = dz_reusable(e, hi, "usize");
+    let mut first: *mut AstNode = (0).as(*mut AstNode);
+    let mut total: *mut AstNode = (0).as(*mut AstNode);
+    if is_slice {
+        first = dz_field(e, base, "ptr", at);
+        total = dz_field(e, dz_copy(e, base), "len", at);
+    } else {
+        first = ast_alloc_node(e.arena, NODE_CAST, dz_tok(at, TOK_IDENT, "as"));
+        first.is_unsafe = true; // compiler-generated array-to-element slice base
+        first.type_name = str_concat(e.arena, "*mut ", elem);
+        if is_ptr {
+            let dr: *mut AstNode = ast_alloc_node(e.arena, NODE_DEREF, at);
+            dr.left = base;
+            let addr: *mut AstNode = ast_alloc_node(e.arena, NODE_ADDRESS_OF, dz_tok(at, TOK_AMP, "&"));
+            addr.left = dr;
+            first.left = addr;
+        } else {
+            let addr: *mut AstNode = ast_alloc_node(e.arena, NODE_ADDRESS_OF, dz_tok(at, TOK_AMP, "&"));
+            addr.left = base;
+            first.left = addr;
+        }
+        total = dz_len_expr(e, n, at);
+    }
+    let range: *mut AstNode = ast_alloc_node(e.arena, NODE_CALL, dz_tok(at, TOK_IDENT, "__oc_range"));
+    range.left = lo;
+    lo.next = hi;
+    hi.next = total;
+    let ptr_val: *mut AstNode = dz_bin(e, TOK_PLUS, "+", first, range, at);
+    ptr_val.is_unsafe = true; // compiler-generated bounds-checked slice offset
+    let len_val: *mut AstNode = dz_bin(e, TOK_MINUS, "-", dz_copy(e, hi), dz_copy(e, lo), at);
+    let lit: *mut AstNode = ast_alloc_node(e.arena, NODE_STRUCT_INIT, dz_tok(at, TOK_IDENT, "__Slice"));
+    lit.type_name = elem;
+    let fp: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "ptr"));
+    fp.left = ptr_val;
+    let fl: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "len"));
+    fl.left = len_val;
+    fp.next = fl;
+    lit.left = fp;
+    x.tag = NODE_STRUCT_INIT;
+    x.is_unsafe = true; // compiler-generated bounds-checked slice descriptor
+    x.tok = lit.tok;
+    x.type_name = lit.type_name;
+    x.left = lit.left;
+    x.right = (0).as(*mut AstNode);
+}
+
+// "[2][3]u8" (also behind a pointer): an array whose elements are arrays.
+fn dz_has_nested_array(t: string) -> bool {
+    let mut i: usize = 0;
+    while i + 1 < t.len {
+        if t[i] == 93 { // ']'
+            if t[i + 1] == 91 { // '['
+                // the outer bracket must be an array length, not a slice "[]"
+                if i > 0 { if t[i - 1] != 91 { return true; } }
+            }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn dz_types(e: *mut Errs, n: *mut AstNode) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.type_name.len > 0 {
+            let mut is_type: bool = cur.tag != NODE_ADDRESS_OF;
+            if cur.tag == NODE_FLOAT { is_type = false; }
+            if cur.tag == NODE_STRUCT_DECL { is_type = false; } // "packed"
+            if is_type {
+                let mut written: bool = true; // not a temporary that try / catch introduced
+                if cur.tag == NODE_LET { written = !starts_with(cur.tok.slice, "__"); }
+                if written {
+                    if dz_bang(cur.type_name) >= 0 { // T!E: E is one of the program's enums
+                        let err_name: string = dz_err_type(cur.type_name);
+                        if dz_enum(e, err_name) == (0).as(*mut AstNode) {
+                            dz_err(e, cur.tok, "unknown error type '", err_name, "': the type after ! must be an enum");
+                        }
+                    }
+                }
+                if dz_has_nested_array(cur.type_name) {
+                    // shortcut: neither backend lays out [N][M]T yet; reject instead of miscompiling.
+                    dz_err(e, cur.tok, "arrays of arrays (", cur.type_name, ") are not supported yet; use a struct holding the inner array, or one array of N * M elements");
+                }
+                cur.type_name = dz_type(e, cur.type_name);
+            }
+        }
+        dz_types(e, cur.left);
+        dz_types(e, cur.right);
+        cur = cur.next;
+    }
+}
+
+// A function, ordinary or generic, named `name`; null if none.
+fn dz_find_fn(e: *mut Errs, name: string) -> *mut AstNode {
+    return find_decl(e.fns, e.root, name, NODE_FN);
+}
+
+// A fixed-size array type "[N]T" (not a slice "[]T").
+fn dz_is_array_type(t: string) -> bool {
+    if t.len < 3 { return false; }
+    if t[0] != 91 { return false; }
+    return t[1] != 93;
+}
+
+// An array passed by value, `f(a)`, is passed as `f(&a)`; the callee copies it on entry (see
+// dz_lower_array_params). Anything that is not a place is first stored in a temporary.
+fn dz_pass_array(e: *mut Errs, a: *mut AstNode, arr_t: string) {
+    let at: Token = a.tok;
+    let inner: *mut AstNode = ast_alloc_node(e.arena, a.tag, a.tok);
+    inner.type_name = a.type_name;
+    inner.left = a.left;
+    inner.right = a.right;
+    let mut place: bool = a.tag == NODE_IDENT;
+    if a.tag == NODE_FIELD_ACCESS { place = true; }
+    if a.tag == NODE_INDEX { place = true; }
+    if place {
+        a.left = inner;
+    } else {
+        let tmp: string = dz_tmp(e);
+        e.pre = dz_append(e.pre, dz_let(e, tmp, arr_t, inner, false, at));
+        a.left = dz_ident(e, tmp, at);
+    }
+    a.tag = NODE_ADDRESS_OF;
+    a.type_name = "";
+    a.right = (0).as(*mut AstNode);
+}
+
+// fn f(a: [N]T) receives the address of the caller's array and copies it first:
+// fn f(__arg_a: *[N]T) { let a: [N]T = *__arg_a; ... }. Neither backend can pass an array
+// itself (C has no array values; the native backend passes at most 6 words in registers).
+// An array return type is an error.
+fn dz_lower_array_params(e: *mut Errs, f: *mut AstNode) {
+    if dz_is_array_type(f.type_name) {
+        dz_err(e, f.tok, "a function cannot return an array (", f.type_name, "); return a struct that holds it, or fill one passed as *mut [N]T");
+    }
+    // A declaration without a body (a forward or extern one) takes the address too, so it agrees
+    // with the definition and its calls pass &a; it just has no copy to make.
+    let mut copies: *mut AstNode = (0).as(*mut AstNode);
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        if dz_is_array_type(p.type_name) {
+            let name: string = p.tok.slice;
+            let arr_t: string = p.type_name;
+            let hidden: string = str_concat(e.arena, "__arg_", name);
+            p.tok.slice = hidden;
+            p.type_name = str_concat(e.arena, "*", arr_t);
+            if f.right == (0).as(*mut AstNode) { p = p.next; continue; }
+            let deref: *mut AstNode = ast_alloc_node(e.arena, NODE_DEREF, p.tok);
+            deref.left = dz_ident(e, hidden, p.tok);
+            let copy: *mut AstNode = ast_alloc_node(e.arena, NODE_LET, dz_tok(p.tok, TOK_IDENT, name));
+            copy.type_name = arr_t;
+            copy.left = deref;
+            copies = dz_append(copies, copy);
+        }
+        p = p.next;
+    }
+    if copies != (0).as(*mut AstNode) {
+        f.right.left = dz_append(copies, f.right.left);
+    }
+}
+
+// A `break` that leaves this loop (not one of an inner loop).
+fn dz_has_break(n: *mut AstNode) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_BREAK { return true; }
+        if cur.tag != NODE_WHILE {
+            if cur.tag != NODE_FOR {
+                if dz_has_break(cur.left) { return true; }
+                if dz_has_break(cur.right) { return true; }
+            }
+        }
+        cur = cur.next;
+    }
+    return false;
+}
+
+// True if control cannot fall out of the end of statement s.
+fn dz_always_returns(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    if s.tag == NODE_RETURN { return true; }
+    if s.tag == NODE_BLOCK {
+        let mut cur: *mut AstNode = s.left;
+        while cur != (0).as(*mut AstNode) {
+            if dz_always_returns(cur) { return true; }
+            cur = cur.next;
+        }
+        return false;
+    }
+    if s.tag == NODE_IF {
+        let mut ic: *mut AstNode = s;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if ic.right == (0).as(*mut AstNode) { return false; }
+            if ic.right.next == (0).as(*mut AstNode) { return false; } // no else
+            if !dz_always_returns(ic.right) { return false; }
+            ic = ic.right.next;
+        }
+        return dz_always_returns(ic);
+    }
+    if s.tag == NODE_MATCH { // exhaustive (checked when it is lowered): every arm must return
+        let mut arm: *mut AstNode = s.right;
+        if arm == (0).as(*mut AstNode) { return false; }
+        while arm != (0).as(*mut AstNode) {
+            let body: *mut AstNode = arm.left;
+            if body == (0).as(*mut AstNode) { return false; }
+            let mut ret: bool = false;
+            if body.tag == NODE_BLOCK { ret = dz_always_returns(body); } else { ret = body.tag == NODE_RETURN; }
+            if !ret { return false; }
+            arm = arm.next;
+        }
+        return true;
+    }
+    if s.tag == NODE_WHILE { // while true { ... } with no break never ends
+        if s.left == (0).as(*mut AstNode) { return false; }
+        if s.left.tag != NODE_BOOL { return false; }
+        if !str_eq(s.left.tok.slice, "true") { return false; }
+        return !dz_has_break(s.right);
+    }
+    return false;
+}
+
+fn dz_fn(e: *mut Errs, f: *mut AstNode) {
+    if f.right == (0).as(*mut AstNode) { return; }
+    let mut returns_value: bool = f.type_name.len > 0;
+    if str_eq(f.type_name, "void") { returns_value = false; }
+    if returns_value {
+        if !dz_always_returns(f.right) {
+            dz_err(e, f.tok, "missing return: ", f.tok.slice, str_concat(e.arena, str_concat(e.arena, " can reach its end without returning a value (it returns ", f.type_name), ")"));
+        }
+    }
+    e.fn_ret = f.type_name;
+    e.sym_count = 0;
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        dz_sym_add(e, p.tok.slice, p.type_name);
+        p = p.next;
+    }
+    f.right.left = dz_stmts(e, f.right.left);
+    df_expand_fn(e, f);
+}
+
+fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
+    let mut e: Errs = Errs {
+        enums: [(0).as(*mut AstNode)],
+        enum_count: 0,
+        arena: arena,
+        m: m,
+        root: root,
+        ok: true,
+        tmp_n: 0,
+        fn_ret: "",
+        syms: [""],
+        sym_types: [""],
+        sym_count: 0,
+        pre: (0).as(*mut AstNode),
+        fns: decl_index_empty(),
+    };
+    // Take the enums out of the program.
+    let mut prev: *mut AstNode = (0).as(*mut AstNode);
+    let mut last: *mut AstNode = (0).as(*mut AstNode);
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        let nxt: *mut AstNode = d.next;
+        if d.tag == NODE_ENUM {
+            if dz_enum(&mut e, d.tok.slice) != (0).as(*mut AstNode) {
+                dz_err(&mut e, d.tok, "enum defined twice: ", d.tok.slice, "");
+            } else if e.enum_count < 64 {
+                e.enums[e.enum_count] = d;
+                e.enum_count = e.enum_count + 1;
+            }
+            if prev == (0).as(*mut AstNode) { root.left = nxt; } else { prev.next = nxt; }
+        } else {
+            prev = d;
+        }
+        d = nxt;
+    }
+    last = prev;
+    // struct __Slice<T> { ptr: *mut T, len: usize }: the slice type []T for T other than u8.
+    let sl_at: Token = root.tok;
+    let sl_tmpl: *mut AstNode = ast_alloc_node(arena, NODE_GENERIC, dz_tok(sl_at, sl_at.tag, "__Slice"));
+    sl_tmpl.left = ast_alloc_node(arena, NODE_PARAM, dz_tok(sl_at, sl_at.tag, "T"));
+    let sl_decl: *mut AstNode = ast_alloc_node(arena, NODE_STRUCT_DECL, dz_tok(sl_at, sl_at.tag, "__Slice"));
+    let sl_ptr: *mut AstNode = ast_alloc_node(arena, NODE_PARAM, dz_tok(sl_at, sl_at.tag, "ptr"));
+    sl_ptr.type_name = "*mut T";
+    let sl_len: *mut AstNode = ast_alloc_node(arena, NODE_PARAM, dz_tok(sl_at, sl_at.tag, "len"));
+    sl_len.type_name = "usize";
+    sl_ptr.next = sl_len;
+    sl_decl.left = sl_ptr;
+    sl_tmpl.right = sl_decl;
+    if last == (0).as(*mut AstNode) { root.left = sl_tmpl; } else { last.next = sl_tmpl; }
+    last = sl_tmpl;
+    // struct __ErrorUnion<T, E> { code: u64, value: T }, for expand_generics.
+    let at: Token = root.tok;
+    let tmpl: *mut AstNode = ast_alloc_node(arena, NODE_GENERIC, dz_tok(at, at.tag, "__ErrorUnion"));
+    let pt: *mut AstNode = ast_alloc_node(arena, NODE_PARAM, dz_tok(at, at.tag, "T"));
+    pt.next = ast_alloc_node(arena, NODE_PARAM, dz_tok(at, at.tag, "E"));
+    tmpl.left = pt;
+    let sd: *mut AstNode = ast_alloc_node(arena, NODE_STRUCT_DECL, dz_tok(at, at.tag, "__ErrorUnion"));
+    let fcode: *mut AstNode = ast_alloc_node(arena, NODE_PARAM, dz_tok(at, at.tag, "code"));
+    fcode.type_name = "u64";
+    let fval: *mut AstNode = ast_alloc_node(arena, NODE_PARAM, dz_tok(at, at.tag, "value"));
+    fval.type_name = "T";
+    fcode.next = fval;
+    sd.left = fcode;
+    tmpl.right = sd;
+    if last == (0).as(*mut AstNode) { root.left = tmpl; } else { last.next = tmpl; }
+    // The functions by name, for dz_find_fn: a generic one under its template's function.
+    let mut n_fns: usize = 0;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        n_fns = n_fns + 1;
+        d = d.next;
+    }
+    let mut fns_arena: Arena = arena_init(n_fns * 16 + 4096);
+    e.fns = decl_index_init(&mut fns_arena, n_fns);
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN { decl_index_add(&mut e.fns, d); }
+        if d.tag == NODE_GENERIC {
+            if d.right.tag == NODE_FN { decl_index_add(&mut e.fns, d.right); }
+        }
+        d = d.next;
+    }
+    // Arrays passed by value become pointers plus a copy, before any call to them is lowered.
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN { dz_lower_array_params(&mut e, d); }
+        if d.tag == NODE_GENERIC {
+            if d.right.tag == NODE_FN { dz_lower_array_params(&mut e, d.right); }
+        }
+        d = d.next;
+    }
+    // Lower the bodies (generic templates included), then the types.
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN { dz_fn(&mut e, d); }
+        if d.tag == NODE_GENERIC {
+            if d.right.tag == NODE_FN { dz_fn(&mut e, d.right); }
+        }
+        if d.tag == NODE_LET { dz_expect(&mut e, d.left, d.type_name); }
+        d = d.next;
+    }
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        let nxt: *mut AstNode = d.next;
+        d.next = (0).as(*mut AstNode);
+        dz_types(&mut e, d);
+        d.next = nxt;
+        d = nxt;
+    }
+    let ok: bool = e.ok;
+    arena_deinit(&mut fns_arena);
+    return ok;
+}

@@ -667,15 +667,6 @@ fn float_cast_hi(t: string) -> string {
     return "18446744073709551616.0";
 }
 
-// Explicit modular arithmetic: wrapping_add / wrapping_sub / wrapping_mul(a, b) wrap at the
-// width of their operands instead of trapping (hashes, checksums, PRNGs). "" if not one of them.
-fn wrapping_op(fn_name: string) -> string {
-    if str_eq(fn_name, "wrapping_add") { return "add"; }
-    if str_eq(fn_name, "wrapping_sub") { return "sub"; }
-    if str_eq(fn_name, "wrapping_mul") { return "mul"; }
-    return "";
-}
-
 // A decimal literal above the i64 maximum (a u64 in oC).
 fn cg_int_literal_too_big(text: string) -> bool {
     let mut mag: u64 = 0;
@@ -1469,28 +1460,6 @@ fn cg_has_call(e: *mut AstNode) -> bool {
 fn cg_args_ordered(first: *mut AstNode) -> bool {
     if first == (0).as(*mut AstNode) || first.next == (0).as(*mut AstNode) { return false; }
     return cg_has_call(first);
-}
-
-// && and ||: bool operands, a bool result, and the right side runs only when it decides it.
-fn is_logical_tok(tag: u32) -> bool {
-    if tag == TOK_ANDAND { return true; }
-    return tag == TOK_OROR;
-}
-
-// Operators whose result is a bool: comparisons and && / ||.
-fn is_bool_op_tok(tag: u32) -> bool {
-    if is_logical_tok(tag) { return true; }
-    return is_comparison_tok(tag);
-}
-
-fn is_comparison_tok(tag: u32) -> bool {
-    if tag == TOK_EQEQ { return true; }
-    if tag == TOK_NEQ { return true; }
-    if tag == TOK_LT { return true; }
-    if tag == TOK_LTE { return true; }
-    if tag == TOK_GT { return true; }
-    if tag == TOK_GTE { return true; }
-    return false;
 }
 
 // Expressions that are bool in oC but plain `int` in C (literals before C23, comparisons, `!x`).
