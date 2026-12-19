@@ -748,6 +748,7 @@ fn ng_int_class(t: string) -> i32 {
 
 fn ng_expr_type(ng: *mut NativeGen, expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.resolved_type.len > 0 { return expr.resolved_type; }
     if expr.tag == NODE_STRING { return "string"; }
     if expr.tag == NODE_SLICE { return "string"; }
     if expr.tag == NODE_BOOL { return "bool"; }
@@ -4264,6 +4265,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         if ng.bc_ok && (str_eq(stmt.tok.slice, ng.bc_idx) || str_eq(stmt.tok.slice, ng.bc_str)) { ng.bc_ok = false; }
         ng_nn_kill(ng, stmt.tok.slice);
         let mut t_name: string = stmt.type_name;
+        if t_name.len == 0 { t_name = stmt.resolved_type; }
         if t_name.len == 0 {
             t_name = ng_expr_type(ng, stmt.left);
         }

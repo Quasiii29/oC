@@ -1199,10 +1199,14 @@ fn is_bytes_view_call(e: *mut AstNode) -> bool {
 fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return true; }
 
+    let mut ok: bool = false;
     if expr.tag == NODE_BINARY { // own frame: a long a + b + c ... recurses through here
-        return check_binary_use(v, expr);
+        ok = check_binary_use(v, expr);
+    } else {
+        ok = check_expr_use_node(v, expr);
     }
-    return check_expr_use_node(v, expr);
+    if ok && expr.resolved_type.len == 0 { stamp_expr(v, expr); }
+    return ok;
 }
 
 fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
@@ -1376,7 +1380,8 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         }
         let idx: i32 = validator_find_var(v, expr.tok.slice);
         if idx < 0 {
-            if program_find_global(v.program, expr.tok.slice) == (0).as(*mut AstNode) {
+            let g_decl: *mut AstNode = validator_find_decl(v, expr.tok.slice, NODE_LET);
+            if g_decl == (0).as(*mut AstNode) {
                 print_src_loc(v.srcmap, expr.tok);
                 print_str_raw("error: undefined variable '");
                 print_str_raw(expr.tok.slice);
@@ -1384,6 +1389,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 v.has_error = true;
                 return false;
             }
+            if g_decl.type_name.len > 0 { expr.resolved_type = g_decl.type_name; }
         }
         if idx >= 0 {
             let i: usize = idx.as(usize);
@@ -1418,6 +1424,8 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 v.has_error = true;
                 return false;
             }
+            expr.var_id = (i + 1).as(u16);
+            expr.resolved_type = v.vars[i].type_name;
         }
         return true;
     }
@@ -2845,6 +2853,8 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             min_mut_depth: let_mmd,
         };
         v.vars_count = v.vars_count + 1;
+        stmt.var_id = v.vars_count.as(u16);
+        stmt.resolved_type = inferred_type;
         return true;
 }
 
@@ -2903,6 +2913,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         }
+        stamp_place(v, stmt.left);
 
         let mut src_opt: string = get_underlying_address_of(stmt.right);
         if src_opt.len == 0 { src_opt = get_local_array_slice_source(v, stmt.right); }
@@ -3392,7 +3403,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
-fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, m: *SourceMap, g: *Generics, snaps: *mut Arena) -> bool {
+fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics, snaps: *mut Arena) -> bool {
     if f.right == (0).as(*mut AstNode) { return true; } // extern/prototype
 
     let mut v: Validator = Validator {
@@ -3422,7 +3433,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         srcmap: m,
         fn_name: f.tok.slice,
         gen: g,
-        arena: g.arena,
+        arena: arena,
         loop_var_marks: [0],
         loop_depth: 0,
         sanitized_arr: "",
@@ -3474,6 +3485,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             path_taint: param_taint,
         };
         v.vars_count = v.vars_count + 1;
+        p.var_id = v.vars_count.as(u16);
         p = p.next;
         pi = pi + 1;
     }
@@ -3598,7 +3610,7 @@ fn is_const_literal(e: *mut AstNode) -> bool {
     return false;
 }
 
-fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
+fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
     if !check_program_types(root, m, g) { return false; }
     if !check_calls_resolved(g.decls, root, m, root.left) { return false; }
@@ -3766,7 +3778,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
             if decl.right == (0).as(*mut AstNode) {
-                if !validate_function(decl, fx, root, m, g, &mut fx_arena) { // a prototype: nothing to check
+                if !validate_function(decl, fx, root, arena, m, g, &mut fx_arena) { // a prototype: nothing to check
                     arena_deinit(&mut fx_arena);
                     return false;
                 }
@@ -3787,7 +3799,7 @@ fn validate_program(root: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     }
     let mut oi: usize = 0;
     while oi < order_n {
-        if !validate_function(by_slot[order[oi]], fx, root, m, g, &mut fx_arena) {
+        if !validate_function(by_slot[order[oi]], fx, root, arena, m, g, &mut fx_arena) {
             arena_deinit(&mut fx_arena);
             return false;
         }

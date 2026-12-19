@@ -48,8 +48,10 @@ let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
 struct AstNode {
     tag: u32,
     is_unsafe: bool,
+    var_id: u16,          // 1-based validator binding slot stamped during validation (0 = unstamped)
     tok: Token,
     type_name: string,
+    resolved_type: string, // canonical type stamped once during validation ("" = unstamped)
     left: *mut AstNode,
     right: *mut AstNode,
     next: *mut AstNode,
@@ -83,8 +85,10 @@ fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
     }
     node.tag = tag;
     node.is_unsafe = false;
+    node.var_id = 0;
     node.tok = tok;
     node.type_name = "";
+    node.resolved_type = "";
     node.left = (0).as(*mut AstNode);
     node.right = (0).as(*mut AstNode);
     node.next = (0).as(*mut AstNode);

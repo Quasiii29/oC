@@ -403,6 +403,7 @@ extern fn cg_var_type(out: *mut CodeBuffer, name: string) -> string;
 // name different types, so the name alone (the *_fields tables) is only a fallback.
 fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.resolved_type.len > 0 { return expr.resolved_type; }
     if expr.tag == NODE_IDENT { return cg_var_type(out, expr.tok.slice); }
     if expr.tag == NODE_CAST { return expr.type_name; }
     if expr.tag == NODE_STRUCT_INIT { return expr.tok.slice; }
@@ -484,6 +485,7 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
 
 fn is_expr_string(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
+    if expr.resolved_type.len > 0 { return is_type_str(expr.resolved_type); }
     if expr.tag == NODE_STRING { return true; }
     if expr.tag == NODE_SLICE { return true; }
     if expr.tag == NODE_IDENT {
@@ -521,6 +523,7 @@ fn is_expr_string(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
 
 fn is_expr_pointer(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
+    if expr.resolved_type.len > 0 { return is_type_ptr(expr.resolved_type); }
     if expr.tag == NODE_ADDRESS_OF { return true; }
     if expr.tag == NODE_DEREF { return is_type_ptr(cg_expr_type(expr, out)); }
     if expr.tag == NODE_INDEX { return is_type_ptr(cg_expr_type(expr, out)); }
@@ -590,6 +593,10 @@ fn cg_flt_lookup(out: *mut CodeBuffer, name: string) -> string {
 // arithmetic (IEEE 754: no overflow trap), so the checked integer macros must not see them.
 fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.resolved_type.len > 0 {
+        if is_float_type(expr.resolved_type) { return expr.resolved_type; }
+        return "";
+    }
     if expr.tag == NODE_FLOAT {
         if expr.type_name.len > 0 { return expr.type_name; } // f32 when the validator bound it
         return "f64";
@@ -1594,6 +1601,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
     if stmt.tag == NODE_LET {
         if out.var_types_len < 512 {
             let mut let_type: string = stmt.type_name;
+            if let_type.len == 0 { let_type = stmt.resolved_type; }
             if let_type.len == 0 { let_type = cg_float_type(stmt.left, out); }
             out.var_names[out.var_types_len] = stmt.tok.slice;
             out.var_types[out.var_types_len] = let_type;

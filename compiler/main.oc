@@ -1280,7 +1280,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
     order_structs(prog, &mut arena);
 
     gen.decls = decl_index_build(&mut arena, prog); // lookups by name in the checks (#160)
-    let valid: bool = validate_program(prog, &loader.map, &gen);
+    let valid: bool = validate_program(prog, &mut arena, &loader.map, &gen);
     gen.decls.cap = 0; // later passes rename declarations
     if !valid {
         buf_deinit(&mut combined_buf);
