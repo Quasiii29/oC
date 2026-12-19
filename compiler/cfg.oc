@@ -56,6 +56,7 @@ struct Cfg {
     ops: []CfgOp,
     op_count: usize,
     param_count: usize,
+    max_vars: usize,
     overflow: bool,
 }
 
@@ -73,6 +74,7 @@ struct CfgBuilder {
     op_count: usize,
     cur_bb: i32,
     vars_count: usize,
+    max_vars: usize,
     scope_depth: u16,
     loop_break_bb: [64]i32,
     loop_cont_bb: [64]i32,
@@ -437,6 +439,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
         }
         cfg_emit(b, CFG_OP_STMT, fl, b.vars_count, 0, stmt);
         if b.vars_count < 512 { b.vars_count = b.vars_count + 1; }
+        if b.vars_count > b.max_vars { b.max_vars = b.vars_count; }
         return;
     }
 
@@ -492,6 +495,8 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
     let blocks: []CfgBlock = arena_slice<CfgBlock>(scratch, max_blocks);
     let ops: []CfgOp = arena_slice<CfgOp>(scratch, max_ops);
 
+    let mut init_max: usize = param_count;
+    if init_max > 512 { init_max = 512; }
     let mut b: CfgBuilder = CfgBuilder {
         blocks: blocks,
         block_count: 0,
@@ -499,6 +504,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         op_count: 0,
         cur_bb: -1,
         vars_count: param_count,
+        max_vars: init_max,
         scope_depth: 1,
         loop_break_bb: [0],
         loop_cont_bb: [0],
@@ -528,6 +534,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         ops: b.ops,
         op_count: b.op_count,
         param_count: param_count,
+        max_vars: b.max_vars,
         overflow: b.overflow,
     };
 }
