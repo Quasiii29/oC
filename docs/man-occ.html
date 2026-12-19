@@ -451,9 +451,8 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
         </p>
         <ul>
           <li>16 parameters per function, and 512 parameters and local variables together in one function.</li>
-          <li>128 arenas deinitialized in one function, and 1024 instantiations of generic functions and structs in a program.</li>
+          <li>1024 instantiations of generic functions and structs in a program.</li>
           <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 130,000 short statements).</li>
-          <li>About 1,000 branches nested in one another, for the checkers. Each arm of a <code>match</code> and each <code>else if</code> is nested in the one before, so this also bounds the arms of one <code>match</code> and the length of an <code>if</code> / <code>else if</code> chain; split a longer one, by ranges of values for instance.</li>
         </ul>
       </section>
 
@@ -504,7 +503,11 @@ $ cmp build/occ_lin_s1 build/occ_lin_s2</code></pre>
           <li><code>compiler/generics.oc</code> — Generic template monomorphization</li>
           <li><code>compiler/effects.oc</code> — Interprocedural alias, escape, FD, and taint summaries</li>
           <li><code>compiler/typecheck.oc</code> — Type resolution, literal binding, conversions, and <code>Arena</code> linearity</li>
-          <li><code>compiler/validate.oc</code> — Compile-time escape, arena lifetime, FD, taint, and <code>unsafe</code> validator</li>
+          <li><code>compiler/cfg.oc</code> — Per-function flat control-flow graph builder and invariant verifier</li>
+          <li><code>compiler/check_fd.oc</code> — CFG dataflow linear file descriptor and socket checker</li>
+          <li><code>compiler/check_taint.oc</code> — CFG dataflow static taint checker and interprocedural sink/out-param summaries</li>
+          <li><code>compiler/check_mem.oc</code> — CFG dataflow arena lifetime, borrow invalidation, and stack-escape checker</li>
+          <li><code>compiler/validate.oc</code> — Single-pass scope, writability, <code>unsafe</code>, and validation driver</li>
           <li><code>compiler/symbols.oc</code> — Symbol table / <code>--symbols</code> JSON index for <code>occ lsp</code></li>
           <li><code>compiler/codegen.oc</code> — C11 backend code generator and type mapper</li>
           <li><code>compiler/elf.oc</code> — Direct x86_64 machine code generator, ELF64 and PE32+ serializers</li>
