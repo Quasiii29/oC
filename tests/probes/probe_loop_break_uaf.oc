@@ -1,0 +1,17 @@
+// CFG dataflow propagates arena resets along `break` edges out of loops.
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: MutBytes = arena_bytes(&mut a, 16);
+    let mut i: i32 = 0;
+    while i < 2 {
+        if i == 1 {
+            arena_reset(&mut a);
+            break;
+        }
+        i = i + 1;
+    }
+    print(bytes_get(p, 0));
+    arena_deinit(&mut a);
+}
