@@ -499,6 +499,7 @@ typedef struct __Slice__bool __Slice__bool;
 typedef struct FnEffects FnEffects;
 typedef struct VarInfo VarInfo;
 typedef struct Validator Validator;
+typedef struct PlaceInfo PlaceInfo;
 typedef struct VSnap VSnap;
 typedef struct Generics Generics;
 typedef struct GArgs GArgs;
@@ -748,6 +749,13 @@ struct Validator {
     size_t snap_depth;
     AstNode* stmt_expr;
     uint32_t unsafe_depth;
+};
+
+struct PlaceInfo {
+    AstNode* via_ptr;
+    oc_string via_type;
+    oc_string root_name;
+    int32_t root_idx;
 };
 
 struct VSnap {
@@ -1457,6 +1465,7 @@ oc_string get_expr_arena_borrow(Validator* v, AstNode* expr);
 oc_string get_local_array_slice_source(Validator* v, AstNode* expr);
 int64_t min_depth(int64_t a, int64_t b);
 bool place_goes_through(Validator* v, AstNode* e);
+PlaceInfo analyze_place(Validator* v, AstNode* e);
 bool check_place_writable(Validator* v, AstNode* e, Token at);
 int64_t place_mem_depth(Validator* v, AstNode* e);
 int64_t place_arena_depth(Validator* v, AstNode* e);
@@ -10151,27 +10160,32 @@ bool place_goes_through(Validator* v, AstNode* e) {
     return false;
 }
 
-bool check_place_writable(Validator* v, AstNode* e, Token at) {
+PlaceInfo analyze_place(Validator* v, AstNode* e) {
     AstNode* p = e;
     while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
-    bool part = (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_INDEX));
-    if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_DEREF)) {
-    part = true;
+    if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_CAST)) {
+    p = ((__oc_notnull(p))->left);
     }
-    if ((!part)) {
-    if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_IDENT)) {
-    int32_t idx = validator_find_var(v, ((((__oc_notnull(p))->tok)).slice));
-    if ((__OC_SEQ(idx, >=, ((int32_t)0)) && (!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_mut)))) {
-    print_src_loc(((__oc_notnull(v))->srcmap), at);
-    __oc_print_bytes("security error: cannot assign to immutable variable", sizeof("security error: cannot assign to immutable variable") - 1);
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    }
-    return true;
-    }
+    else if (((__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_INDEX)) || __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_DEREF))) {
     if (place_goes_through(v, p)) {
-    oc_string bt = validator_expr_type(v, ((__oc_notnull(p))->left));
+    return (PlaceInfo){ .via_ptr = ((__oc_notnull(p))->left), .via_type = validator_expr_type(v, ((__oc_notnull(p))->left)), .root_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .root_idx = ((int32_t)(-(int64_t)1)) };
+    }
+    p = ((__oc_notnull(p))->left);
+    }
+    else {
+    if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_IDENT)) {
+    return (PlaceInfo){ .via_ptr = ((AstNode*)(0)), .via_type = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .root_name = ((((__oc_notnull(p))->tok)).slice), .root_idx = validator_find_var(v, ((((__oc_notnull(p))->tok)).slice)) };
+    }
+    break;
+    }
+    }
+    return (PlaceInfo){ .via_ptr = ((AstNode*)(0)), .via_type = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .root_name = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .root_idx = ((int32_t)(-(int64_t)1)) };
+}
+
+bool check_place_writable(Validator* v, AstNode* e, Token at) {
+    PlaceInfo pl = analyze_place(v, e);
+    if (__OC_SEQ(((pl).via_ptr), !=, ((AstNode*)(0)))) {
+    oc_string bt = ((pl).via_type);
     oc_string why = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     if (str_eq(bt, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     why = (oc_string){ .ptr = (const uint8_t*)("a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes"), .len = sizeof("a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes") - 1 };
@@ -10191,56 +10205,32 @@ bool check_place_writable(Validator* v, AstNode* e, Token at) {
     }
     return true;
     }
-    p = ((__oc_notnull(p))->left);
+    if ((__OC_SEQ(((pl).root_idx), >=, ((int32_t)0)) && (!((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).is_mut)))) {
+    print_src_loc(((__oc_notnull(v))->srcmap), at);
+    __oc_print_bytes("security error: cannot assign to immutable variable", sizeof("security error: cannot assign to immutable variable") - 1);
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
     }
     return true;
 }
 
 int64_t place_mem_depth(Validator* v, AstNode* e) {
-    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    PlaceInfo pl = analyze_place(v, e);
+    if (__OC_SEQ(((pl).via_ptr), !=, ((AstNode*)(0)))) {
+    return pointee_depth(v, ((pl).via_ptr));
+    }
+    if (__OC_SEQ(((pl).root_idx), <, ((int32_t)0))) {
     return ((int64_t)(-(int64_t)1));
     }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT)) {
-    int32_t i = validator_find_var(v, ((((__oc_notnull(e))->tok)).slice));
-    if (__OC_SEQ(i, <, ((int32_t)0))) {
-    return ((int64_t)(-(int64_t)1));
-    }
-    return ({ __auto_type _v = (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).scope_depth)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; });
-    }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
-    return place_mem_depth(v, ((__oc_notnull(e))->left));
-    }
-    bool part = (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX));
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF)) {
-    part = true;
-    }
-    if ((!part)) {
-    return ((int64_t)(-(int64_t)1));
-    }
-    if (place_goes_through(v, e)) {
-    return pointee_depth(v, ((__oc_notnull(e))->left));
-    }
-    return place_mem_depth(v, ((__oc_notnull(e))->left));
+    return ({ __auto_type _v = (((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).scope_depth)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; });
 }
 
 int64_t place_arena_depth(Validator* v, AstNode* e) {
-    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    PlaceInfo pl = analyze_place(v, e);
+    if (__OC_SEQ(((pl).via_ptr), ==, ((AstNode*)(0)))) {
     return ((int64_t)(-(int64_t)1));
     }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
-    return place_arena_depth(v, ((__oc_notnull(e))->left));
-    }
-    bool part = (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX));
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF)) {
-    part = true;
-    }
-    if ((!part)) {
-    return ((int64_t)(-(int64_t)1));
-    }
-    if ((!place_goes_through(v, e))) {
-    return place_arena_depth(v, ((__oc_notnull(e))->left));
-    }
-    AstNode* p = ((__oc_notnull(e))->left);
+    AstNode* p = ((pl).via_ptr);
     while ((__OC_SEQ(p, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_CAST))) {
     p = ((__oc_notnull(p))->left);
     }
@@ -10387,30 +10377,17 @@ bool pointee_holds_stack(Validator* v, AstNode* e) {
 }
 
 bool place_holds_stack(Validator* v, AstNode* e) {
-    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
-    return true;
+    PlaceInfo pl = analyze_place(v, e);
+    if (__OC_SEQ(((pl).via_ptr), !=, ((AstNode*)(0)))) {
+    return pointee_holds_stack(v, ((pl).via_ptr));
     }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT)) {
-    int32_t i = validator_find_var(v, ((((__oc_notnull(e))->tok)).slice));
-    if (__OC_SEQ(i, <, ((int32_t)0))) {
+    if (__OC_SEQ(((pl).root_idx), >=, ((int32_t)0))) {
+    return ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).points_to_stack_local);
+    }
+    if (__OC_SEQ(((((pl).root_name)).len), >, ((size_t)0))) {
     return false;
     }
-    return ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).points_to_stack_local);
-    }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
-    return place_holds_stack(v, ((__oc_notnull(e))->left));
-    }
-    bool part = (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX));
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF)) {
-    part = true;
-    }
-    if ((!part)) {
     return true;
-    }
-    if (place_goes_through(v, e)) {
-    return pointee_holds_stack(v, ((__oc_notnull(e))->left));
-    }
-    return place_holds_stack(v, ((__oc_notnull(e))->left));
 }
 
 uint8_t expr_stack_ref_kinds(Validator* v, AstNode* expr) {
@@ -10683,42 +10660,27 @@ int64_t expr_min_mut_depth(Validator* v, AstNode* expr, bool top_arg) {
 }
 
 void mark_place_holds_stack(Validator* v, AstNode* e, uint8_t kinds) {
-    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
-    return;
-    }
     uint8_t rk = kinds;
     if (__OC_SEQ(rk, ==, ((uint8_t)0))) {
     rk = ((uint8_t)7);
     }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT)) {
-    int32_t i = validator_find_var(v, ((((__oc_notnull(e))->tok)).slice));
-    if (__OC_SEQ(i, >=, ((int32_t)0))) {
-    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).points_to_stack_local) = true;
-    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).stack_ref_kinds) = __OC_BIT(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (i); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).stack_ref_kinds), |, rk);
+    PlaceInfo pl = analyze_place(v, e);
+    if (__OC_SEQ(((pl).via_ptr), ==, ((AstNode*)(0)))) {
+    if (__OC_SEQ(((pl).root_idx), >=, ((int32_t)0))) {
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).points_to_stack_local) = true;
+    ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).stack_ref_kinds) = __OC_BIT(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (((pl).root_idx)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).stack_ref_kinds), |, rk);
     }
     return;
     }
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST)) {
-    mark_place_holds_stack(v, ((__oc_notnull(e))->left), rk);
-    return;
-    }
-    bool part = (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_INDEX));
-    if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_DEREF)) {
-    part = true;
-    }
-    if ((!part)) {
-    return;
-    }
-    if ((!place_goes_through(v, e))) {
-    mark_place_holds_stack(v, ((__oc_notnull(e))->left), rk);
-    return;
-    }
-    AstNode* p = ((__oc_notnull(e))->left);
-    while (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_CAST)) {
+    AstNode* p = ((pl).via_ptr);
+    while ((__OC_SEQ(p, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_CAST))) {
     p = ((__oc_notnull(p))->left);
     }
-    if ((__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_FIELD_ACCESS) && str_eq(((((__oc_notnull(p))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }))) {
+    if (((__OC_SEQ(p, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_FIELD_ACCESS)) && str_eq(((((__oc_notnull(p))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }))) {
     p = ((__oc_notnull(p))->left);
+    }
+    if (__OC_SEQ(p, ==, ((AstNode*)(0)))) {
+    return;
     }
     if (__OC_SEQ(((__oc_notnull(p))->tag), ==, NODE_IDENT)) {
     int32_t i = validator_find_var(v, ((((__oc_notnull(p))->tok)).slice));
@@ -29175,7 +29137,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_23047_25 = __err75;
+    size_t __oc_discard_23058_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -29476,7 +29438,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_23302_9 = unlink_file(out_path);
+    bool __oc_discard_23313_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg322_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg322_1 = (shown); print_diags_json(__oc_arg322_0, __oc_arg322_1); });
     arena_deinit((&(arena)));
@@ -29609,8 +29571,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_23435_9 = stderr_write(s);
-    __auto_type __oc_discard_23436_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_23446_9 = stderr_write(s);
+    __auto_type __oc_discard_23447_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -29687,7 +29649,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_23511_13 = unlink_file(vsix);
+    bool __oc_discard_23522_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
