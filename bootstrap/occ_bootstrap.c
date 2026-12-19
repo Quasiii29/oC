@@ -8836,6 +8836,9 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (is_shift_tok(op)) {
     return lt;
     }
+    if (((__OC_SEQ(op, ==, TOK_MINUS) && is_ptr_type_name(lt)) && is_ptr_type_name(rt))) {
+    return (oc_string){ .ptr = (const uint8_t*)("i64"), .len = sizeof("i64") - 1 };
+    }
     if (is_int_type_name(lt)) {
     if (is_int_type_name(rt)) {
     return int_rank_type(lt, rt);
@@ -23855,6 +23858,7 @@ void ng_emit_binary(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* 
     return;
     }
     }
+    int32_t ptr_diff_stride = ((int32_t)1);
     if (is_ptr_arith) {
     oc_string rt1 = ng_expr_type(ng, ((__oc_notnull(expr))->right));
     bool int_rhs = true;
@@ -23875,6 +23879,9 @@ void ng_emit_binary(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* 
     elf_append_i32(code, stride);
     }
     }
+    else {
+    ptr_diff_stride = stride;
+    }
     }
     if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_PLUS)) {
     ng_emit_alu(code, ((int32_t)0), imm_ok, imm_v, src_r);
@@ -23894,7 +23901,20 @@ void ng_emit_binary(NativeGen* ng, CodeBuffer* code, CodeBuffer* data, AstNode* 
     }
     if (__OC_SEQ(((((__oc_notnull(expr))->tok)).tag), ==, TOK_MINUS)) {
     ng_emit_alu(code, ((int32_t)5), imm_ok, imm_v, src_r);
-    if ((!is_ptr_arith)) {
+    if (is_ptr_arith) {
+    if (__OC_SEQ(ptr_diff_stride, >, ((int32_t)1))) {
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)153));
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)199));
+    buf_append_u8(code, ((uint8_t)195));
+    elf_append_i32(code, ptr_diff_stride);
+    buf_append_u8(code, ((uint8_t)72));
+    buf_append_u8(code, ((uint8_t)247));
+    buf_append_u8(code, ((uint8_t)251));
+    }
+    }
+    else {
     ng_add_fixup(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_overflow"), .len = sizeof("__trap_overflow") - 1 }, true);
     buf_append_u8(code, ((uint8_t)15));
     if (is_uns) {
@@ -29041,7 +29061,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_22903_25 = __err75;
+    size_t __oc_discard_22915_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -29342,7 +29362,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_23158_9 = unlink_file(out_path);
+    bool __oc_discard_23170_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg322_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg322_1 = (shown); print_diags_json(__oc_arg322_0, __oc_arg322_1); });
     arena_deinit((&(arena)));
@@ -29475,8 +29495,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_23291_9 = stderr_write(s);
-    __auto_type __oc_discard_23292_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_23303_9 = stderr_write(s);
+    __auto_type __oc_discard_23304_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -29553,7 +29573,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_23367_13 = unlink_file(vsix);
+    bool __oc_discard_23379_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

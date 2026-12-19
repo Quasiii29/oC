@@ -1,0 +1,45 @@
+// Pointer subtraction (p - q) returns the signed element count, not byte distance,
+// matching C semantics across structs, multi-byte scalars, and bytes on both backends.
+struct Pair {
+    a: i64,
+    b: i64,
+}
+
+fn main() {
+    let mut pairs: [4]Pair = [
+        Pair { a: 1, b: 2 },
+        Pair { a: 3, b: 4 },
+        Pair { a: 5, b: 6 },
+        Pair { a: 7, b: 8 },
+    ];
+    let p0: *mut Pair = &mut pairs[0];
+    let p3: *mut Pair = &mut pairs[3];
+    unsafe {
+        let d_pos: i64 = p3 - p0;
+        let d_neg: i64 = p0 - p3;
+        let d_zero: i64 = p0 - p0;
+        print(d_pos);
+        print(d_neg);
+        print(d_zero);
+    }
+
+    let mut nums: [5]i64 = [10, 20, 30, 40, 50];
+    let n1: *i64 = &nums[1];
+    let n4: *i64 = &nums[4];
+    unsafe {
+        let dn1: i64 = n4 - n1;
+        let dn2: i64 = n1 - n4;
+        print(dn1);
+        print(dn2);
+    }
+
+    let mut bytes: [6]u8 = [1, 2, 3, 4, 5, 6];
+    let b0: *u8 = &bytes[0];
+    let b5: *u8 = &bytes[5];
+    unsafe {
+        let db1: i64 = b5 - b0;
+        let db2: i64 = b0 - b5;
+        print(db1);
+        print(db2);
+    }
+}
