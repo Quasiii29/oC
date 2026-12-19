@@ -1,0 +1,12 @@
+// #176: allocating via pointer-to-wrapper (&mut pw.a) after deinit on wrapper must be caught as UAF.
+import "std/mem.oc";
+
+struct W { a: Arena }
+
+fn main() {
+    let mut w: W = W { a: arena_init(4096) };
+    let pw: *mut W = &mut w;
+    let b: MutBytes = arena_bytes(&mut pw.a, 8);
+    arena_deinit(&mut w.a);
+    bytes_set(b, 0, 1);
+}

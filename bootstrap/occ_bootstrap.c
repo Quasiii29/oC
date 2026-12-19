@@ -1409,6 +1409,9 @@ bool int_converts_exactly(oc_string int_t, oc_string float_t);
 bool int_literal_converts_exactly(oc_string text, uint64_t bits);
 bool validator_check_lossless_to_float(Validator* v, oc_string target, AstNode* value, oc_string place);
 oc_string array_elem_type(oc_string t);
+bool type_contains_arena_d(DeclIndex ix, AstNode* program, oc_string t, uint32_t depth);
+bool type_contains_arena(DeclIndex ix, AstNode* program, oc_string t);
+bool validator_check_arena_copy(Validator* v, oc_string target, AstNode* value, oc_string place);
 bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, oc_string place);
 oc_string type_kind(oc_string t);
 oc_string validator_value_type(Validator* v, AstNode* value);
@@ -7595,8 +7598,14 @@ bool arena_list_deeper(Validator* v, oc_string list, uint32_t depth) {
 
 oc_string v_arena_arg_name(Validator* v, AstNode* arg) {
     oc_string name = get_arena_arg_name(arg);
-    if (__OC_SEQ(((get_underlying_address_of(arg)).len), >, ((size_t)0))) {
+    AstNode* e = arg;
+    while ((__OC_SEQ(e, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST))) {
+    e = ((__oc_notnull(e))->left);
+    }
+    if ((__OC_SEQ(e, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_ADDRESS_OF))) {
+    if ((__OC_SEQ(((__oc_notnull(e))->left), !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_IDENT))) {
     return name;
+    }
     }
     int32_t idx = validator_find_var(v, name);
     if (__OC_SEQ(idx, >=, ((int32_t)0))) {
@@ -7669,7 +7678,7 @@ bool fx_scan(FnEffects* fx, size_t slot, AstNode* params, bool ret_ptr, bool all
     if (is_ptr_type_name(pt)) {
     pt = strip_ptr_type(pt);
     }
-    if ((str_eq(pt, (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 }) && (!__OC_AT((((((__oc_notnull(fx))->borrows)).ptr)), (__oc_bound(__OC_ADD(__OC_MUL(slot, ((size_t)16)), pi), ((((__oc_notnull(fx))->borrows)).len))))))) {
+    if ((type_contains_arena(((__oc_notnull(fx))->decls), ((__oc_notnull(fx))->program), pt) && (!__OC_AT((((((__oc_notnull(fx))->borrows)).ptr)), (__oc_bound(__OC_ADD(__OC_MUL(slot, ((size_t)16)), pi), ((((__oc_notnull(fx))->borrows)).len))))))) {
     __OC_AT((((((__oc_notnull(fx))->borrows)).ptr)), (__oc_bound(__OC_ADD(__OC_MUL(slot, ((size_t)16)), pi), ((((__oc_notnull(fx))->borrows)).len)))) = true;
     changed = true;
     }
@@ -8688,6 +8697,9 @@ oc_string validator_expr_type(Validator* v, AstNode* expr) {
     if (str_eq(base, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     return (oc_string){ .ptr = (const uint8_t*)("u8"), .len = sizeof("u8") - 1 };
     }
+    if (starts_with(base, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 })) {
+    return strip_ptr_type(validator_field_type(v, base, (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 }));
+    }
     if ((starts_with(base, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 }) || starts_with(base, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }))) {
     base = strip_ptr_type(base);
     if ((!starts_with(base, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
@@ -9113,6 +9125,99 @@ oc_string array_elem_type(oc_string t) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
+bool type_contains_arena_d(DeclIndex ix, AstNode* program, oc_string t, uint32_t depth) {
+    if ((__OC_SEQ(((t).len), ==, ((size_t)0)) || __OC_SEQ(depth, >=, ((uint32_t)32)))) {
+    return false;
+    }
+    if (str_eq(t, (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
+    return true;
+    }
+    if ((__OC_SEQ(__oc_index_str(t, 0), ==, ((uint8_t)42)) || __OC_SEQ(__oc_index_str(t, 0), ==, ((uint8_t)38)))) {
+    return false;
+    }
+    if ((starts_with(t, (oc_string){ .ptr = (const uint8_t*)("[]"), .len = sizeof("[]") - 1 }) || starts_with(t, (oc_string){ .ptr = (const uint8_t*)("__Slice__"), .len = sizeof("__Slice__") - 1 }))) {
+    return false;
+    }
+    if (__OC_SEQ(__oc_index_str(t, 0), ==, ((uint8_t)91))) {
+    oc_string el = array_elem_type(t);
+    if (__OC_SEQ(((el).len), ==, ((size_t)0))) {
+    return false;
+    }
+    return type_contains_arena_d(ix, program, el, __OC_ADD(depth, ((uint32_t)1)));
+    }
+    AstNode* sd = find_decl(ix, program, t, NODE_STRUCT_DECL);
+    if (__OC_SEQ(sd, ==, ((AstNode*)(0)))) {
+    return false;
+    }
+    AstNode* f = ((__oc_notnull(sd))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if (type_contains_arena_d(ix, program, ((__oc_notnull(f))->type_name), __OC_ADD(depth, ((uint32_t)1)))) {
+    return true;
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    return false;
+}
+
+bool type_contains_arena(DeclIndex ix, AstNode* program, oc_string t) {
+    return type_contains_arena_d(ix, program, t, ((uint32_t)0));
+}
+
+bool validator_check_arena_copy(Validator* v, oc_string target, AstNode* value, oc_string place) {
+    if (__OC_SEQ(value, ==, ((AstNode*)(0)))) {
+    return true;
+    }
+    oc_string vt = validator_expr_type(v, value);
+    bool t_has = type_contains_arena(((__oc_notnull(((__oc_notnull(v))->gen)))->decls), ((__oc_notnull(v))->program), target);
+    bool v_has = type_contains_arena(((__oc_notnull(((__oc_notnull(v))->gen)))->decls), ((__oc_notnull(v))->program), vt);
+    if (((!t_has) && (!v_has))) {
+    return true;
+    }
+    AstNode* e = value;
+    while ((__OC_SEQ(e, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST))) {
+    e = ((__oc_notnull(e))->left);
+    }
+    if (__OC_SEQ(e, ==, ((AstNode*)(0)))) {
+    return true;
+    }
+    if (((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CALL) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_STRUCT_INIT)) || __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_ARRAY_INIT))) {
+    return true;
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT) && starts_with(((((__oc_notnull(e))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 }))) {
+    return true;
+    }
+    if ((__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_FIELD_ACCESS) && str_eq(((((__oc_notnull(e))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("value"), .len = sizeof("value") - 1 }))) {
+    if (((__OC_SEQ(((__oc_notnull(e))->left), !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(e))->left)))->tag), ==, NODE_IDENT)) && starts_with(((((__oc_notnull(((__oc_notnull(e))->left)))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("__err"), .len = sizeof("__err") - 1 }))) {
+    return true;
+    }
+    }
+    if ((str_eq(place, (oc_string){ .ptr = (const uint8_t*)("a return value"), .len = sizeof("a return value") - 1 }) && __OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_IDENT))) {
+    if ((!validator_is_arena_deinit(v, ((((__oc_notnull(e))->tok)).slice)))) {
+    return true;
+    }
+    }
+    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(value))->tok));
+    oc_string bad_t = vt;
+    if (__OC_SEQ(((bad_t).len), ==, ((size_t)0))) {
+    bad_t = target;
+    }
+    if (str_eq(bad_t, (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
+    __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
+    }
+    else {
+    if (starts_with(bad_t, (oc_string){ .ptr = (const uint8_t*)("__ErrorUnion"), .len = sizeof("__ErrorUnion") - 1 })) {
+    __oc_print_bytes("security error: an error union containing Arena cannot be copied by value (linear resource)", sizeof("security error: an error union containing Arena cannot be copied by value (linear resource)") - 1);
+    }
+    else {
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("security error: type '"), .len = sizeof("security error: type '") - 1 });
+    print_type_as_written(bad_t, false);
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' contains an Arena and cannot be copied by value (linear resource)\012"), .len = sizeof("' contains an Arena and cannot be copied by value (linear resource)\012") - 1 });
+    }
+    }
+    ((__oc_notnull(v))->has_error) = true;
+    return false;
+}
+
 bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, oc_string place) {
     if (__OC_SEQ(value, ==, ((AstNode*)(0)))) {
     return true;
@@ -9142,12 +9247,24 @@ bool validator_check_conversion(Validator* v, oc_string target, AstNode* value, 
     el = ((__oc_notnull(el))->next);
     }
     }
+    else {
+    AstNode* el = ((__oc_notnull(value))->left);
+    while (__OC_SEQ(el, !=, ((AstNode*)(0)))) {
+    if ((!validator_check_arena_copy(v, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, el, (oc_string){ .ptr = (const uint8_t*)("an array element"), .len = sizeof("an array element") - 1 }))) {
+    return false;
+    }
+    el = ((__oc_notnull(el))->next);
+    }
+    }
     return true;
     }
     if ((!validator_check_no_float_to_int(v, target, value, place))) {
     return false;
     }
     if ((!validator_check_kind(v, target, value, place))) {
+    return false;
+    }
+    if ((!validator_check_arena_copy(v, target, value, place))) {
     return false;
     }
     if ((!validator_check_int_narrowing(v, target, value, place))) {
@@ -11455,6 +11572,9 @@ bool check_expr_use_node(Validator* v, AstNode* expr) {
     if ((!check_expr_use(v, el))) {
     return false;
     }
+    if ((!validator_check_arena_copy(v, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, el, (oc_string){ .ptr = (const uint8_t*)("an array element"), .len = sizeof("an array element") - 1 }))) {
+    return false;
+    }
     el = ((__oc_notnull(el))->next);
     }
     return true;
@@ -12257,28 +12377,6 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     if ((!validator_check_conversion(v, inferred_type, ((__oc_notnull(stmt))->left), (oc_string){ .ptr = (const uint8_t*)("a variable initializer"), .len = sizeof("a variable initializer") - 1 }))) {
     return false;
     }
-    if (__OC_SEQ(((__oc_notnull(stmt))->left), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->tag), ==, NODE_IDENT)) {
-    bool is_arena_copy = false;
-    if (str_eq(inferred_type, (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
-    is_arena_copy = true;
-    }
-    else {
-    int32_t rhs_idx = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(stmt))->left)))->tok)).slice));
-    if (__OC_SEQ(rhs_idx, >=, ((int32_t)0))) {
-    if (str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (rhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).type_name), (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
-    is_arena_copy = true;
-    }
-    }
-    }
-    if (is_arena_copy) {
-    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    }
-    }
     bool points_to_local = false;
     oc_string arena_source = get_expr_arena_borrow(v, ((__oc_notnull(stmt))->left));
     oc_string src_name = get_underlying_address_of(((__oc_notnull(stmt))->left));
@@ -12320,6 +12418,12 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     }
     if (is_addr_of) {
     var_source = get_ident_name(((__oc_notnull(((__oc_notnull(stmt))->left)))->left));
+    if ((__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->left)))->left), !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(((__oc_notnull(stmt))->left)))->left)))->tag), !=, NODE_IDENT))) {
+    int32_t vs_idx = validator_find_var(v, var_source);
+    if ((__OC_SEQ(vs_idx, >=, ((int32_t)0)) && __OC_SEQ(((((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (vs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_var)).len), >, ((size_t)0)))) {
+    var_source = ((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (vs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).borrowed_from_var);
+    }
+    }
     }
     else {
     oc_string id = get_ident_name(((__oc_notnull(stmt))->left));
@@ -12449,28 +12553,6 @@ bool validate_stmt(Validator* v, AstNode* stmt) {
     __oc_print_bytes("security error: cannot assign to immutable variable", sizeof("security error: cannot assign to immutable variable") - 1);
     ((__oc_notnull(v))->has_error) = true;
     return false;
-    }
-    if (__OC_SEQ(((__oc_notnull(stmt))->right), !=, ((AstNode*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt))->right)))->tag), ==, NODE_IDENT)) {
-    bool is_arena_assign = false;
-    if (str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (lhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).type_name), (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
-    is_arena_assign = true;
-    }
-    else {
-    int32_t rhs_idx = validator_find_var(v, ((((__oc_notnull(((__oc_notnull(stmt))->right)))->tok)).slice));
-    if (__OC_SEQ(rhs_idx, >=, ((int32_t)0))) {
-    if (str_eq(((__OC_AT((((__oc_notnull(v))->vars)), (({ __auto_type _v = (rhs_idx); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))).type_name), (oc_string){ .ptr = (const uint8_t*)("Arena"), .len = sizeof("Arena") - 1 })) {
-    is_arena_assign = true;
-    }
-    }
-    }
-    if (is_arena_assign) {
-    print_src_loc(((__oc_notnull(v))->srcmap), ((__oc_notnull(stmt))->tok));
-    __oc_print_bytes("security error: Arena cannot be copied by value (linear resource)", sizeof("security error: Arena cannot be copied by value (linear resource)") - 1);
-    ((__oc_notnull(v))->has_error) = true;
-    return false;
-    }
-    }
     }
     }
     }
@@ -28187,7 +28269,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_21913_25 = __err75;
+    size_t __oc_discard_21958_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -28498,7 +28580,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_22168_9 = unlink_file(out_path);
+    bool __oc_discard_22213_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg312_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg312_1 = (shown); print_diags_json(__oc_arg312_0, __oc_arg312_1); });
     arena_deinit((&(arena)));
@@ -28631,8 +28713,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_22301_9 = stderr_write(s);
-    __auto_type __oc_discard_22302_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_22346_9 = stderr_write(s);
+    __auto_type __oc_discard_22347_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -28709,7 +28791,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_22377_13 = unlink_file(vsix);
+    bool __oc_discard_22422_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

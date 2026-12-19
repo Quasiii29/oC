@@ -235,6 +235,19 @@ COMPILE_REJECT=(
   "probe_unsafe_forge_string.oc|error: constructing a raw memory descriptor directly requires an"
   "probe_unsafe_mutate_len.oc|error: mutating a raw memory descriptor field requires an"
   "probe_arena_buffer_uaf.oc|use-after-free: variable 'saved' used after arena 'a' was deinitialized"
+  "probe_arena_copy_struct.oc|security error: type 'W' contains an Arena and cannot be copied by value (linear resource)"
+  "probe_arena_copy_field.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_deref.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_generic.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_generic_struct.oc|security error: type 'Box__Arena' contains an Arena and cannot be copied by value (linear resource)"
+  "probe_arena_copy_struct_lit.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_call_arg.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_assign.oc|security error: type 'W' contains an Arena and cannot be copied by value (linear resource)"
+  "probe_arena_copy_return_deref.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_array.oc|security error: type '[2]Arena' contains an Arena and cannot be copied by value (linear resource)"
+  "probe_arena_copy_err_union.oc|security error: an error union containing Arena cannot be copied by value (linear resource)"
+  "probe_arena_copy_defer_return.oc|security error: Arena cannot be copied by value (linear resource)"
+  "probe_arena_wrapper_ptr_uaf.oc|use-after-free: variable 'b' used after arena 'w' was deinitialized"
 )
 
 RUNTIME_TRAP=(

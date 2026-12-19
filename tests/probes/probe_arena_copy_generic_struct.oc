@@ -1,0 +1,12 @@
+// #176: copying a generic struct instantiated with Arena must be rejected.
+import "std/mem.oc";
+
+struct Box<T> { val: T }
+
+fn main() {
+    let mut b: Box<Arena> = Box<Arena> { val: arena_init(4096) };
+    let mut c: Box<Arena> = b;
+    arena_deinit(&mut c.val);
+    let m: MutBytes = arena_bytes(&mut b.val, 8);
+    bytes_set(m, 0, 1);
+}

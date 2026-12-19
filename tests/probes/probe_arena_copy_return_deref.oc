@@ -1,0 +1,12 @@
+// #176: returning a dereferenced Arena pointer through a generic helper must be rejected.
+import "std/mem.oc";
+
+fn read_ptr<T>(p: *T) -> T { return *p; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = read_ptr<Arena>(&a);
+    arena_deinit(&mut b);
+    let m: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(m, 0, 1);
+}

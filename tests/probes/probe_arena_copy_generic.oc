@@ -1,0 +1,12 @@
+// #176: copying an Arena through a generic identity function must be rejected.
+import "std/mem.oc";
+
+fn dup<T>(x: T) -> T { return x; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = dup<Arena>(a);
+    arena_deinit(&mut b);
+    let m: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(m, 0, 1);
+}
