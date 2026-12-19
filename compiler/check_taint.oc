@@ -1,0 +1,1073 @@
+import "std/mem.oc";
+import "std/io.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+import "compiler/effects.oc";
+import "compiler/cfg.oc";
+
+// -------------------------------------------------------------
+// CFG Dataflow Static Taint Checker (CWE-20 / CWE-78)
+// -------------------------------------------------------------
+// Forward may-analysis over dense `var_id` slots (cmd_taint / path_taint u32 bitmasks:
+// bit 0 = external input, bit (k + 1) = function parameter k), plus per-block sanitized
+// array slot (must-analysis intersection) and optional flow-sensitive borrow-alias bitsets.
+// Solved to a monotonic fixed point across CFG branches and loops (Phase 1), then checked
+// once on converged block entry states to report sinks and compute interprocedural summaries
+// (Phase 2).
+
+struct TaintSummary {
+    ret_cmd: u32,
+    ret_path: u32,
+    sink_cmd: u32,
+    sink_path: u32,
+    out_cmd: [16]u32,
+    out_path: [16]u32,
+}
+
+struct TaintWork {
+    cmd: []u32,
+    path: []u32,
+    alias: []u64,       // v_cnt * alias_words (empty when !track_alias)
+    san: i16,           // -1 = none, 0..511 = sanitized array slot
+    v_cnt: usize,
+    alias_words: usize,
+    track_alias: bool,
+}
+
+struct TaintCtx {
+    fx: *mut FnEffects,
+    srcmap: *SourceMap,
+    param_count: usize,
+    std_fn: bool,
+    emit: bool,
+    record: bool,
+    has_error: bool,
+    non_carrier: [512]bool,
+    sum: TaintSummary,
+}
+
+fn taint_summary_empty() -> TaintSummary {
+    return TaintSummary {
+        ret_cmd: 0,
+        ret_path: 0,
+        sink_cmd: 0,
+        sink_path: 0,
+        out_cmd: [0],
+        out_path: [0],
+    };
+}
+
+fn taint_is_combinator(fn_name: string) -> bool {
+    if str_eq(fn_name, "cstr_to_string") { return true; }
+    if str_eq(fn_name, "cstr_path") { return true; }
+    if str_eq(fn_name, "str_concat") { return true; }
+    if str_eq(fn_name, "str_join") { return true; }
+    if str_eq(fn_name, "str_join_slice") { return true; }
+    if str_eq(fn_name, "trim") { return true; }
+    if str_eq(fn_name, "trim_left") { return true; }
+    if str_eq(fn_name, "trim_right") { return true; }
+    if str_eq(fn_name, "pad_left") { return true; }
+    if str_eq(fn_name, "pad_right") { return true; }
+    if str_eq(fn_name, "str_split") { return true; }
+    if str_eq(fn_name, "str_lines") { return true; }
+    if str_eq(fn_name, "str_replace") { return true; }
+    if str_eq(fn_name, "str_repeat") { return true; }
+    if str_eq(fn_name, "str_to_upper") { return true; }
+    if str_eq(fn_name, "str_to_lower") { return true; }
+    if str_eq(fn_name, "substr") { return true; }
+    if str_eq(fn_name, "buf_to_string") { return true; }
+    if str_eq(fn_name, "gx_done") { return true; }
+    if str_eq(fn_name, "bytes_view") { return true; }
+    if str_eq(fn_name, "bytes_sub") { return true; }
+    if str_eq(fn_name, "arena_try_copy") { return true; }
+    return false;
+}
+
+fn taint_is_bytes_view(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) || e.tag != NODE_CALL { return false; }
+    if starts_with(e.tok.slice, "bytes_from_array") { return true; }
+    if str_eq(e.tok.slice, "bytes_sub") { return true; }
+    if str_eq(e.tok.slice, "bytes_view") { return true; }
+    return false;
+}
+
+fn taint_is_mark_call(fn_name: string) -> bool {
+    if str_eq(fn_name, "stdin_bytes") { return true; }
+    if str_eq(fn_name, "net_recv") { return true; }
+    if str_eq(fn_name, "net_recv_exact") { return true; }
+    if str_eq(fn_name, "file_read_bytes") { return true; }
+    if str_eq(fn_name, "buf_append") { return true; }
+    if str_eq(fn_name, "strbuf_push_str") { return true; }
+    if str_eq(fn_name, "strbuf_push") { return true; }
+    if str_eq(fn_name, "bytes_copy") { return true; }
+    if str_eq(fn_name, "bytes_copy_bytes") { return true; }
+    return false;
+}
+
+fn taint_expr_has_mark_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_CALL {
+        if taint_is_mark_call(e.tok.slice) { return true; }
+        let mut a: *mut AstNode = e.left;
+        while a != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(a) { return true; }
+            a = a.next;
+        }
+        return false;
+    }
+    if e.tag == NODE_STRUCT_INIT {
+        let mut f: *mut AstNode = e.left;
+        while f != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(f.left) { return true; }
+            f = f.next;
+        }
+        return false;
+    }
+    if e.tag == NODE_ARRAY_INIT {
+        let mut el: *mut AstNode = e.left;
+        while el != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(el) { return true; }
+            el = el.next;
+        }
+        return false;
+    }
+    if e.tag == NODE_SLICE {
+        if taint_expr_has_mark_call(e.left) { return true; }
+        if e.right != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(e.right.left) { return true; }
+            return taint_expr_has_mark_call(e.right.right);
+        }
+        return false;
+    }
+    if taint_expr_has_mark_call(e.left) { return true; }
+    return taint_expr_has_mark_call(e.right);
+}
+
+fn taint_cfg_needs_alias(cfg: *Cfg) -> bool {
+    if cfg.max_vars == 0 { return false; }
+    let mut i: usize = 0;
+    while i < cfg.op_count {
+        let op: CfgOp = cfg.ops[i];
+        let n: *mut AstNode = op.node;
+        if op.kind == CFG_OP_STMT && n != (0).as(*mut AstNode) {
+            if n.tag == NODE_ASSIGN {
+                if n.left != (0).as(*mut AstNode) && n.left.tag == NODE_DEREF { return true; }
+                if taint_expr_has_mark_call(n.left) || taint_expr_has_mark_call(n.right) { return true; }
+            } else if n.tag == NODE_LET || n.tag == NODE_PRINT {
+                if taint_expr_has_mark_call(n.left) { return true; }
+            } else {
+                if taint_expr_has_mark_call(n) { return true; }
+            }
+        } else if op.kind == CFG_OP_EVAL && n != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(n) { return true; }
+        } else if op.kind == CFG_OP_RETURN && n != (0).as(*mut AstNode) {
+            if taint_expr_has_mark_call(n.left) { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Mirrors get_ident_name: unwraps CAST, INDEX, FIELD_ACCESS, DEREF to NODE_IDENT.
+fn taint_ident_node(expr: *mut AstNode) -> *mut AstNode {
+    let mut e: *mut AstNode = expr;
+    while e != (0).as(*mut AstNode) {
+        if e.tag == NODE_IDENT { return e; }
+        if e.tag == NODE_CAST || e.tag == NODE_INDEX || e.tag == NODE_FIELD_ACCESS || e.tag == NODE_DEREF {
+            e = e.left;
+            continue;
+        }
+        return (0).as(*mut AstNode);
+    }
+    return (0).as(*mut AstNode);
+}
+
+fn taint_ident_slot(expr: *mut AstNode) -> i32 {
+    let id: *mut AstNode = taint_ident_node(expr);
+    if id == (0).as(*mut AstNode) || id.var_id == 0 { return -1; }
+    return id.var_id.as(i32) - 1;
+}
+
+// Mirrors get_underlying_address_of.
+fn taint_addr_of_slot(expr: *mut AstNode) -> i32 {
+    let mut e: *mut AstNode = expr;
+    while e != (0).as(*mut AstNode) {
+        if e.tag == NODE_ADDRESS_OF { return taint_ident_slot(e.left); }
+        if e.tag == NODE_CAST { e = e.left; continue; }
+        return -1;
+    }
+    return -1;
+}
+
+// Mirrors fx_root_name: FIELD_ACCESS, INDEX, DEREF, ADDRESS_OF, CAST -> NODE_IDENT.
+fn taint_root_node(expr: *mut AstNode) -> *mut AstNode {
+    let mut cur: *mut AstNode = expr;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_IDENT { return cur; }
+        if cur.tag == NODE_FIELD_ACCESS || cur.tag == NODE_INDEX || cur.tag == NODE_DEREF || cur.tag == NODE_ADDRESS_OF || cur.tag == NODE_CAST {
+            cur = cur.left;
+            continue;
+        }
+        return (0).as(*mut AstNode);
+    }
+    return (0).as(*mut AstNode);
+}
+
+fn taint_root_slot(expr: *mut AstNode) -> i32 {
+    let id: *mut AstNode = taint_root_node(expr);
+    if id == (0).as(*mut AstNode) || id.var_id == 0 { return -1; }
+    return id.var_id.as(i32) - 1;
+}
+
+// Mirrors taint_buf_arg_name.
+fn taint_buf_arg_slot(arg: *mut AstNode) -> i32 {
+    let mut e: *mut AstNode = arg;
+    while e != (0).as(*mut AstNode) {
+        if e.tag == NODE_CAST || e.tag == NODE_ADDRESS_OF { e = e.left; continue; }
+        if e.tag == NODE_CALL {
+            if str_eq(e.tok.slice, "bytes_sub") || str_eq(e.tok.slice, "bytes_from_array") || starts_with(e.tok.slice, "bytes_from_array__") || str_eq(e.tok.slice, "bytes_view") {
+                e = e.left;
+                continue;
+            }
+        }
+        break;
+    }
+    return taint_ident_slot(e);
+}
+
+fn taint_alias_clear_row(st: *mut TaintWork, slot: usize) {
+    if !st.track_alias || slot >= st.v_cnt { return; }
+    let base: usize = slot * st.alias_words;
+    let mut w: usize = 0;
+    while w < st.alias_words {
+        st.alias[base + w] = 0;
+        w = w + 1;
+    }
+}
+
+fn taint_alias_set_bit(st: *mut TaintWork, slot: usize, target: usize) {
+    if !st.track_alias || slot >= st.v_cnt || target >= st.v_cnt { return; }
+    let w: usize = target >> 6;
+    if w >= st.alias_words { return; }
+    let bit: u64 = (1).as(u64) << (target & 63).as(u64);
+    st.alias[slot * st.alias_words + w] = st.alias[slot * st.alias_words + w] | bit;
+}
+
+fn taint_alias_or_row(st: *mut TaintWork, dst_slot: usize, src_slot: usize) {
+    if !st.track_alias || dst_slot >= st.v_cnt || src_slot >= st.v_cnt { return; }
+    let db: usize = dst_slot * st.alias_words;
+    let sb: usize = src_slot * st.alias_words;
+    let mut w: usize = 0;
+    while w < st.alias_words {
+        st.alias[db + w] = st.alias[db + w] | st.alias[sb + w];
+        w = w + 1;
+    }
+}
+
+fn taint_alias_nonempty(st: *TaintWork, slot: usize) -> bool {
+    if !st.track_alias || slot >= st.v_cnt { return false; }
+    let base: usize = slot * st.alias_words;
+    let mut w: usize = 0;
+    while w < st.alias_words {
+        if st.alias[base + w] != 0 { return true; }
+        w = w + 1;
+    }
+    return false;
+}
+
+fn taint_mark_slot(st: *mut TaintWork, slot: i32, ct: u32, pt: u32) {
+    if slot < 0 || (ct | pt) == 0 { return; }
+    let ui: usize = slot.as(usize);
+    if ui >= st.v_cnt { return; }
+    st.cmd[ui] = st.cmd[ui] | ct;
+    st.path[ui] = st.path[ui] | pt;
+    if st.san == slot.as(i16) { st.san = -1; }
+    if !st.track_alias { return; }
+    let base: usize = ui * st.alias_words;
+    let mut w: usize = 0;
+    while w < st.alias_words {
+        let mut bits: u64 = st.alias[base + w];
+        let mut bi: usize = w << 6;
+        while bits != 0 {
+            if (bits & 1) != 0 && bi < st.v_cnt {
+                st.cmd[bi] = st.cmd[bi] | ct;
+                st.path[bi] = st.path[bi] | pt;
+                if st.san == bi.as(i16) { st.san = -1; }
+            }
+            bits = bits >> 1;
+            bi = bi + 1;
+        }
+        w = w + 1;
+    }
+}
+
+fn taint_set_alias_from_rhs(ctx: *TaintCtx, st: *mut TaintWork, slot: usize, rhs: *mut AstNode, is_let: bool) {
+    if !st.track_alias || slot >= st.v_cnt { return; }
+    // Snapshot into temporary [8]u64 first in case slot == rhs root (e.g. p = bytes_sub(p, ...)).
+    let mut tmp: [8]u64 = [0];
+    let mut u: *mut AstNode = rhs;
+    while u != (0).as(*mut AstNode) && u.tag == NODE_CAST { u = u.left; }
+    if u != (0).as(*mut AstNode) {
+        if u.tag == NODE_ADDRESS_OF {
+            let src: i32 = taint_ident_slot(u.left);
+            if src >= 0 && src.as(usize) < st.v_cnt {
+                let su: usize = src.as(usize);
+                if u.left != (0).as(*mut AstNode) && u.left.tag != NODE_IDENT && taint_alias_nonempty(st, su) {
+                    let sb: usize = su * st.alias_words;
+                    let mut w: usize = 0;
+                    while w < st.alias_words { tmp[w] = st.alias[sb + w]; w = w + 1; }
+                } else {
+                    let tw: usize = su >> 6;
+                    if tw < st.alias_words { tmp[tw] = tmp[tw] | ((1).as(u64) << (su & 63).as(u64)); }
+                }
+            }
+        } else if is_let && taint_is_bytes_view(rhs) {
+            let src: i32 = taint_buf_arg_slot(rhs.left);
+            if src >= 0 && src.as(usize) < st.v_cnt {
+                let su: usize = src.as(usize);
+                let tw: usize = su >> 6;
+                if tw < st.alias_words { tmp[tw] = tmp[tw] | ((1).as(u64) << (su & 63).as(u64)); }
+                let sb: usize = su * st.alias_words;
+                let mut w: usize = 0;
+                while w < st.alias_words { tmp[w] = tmp[w] | st.alias[sb + w]; w = w + 1; }
+            }
+        } else if u.tag == NODE_CALL {
+            let mut a: *mut AstNode = u.left;
+            let mut ai: usize = 0;
+            while a != (0).as(*mut AstNode) {
+                if fx_param_views(ctx.fx, u.tok.slice, ai) {
+                    let src: i32 = taint_root_slot(a);
+                    if src >= 0 && src.as(usize) < st.v_cnt {
+                        let su: usize = src.as(usize);
+                        if taint_alias_nonempty(st, su) {
+                            let sb: usize = su * st.alias_words;
+                            let mut w: usize = 0;
+                            while w < st.alias_words { tmp[w] = tmp[w] | st.alias[sb + w]; w = w + 1; }
+                        } else if a.tag == NODE_ADDRESS_OF {
+                            let tw: usize = su >> 6;
+                            if tw < st.alias_words { tmp[tw] = tmp[tw] | ((1).as(u64) << (su & 63).as(u64)); }
+                        }
+                    }
+                }
+                a = a.next;
+                ai = ai + 1;
+            }
+        } else {
+            let mut id_slot: i32 = -1;
+            if is_let {
+                id_slot = taint_ident_slot(rhs);
+            } else if rhs != (0).as(*mut AstNode) && rhs.tag == NODE_IDENT {
+                id_slot = taint_ident_slot(rhs);
+            }
+            if id_slot >= 0 && id_slot.as(usize) < st.v_cnt {
+                let sb: usize = id_slot.as(usize) * st.alias_words;
+                let mut w: usize = 0;
+                while w < st.alias_words { tmp[w] = st.alias[sb + w]; w = w + 1; }
+            }
+        }
+    }
+    let db: usize = slot * st.alias_words;
+    let mut w: usize = 0;
+    while w < st.alias_words {
+        st.alias[db + w] = tmp[w];
+        w = w + 1;
+    }
+}
+
+extern fn taint_expr_val(ctx: *TaintCtx, st: *TaintWork, expr: *mut AstNode, for_cmd: bool) -> u32;
+
+fn taint_call_args_val(ctx: *TaintCtx, st: *TaintWork, args: *mut AstNode, for_cmd: bool, params: u32) -> u32 {
+    let mut t: u32 = 0;
+    let mut a: *mut AstNode = args;
+    let mut k: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        let mut sel: bool = k >= 16;
+        if k < 16 { sel = ((params >> k.as(u32)) & 1) != 0; }
+        if sel { t = t | taint_expr_val(ctx, st, a, for_cmd); }
+        a = a.next;
+        k = k + 1;
+    }
+    return t;
+}
+
+fn taint_expr_val(ctx: *TaintCtx, st: *TaintWork, expr: *mut AstNode, for_cmd: bool) -> u32 {
+    if expr == (0).as(*mut AstNode) { return 0; }
+    if expr.tag == NODE_INT || expr.tag == NODE_BOOL || expr.tag == NODE_FLOAT || expr.tag == NODE_STRING {
+        return 0;
+    }
+    if expr.tag == NODE_IDENT {
+        if expr.var_id == 0 { return 0; }
+        let s: usize = expr.var_id.as(usize) - 1;
+        if s >= st.v_cnt { return 0; }
+        if st.san >= 0 && st.san.as(usize) == s { return 0; }
+        if for_cmd { return st.cmd[s]; }
+        return st.path[s];
+    }
+    if expr.tag == NODE_FIELD_ACCESS {
+        if str_eq(expr.tok.slice, "len") { return 0; }
+        return taint_expr_val(ctx, st, expr.left, for_cmd);
+    }
+    if expr.tag == NODE_INDEX {
+        if st.san >= 0 {
+            let ls: i32 = taint_ident_slot(expr.left);
+            if ls >= 0 && ls.as(i16) == st.san { return 0; }
+        }
+        return taint_expr_val(ctx, st, expr.left, for_cmd);
+    }
+    if expr.tag == NODE_SLICE || expr.tag == NODE_CAST || expr.tag == NODE_ADDRESS_OF || expr.tag == NODE_DEREF || expr.tag == NODE_UNARY {
+        return taint_expr_val(ctx, st, expr.left, for_cmd);
+    }
+    if expr.tag == NODE_BINARY {
+        return taint_expr_val(ctx, st, expr.left, for_cmd) | taint_expr_val(ctx, st, expr.right, for_cmd);
+    }
+    if expr.tag == NODE_STRUCT_INIT {
+        let mut t: u32 = 0;
+        let mut f: *mut AstNode = expr.left;
+        while f != (0).as(*mut AstNode) {
+            t = t | taint_expr_val(ctx, st, f.left, for_cmd);
+            f = f.next;
+        }
+        return t;
+    }
+    if expr.tag == NODE_ARRAY_INIT {
+        let mut t: u32 = 0;
+        let mut el: *mut AstNode = expr.left;
+        while el != (0).as(*mut AstNode) {
+            t = t | taint_expr_val(ctx, st, el, for_cmd);
+            el = el.next;
+        }
+        return t;
+    }
+    if expr.tag == NODE_CALL {
+        if str_eq(expr.tok.slice, "sanitize_path") {
+            if !for_cmd { return 0; }
+            return taint_call_args_val(ctx, st, expr.left, for_cmd, 4294967295);
+        }
+        if str_eq(expr.tok.slice, "is_safe_path") { return 0; }
+        if is_taint_source(expr.tok.slice) { return 1; }
+        if taint_is_combinator(expr.tok.slice) {
+            return taint_call_args_val(ctx, st, expr.left, for_cmd, 4294967295);
+        }
+        let f: i32 = taint_summary_slot(ctx.fx, expr.tok.slice);
+        if f >= 0 {
+            let mut r: u32 = ctx.fx.ret_path[f.as(usize)];
+            if for_cmd { r = ctx.fx.ret_cmd[f.as(usize)]; }
+            return (r & 1) | taint_call_args_val(ctx, st, expr.left, for_cmd, r >> 1);
+        }
+        if fx_ret_tainted(ctx.fx, expr.tok.slice) { return 1; }
+        let mut t: u32 = 0;
+        let mut a: *mut AstNode = expr.left;
+        let mut ai: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if fx_param_views(ctx.fx, expr.tok.slice, ai) {
+                t = t | taint_expr_val(ctx, st, a, for_cmd);
+            }
+            a = a.next;
+            ai = ai + 1;
+        }
+        return t;
+    }
+    return 0;
+}
+
+fn taint_record_exit_summary(ctx: *mut TaintCtx, st: *TaintWork) {
+    if !ctx.record { return; }
+    let mut k: usize = 0;
+    while k < ctx.param_count {
+        if k >= 16 || k >= st.v_cnt { break; }
+        let own: u32 = taint_bit(k);
+        ctx.sum.out_cmd[k] = ctx.sum.out_cmd[k] | (st.cmd[k] & (~own));
+        ctx.sum.out_path[k] = ctx.sum.out_path[k] | (st.path[k] & (~own));
+        k = k + 1;
+    }
+}
+
+fn taint_check_expr(ctx: *mut TaintCtx, st: *mut TaintWork, expr: *mut AstNode) -> bool {
+    if expr == (0).as(*mut AstNode) { return true; }
+    if expr.tag == NODE_INT || expr.tag == NODE_BOOL || expr.tag == NODE_FLOAT || expr.tag == NODE_STRING || expr.tag == NODE_IDENT {
+        return true;
+    }
+    if expr.tag == NODE_BINARY {
+        if !taint_check_expr(ctx, st, expr.left) { return false; }
+        return taint_check_expr(ctx, st, expr.right);
+    }
+    if expr.tag == NODE_UNARY || expr.tag == NODE_DEREF || expr.tag == NODE_CAST || expr.tag == NODE_ADDRESS_OF || expr.tag == NODE_FIELD_ACCESS {
+        return taint_check_expr(ctx, st, expr.left);
+    }
+    if expr.tag == NODE_INDEX {
+        if !taint_check_expr(ctx, st, expr.left) { return false; }
+        return taint_check_expr(ctx, st, expr.right);
+    }
+    if expr.tag == NODE_SLICE {
+        if !taint_check_expr(ctx, st, expr.left) { return false; }
+        if expr.right != (0).as(*mut AstNode) {
+            if !taint_check_expr(ctx, st, expr.right.left) { return false; }
+            return taint_check_expr(ctx, st, expr.right.right);
+        }
+        return true;
+    }
+    if expr.tag == NODE_STRUCT_INIT {
+        let mut f: *mut AstNode = expr.left;
+        while f != (0).as(*mut AstNode) {
+            if !taint_check_expr(ctx, st, f.left) { return false; }
+            f = f.next;
+        }
+        return true;
+    }
+    if expr.tag == NODE_ARRAY_INIT {
+        let mut el: *mut AstNode = expr.left;
+        while el != (0).as(*mut AstNode) {
+            if !taint_check_expr(ctx, st, el) { return false; }
+            el = el.next;
+        }
+        return true;
+    }
+    if expr.tag == NODE_CALL {
+        // Sinks checked in Phase 2 (or record pass).
+        if ctx.record {
+            let mut sink_cmd: u32 = 0;
+            let mut sink_path: u32 = 0;
+            let mut wrapper: bool = false;
+            if str_eq(expr.tok.slice, "system") { sink_cmd = 1; }
+            if str_eq(expr.tok.slice, "sys_open") { sink_path = 1; }
+            if str_eq(expr.tok.slice, "sys_unlink") { sink_path = 1; }
+            if str_eq(expr.tok.slice, "sys_chmod") { sink_path = 1; }
+            if str_eq(expr.tok.slice, "sys_rmdir") { sink_path = 1; }
+            let sink_f: i32 = taint_summary_slot(ctx.fx, expr.tok.slice);
+            if sink_f >= 0 && sink_cmd == 0 && sink_path == 0 {
+                sink_cmd = ctx.fx.sink_cmd[sink_f.as(usize)] >> 1;
+                sink_path = ctx.fx.sink_path[sink_f.as(usize)] >> 1;
+                wrapper = true;
+            }
+            if (sink_cmd | sink_path) != 0 {
+                let mut sa: *mut AstNode = expr.left;
+                let mut sk: usize = 0;
+                while sa != (0).as(*mut AstNode) {
+                    if sk >= 16 { break; }
+                    let sel: u32 = (1).as(u32) << sk.as(u32);
+                    if (sink_cmd & sel) != 0 {
+                        let t: u32 = taint_expr_val(ctx, st, sa, true);
+                        if (t & 1) != 0 {
+                            if ctx.emit {
+                                print_src_loc(ctx.srcmap, expr.tok);
+                                if wrapper {
+                                    print_str_raw("security error: tainted external input passed to '");
+                                    print_str_raw(expr.tok.slice);
+                                    print_str_raw("', which passes it to command sink 'system', without is_safe_path sanitization (CWE-78)\n");
+                                } else {
+                                    print_str_raw("security error: tainted external input passed to command sink 'system' without is_safe_path sanitization (CWE-78)\n");
+                                }
+                            }
+                            ctx.has_error = true;
+                            return false;
+                        }
+                        ctx.sum.sink_cmd = ctx.sum.sink_cmd | t;
+                    }
+                    if (sink_path & sel) != 0 {
+                        let t: u32 = taint_expr_val(ctx, st, sa, false);
+                        if (t & 1) != 0 {
+                            if ctx.emit {
+                                print_src_loc(ctx.srcmap, expr.tok);
+                                if wrapper {
+                                    print_str_raw("security error: tainted path passed to '");
+                                    print_str_raw(expr.tok.slice);
+                                    print_str_raw("', which passes it to a path syscall,");
+                                } else {
+                                    print_str_raw("security error: tainted path passed to syscall '");
+                                    print_str_raw(expr.tok.slice);
+                                    print_str_raw("'");
+                                }
+                                print_str_raw(" without sanitization barrier (check it with sanitize_path, which rejects '..', or is_safe_path) (CWE-20)\n");
+                            }
+                            ctx.has_error = true;
+                            return false;
+                        }
+                        if !ctx.std_fn { ctx.sum.sink_path = ctx.sum.sink_path | t; }
+                    }
+                    sa = sa.next;
+                    sk = sk + 1;
+                }
+            }
+        }
+
+        // Check arguments (matches AST check_expr_use ordering).
+        let mut a: *mut AstNode = expr.left;
+        while a != (0).as(*mut AstNode) {
+            if !taint_check_expr(ctx, st, a) { return false; }
+            a = a.next;
+        }
+
+        // Taint side effects: external reads, buffer appends, and checked-callee out params.
+        if str_eq(expr.tok.slice, "sys_read") || str_eq(expr.tok.slice, "sys_net_read") {
+            if expr.left != (0).as(*mut AstNode) && expr.left.next != (0).as(*mut AstNode) {
+                let mut b_slot: i32 = taint_addr_of_slot(expr.left.next);
+                if b_slot < 0 { b_slot = taint_ident_slot(expr.left.next); }
+                if b_slot >= 0 && b_slot.as(usize) < st.v_cnt {
+                    st.cmd[b_slot.as(usize)] = st.cmd[b_slot.as(usize)] | 1;
+                    st.path[b_slot.as(usize)] = st.path[b_slot.as(usize)] | 1;
+                    if st.san == b_slot.as(i16) { st.san = -1; }
+                }
+            }
+        }
+        let mut buf_arg: *mut AstNode = (0).as(*mut AstNode);
+        if str_eq(expr.tok.slice, "stdin_bytes") {
+            buf_arg = expr.left;
+        } else if str_eq(expr.tok.slice, "net_recv") || str_eq(expr.tok.slice, "net_recv_exact") || str_eq(expr.tok.slice, "file_read_bytes") {
+            if expr.left != (0).as(*mut AstNode) { buf_arg = expr.left.next; }
+        }
+        if buf_arg != (0).as(*mut AstNode) {
+            taint_mark_slot(st, taint_buf_arg_slot(buf_arg), 1, 1);
+        }
+        if str_eq(expr.tok.slice, "buf_append") || str_eq(expr.tok.slice, "strbuf_push_str") || str_eq(expr.tok.slice, "strbuf_push") || str_eq(expr.tok.slice, "bytes_copy") || str_eq(expr.tok.slice, "bytes_copy_bytes") {
+            if expr.left != (0).as(*mut AstNode) && expr.left.next != (0).as(*mut AstNode) {
+                let dst_slot: i32 = taint_buf_arg_slot(expr.left);
+                let ct: u32 = taint_expr_val(ctx, st, expr.left.next, true);
+                let pt: u32 = taint_expr_val(ctx, st, expr.left.next, false);
+                taint_mark_slot(st, dst_slot, ct, pt);
+            }
+        }
+        let out_f: i32 = taint_summary_slot(ctx.fx, expr.tok.slice);
+        if out_f >= 0 {
+            let mut oa: *mut AstNode = expr.left;
+            let mut om: usize = 0;
+            while oa != (0).as(*mut AstNode) {
+                if om >= 16 { break; }
+                let oc: u32 = ctx.fx.out_cmd[out_f.as(usize) * 16 + om];
+                let op: u32 = ctx.fx.out_path[out_f.as(usize) * 16 + om];
+                if (oc | op) != 0 {
+                    let mut t_slot: i32 = taint_addr_of_slot(oa);
+                    if t_slot < 0 { t_slot = taint_root_slot(oa); }
+                    if t_slot >= 0 && t_slot.as(usize) < st.v_cnt {
+                        let ti: usize = t_slot.as(usize);
+                        if !ctx.non_carrier[ti] {
+                            let add_c: u32 = (oc & 1) | taint_call_args_val(ctx, st, expr.left, true, oc >> 1);
+                            let add_p: u32 = (op & 1) | taint_call_args_val(ctx, st, expr.left, false, op >> 1);
+                            st.cmd[ti] = st.cmd[ti] | add_c;
+                            st.path[ti] = st.path[ti] | add_p;
+                            if (add_c | add_p) != 0 && st.san == t_slot.as(i16) { st.san = -1; }
+                        }
+                    }
+                }
+                oa = oa.next;
+                om = om + 1;
+            }
+        }
+        return true;
+    }
+    return true;
+}
+
+fn taint_apply_refine(st: *mut TaintWork, cond: *mut AstNode, is_then: bool) {
+    if cond == (0).as(*mut AstNode) { return; }
+    if cond.tag == NODE_BINARY && is_logical_tok(cond.tok.tag) {
+        let mut both: bool = is_then;
+        if cond.tok.tag == TOK_OROR { both = !is_then; }
+        if !both { return; }
+        taint_apply_refine(st, cond.left, is_then);
+        taint_apply_refine(st, cond.right, is_then);
+        return;
+    }
+    if cond.tag == NODE_UNARY && cond.tok.tag == TOK_BANG {
+        taint_apply_refine(st, cond.left, !is_then);
+        return;
+    }
+    if cond.tag == NODE_CALL && str_eq(cond.tok.slice, "is_safe_path") {
+        if is_then && cond.left != (0).as(*mut AstNode) {
+            if cond.left.tag == NODE_IDENT {
+                let s: i32 = taint_ident_slot(cond.left);
+                if s >= 0 && s.as(usize) < st.v_cnt {
+                    st.cmd[s.as(usize)] = 0;
+                    st.path[s.as(usize)] = 0;
+                }
+            } else if cond.left.tag == NODE_INDEX {
+                if cond.left.left != (0).as(*mut AstNode) && cond.left.left.tag == NODE_IDENT {
+                    let s: i32 = taint_ident_slot(cond.left.left);
+                    if s >= 0 && s.as(usize) < st.v_cnt {
+                        st.san = s.as(i16);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn taint_exec_op(ctx: *mut TaintCtx, st: *mut TaintWork, op: CfgOp) -> bool {
+    let n: *mut AstNode = op.node;
+    if op.kind == CFG_OP_EVAL {
+        return taint_check_expr(ctx, st, n);
+    }
+    if op.kind == CFG_OP_REFINE_TRUE {
+        taint_apply_refine(st, n, true);
+        return true;
+    }
+    if op.kind == CFG_OP_REFINE_FALSE {
+        taint_apply_refine(st, n, false);
+        return true;
+    }
+    if op.kind == CFG_OP_SCOPE_EXIT {
+        if op.flags == CFG_EXIT_FN {
+            taint_record_exit_summary(ctx, st);
+        }
+        let mut s: usize = op.lo.as(usize);
+        let hi: usize = op.hi.as(usize);
+        while s < hi && s < st.v_cnt {
+            st.cmd[s] = 0;
+            st.path[s] = 0;
+            if st.san >= 0 && st.san.as(usize) == s { st.san = -1; }
+            if st.track_alias {
+                taint_alias_clear_row(st, s);
+                let tw: usize = s >> 6;
+                let mask: u64 = ~((1).as(u64) << (s & 63).as(u64));
+                let mut r: usize = 0;
+                while r < st.v_cnt {
+                    st.alias[r * st.alias_words + tw] = st.alias[r * st.alias_words + tw] & mask;
+                    r = r + 1;
+                }
+            }
+            s = s + 1;
+        }
+        return true;
+    }
+    if op.kind == CFG_OP_RETURN {
+        if n == (0).as(*mut AstNode) { return true; }
+        taint_record_exit_summary(ctx, st);
+        if n.left != (0).as(*mut AstNode) {
+            if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
+                if !taint_check_expr(ctx, st, n.left) { return false; }
+            }
+            if ctx.record {
+                ctx.sum.ret_cmd = ctx.sum.ret_cmd | taint_expr_val(ctx, st, n.left, true);
+                ctx.sum.ret_path = ctx.sum.ret_path | taint_expr_val(ctx, st, n.left, false);
+            }
+        }
+        return true;
+    }
+    if op.kind == CFG_OP_STMT && n != (0).as(*mut AstNode) {
+        if n.tag == NODE_LET {
+            if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
+                if !taint_check_expr(ctx, st, n.left) { return false; }
+            }
+            let slot: usize = op.lo.as(usize);
+            if slot < st.v_cnt {
+                ctx.non_carrier[slot] = !taint_carrier(n.resolved_type);
+                st.cmd[slot] = taint_expr_val(ctx, st, n.left, true);
+                st.path[slot] = taint_expr_val(ctx, st, n.left, false);
+                if st.san >= 0 && st.san.as(usize) == slot { st.san = -1; }
+                taint_set_alias_from_rhs(ctx, st, slot, n.left, true);
+            }
+            return true;
+        }
+        if n.tag == NODE_ASSIGN {
+            if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
+                if !taint_check_expr(ctx, st, n.right) { return false; }
+            }
+            let is_direct: bool = n.left != (0).as(*mut AstNode) && n.left.tag == NODE_IDENT;
+            if !is_direct {
+                if !taint_check_expr(ctx, st, n.left) { return false; }
+                let rhs_ct: u32 = taint_expr_val(ctx, st, n.right, true);
+                let rhs_pt: u32 = taint_expr_val(ctx, st, n.right, false);
+                let root_n: *mut AstNode = taint_root_node(n.left);
+                if root_n != (0).as(*mut AstNode) && root_n.var_id > 0 {
+                    let si: usize = root_n.var_id.as(usize) - 1;
+                    if si < st.v_cnt {
+                        let mut is_c: bool = !ctx.non_carrier[si];
+                        if root_n.resolved_type.len > 0 { is_c = taint_carrier(root_n.resolved_type); }
+                        if is_c {
+                            st.cmd[si] = st.cmd[si] | rhs_ct;
+                            st.path[si] = st.path[si] | rhs_pt;
+                            if (rhs_ct | rhs_pt) != 0 && st.san == si.as(i16) { st.san = -1; }
+                        }
+                        if n.left.tag == NODE_DEREF && (rhs_ct | rhs_pt) != 0 && st.track_alias {
+                            let base: usize = si * st.alias_words;
+                            let mut w: usize = 0;
+                            while w < st.alias_words {
+                                let mut bits: u64 = st.alias[base + w];
+                                let mut bi: usize = w << 6;
+                                while bits != 0 {
+                                    if (bits & 1) != 0 && bi < st.v_cnt && !ctx.non_carrier[bi] {
+                                        st.cmd[bi] = st.cmd[bi] | rhs_ct;
+                                        st.path[bi] = st.path[bi] | rhs_pt;
+                                        if st.san == bi.as(i16) { st.san = -1; }
+                                    }
+                                    bits = bits >> 1;
+                                    bi = bi + 1;
+                                }
+                                w = w + 1;
+                            }
+                        }
+                    }
+                }
+            } else {
+                let lhs: i32 = taint_ident_slot(n.left);
+                if lhs >= 0 && lhs.as(usize) < st.v_cnt {
+                    let li: usize = lhs.as(usize);
+                    st.cmd[li] = taint_expr_val(ctx, st, n.right, true);
+                    st.path[li] = taint_expr_val(ctx, st, n.right, false);
+                    if st.san == lhs.as(i16) { st.san = -1; }
+                    taint_set_alias_from_rhs(ctx, st, li, n.right, false);
+                }
+            }
+            return true;
+        }
+        if n.tag == NODE_PRINT {
+            if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
+                return taint_check_expr(ctx, st, n.left);
+            }
+            return true;
+        }
+        return taint_check_expr(ctx, st, n);
+    }
+    return true;
+}
+
+fn taint_load_block(
+    bb: usize,
+    v_cnt: usize,
+    alias_words: usize,
+    track_alias: bool,
+    in_cmd: []u32,
+    in_path: []u32,
+    in_alias: []u64,
+    in_san: []i16,
+    work: *mut TaintWork,
+) {
+    let base: usize = bb * v_cnt;
+    let mut i: usize = 0;
+    while i < v_cnt {
+        work.cmd[i] = in_cmd[base + i];
+        work.path[i] = in_path[base + i];
+        i = i + 1;
+    }
+    if track_alias {
+        let ab: usize = bb * v_cnt * alias_words;
+        let alen: usize = v_cnt * alias_words;
+        let mut k: usize = 0;
+        while k < alen {
+            work.alias[k] = in_alias[ab + k];
+            k = k + 1;
+        }
+    }
+    work.san = in_san[bb];
+}
+
+fn taint_join_edge(
+    succ: i32,
+    work: *TaintWork,
+    has_in: []bool,
+    dirty: []bool,
+    in_cmd: []u32,
+    in_path: []u32,
+    in_alias: []u64,
+    in_san: []i16,
+) -> bool {
+    if succ < 0 { return false; }
+    let u: usize = succ.as(usize);
+    let v_cnt: usize = work.v_cnt;
+    let base: usize = u * v_cnt;
+    let alen: usize = v_cnt * work.alias_words;
+    let ab: usize = u * alen;
+    if !has_in[u] {
+        let mut i: usize = 0;
+        while i < v_cnt {
+            in_cmd[base + i] = work.cmd[i];
+            in_path[base + i] = work.path[i];
+            i = i + 1;
+        }
+        if work.track_alias {
+            let mut k: usize = 0;
+            while k < alen {
+                in_alias[ab + k] = work.alias[k];
+                k = k + 1;
+            }
+        }
+        in_san[u] = work.san;
+        has_in[u] = true;
+        dirty[u] = true;
+        return true;
+    }
+    let mut changed: bool = false;
+    let mut i: usize = 0;
+    while i < v_cnt {
+        let nc: u32 = in_cmd[base + i] | work.cmd[i];
+        if nc != in_cmd[base + i] { in_cmd[base + i] = nc; changed = true; }
+        let np: u32 = in_path[base + i] | work.path[i];
+        if np != in_path[base + i] { in_path[base + i] = np; changed = true; }
+        i = i + 1;
+    }
+    if work.track_alias {
+        let mut k: usize = 0;
+        while k < alen {
+            let na: u64 = in_alias[ab + k] | work.alias[k];
+            if na != in_alias[ab + k] { in_alias[ab + k] = na; changed = true; }
+            k = k + 1;
+        }
+    }
+    if in_san[u] != work.san && in_san[u] != -1 {
+        in_san[u] = -1;
+        changed = true;
+    }
+    if changed { dirty[u] = true; }
+    return changed;
+}
+
+fn check_taint_cfg(
+    f: *mut AstNode,
+    cfg: *Cfg,
+    fx: *mut FnEffects,
+    m: *SourceMap,
+    scratch: *mut Arena,
+    std_fn: bool,
+    emit: bool,
+    out_sum: *mut TaintSummary,
+) -> bool {
+    *out_sum = taint_summary_empty();
+    let n: usize = cfg.block_count;
+    if n == 0 { return true; }
+
+    let v_cnt: usize = cfg.max_vars;
+    let track_alias: bool = taint_cfg_needs_alias(cfg);
+    let mut alias_words: usize = 0;
+    if track_alias { alias_words = (v_cnt + 63) >> 6; }
+
+    let mut ctx: TaintCtx = TaintCtx {
+        fx: fx,
+        srcmap: m,
+        param_count: cfg.param_count,
+        std_fn: std_fn,
+        emit: false,
+        record: false,
+        has_error: false,
+        non_carrier: [false],
+        sum: taint_summary_empty(),
+    };
+
+    let mark: usize = scratch.offset;
+    let has_in: []bool = arena_slice<bool>(scratch, n);
+    let dirty: []bool = arena_slice<bool>(scratch, n);
+    let in_san: []i16 = arena_slice<i16>(scratch, n);
+    let mut zi: usize = 0;
+    while zi < n {
+        has_in[zi] = false;
+        dirty[zi] = false;
+        in_san[zi] = -1;
+        zi = zi + 1;
+    }
+
+    let mut total_v: usize = n * v_cnt;
+    if total_v == 0 { total_v = 1; }
+    let in_cmd: []u32 = arena_slice<u32>(scratch, total_v);
+    let in_path: []u32 = arena_slice<u32>(scratch, total_v);
+    let mut work_v: usize = v_cnt;
+    if work_v == 0 { work_v = 1; }
+    let w_cmd: []u32 = arena_slice<u32>(scratch, work_v);
+    let w_path: []u32 = arena_slice<u32>(scratch, work_v);
+
+    let mut total_a: usize = 1;
+    let mut work_a: usize = 1;
+    if track_alias && v_cnt > 0 && alias_words > 0 {
+        total_a = n * v_cnt * alias_words;
+        work_a = v_cnt * alias_words;
+    }
+    let in_alias: []u64 = arena_slice<u64>(scratch, total_a);
+    let w_alias: []u64 = arena_slice<u64>(scratch, work_a);
+
+    // Initialize entry block (bb = 0) state from parameters.
+    let mut init_i: usize = 0;
+    while init_i < v_cnt {
+        in_cmd[init_i] = 0;
+        in_path[init_i] = 0;
+        init_i = init_i + 1;
+    }
+    if track_alias {
+        let alen: usize = v_cnt * alias_words;
+        let mut ak: usize = 0;
+        while ak < alen {
+            in_alias[ak] = 0;
+            ak = ak + 1;
+        }
+    }
+    let mut p: *mut AstNode = f.left;
+    let mut pi: usize = 0;
+    while p != (0).as(*mut AstNode) && pi < v_cnt {
+        ctx.non_carrier[pi] = !taint_carrier(p.type_name);
+        let mut pt: u32 = 0;
+        if pi < 16 { pt = taint_bit(pi); }
+        if str_eq(f.tok.slice, "main") && pi == 1 { pt = pt | 1; }
+        in_cmd[pi] = pt;
+        in_path[pi] = pt;
+        p = p.next;
+        pi = pi + 1;
+    }
+    has_in[0] = true;
+    dirty[0] = true;
+
+    let mut work: TaintWork = TaintWork {
+        cmd: w_cmd,
+        path: w_path,
+        alias: w_alias,
+        san: -1,
+        v_cnt: v_cnt,
+        alias_words: alias_words,
+        track_alias: track_alias,
+    };
+
+    // Phase 1: monotonic fixed-point iteration over dirty reachable blocks.
+    let mut again: bool = true;
+    let mut iter: usize = 0;
+    let max_iter: usize = 64 + n * 4;
+    while again {
+        again = false;
+        iter = iter + 1;
+        if iter > max_iter { break; }
+        let mut b: usize = 0;
+        while b < n {
+            if dirty[b] && (cfg.blocks[b].flags & CFG_BLK_REACHABLE) != 0 && has_in[b] {
+                dirty[b] = false;
+                taint_load_block(b, v_cnt, alias_words, track_alias, in_cmd, in_path, in_alias, in_san, &mut work);
+                let blk: CfgBlock = cfg.blocks[b];
+                let mut oi: usize = blk.op_start.as(usize);
+                let oend: usize = oi + blk.op_count.as(usize);
+                while oi < oend {
+                    let _ = taint_exec_op(&mut ctx, &mut work, cfg.ops[oi]);
+                    oi = oi + 1;
+                }
+                if blk.succ0 >= 0 {
+                    if taint_join_edge(blk.succ0, &work, has_in, dirty, in_cmd, in_path, in_alias, in_san) {
+                        if blk.succ0.as(usize) <= b { again = true; }
+                    }
+                }
+                if blk.succ1 >= 0 {
+                    if taint_join_edge(blk.succ1, &work, has_in, dirty, in_cmd, in_path, in_alias, in_san) {
+                        if blk.succ1.as(usize) <= b { again = true; }
+                    }
+                }
+            }
+            b = b + 1;
+        }
+    }
+
+    // Phase 2: single pass on converged entry states to check sinks and record summaries.
+    ctx.emit = emit;
+    ctx.record = true;
+    let mut b2: usize = 0;
+    while b2 < n {
+        if (cfg.blocks[b2].flags & CFG_BLK_REACHABLE) != 0 && has_in[b2] {
+            taint_load_block(b2, v_cnt, alias_words, track_alias, in_cmd, in_path, in_alias, in_san, &mut work);
+            let blk: CfgBlock = cfg.blocks[b2];
+            let mut oi: usize = blk.op_start.as(usize);
+            let oend: usize = oi + blk.op_count.as(usize);
+            while oi < oend {
+                if !taint_exec_op(&mut ctx, &mut work, cfg.ops[oi]) {
+                    unsafe { scratch.offset = mark; }
+                    return false;
+                }
+                oi = oi + 1;
+            }
+        }
+        b2 = b2 + 1;
+    }
+
+    *out_sum = ctx.sum;
+    unsafe { scratch.offset = mark; }
+    return !ctx.has_error;
+}

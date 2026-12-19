@@ -756,7 +756,6 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         arena: g.arena,
         loop_var_marks: [0],
         loop_depth: 0,
-        sanitized_arr: "",
         fn_slot: -1,
         param_count: 0,
         std_fn: false,
