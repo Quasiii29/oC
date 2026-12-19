@@ -1,0 +1,1388 @@
+import "std/mem.oc";
+import "std/io.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+import "compiler/effects.oc";
+
+// -------------------------------------------------------------
+// Types, Conversions, Literal Binding, and Arena Linearity
+// -------------------------------------------------------------
+
+fn print_err_ref_invalidated(name: string, bv: string) {
+    print_str_raw("error: reference '");
+    print_str_raw(name);
+    print_str_raw("' invalidated by mutable operation on '");
+    print_str_raw(bv);
+    print_str_raw("'\n");
+}
+
+fn print_err_uaf_reset(name: string, arena: string) {
+    print_str_raw("error: use-after-free: variable '");
+    print_str_raw(name);
+    print_str_raw("' used after arena '");
+    print_str_raw(arena);
+    print_str_raw("' was reset\n");
+}
+
+fn print_err_uaf_deinit(name: string, arena: string) {
+    print_str_raw("error: use-after-free: variable '");
+    print_str_raw(name);
+    print_str_raw("' used after arena '");
+    print_str_raw(arena);
+    print_str_raw("' was deinitialized\n");
+}
+
+fn print_err_borrow_escape(src: string, tgt: string) {
+    print_str_raw("error: borrowed argument '");
+    print_str_raw(src);
+    print_str_raw("' does not live long enough (escapes into '");
+    print_str_raw(tgt);
+    print_str_raw("')\n");
+}
+
+fn print_err_cross_arena(arena: string, tgt: string) {
+    print_str_raw("error: cross-arena escape: pointer borrowed from arena '");
+    print_str_raw(arena);
+    print_str_raw("' escapes into longer-lived target '");
+    print_str_raw(tgt);
+    print_str_raw("'\n");
+}
+
+fn print_err_ret_local(src: string) {
+    print_str_raw("error: cannot return reference to local stack variable '");
+    print_str_raw(src);
+    print_str_raw("'\n");
+}
+
+fn print_err_ret_arena(arena: string) {
+    print_str_raw("error: cannot return reference to locally allocated arena '");
+    print_str_raw(arena);
+    print_str_raw("'\n");
+}
+
+struct VarInfo {
+    name: string,
+    type_name: string,
+    scope_depth: u32,
+    is_stack_local: bool,
+    points_to_stack_local: bool,
+    // A pointer, slice or string whose target memory may itself hold pointers to this frame's
+    // stack: a value loaded through it may point there (#133). points_to_stack_local says where
+    // the variable's own value points; for an array or struct it means what it holds.
+    deref_stack: bool,
+    borrowed_from_arena: string,
+    borrowed_from_var: string,
+    is_invalidated: bool,
+    is_mut: bool,
+    fd_open: bool,
+    fd_closed: bool,
+    fd_source: bool,
+    // Taint masks, one for command sinks and one for path sinks (sanitize_path clears only
+    // the path one): bit 0 = external input; bit k + 1 = data from parameter k of the function
+    // being checked, so the function's summary can say what reaches its sinks and results.
+    cmd_taint: u32,
+    path_taint: u32,
+    // A copy of a file descriptor (`let g = fd`, or the field fd_field of `S { fd: fd }`):
+    // 1 + index of the variable that owns it, whose state closing either name changes. 0: none.
+    fd_owner: usize,
+    fd_field: string,
+    // Arena-owning local pointed to by a struct/slice value (`Ref { p: &mut a }`, `arr[0..2]`).
+    // Unlike borrowed_from_var, does not invalidate on ordinary `&mut a` allocations.
+    arena_ref: string,
+    // Kinds of stack references held (bit 0 = string, bit 1 = *Arena, bit 2 = other/unknown).
+    stack_ref_kinds: u8,
+    // Shallowest scope depth of non-Arena mutable memory reachable through this variable (0 = external/hidden).
+    min_mut_depth: i64,
+}
+
+
+
+struct Validator {
+    fx: *mut FnEffects,
+    program: *mut AstNode,
+    ret_type: string, // declared return type of the function being checked
+    vars: [512]VarInfo,
+    vars_count: usize,
+    deinit_arenas: [128]string,
+    deinit_count: usize,
+    scope_depth: u32,
+    has_error: bool,
+    initializing_var: string,
+    srcmap: *SourceMap, // for file:line:col in diagnostics
+    fn_name: string,    // function being checked
+    gen: *Generics,     // generic instantiations, to say which one an error is in
+    arena: *mut Arena,  // for arena lists ("a0,a1")
+    loop_var_marks: [32]usize,
+    loop_depth: usize,
+    sanitized_arr: string,
+    fn_slot: i32, // FnEffects slot of the function being checked, -1 if none
+    param_count: usize, // its parameters are vars[0 .. param_count]
+    std_fn: bool,       // defined in std/: its file functions are the sanctioned path API
+    // Snapshots of the enclosing ifs and loops, taken and released in stack order. They live
+    // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
+    // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
+    snaps: *mut Arena,
+    snap_depth: usize, // live snapshots in `snaps` (see vsnap_alloc)
+    stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
+    unsafe_depth: u32, // lexical nesting depth inside `unsafe { ... }` blocks
+}
+
+
+fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: Token) -> bool {
+    let mut checked: bool = str_eq(s_name, "string");
+    if validator_is_struct_type(v, s_name) { checked = true; }
+    if !checked { return true; }
+    if validator_field_type(v, s_name, f_name).len > 0 { return true; }
+    print_src_loc(v.srcmap, at);
+    print_str_raw("error: ");
+    print_str_raw(s_name);
+    print_str_raw(" has no field '");
+    print_str_raw(f_name);
+    print_str_raw("'\n");
+    v.has_error = true;
+    return false;
+}
+
+// `x.f`, `p.f`, `a[i].f`, ...: the field must exist (native would otherwise pick another one).
+fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
+    let base: string = strip_ptr_type(validator_value_type(v, expr.left));
+    if base.len == 0 { // fail closed: native would read whatever the value is
+        print_src_loc(v.srcmap, expr.tok);
+        print_str_raw("error: '.");
+        print_str_raw(expr.tok.slice);
+        print_str_raw("' on a value whose type is not known here; give it a declared type\n");
+        v.has_error = true;
+        return false;
+    }
+    let mut has_fields: bool = str_eq(base, "string");
+    if validator_is_struct_type(v, base) { has_fields = true; }
+    if base.len > 0 {
+        if !has_fields { // x.f on a number, bool, array, enum or pointer to one: native would read x
+            print_src_loc(v.srcmap, expr.tok);
+            print_str_raw("error: '.");
+            print_str_raw(expr.tok.slice);
+            if str_eq(base, "an integer") { print_str_raw("' on "); } else { print_str_raw("' on a value of type "); }
+            print_str_raw(base);
+            print_str_raw(", which has no fields");
+            if base[0] == 91 { print_str_raw(" (the length of an array is part of its type)"); }
+            print_str_raw("\n");
+            v.has_error = true;
+            return false;
+        }
+    }
+    return validator_has_field(v, base, expr.tok.slice, expr.tok);
+}
+
+fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> string {
+    if str_eq(s_name, "string") { // the built-in fat slice
+        if str_eq(f_name, "len") { return "usize"; }
+        if str_eq(f_name, "ptr") { return "*u8"; }
+        return "";
+    }
+    let decl: *mut AstNode = validator_find_decl(v, s_name, NODE_STRUCT_DECL);
+    if decl == (0).as(*mut AstNode) { return ""; }
+    let mut f: *mut AstNode = decl.left;
+    while f != (0).as(*mut AstNode) {
+        if str_eq(f.tok.slice, f_name) { return f.type_name; }
+        f = f.next;
+    }
+    return "";
+}
+
+// Type of `expr` when it names storage held by value inside a local variable's stack slot:
+// `buf`, `msg.body`, `grid[1]`, ... Returns "" for anything else, in particular for anything
+// reached through a pointer or a string, whose target is not this stack frame.
+fn validator_stack_place_type(v: *mut Validator, expr: *mut AstNode) -> string {
+    if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.tag == NODE_IDENT {
+        let idx: i32 = validator_find_var(v, expr.tok.slice);
+        if idx < 0 { return ""; }
+        if !v.vars[idx.as(usize)].is_stack_local { return ""; }
+        return v.vars[idx.as(usize)].type_name;
+    }
+    if expr.tag == NODE_FIELD_ACCESS {
+        let base: string = validator_stack_place_type(v, expr.left);
+        if base.len == 0 { return ""; }
+        if starts_with(base, "*") { return ""; }
+        if starts_with(base, "&") { return ""; }
+        return validator_field_type(v, base, expr.tok.slice);
+    }
+    if expr.tag == NODE_INDEX {
+        let base: string = validator_stack_place_type(v, expr.left);
+        if !starts_with(base, "[") { return ""; }
+        let mut close: usize = 1;
+        while close < base.len {
+            if base[close] == 93 { break; } // ']'
+            close = close + 1;
+        }
+        if close + 1 >= base.len { return ""; }
+        return base[close + 1..base.len];
+    }
+    return "";
+}
+
+// "*T", "*mut T", "&T", "&mut T" -> "T"; anything else unchanged.
+fn strip_ptr_type(t: string) -> string {
+    if t.len < 2 { return t; }
+    let mut is_ptr: bool = t[0] == 42;
+    if t[0] == 38 { is_ptr = true; }
+    if !is_ptr { return t; }
+    if t.len > 5 {
+        if str_eq(t[1..5], "mut ") { return t[5..t.len]; }
+    }
+    return t[1..t.len];
+}
+
+// First declaration (`fn` or `extern fn`) of function `name` in the program, or null.
+// A top-level `let` (a constant) named `name`, or null.
+fn program_find_global(program: *mut AstNode, name: string) -> *mut AstNode {
+    let mut d: *mut AstNode = program.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_LET {
+            if str_eq(d.tok.slice, name) { return d; }
+        }
+        d = d.next;
+    }
+    return (0).as(*mut AstNode);
+}
+
+fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
+    let mut decl: *mut AstNode = program.left;
+    while decl != (0).as(*mut AstNode) {
+        if decl.tag == NODE_FN {
+            if str_eq(decl.tok.slice, name) { return decl; }
+        }
+        decl = decl.next;
+    }
+    return (0).as(*mut AstNode);
+}
+
+// The first top-level declaration `name` with tag `tag`, through the program's index once
+// it is built (#160).
+fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNode {
+    if v.gen == (0).as(*Generics) {
+        let none: DeclIndex = decl_index_empty();
+        return find_decl(none, v.program, name, tag);
+    }
+    return find_decl(v.gen.decls, v.program, name, tag);
+}
+
+fn validator_find_fn(v: *mut Validator, name: string) -> *mut AstNode {
+    return validator_find_decl(v, name, NODE_FN);
+}
+
+fn validator_find_fn_def(v: *mut Validator, name: string) -> *mut AstNode {
+    let mut ix: DeclIndex = decl_index_empty();
+    if v.fx != (0).as(*mut FnEffects) { ix = v.fx.decls; }
+    return find_fn_def(ix, v.program, name);
+}
+
+fn is_ptr_type_name(t: string) -> bool {
+    if t.len < 2 { return false; }
+    return t[0] == 42 || t[0] == 38;
+}
+
+fn is_mut_ptr_type_name(t: string) -> bool {
+    if t.len <= 5 { return false; }
+    if t[0] != 42 && t[0] != 38 { return false; }
+    return str_eq(t[1..5], "mut ");
+}
+
+// Raw pointer whose indexing is unchecked (not a fixed-array pointer `*[N]T`).
+fn is_raw_index_target(t: string) -> bool {
+    if !is_ptr_type_name(t) { return false; }
+    let pt: string = strip_ptr_type(t);
+    if pt.len > 1 && pt[0] == 91 && pt[1] != 93 { return false; } // *[N]T is bounds-checked
+    return true;
+}
+
+// Built-in memory-carrying structs whose raw pointer/length or backing-buffer invariants cannot
+// be checked if constructed or mutated field-by-field in safe code.
+fn is_raw_mem_struct(name: string) -> bool {
+    if str_eq(name, "string") { return true; }
+    if str_eq(name, "MutBytes") { return true; }
+    if str_eq(name, "Arena") { return true; }
+    return starts_with(name, "__Slice");
+}
+
+fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
+    if v.unsafe_depth > 0 { return true; }
+    print_src_loc(v.srcmap, tok);
+    print_str_raw("error: ");
+    print_str_raw(msg);
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
+fn validator_need_unsafe_call(v: *mut Validator, tok: Token, kind: string, name: string, hint: string) -> bool {
+    if v.unsafe_depth > 0 { return true; }
+    print_src_loc(v.srcmap, tok);
+    print_str_raw("error: calling ");
+    print_str_raw(kind);
+    print_str_raw(" '");
+    print_str_raw(name);
+    print_str_raw("' requires an `unsafe` block");
+    if hint.len > 0 { print_str_raw(hint); }
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
+// Functions the compiler implements itself; every other call needs a declaration.
+fn is_builtin_fn(name: string) -> bool {
+    if str_eq(name, "sqrt_f64") { return true; }
+    if str_eq(name, "f64_to_bits") { return true; }
+    if str_eq(name, "__oc_bound") { return true; } // slices: i < len, else panic; returns i
+    if str_eq(name, "__oc_range") { return true; } // slices: lo <= hi <= len, else panic; returns lo
+    if str_eq(name, "__oc_enum") { return true; }  // x.as(E): v < variants, else panic; returns v
+    if str_eq(name, "wrapping_add") { return true; }
+    if str_eq(name, "wrapping_sub") { return true; }
+    if str_eq(name, "wrapping_mul") { return true; }
+    return false;
+}
+
+// String literals may use only \n \t \r \0 \\ \" and \xNN (two hex digits). C would accept
+// more (octal, \?, \e, \u...) and the native backend kept the backslash, so anything else
+// is an error, reported at the escape. Reports every bad escape.
+fn is_hex_char(c: u8) -> bool {
+    if is_digit(c) { return true; }
+    if c >= 97 { if c <= 102 { return true; } }
+    if c >= 65 { return c <= 70; }
+    return false;
+}
+
+fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
+    let mut ok: bool = true;
+    let mut n: *mut AstNode = node;
+    while n != (0).as(*mut AstNode) {
+        if n.tag == NODE_STRING {
+            let text: string = n.tok.slice;
+            let mut at: Token = n.tok;
+            at.col = at.col + 1; // position of text[1]
+            let mut k: usize = 1;
+            while k + 1 < text.len { // stop before the closing quote
+                let c: u8 = text[k];
+                if c == 10 {
+                    at.line = at.line + 1;
+                    at.col = 1;
+                    k = k + 1;
+                } else if c == 92 {
+                    let e: u8 = text[k + 1];
+                    let mut good: bool = false;
+                    let mut width: usize = 2;
+                    if e == 110 { good = true; }
+                    if e == 116 { good = true; }
+                    if e == 114 { good = true; }
+                    if e == 48 { good = true; }
+                    if e == 92 { good = true; }
+                    if e == 34 { good = true; }
+                    if e == 120 {
+                        width = 4;
+                        if k + 3 < text.len - 1 {
+                            if is_hex_char(text[k + 2]) {
+                                if is_hex_char(text[k + 3]) { good = true; }
+                            }
+                        }
+                        if !good {
+                            print_src_loc(m, at);
+                            print_str_raw("error: \\x needs exactly two hex digits, as in \\x41\n");
+                            ok = false;
+                            good = true; // reported
+                        }
+                    }
+                    if !good {
+                        print_src_loc(m, at);
+                        print_str_raw("error: unknown escape sequence '");
+                        print_str_raw(text[k..k + 2]);
+                        print_str_raw("' (oC has \\n \\t \\r \\0 \\\\ \\\" and \\xNN)\n");
+                        ok = false;
+                    }
+                    k = k + width;
+                    at.col = at.col + width.as(u32);
+                } else {
+                    k = k + 1;
+                    at.col = at.col + 1;
+                }
+            }
+        }
+        if !check_string_escapes(m, n.left) { ok = false; }
+        if !check_string_escapes(m, n.right) { ok = false; }
+        n = n.next;
+    }
+    return ok;
+}
+
+// Functions, structs and top-level constants share one namespace (in the generated C they
+// are all plain identifiers), and each name may be defined once in the whole program,
+// imports included. Otherwise the C backend failed inside the C compiler and the native
+// backend silently used the later definition, so user code could replace a std function
+// under the library's feet. `extern fn` declarations may repeat, and one may precede the
+// definition (a forward declaration).
+// A function with a body, a struct and a constant may not share a name; each repeat is
+// reported against the first. The names seen so far are hashed (#160).
+fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
+    let mut n: usize = 0;
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        n = n + 1;
+        d = d.next;
+    }
+    let mut seen_arena: Arena = arena_init(n * 16 + 4096);
+    let mut seen: DeclIndex = decl_index_init(&mut seen_arena, n);
+    let mut ok: bool = true;
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        let mut named: bool = d.tag == NODE_STRUCT_DECL || d.tag == NODE_LET;
+        if d.tag == NODE_FN { named = d.right != (0).as(*mut AstNode); } // not extern / forward
+        if named {
+            let e: *mut AstNode = find_decl(seen, root, d.tok.slice, 0);
+            if e != (0).as(*mut AstNode) {
+                print_src_loc(m, d.tok);
+                print_str_raw("error: '");
+                print_str_raw(d.tok.slice);
+                print_str_raw("' is already defined at ");
+                print_src_pos(m, e.tok);
+                print_str_raw("\n");
+                ok = false;
+            } else {
+                decl_index_add(&mut seen, d);
+            }
+        }
+        d = d.next;
+    }
+    arena_deinit(&mut seen_arena);
+    return ok;
+}
+
+// Whether `t` names a type: a built-in, a struct or enum of the program, or a pointer, array
+// or slice of one.
+fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
+    let mut base: string = t;
+    let mut peeling: bool = true;
+    while peeling {
+        peeling = false;
+        if starts_with(base, "*mut ") { base = base[5..base.len]; peeling = true; }
+        else if starts_with(base, "&mut ") { base = base[5..base.len]; peeling = true; }
+        else if starts_with(base, "*") { base = base[1..base.len]; peeling = true; }
+        else if starts_with(base, "&") { base = base[1..base.len]; peeling = true; }
+        else if starts_with(base, "[") {
+            let close: i64 = find(base, "]");
+            if close < 0 { return false; }
+            base = base[close.as(usize) + 1..base.len];
+            peeling = true;
+        }
+        base = trim(base);
+    }
+    if base.len == 0 { return false; }
+    if is_scalar_value_type(base) { return true; }
+    if str_eq(base, "f32") { return true; }
+    if str_eq(base, "f64") { return true; }
+    if str_eq(base, "string") { return true; }
+    if str_eq(base, "void") { return true; }
+    if find_decl(ix, program, base, NODE_STRUCT_DECL) != (0).as(*mut AstNode) { return true; }
+    return find_decl(ix, program, base, NODE_ENUM) != (0).as(*mut AstNode);
+}
+
+// `inst` >= 0: the type is in that generic instantiation, reported where it was requested.
+fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: string) {
+    if inst >= 0 {
+        let i: usize = inst.as(usize);
+        print_src_loc(m, g.inst_site[i]);
+        print_str_raw("error: unknown type '");
+        print_str_raw(t);
+        print_str_raw("' (in ");
+        print_str_raw(g.inst_tmpl[i]);
+        print_str_raw("<");
+        print_str_raw(g.inst_args[i]);
+        print_str_raw(">)\n");
+        return;
+    }
+    print_src_loc(m, tok);
+    print_str_raw("error: unknown type '");
+    print_str_raw(t);
+    print_str_raw("'\n");
+}
+
+// Every type written in the program (struct fields, parameters, results, `let`, `.as(T)`,
+// struct literals) must exist: the C compiler would reject it, and native would guess.
+fn check_program_types(program: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
+    let mut ok: bool = true;
+    let mut d: *mut AstNode = program.left;
+    while d != (0).as(*mut AstNode) {
+        let mut inst: i32 = -1;
+        let mut gi: usize = 0;
+        while gi < g.inst_count {
+            if str_eq(g.inst_name[gi], d.tok.slice) { inst = gi.as(i32); break; }
+            gi = gi + 1;
+        }
+        if !check_node_types(program, m, g, inst, d) { ok = false; }
+        d = d.next;
+    }
+    return ok;
+}
+
+fn check_type_names(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i32, node: *mut AstNode) -> bool {
+    let mut ok: bool = true;
+    let mut n: *mut AstNode = node;
+    while n != (0).as(*mut AstNode) {
+        if !check_node_types(program, m, g, inst, n) {
+            if inst >= 0 { return false; } // once per instantiation
+            ok = false;
+        }
+        n = n.next;
+    }
+    return ok;
+}
+
+// One node and everything under it (not the nodes after it).
+fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i32, n: *mut AstNode) -> bool {
+    let mut t: string = "";
+    if n.tag == NODE_LET { t = n.type_name; }
+    if n.tag == NODE_CAST { t = n.type_name; }
+    if n.tag == NODE_PARAM { t = n.type_name; }
+    if n.tag == NODE_FN { t = n.type_name; }
+    if n.tag == NODE_STRUCT_INIT { t = n.tok.slice; }
+    if t.len > 0 {
+        if !is_known_type(g.decls, program, t) {
+            report_unknown_type(m, g, inst, n.tok, t);
+            return false;
+        }
+    }
+    if n.tag == NODE_STRUCT_INIT && !str_eq(t, "string") && find_decl(g.decls, program, t, NODE_STRUCT_DECL) == (0).as(*mut AstNode) {
+        // `i64 { ptr: x, len: 3 }` was accepted, then miscompiled on both backends.
+        print_src_loc(m, n.tok);
+        print_str_raw("error: '");
+        print_str_raw(t);
+        print_str_raw("' is not a struct: a literal T { field: value } builds a struct T\n");
+        return false;
+    }
+    if n.tag == NODE_STRUCT_DECL { // fields: name tokens with their types
+        let mut ok: bool = true;
+        let mut f: *mut AstNode = n.left;
+        while f != (0).as(*mut AstNode) {
+            if !is_known_type(g.decls, program, f.type_name) {
+                report_unknown_type(m, g, inst, f.tok, f.type_name);
+                if inst >= 0 { return false; }
+                ok = false;
+            }
+            f = f.next;
+        }
+        return ok;
+    }
+    if n.tag == NODE_ENUM { return true; }
+    let left_ok: bool = check_type_names(program, m, g, inst, n.left);
+    if !left_ok {
+        if inst >= 0 { return false; }
+    }
+    let right_ok: bool = check_type_names(program, m, g, inst, n.right);
+    if !left_ok { return false; }
+    return right_ok;
+}
+
+// Every call must name a function declared in the program (`fn` or `extern fn`) or a
+// built-in. Otherwise the C backend would let the C compiler resolve any libc symbol
+// implicitly, and the two backends would disagree. Reports every undefined call.
+fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, node: *mut AstNode) -> bool {
+    let mut ok: bool = true;
+    let mut n: *mut AstNode = node;
+    while n != (0).as(*mut AstNode) {
+        if n.tag == NODE_CALL {
+            if !is_builtin_fn(n.tok.slice) {
+                if find_decl(ix, program, n.tok.slice, NODE_FN) == (0).as(*mut AstNode) {
+                    print_src_loc(m, n.tok);
+                    print_str_raw("error: undefined function '");
+                    print_str_raw(n.tok.slice);
+                    print_str_raw("' (declare it with `fn`, or with `extern fn` if it lives outside oC)\n");
+                    ok = false;
+                }
+            }
+        }
+        if !check_calls_resolved(ix, program, m, n.left) { ok = false; }
+        if !check_calls_resolved(ix, program, m, n.right) { ok = false; }
+        n = n.next;
+    }
+    return ok;
+}
+
+// Best-effort static type of an expression ("" when unknown). The validator is not a full
+// type checker; this is enough to tell floats from integers.
+fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
+    if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.tag == NODE_FLOAT {
+        if expr.type_name.len > 0 { return expr.type_name; } // bound by its context (f32)
+        return "f64";
+    }
+    if expr.tag == NODE_BOOL { return "bool"; }
+    if expr.tag == NODE_STRING { return "string"; }
+    if expr.tag == NODE_CAST { return expr.type_name; }
+    if expr.tag == NODE_INT { return expr.type_name; } // "" until its context gives it one
+    if expr.tag == NODE_STRUCT_INIT { return expr.tok.slice; }
+    if expr.tag == NODE_ADDRESS_OF {
+        let inner: string = validator_expr_type(v, expr.left);
+        if inner.len == 0 { return ""; }
+        if str_eq(expr.type_name, "mut") { return str_concat(v.arena, "*mut ", inner); }
+        return str_concat(v.arena, "*", inner);
+    }
+    if expr.tag == NODE_IDENT {
+        let idx: i32 = validator_find_var(v, expr.tok.slice);
+        if idx >= 0 { return v.vars[idx.as(usize)].type_name; }
+        let k: *mut AstNode = validator_find_decl(v, expr.tok.slice, NODE_LET);
+        if k != (0).as(*mut AstNode) { return k.type_name; }
+        return "";
+    }
+    if expr.tag == NODE_CALL {
+        if str_eq(expr.tok.slice, "sqrt_f64") { return "f64"; } // built-in
+        if str_eq(expr.tok.slice, "f64_to_bits") { return "u64"; } // built-in
+        if str_eq(expr.tok.slice, "__oc_bound") { return "usize"; }
+        if str_eq(expr.tok.slice, "__oc_range") { return "usize"; }
+        if str_eq(expr.tok.slice, "__oc_enum") { return "u32"; }
+        let callee: *mut AstNode = validator_find_fn(v, expr.tok.slice);
+        if callee == (0).as(*mut AstNode) {
+            if wrapping_op(expr.tok.slice).len > 0 {
+                if expr.left != (0).as(*mut AstNode) {
+                    return wrapping_result_type(validator_expr_type(v, expr.left), validator_expr_type(v, expr.left.next));
+                }
+            }
+            return "";
+        }
+        return callee.type_name;
+    }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_BANG { return "bool"; }
+        return validator_expr_type(v, expr.left);
+    }
+    if expr.tag == NODE_DEREF { return strip_ptr_type(validator_expr_type(v, expr.left)); }
+    if expr.tag == NODE_SLICE { // s[a..b] is a string; a[a..b] of a [N]T (or *[N]T, []T) a []T
+        let base: string = strip_ptr_type(validator_expr_type(v, expr.left));
+        if str_eq(base, "string") { return base; }
+        let el: string = array_elem_type(base);
+        if el.len == 0 { return ""; }
+        if str_eq(el, "u8") { return "string"; } // []u8 is string
+        return str_concat(v.arena, "[]", el);
+    }
+    if expr.tag == NODE_FIELD_ACCESS {
+        return validator_field_type(v, strip_ptr_type(validator_expr_type(v, expr.left)), expr.tok.slice);
+    }
+    if expr.tag == NODE_INDEX {
+        let mut base: string = validator_expr_type(v, expr.left);
+        if str_eq(base, "string") { return "u8"; }
+        if starts_with(base, "__Slice__") { return strip_ptr_type(validator_field_type(v, base, "ptr")); }
+        if starts_with(base, "*") || starts_with(base, "&") { // p[i]; on a *[N]T it indexes the array p points to
+            base = strip_ptr_type(base);
+            if !starts_with(base, "[") { return base; }
+        }
+        if starts_with(base, "[") {
+            let mut close: usize = 1;
+            while close < base.len {
+                if base[close] == 93 { break; }
+                close = close + 1;
+            }
+            if close + 1 >= base.len { return ""; }
+            return base[close + 1..base.len];
+        }
+        return "";
+    }
+    if expr.tag == NODE_BINARY {
+        let op: u32 = expr.tok.tag;
+        let mut is_cmp: bool = op == TOK_EQEQ;
+        if op == TOK_NEQ { is_cmp = true; }
+        if op == TOK_LT { is_cmp = true; }
+        if op == TOK_LTE { is_cmp = true; }
+        if op == TOK_GT { is_cmp = true; }
+        if op == TOK_GTE { is_cmp = true; }
+        if is_logical_tok(op) { is_cmp = true; }
+        if is_cmp { return "bool"; }
+        let lt: string = validator_expr_type(v, expr.left);
+        let rt: string = validator_expr_type(v, expr.right);
+        if is_untyped_float(expr.left) {
+            if is_float_type_name(rt) { return rt; } // a literal takes its partner's type
+        }
+        if is_untyped_float(expr.right) {
+            if is_float_type_name(lt) { return lt; }
+        }
+        if str_eq(lt, "f64") { return lt; }
+        if str_eq(rt, "f64") { return rt; }
+        if is_float_type_name(lt) { return lt; }
+        if is_float_type_name(rt) { return rt; }
+        if is_shift_tok(op) { return lt; }
+        if op == TOK_MINUS && is_ptr_type_name(lt) && is_ptr_type_name(rt) { return "i64"; }
+        if is_int_type_name(lt) {
+            if is_int_type_name(rt) { return int_rank_type(lt, rt); }
+        }
+        if lt.len > 0 { return lt; }
+        return rt;
+    }
+    return "";
+}
+
+fn is_int_literal(expr: *mut AstNode) -> bool {
+    if expr == (0).as(*mut AstNode) { return false; }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_MINUS { return is_int_literal(expr.left); }
+        return false;
+    }
+    return expr.tag == NODE_INT;
+}
+
+// A float literal, or arithmetic on literals such as 1.0 / 3.0, whose type the context has
+// not fixed yet. It takes the type of the float it is combined with or assigned to, so
+// `x * 0.5` with x: f32 is an f32 operation; alone it is an f64.
+fn is_untyped_float(expr: *mut AstNode) -> bool {
+    if expr == (0).as(*mut AstNode) { return false; }
+    if expr.tag == NODE_FLOAT { return expr.type_name.len == 0; }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_MINUS { return is_untyped_float(expr.left); }
+        return false;
+    }
+    if expr.tag != NODE_BINARY { return false; }
+    let mut arith: bool = expr.tok.tag == TOK_PLUS;
+    if expr.tok.tag == TOK_MINUS { arith = true; }
+    if expr.tok.tag == TOK_STAR { arith = true; }
+    if expr.tok.tag == TOK_SLASH { arith = true; }
+    if !arith { return false; }
+    // The right side first: in a long left-leaning chain (a + b + c ...) it is a leaf, so a
+    // chain with any non-literal term is answered without walking the whole left spine.
+    if is_untyped_float(expr.right) {
+        if is_untyped_float(expr.left) { return true; }
+        return is_int_literal(expr.left);
+    }
+    if is_int_literal(expr.right) { return is_untyped_float(expr.left); }
+    return false;
+}
+
+// Records type `t` on the literals of an untyped float expression. Both backends read it:
+// an f32 literal is rounded once, straight from its decimal text, and computed in f32.
+fn bind_float_literals(expr: *mut AstNode, t: string) {
+    if expr == (0).as(*mut AstNode) { return; }
+    if expr.tag == NODE_FLOAT {
+        if expr.type_name.len == 0 { expr.type_name = t; }
+        return;
+    }
+    if expr.tag == NODE_UNARY {
+        bind_float_literals(expr.left, t);
+        return;
+    }
+    if expr.tag == NODE_BINARY {
+        bind_float_literals(expr.left, t);
+        bind_float_literals(expr.right, t);
+    }
+}
+
+// Untyped float literals in `value` become f32 when they flow into an f32 place.
+fn bind_to_target(target: string, value: *mut AstNode) {
+    if !str_eq(target, "f32") { return; }
+    if is_untyped_float(value) { bind_float_literals(value, "f32"); }
+}
+
+// buf[i] or s.field of a number or bool type: the value read cannot be a pointer, so it
+// does not inherit the stack or arena borrow of the buffer or struct it comes from.
+// (A cast such as p.as(usize) is not a load and keeps its borrow.)
+fn is_scalar_load(v: *mut Validator, expr: *mut AstNode) -> bool {
+    if expr == (0).as(*mut AstNode) { return false; }
+    let mut load: bool = expr.tag == NODE_INDEX;
+    if expr.tag == NODE_FIELD_ACCESS { load = true; }
+    if !load { return false; }
+    return is_scalar_value_type(validator_expr_type(v, expr));
+}
+
+fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
+    if t.len == 0 { return false; }
+    return validator_find_decl(v, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode);
+}
+
+// " (in min<Arena>, instantiated at prog.oc:7:5)" when the current function is a generic
+// instantiation, so an error in shared generic code names the use that caused it.
+fn validator_print_instance(v: *mut Validator) {
+    if v.gen == (0).as(*Generics) { return; }
+    let mut i: usize = 0;
+    while i < v.gen.inst_count {
+        if str_eq(v.gen.inst_name[i], v.fn_name) {
+            print_str_raw(" (in ");
+            print_str_raw(v.gen.inst_tmpl[i]);
+            print_str_raw("<");
+            print_str_raw(v.gen.inst_args[i]);
+            print_str_raw(">, instantiated at ");
+            print_src_pos(v.srcmap, v.gen.inst_site[i]);
+            print_str_raw(")");
+            return;
+        }
+        i = i + 1;
+    }
+}
+
+// Operators work on numbers, bools and pointers. A struct or a string operand used to reach
+// the C compiler (and produce garbage on the native backend); generics make it easy to
+// write by accident (min<Arena>), so it is an error here, at the operator.
+fn validator_check_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
+    let lt: string = validator_expr_type(v, expr.left);
+    let rt: string = validator_expr_type(v, expr.right);
+    let mut bad: string = "";
+    if str_eq(rt, "string") { bad = rt; }
+    if validator_is_struct_type(v, rt) { bad = rt; }
+    if str_eq(lt, "string") { bad = lt; }
+    if validator_is_struct_type(v, lt) { bad = lt; }
+    if bad.len == 0 { return true; }
+    print_src_loc(v.srcmap, expr.tok);
+    print_str_raw("error: '");
+    print_str_raw(expr.tok.slice);
+    print_str_raw("' is not defined for ");
+    print_str_raw(bad);
+    if str_eq(bad, "string") { print_str_raw(" (compare strings with str_eq from std/str.oc)"); }
+    validator_print_instance(v);
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
+fn validator_is_float(v: *mut Validator, expr: *mut AstNode) -> bool {
+    return is_float_type_name(validator_expr_type(v, expr));
+}
+
+// A float never becomes an integer silently: in C that conversion is undefined behaviour
+// when the value does not fit, so it has to go through .as(T), which checks the range.
+// Returns false (after reporting) if `value` is a float going into integer type `target`.
+fn validator_check_no_float_to_int(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if !is_int_type_name(target) { return true; }
+    if !validator_is_float(v, value) { return true; }
+    print_src_loc(v.srcmap, value.tok);
+    print_str_raw("error: implicit conversion from float to integer in ");
+    print_str_raw(place);
+    print_str_raw("; write .as(");
+    print_str_raw(target);
+    print_str_raw("), which checks that the value fits\n");
+    v.has_error = true;
+    return false;
+}
+
+// Integer types whose every value f64 (53-bit significand) or f32 (24-bit) holds exactly.
+fn int_converts_exactly(int_t: string, float_t: string) -> bool {
+    if str_eq(int_t, "i8") { return true; }
+    if str_eq(int_t, "u8") { return true; }
+    if str_eq(int_t, "i16") { return true; }
+    if str_eq(int_t, "u16") { return true; }
+    if str_eq(float_t, "f32") { return false; }
+    if str_eq(int_t, "i32") { return true; }
+    return str_eq(int_t, "u32");
+}
+
+// True if integer literal `text` (decimal, 0x or 0b, `_` separators) is exactly representable
+// in a float with a `bits`-bit significand: once its trailing zero bits are removed, the
+// rest has to fit in `bits` bits. (Every u64 is within the exponent range of f32 and f64.)
+fn int_literal_converts_exactly(text: string, bits: u64) -> bool {
+    let mut base: u64 = 10;
+    let mut i: usize = 0;
+    if text.len > 2 {
+        if text[0] == 48 {
+            if text[1] == 120 { base = 16; i = 2; }
+            if text[1] == 88 { base = 16; i = 2; }
+            if text[1] == 98 { base = 2; i = 2; }
+        }
+    }
+    let mut val: u64 = 0;
+    while i < text.len {
+        let c: u8 = text[i];
+        let mut d: u64 = 99; // `_` and anything else is skipped
+        if c >= 48 { if c <= 57 { d = (c - 48).as(u64); } }
+        if c >= 97 { if c <= 102 { d = (c - 87).as(u64); } }
+        if c >= 65 { if c <= 70 { d = (c - 55).as(u64); } }
+        if d < base {
+            if val > (18446744073709551615 - d) / base { return false; }
+            val = (val * base) + d;
+        }
+        i = i + 1;
+    }
+    while val > 0 {
+        if (val & 1) == 1 { break; }
+        val = val >> 1;
+    }
+    return (val >> bits) == 0;
+}
+
+// An integer becomes a float, or an f64 an f32, implicitly only when no information can be
+// lost; otherwise it has to be written as .as(T), which rounds to the nearest value.
+// Float literals are exempt: `let k: f32 = 0.1;` means the f32 nearest to 0.1.
+fn validator_check_lossless_to_float(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if !is_float_type_name(target) { return true; }
+    if value == (0).as(*mut AstNode) { return true; }
+    let mut lit: *mut AstNode = value;
+    if lit.tag == NODE_UNARY {
+        if lit.tok.tag == TOK_MINUS { lit = lit.left; }
+    }
+    if lit.tag == NODE_FLOAT { return true; }
+    if lit.tag == NODE_INT {
+        let mut bits: u64 = 53;
+        if str_eq(target, "f32") { bits = 24; }
+        if int_literal_converts_exactly(lit.tok.slice, bits) { return true; }
+        print_src_loc(v.srcmap, lit.tok);
+        print_str_raw("error: integer literal ");
+        print_str_raw(lit.tok.slice);
+        print_str_raw(" in ");
+        print_str_raw(place);
+        print_str_raw(" is not exactly representable as ");
+        print_str_raw(target);
+        print_str_raw("; write (");
+        print_str_raw(lit.tok.slice);
+        print_str_raw(").as(");
+        print_str_raw(target);
+        print_str_raw(") to accept the rounding\n");
+        v.has_error = true;
+        return false;
+    }
+    let from: string = validator_expr_type(v, value);
+    if is_int_type_name(from) {
+        if int_converts_exactly(from, target) { return true; }
+    } else if str_eq(from, "f64") {
+        if !str_eq(target, "f32") { return true; }
+    } else {
+        return true; // f32, or a type the validator cannot see
+    }
+    print_src_loc(v.srcmap, value.tok);
+    print_str_raw("error: implicit conversion from ");
+    print_str_raw(from);
+    print_str_raw(" to ");
+    print_str_raw(target);
+    print_str_raw(" in ");
+    print_str_raw(place);
+    print_str_raw(" can lose precision; write .as(");
+    print_str_raw(target);
+    print_str_raw("), which rounds to the nearest ");
+    print_str_raw(target);
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
+// Element type of an array type "[N]T" ("" for anything else).
+fn array_elem_type(t: string) -> string {
+    if !starts_with(t, "[") { return ""; }
+    let mut i: usize = 1;
+    while i < t.len {
+        if t[i] == 93 { return t[i + 1..t.len]; }
+        i = i + 1;
+    }
+    return "";
+}
+
+// True if type `t` is Arena or transitively owns an Arena by value (struct field, fixed array,
+// generic struct, or error union). Pointers (*T, &T) and slices ([]T / __Slice__T) do not own
+// an Arena by value.
+fn type_contains_arena_d(ix: DeclIndex, program: *mut AstNode, t: string, depth: u32) -> bool {
+    if t.len == 0 { return false; }
+    if str_eq(t, "Arena") { return true; }
+    if t[0] == 42 || t[0] == 38 { return false; } // '*', '&'
+    if starts_with(t, "[]") || starts_with(t, "__Slice__") { return false; }
+    if t[0] == 91 { // '[N]T'
+        if depth >= 64 { return true; } // fail closed when nesting exceeds traversal limit
+        let el: string = array_elem_type(t);
+        if el.len == 0 { return false; }
+        return type_contains_arena_d(ix, program, el, depth + 1);
+    }
+    let sd: *mut AstNode = find_decl(ix, program, t, NODE_STRUCT_DECL);
+    if sd == (0).as(*mut AstNode) { return false; }
+    if depth >= 64 { return true; } // fail closed when nesting exceeds traversal limit
+    let mut f: *mut AstNode = sd.left;
+    while f != (0).as(*mut AstNode) {
+        if type_contains_arena_d(ix, program, f.type_name, depth + 1) { return true; }
+        f = f.next;
+    }
+    return false;
+}
+
+fn type_contains_arena(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
+    return type_contains_arena_d(ix, program, t, 0);
+}
+
+// An Arena (and any struct, array, generic instance, or error union holding one by value) is a
+// linear resource and cannot be copied by value from an existing place (variable, field, deref,
+// or index). Fresh constructors (calls, struct/array literals whose inputs are themselves fresh)
+// and single-use compiler temporaries from try/catch/match/defer lowering do not copy an owner.
+fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if value == (0).as(*mut AstNode) { return true; }
+    let vt: string = validator_expr_type(v, value);
+    let t_has: bool = type_contains_arena(v.gen.decls, v.program, target);
+    let v_has: bool = type_contains_arena(v.gen.decls, v.program, vt);
+    if !t_has && !v_has { return true; }
+    let mut e: *mut AstNode = value;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e == (0).as(*mut AstNode) { return true; }
+    if e.tag == NODE_CALL || e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT { return true; }
+    if e.tag == NODE_IDENT && starts_with(e.tok.slice, "__err") { return true; }
+    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "value") {
+        if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT && starts_with(e.left.tok.slice, "__err") {
+            return true;
+        }
+    }
+    // Returning a live local variable by bare identifier transfers sole ownership out of the frame
+    // (a `defer` in scope rewrites `return a` into `let __errN = a; <defers>; return __errN`,
+    // which is rejected above as a variable-initializer copy).
+    if str_eq(place, "a return value") && e.tag == NODE_IDENT {
+        if !validator_is_arena_deinit(v, e.tok.slice) { return true; }
+    }
+    print_src_loc(v.srcmap, value.tok);
+    let mut bad_t: string = vt;
+    if bad_t.len == 0 { bad_t = target; }
+    if str_eq(bad_t, "Arena") {
+        print("security error: Arena cannot be copied by value (linear resource)");
+    } else if starts_with(bad_t, "__ErrorUnion") {
+        print("security error: an error union containing Arena cannot be copied by value (linear resource)");
+    } else {
+        print_str_raw("security error: type '");
+        print_type_as_written(bad_t, false);
+        print_str_raw("' contains an Arena and cannot be copied by value (linear resource)\n");
+    }
+    v.has_error = true;
+    return false;
+}
+
+// All implicit-conversion rules for `value` going into a place of type `target`, including
+// the elements of an array literal.
+fn validator_check_conversion(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if value == (0).as(*mut AstNode) { return true; }
+    bind_to_target(target, value);
+    if value.tag == NODE_ARRAY_INIT {
+        // An array literal is an array: it goes only into an array type. A slice was accepted
+        // and then given no length (the native backend read whatever was on the stack).
+        if target.len > 0 && !(starts_with(target, "[") && !starts_with(target, "[]")) {
+            print_src_loc(v.srcmap, value.tok);
+            print_str_raw("error: expected ");
+            print_type_as_written(target, false);
+            print_str_raw(", got an array literal in ");
+            print_str_raw(place);
+            if str_eq(target, "string") || starts_with(target, "__Slice__") { print_str_raw(" (make the array first, then pass a slice of it: a[..])"); }
+            print_str_raw("\n");
+            v.has_error = true;
+            return false;
+        }
+        let elem: string = array_elem_type(target);
+        if elem.len > 0 {
+            let mut el: *mut AstNode = value.left;
+            while el != (0).as(*mut AstNode) {
+                if !validator_check_conversion(v, elem, el, "an array element") { return false; }
+                el = el.next;
+            }
+        } else {
+            let mut el: *mut AstNode = value.left;
+            while el != (0).as(*mut AstNode) {
+                if !validator_check_arena_copy(v, "", el, "an array element") { return false; }
+                el = el.next;
+            }
+        }
+        return true;
+    }
+    if !validator_check_no_float_to_int(v, target, value, place) { return false; }
+    if !validator_check_kind(v, target, value, place) { return false; }
+    if !validator_check_arena_copy(v, target, value, place) { return false; }
+    if !validator_check_int_narrowing(v, target, value, place) { return false; }
+    return validator_check_lossless_to_float(v, target, value, place);
+}
+
+// The kind of a type for the checks below: "int", "float", "bool", "string", "ptr", or ""
+// (a struct, an array or a type the validator cannot see; not compared).
+fn type_kind(t: string) -> string {
+    if is_int_type_name(t) { return "int"; }
+    if is_float_type_name(t) { return "float"; }
+    if str_eq(t, "bool") { return "bool"; }
+    if str_eq(t, "string") { return "string"; }
+    if t.len > 0 {
+        if t[0] == 42 { return "ptr"; }
+        if t[0] == 38 { return "ptr"; }
+    }
+    return "";
+}
+
+// The type of a value as far as type_kind needs it, literals included ("" if unknown).
+fn validator_value_type(v: *mut Validator, value: *mut AstNode) -> string {
+    if is_untyped_int(value) { return "an integer"; }
+    return validator_expr_type(v, value);
+}
+
+// A value goes only where its kind fits: no string into an i64, no number into a bool or a
+// string (the C compiler rejected these with an error about the generated C; the native
+// backend compiled them into garbage). Numbers between integer and float types are checked
+// by the conversion rules instead.
+fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if value == (0).as(*mut AstNode) { return true; }
+    let mut tk: string = type_kind(target);
+    let vt: string = validator_value_type(v, value);
+    let mut vk: string = type_kind(vt);
+    if str_eq(vt, "an integer") { vk = "int"; }
+    // A struct goes only into a place of its own type (#118): not into a pointer to it, not
+    // into another struct with the same fields. Pointers to two different structs do not mix.
+    let t_struct: bool = validator_is_struct_type(v, target);
+    let v_struct: bool = validator_is_struct_type(v, vt);
+    if t_struct { tk = "struct"; }
+    if v_struct { vk = "struct"; }
+    if t_struct && v_struct && !str_eq(target, vt) { vk = "other"; }
+    // An array goes only into the same array type: not a shorter or longer one, another element
+    // type, a slice or a pointer (#128). Pointers must point to the same type: reinterpreting
+    // memory takes an explicit .as().
+    let t_arr: bool = starts_with(target, "[") && !starts_with(target, "[]");
+    let v_arr: bool = starts_with(vt, "[") && !starts_with(vt, "[]");
+    if t_arr { tk = "array"; }
+    if v_arr { vk = "array"; }
+    if t_arr && v_arr && !str_eq(target, vt) { vk = "other"; }
+    if str_eq(tk, "ptr") && str_eq(vk, "ptr") {
+        let tp: string = strip_ptr_type(target);
+        let vp: string = strip_ptr_type(vt);
+        if tp.len > 0 && vp.len > 0 && !str_eq(tp, vp) && !array_prefix_of(tp, vp) { vk = "other"; }
+        // A const pointer (*T / &T) cannot implicitly convert to a mutable pointer (*mut T / &mut T).
+        if is_mut_ptr_type_name(target) && !is_mut_ptr_type_name(vt) { vk = "other"; }
+    }
+    if tk.len == 0 { return true; }
+    if vk.len == 0 { return true; }
+    if str_eq(tk, vk) { return true; }
+    let mut numbers: bool = false;
+    if str_eq(tk, "int") { numbers = str_eq(vk, "float"); }
+    if str_eq(tk, "float") { numbers = str_eq(vk, "int"); }
+    if numbers { return true; }
+    if str_eq(tk, "ptr") && !is_mut_ptr_type_name(target) { if str_eq(vk, "string") { return true; } }
+    // An array passed by value was lowered to `&a` for a `*[N]T` parameter: show the types written.
+    let lowered: bool = value.tag == NODE_ADDRESS_OF && value.tok.tag != TOK_AMP;
+    print_src_loc(v.srcmap, value.tok);
+    print_str_raw("error: expected ");
+    print_type_as_written(target, lowered);
+    print_str_raw(", got ");
+    print_type_as_written(vt, lowered);
+    print_str_raw(" in ");
+    print_str_raw(place);
+    if v_arr && (str_eq(target, "string") || starts_with(target, "__Slice__")) { print_str_raw(" (pass a slice of it: a[..])"); }
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
+fn node_list_len(n: *mut AstNode) -> usize {
+    let mut k: usize = 0;
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        k = k + 1;
+        cur = cur.next;
+    }
+    return k;
+}
+
+// A pointer to [M]T may stand for a pointer to [N]T with N <= M: it views a prefix.
+fn array_prefix_of(short: string, long: string) -> bool {
+    if !starts_with(short, "[") || starts_with(short, "[]") { return false; }
+    if !starts_with(long, "[") || starts_with(long, "[]") { return false; }
+    if !str_eq(array_elem_type(short), array_elem_type(long)) { return false; }
+    return ng_parse_array_len(short) <= ng_parse_array_len(long);
+}
+
+// A type as the program wrote it: __Slice__T is []T; with `lowered`, *[N]T is [N]T.
+fn print_type_as_written(t: string, lowered: bool) {
+    let mut u: string = t;
+    if lowered && starts_with(u, "*[") { u = u[1..u.len]; }
+    if starts_with(u, "__Slice__") {
+        print_str_raw("[]");
+        u = u[9..u.len];
+    }
+    print_str_raw(u);
+}
+
+// Bits and signedness of an integer type: every value of `from` fits `to`.
+fn int_type_fits(from: string, to: string) -> bool {
+    if str_eq(from, to) { return true; }
+    let fb: i32 = int_type_bits(from);
+    let tb: i32 = int_type_bits(to);
+    let fu: bool = from[0] == 117;
+    let tu: bool = to[0] == 117;
+    if fu == tu { return fb <= tb; }
+    if fu { return fb < tb; } // unsigned into a wider signed type
+    return false;             // a signed value can be negative
+}
+
+fn int_type_bits(t: string) -> i32 {
+    if str_eq(t, "i8") { return 8; }
+    if str_eq(t, "u8") { return 8; }
+    if str_eq(t, "i16") { return 16; }
+    if str_eq(t, "u16") { return 16; }
+    if str_eq(t, "i32") { return 32; }
+    if str_eq(t, "u32") { return 32; }
+    return 64;
+}
+
+// An integer converts implicitly only into a type that holds every value of its type;
+// anything else is written .as(T), which panics when the value does not fit.
+fn validator_check_int_narrowing(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if !is_int_type_name(target) { return true; }
+    if value == (0).as(*mut AstNode) { return true; }
+    if is_untyped_int(value) { return bind_int_literals(v, value, target, place); }
+    let from: string = validator_expr_type(v, value);
+    if !is_int_type_name(from) { return true; }
+    if int_type_fits(from, target) { return true; }
+    print_src_loc(v.srcmap, value.tok);
+    print_str_raw("error: implicit conversion from ");
+    print_str_raw(from);
+    print_str_raw(" to ");
+    print_str_raw(target);
+    print_str_raw(" in ");
+    print_str_raw(place);
+    print_str_raw(" can lose information; write .as(");
+    print_str_raw(target);
+    print_str_raw("), which panics if the value does not fit\n");
+    v.has_error = true;
+    return false;
+}
+
+// Whether the literal `text` (negated when `negative`) is a value of integer type t.
+fn int_literal_fits(text: string, negative: bool, t: string) -> bool {
+    let mut mag: u64 = 0;
+    if !int_literal_mag(text, &mut mag) { return false; }
+    let bits: i32 = int_type_bits(t);
+    if t[0] == 117 { // unsigned
+        if negative { return mag == 0; }
+        if bits == 64 { return true; }
+        return mag < (1).as(u64) << bits.as(u64);
+    }
+    let half: u64 = (1).as(u64) << (bits - 1).as(u64);
+    if negative { return mag <= half; }
+    return mag < half;
+}
+
+// Gives the literals of an untyped integer expression type t (both backends compute it in
+// t), and the type of each ~, - and shift in it. Each literal must be a value of t.
+fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: string) -> bool {
+    if expr == (0).as(*mut AstNode) { return true; }
+    let mut lit: *mut AstNode = (0).as(*mut AstNode);
+    let mut negative: bool = false;
+    if expr.tag == NODE_INT { lit = expr; }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_MINUS {
+            if expr.left != (0).as(*mut AstNode) {
+                if expr.left.tag == NODE_INT {
+                    lit = expr.left;
+                    negative = true;
+                }
+            }
+        }
+    }
+    if lit != (0).as(*mut AstNode) {
+        if !int_literal_fits(lit.tok.slice, negative, t) {
+            print_src_loc(v.srcmap, lit.tok);
+            print_str_raw("error: integer literal ");
+            if negative { print_str_raw("-"); }
+            print_str_raw(lit.tok.slice);
+            print_str_raw(" in ");
+            print_str_raw(place);
+            print_str_raw(" does not fit ");
+            print_str_raw(t);
+            print_str_raw("\n");
+            v.has_error = true;
+            return false;
+        }
+    }
+    if expr.tag == NODE_INT {
+        expr.type_name = t;
+        return true;
+    }
+    if expr.tag == NODE_UNARY {
+        expr.type_name = t;
+        if negative { // -<literal>: checked above as a negative value
+            lit.type_name = t;
+            return true;
+        }
+        return bind_int_literals(v, expr.left, t, place);
+    }
+    if is_wrapping_call(expr) { // both arguments, so the operation is done in t
+        if !bind_int_literals(v, expr.left, t, place) { return false; }
+        return bind_int_literals(v, expr.left.next, t, place);
+    }
+    if expr.tag == NODE_BINARY {
+        if !bind_int_literals(v, expr.left, t, place) { return false; }
+        if is_shift_tok(expr.tok.tag) {
+            expr.type_name = t; // the count keeps its own (i64) type
+            return true;
+        }
+        return bind_int_literals(v, expr.right, t, place);
+    }
+    return true;
+}
+
+// Result type of an operation on integer types a and b: the wider one; at equal width the
+// unsigned one. Both backends compute in it and check overflow at its width. A side with no
+// type yet (a literal) takes the other side's.
+fn int_rank_type(a: string, b: string) -> string {
+    if !is_int_type_name(a) { return b; }
+    if !is_int_type_name(b) { return a; }
+    let ab: i32 = int_type_bits(a);
+    let bb: i32 = int_type_bits(b);
+    if ab > bb { return a; }
+    if bb > ab { return b; }
+    if a[0] == 117 { return a; }
+    if b[0] == 117 { return b; }
+    return a;
+}
+
+// Type of wrapping_add/sub/mul(a, b) on operand types lt, rt (both backends use this): a
+// narrow (< 32-bit) operand decides the width, then 64-bit beats 32-bit and unsigned beats
+// signed. A side with no type (a literal) does not decide; with none at all it is i64.
+fn wrapping_result_type(lt: string, rt: string) -> string {
+    if is_int_type_name(lt) { if int_type_bits(lt) < 32 { return lt; } }
+    if is_int_type_name(rt) { if int_type_bits(rt) < 32 { return rt; } }
+    if !is_int_type_name(lt) {
+        if !is_int_type_name(rt) { return "i64"; }
+        return rt;
+    }
+    if !is_int_type_name(rt) { return lt; }
+    if int_type_bits(lt) == 64 {
+        if lt[0] == 117 { return lt; }
+        if int_type_bits(rt) == 64 { return rt; }
+        return lt;
+    }
+    if int_type_bits(rt) == 64 { return rt; }
+    if lt[0] == 117 { return lt; }
+    return rt;
+}
+
+// Type of an integer literal no context has typed: i64, or u64 above the i64 maximum.
+fn int_literal_default_type(text: string) -> string {
+    let mut mag: u64 = 0;
+    if !int_literal_mag(text, &mut mag) { return "u64"; }
+    if mag > 9223372036854775807 { return "u64"; }
+    return "i64";
+}
+
+// The type arithmetic on untyped literals has when no context types it.
+// The type an unannotated let gets for integer arithmetic whose literals the checker has already
+// typed (a shift or ~ of a literal records i64, which both backends compute in): `let t = 1 << 3`
+// is an i64 (#129). "" if `e` is not integer arithmetic.
+fn int_expr_default_type(v: *mut Validator, e: *mut AstNode) -> string {
+    if e == (0).as(*mut AstNode) { return ""; }
+    let t: string = validator_expr_type(v, e);
+    if is_int_type_name(t) { return t; }
+    if is_untyped_int(e) { return untyped_int_type(e); }
+    if e.tag == NODE_UNARY {
+        if e.tok.tag == TOK_BANG { return ""; }
+        if is_int_type_name(e.type_name) { return e.type_name; }
+        return int_expr_default_type(v, e.left);
+    }
+    if e.tag != NODE_BINARY { return ""; }
+    if is_comparison_tok(e.tok.tag) || is_logical_tok(e.tok.tag) { return ""; }
+    if is_shift_tok(e.tok.tag) && is_int_type_name(e.type_name) { return e.type_name; }
+    let l: string = int_expr_default_type(v, e.left);
+    let r: string = int_expr_default_type(v, e.right);
+    if l.len == 0 || r.len == 0 { return ""; }
+    if is_shift_tok(e.tok.tag) { return l; }
+    return int_rank_type(l, r);
+}
+
+fn untyped_int_type(expr: *mut AstNode) -> string {
+    if expr == (0).as(*mut AstNode) { return "i64"; }
+    if is_wrapping_call(expr) { return int_rank_type(untyped_int_type(expr.left), untyped_int_type(expr.left.next)); }
+    if expr.tag == NODE_INT { return int_literal_default_type(expr.tok.slice); }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_MINUS {
+            if expr.left != (0).as(*mut AstNode) {
+                if expr.left.tag == NODE_INT { return "i64"; } // -9223372036854775808 is i64 (a larger one fits nothing)
+            }
+        }
+        return untyped_int_type(expr.left);
+    }
+    if expr.tag == NODE_BINARY {
+        if is_shift_tok(expr.tok.tag) { return untyped_int_type(expr.left); }
+        return int_rank_type(untyped_int_type(expr.left), untyped_int_type(expr.right));
+    }
+    return "i64";
+}
