@@ -5,6 +5,7 @@ import "compiler/ast.oc";
 import "compiler/effects.oc";
 import "compiler/typecheck.oc";
 import "compiler/cfg.oc";
+import "compiler/check_fd.oc";
 
 // -------------------------------------------------------------
 // Compile-time Active Safety Validator (Escape, Arena, Taint, FD)
@@ -1355,26 +1356,6 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
 }
 
 fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
-    if expr.tag == NODE_FIELD_ACCESS && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_IDENT {
-        // s.fd of a struct that holds a descriptor in fd, after it was closed (through s.fd, the
-        // descriptor itself or a copy): the struct's other fields stay usable (#146).
-        let si: i32 = validator_find_var(v, expr.left.tok.slice);
-        if si >= 0 {
-            let owner: usize = v.vars[si.as(usize)].fd_owner;
-            if owner > 0 && str_eq(v.vars[si.as(usize)].fd_field, expr.tok.slice) {
-                if v.vars[owner - 1].fd_closed {
-                    print_src_loc(v.srcmap, expr.tok);
-                    print_str_raw("security error: file descriptor '");
-                    print_str_raw(expr.left.tok.slice);
-                    print_str_raw(".");
-                    print_str_raw(expr.tok.slice);
-                    print_str_raw("' used after sys_close (CWE-416)\n");
-                    v.has_error = true;
-                    return false;
-                }
-            }
-        }
-    }
     if expr.tag == NODE_IDENT {
         if v.initializing_var.len > 0 {
             if str_eq(expr.tok.slice, v.initializing_var) {
@@ -1405,18 +1386,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         }
         if idx >= 0 {
             let i: usize = idx.as(usize);
-            let mut closed: bool = v.vars[i].fd_closed;
-            if v.vars[i].fd_owner > 0 {
-                if v.vars[i].fd_field.len == 0 { closed = v.vars[v.vars[i].fd_owner - 1].fd_closed; }
-            }
-            if closed {
-                print_src_loc(v.srcmap, expr.tok);
-                print_str_raw("security error: file descriptor '");
-                print_str_raw(expr.tok.slice);
-                print_str_raw("' used after sys_close (CWE-416)\n");
-                v.has_error = true;
-                return false;
-            }
             if v.vars[i].is_invalidated {
                 if v.vars[i].borrowed_from_var.len > 0 {
                     print_src_loc(v.srcmap, expr.tok);
@@ -1475,38 +1444,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
             print_str_raw("' is a variable here, not a function: a local or parameter with this name hides the function; rename one of them\n");
             v.has_error = true;
             return false;
-        }
-        // Check double-close BEFORE general NODE_IDENT use so double sys_close produces CWE-415.
-        let mut seen_close: [16]i32 = [-1];
-        let mut seen_close_n: usize = 0;
-        let mut close_arg: *mut AstNode = expr.left;
-        let mut ci: usize = 0;
-        while close_arg != (0).as(*mut AstNode) {
-            if fx_fd_closes(v.fx, expr.tok.slice, ci) {
-                let cidx: i32 = fd_owner_idx(v, close_arg);
-                if cidx >= 0 {
-                    let mut dup_close: bool = v.vars[cidx.as(usize)].fd_closed;
-                    let mut sc: usize = 0;
-                    while sc < seen_close_n {
-                        if seen_close[sc] == cidx { dup_close = true; break; }
-                        sc = sc + 1;
-                    }
-                    if dup_close {
-                        print_src_loc(v.srcmap, expr.tok);
-                        print_str_raw("security error: double close of file descriptor '");
-                        print_str_raw(close_arg.tok.slice);
-                        print_str_raw("' (CWE-415)\n");
-                        v.has_error = true;
-                        return false;
-                    }
-                    if seen_close_n < 16 {
-                        seen_close[seen_close_n] = cidx;
-                        seen_close_n = seen_close_n + 1;
-                    }
-                }
-            }
-            close_arg = close_arg.next;
-            ci = ci + 1;
         }
         // Sinks: the command and path arguments of these calls, and the arguments a checked
         // function passes on to one (its sink summary). Parameter bits that reach a sink go
@@ -1901,20 +1838,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 om = om + 1;
             }
         }
-        // Mark FDs closed AFTER validating arguments (so `sys_close(fd)` does not see itself as closed).
-        close_arg = expr.left;
-        ci = 0;
-        while close_arg != (0).as(*mut AstNode) {
-            if fx_fd_closes(v.fx, expr.tok.slice, ci) {
-                let cidx: i32 = fd_owner_idx(v, close_arg);
-                if cidx >= 0 {
-                    v.vars[cidx.as(usize)].fd_open = false;
-                    v.vars[cidx.as(usize)].fd_closed = true;
-                }
-            }
-            close_arg = close_arg.next;
-            ci = ci + 1;
-        }
         return true;
     }
 
@@ -2106,11 +2029,6 @@ struct VSnap {
     inv: [512]bool,
     arenas: [512]string,
     vars: [512]string,
-    fd_open: [512]bool,
-    fd_closed: [512]bool,
-    fd_source: [512]bool,
-    fd_owner: [512]usize,
-    fd_field: [512]string,
     cmd_taint: [512]u32,
     path_taint: [512]u32,
     srk: [512]u8,
@@ -2125,11 +2043,6 @@ fn vsnap_take(v: *mut Validator, s: *mut VSnap) {
         s.inv[i] = v.vars[i].is_invalidated;
         s.arenas[i] = v.vars[i].borrowed_from_arena;
         s.vars[i] = v.vars[i].borrowed_from_var;
-        s.fd_open[i] = v.vars[i].fd_open;
-        s.fd_closed[i] = v.vars[i].fd_closed;
-        s.fd_source[i] = v.vars[i].fd_source;
-        s.fd_owner[i] = v.vars[i].fd_owner;
-        s.fd_field[i] = v.vars[i].fd_field;
         s.cmd_taint[i] = v.vars[i].cmd_taint;
         s.path_taint[i] = v.vars[i].path_taint;
         s.srk[i] = v.vars[i].stack_ref_kinds;
@@ -2150,11 +2063,6 @@ fn vsnap_restore(v: *mut Validator, s: *VSnap) {
         v.vars[i].is_invalidated = s.inv[i];
         v.vars[i].borrowed_from_arena = s.arenas[i];
         v.vars[i].borrowed_from_var = s.vars[i];
-        v.vars[i].fd_open = s.fd_open[i];
-        v.vars[i].fd_closed = s.fd_closed[i];
-        v.vars[i].fd_source = s.fd_source[i];
-        v.vars[i].fd_owner = s.fd_owner[i];
-        v.vars[i].fd_field = s.fd_field[i];
         v.vars[i].cmd_taint = s.cmd_taint[i];
         v.vars[i].path_taint = s.path_taint[i];
         v.vars[i].stack_ref_kinds = s.srk[i];
@@ -2177,13 +2085,6 @@ fn vsnap_join(v: *mut Validator, s: *VSnap) {
         if s.inv[i] { v.vars[i].is_invalidated = true; }
         v.vars[i].borrowed_from_arena = arena_list_union(v, v.vars[i].borrowed_from_arena, s.arenas[i]);
         v.vars[i].borrowed_from_var = arena_list_union(v, v.vars[i].borrowed_from_var, s.vars[i]);
-        if s.fd_open[i] { v.vars[i].fd_open = true; }
-        if s.fd_closed[i] { v.vars[i].fd_closed = true; }
-        if s.fd_source[i] { v.vars[i].fd_source = true; }
-        if v.vars[i].fd_owner == 0 && s.fd_owner[i] > 0 {
-            v.vars[i].fd_owner = s.fd_owner[i];
-            v.vars[i].fd_field = s.fd_field[i];
-        }
         v.vars[i].cmd_taint = v.vars[i].cmd_taint | s.cmd_taint[i];
         v.vars[i].path_taint = v.vars[i].path_taint | s.path_taint[i];
         v.vars[i].stack_ref_kinds = v.vars[i].stack_ref_kinds | s.srk[i];
@@ -2204,11 +2105,8 @@ fn vsnap_changed(v: *mut Validator, s: *VSnap, n: usize) -> bool {
         if v.vars[i].is_invalidated != s.inv[i] { return true; }
         if !arena_list_eq(v.vars[i].borrowed_from_arena, s.arenas[i]) { return true; }
         if !arena_list_eq(v.vars[i].borrowed_from_var, s.vars[i]) { return true; }
-        if v.vars[i].fd_open != s.fd_open[i] { return true; }
-        if v.vars[i].fd_closed != s.fd_closed[i] { return true; }
         if v.vars[i].stack_ref_kinds != s.srk[i] { return true; }
         if v.vars[i].min_mut_depth != s.mmd[i] { return true; }
-        if v.vars[i].fd_owner != s.fd_owner[i] { return true; }
         if v.vars[i].cmd_taint != s.cmd_taint[i] { return true; }
         if v.vars[i].path_taint != s.path_taint[i] { return true; }
         i = i + 1;
@@ -2239,158 +2137,6 @@ fn block_always_returns(block: *mut AstNode) -> bool {
             ic = ic.right.next;
         }
         return block_always_returns(ic);
-    }
-    return false;
-}
-
-// Index of the variable that owns the file descriptor `expr` names: the variable itself or,
-// for a copy of one or the struct field it was stored in, the original. -1 if none.
-fn fd_owner_idx(v: *mut Validator, expr: *mut AstNode) -> i32 {
-    let mut e: *mut AstNode = expr;
-    while e != (0).as(*mut AstNode) {
-        if e.tag != NODE_CAST { break; }
-        e = e.left;
-    }
-    if e == (0).as(*mut AstNode) { return -1; }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i < 0 { return -1; }
-        let vi: VarInfo = v.vars[i.as(usize)];
-        if vi.fd_owner > 0 {
-            if vi.fd_field.len == 0 { return (vi.fd_owner - 1).as(i32); }
-        }
-        return i;
-    }
-    if e.tag == NODE_FIELD_ACCESS {
-        if e.left != (0).as(*mut AstNode) {
-            if e.left.tag == NODE_IDENT {
-                let i: i32 = validator_find_var(v, e.left.tok.slice);
-                if i >= 0 {
-                    let vi: VarInfo = v.vars[i.as(usize)];
-                    if vi.fd_owner > 0 {
-                        if str_eq(vi.fd_field, e.tok.slice) { return (vi.fd_owner - 1).as(i32); }
-                    }
-                }
-            }
-        }
-    }
-    return -1;
-}
-
-// The descriptor a variable set from `rhs` names: 1 + index of the owning variable, 0 if none.
-// `field` is set when it is held in that field of a struct (`S { fd: fd }`, or a copy of such
-// a struct); otherwise the variable is a copy of the descriptor itself.
-fn fd_link_of(v: *mut Validator, rhs: *mut AstNode, field: *mut string) -> usize {
-    *field = "";
-    if rhs == (0).as(*mut AstNode) { return 0; }
-    if rhs.tag == NODE_STRUCT_INIT {
-        if starts_with(rhs.tok.slice, "__ErrorUnion") { return 0; }
-        let mut owner: usize = 0;
-        let mut held: usize = 0;
-        let mut f: *mut AstNode = rhs.left;
-        while f != (0).as(*mut AstNode) {
-            let o: i32 = fd_owner_idx(v, f.left);
-            if o >= 0 {
-                if v.vars[o.as(usize)].fd_source {
-                    held = held + 1;
-                    owner = o.as(usize) + 1;
-                    *field = f.tok.slice;
-                }
-            }
-            f = f.next;
-        }
-        // shortcut: a struct holding two descriptors is not linked, track per field if needed.
-        if held != 1 {
-            *field = "";
-            return 0;
-        }
-        return owner;
-    }
-    let o: i32 = fd_owner_idx(v, rhs);
-    if o < 0 { return 0; }
-    let ov: VarInfo = v.vars[o.as(usize)];
-    if ov.fd_source { return o.as(usize) + 1; }
-    if ov.fd_owner > 0 {
-        if rhs.tag == NODE_IDENT { // a copy of a struct that holds one
-            *field = ov.fd_field;
-            return ov.fd_owner;
-        }
-    }
-    return 0;
-}
-
-fn expr_is_fd_acq(fx: *mut FnEffects, expr: *mut AstNode) -> bool {
-    if expr == (0).as(*mut AstNode) { return false; }
-    if expr.tag == NODE_CALL { return fx_fd_returns(fx, expr.tok.slice); }
-    if expr.tag == NODE_CAST { return expr_is_fd_acq(fx, expr.left); }
-    return false;
-}
-
-// Moves the descriptor that rhs holds into the variable it is stored in: rhs is `u.value` of an
-// open error union, a try / catch temporary, or (into_tmp) anything stored into one. Returns
-// whether it moved. No user name starts with __.
-fn fd_take(v: *mut Validator, rhs: *mut AstNode, into_tmp: bool) -> bool {
-    let mut src: string = expr_err_union_value_base(rhs);
-    if src.len == 0 {
-        let id: string = expr_fd_ident(rhs);
-        if into_tmp || starts_with(id, "__err") { src = id; }
-    }
-    if src.len == 0 { return false; }
-    let i: i32 = validator_find_var(v, src);
-    if i < 0 { return false; }
-    if !v.vars[i.as(usize)].fd_open { return false; }
-    v.vars[i.as(usize)].fd_open = false;
-    // Moved out: a later `code` check on it must not re-open it.
-    v.vars[i.as(usize)].fd_source = false;
-    return true;
-}
-
-fn expr_err_union_value_base(expr: *mut AstNode) -> string {
-    let mut e: *mut AstNode = expr;
-    if e != (0).as(*mut AstNode) {
-        if e.tag == NODE_CAST { e = e.left; }
-    }
-    if e == (0).as(*mut AstNode) { return ""; }
-    if e.tag == NODE_FIELD_ACCESS {
-        if str_eq(e.tok.slice, "value") {
-            if e.left != (0).as(*mut AstNode) {
-                if e.left.tag == NODE_IDENT { return e.left.tok.slice; }
-            }
-        }
-    }
-    return "";
-}
-
-fn expr_fd_ident(expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    if expr.tag == NODE_IDENT { return expr.tok.slice; }
-    if expr.tag == NODE_CAST { return expr_fd_ident(expr.left); }
-    if expr.tag == NODE_STRUCT_INIT {
-        if starts_with(expr.tok.slice, "__ErrorUnion") {
-            let mut f: *mut AstNode = expr.left;
-            while f != (0).as(*mut AstNode) {
-                if str_eq(f.tok.slice, "value") { return expr_fd_ident(f.left); }
-                f = f.next;
-            }
-        }
-    }
-    return "";
-}
-
-fn is_zero_node(n: *mut AstNode) -> bool {
-    if n == (0).as(*mut AstNode) { return false; }
-    if n.tag == NODE_INT { return str_eq(n.tok.slice, "0"); }
-    return false;
-}
-
-fn is_neg_one_node(n: *mut AstNode) -> bool {
-    if n == (0).as(*mut AstNode) { return false; }
-    if n.tag == NODE_UNARY {
-        if n.tok.tag == TOK_MINUS {
-            if n.left != (0).as(*mut AstNode) {
-                if n.left.tag == NODE_INT { return str_eq(n.left.tok.slice, "1"); }
-            }
-        }
     }
     return false;
 }
@@ -2431,114 +2177,7 @@ fn apply_if_refinement(v: *mut Validator, cond: *mut AstNode, is_then: bool) -> 
         }
         return "";
     }
-    if cond.tag == NODE_BINARY {
-        // __errN.code != 0 / == 0 from desugared try / match
-        let mut eu_base: string = "";
-        let mut is_err_check: bool = false;
-        if cond.left != (0).as(*mut AstNode) {
-            if cond.left.tag == NODE_FIELD_ACCESS {
-                if str_eq(cond.left.tok.slice, "code") {
-                    if cond.left.left != (0).as(*mut AstNode) {
-                        if cond.left.left.tag == NODE_IDENT {
-                            if is_zero_node(cond.right) {
-                                eu_base = cond.left.left.tok.slice;
-                                if cond.tok.tag == TOK_NEQ { is_err_check = true; }
-                                if cond.tok.tag == TOK_EQEQ { is_err_check = false; }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if eu_base.len > 0 {
-            let mut op_valid: bool = false;
-            if is_err_check { op_valid = true; }
-            else if cond.tok.tag == TOK_EQEQ { op_valid = true; }
-            if op_valid {
-                let idx: i32 = validator_find_var(v, eu_base);
-                if idx >= 0 {
-                    if v.vars[idx.as(usize)].fd_source {
-                        let mut fail_branch: bool = is_then;
-                        if !is_err_check { fail_branch = !is_then; }
-                        if fail_branch {
-                            v.vars[idx.as(usize)].fd_open = false;
-                        } else if !v.vars[idx.as(usize)].fd_closed {
-                            v.vars[idx.as(usize)].fd_open = true;
-                        }
-                    }
-                }
-            }
-            return "";
-        }
-        // fd < 0 / fd <= -1 / fd >= 0 / fd > -1 (and swapped)
-        let mut fd_name: string = "";
-        let mut is_fail_if_true: bool = false;
-        let mut matched: bool = false;
-        if cond.left != (0).as(*mut AstNode) {
-            if cond.left.tag == NODE_IDENT {
-                fd_name = cond.left.tok.slice;
-                if cond.tok.tag == TOK_LT { if is_zero_node(cond.right) { is_fail_if_true = true; matched = true; } }
-                if cond.tok.tag == TOK_LTE { if is_neg_one_node(cond.right) { is_fail_if_true = true; matched = true; } }
-                if cond.tok.tag == TOK_GTE { if is_zero_node(cond.right) { is_fail_if_true = false; matched = true; } }
-                if cond.tok.tag == TOK_GT { if is_neg_one_node(cond.right) { is_fail_if_true = false; matched = true; } }
-            }
-        }
-        if !matched {
-            if cond.right != (0).as(*mut AstNode) {
-                if cond.right.tag == NODE_IDENT {
-                    fd_name = cond.right.tok.slice;
-                    if cond.tok.tag == TOK_GT { if is_zero_node(cond.left) { is_fail_if_true = true; matched = true; } }
-                    if cond.tok.tag == TOK_GTE { if is_neg_one_node(cond.left) { is_fail_if_true = true; matched = true; } }
-                    if cond.tok.tag == TOK_LTE { if is_zero_node(cond.left) { is_fail_if_true = false; matched = true; } }
-                    if cond.tok.tag == TOK_LT { if is_neg_one_node(cond.left) { is_fail_if_true = false; matched = true; } }
-                }
-            }
-        }
-        if matched {
-            let idx: i32 = validator_find_var(v, fd_name);
-            if idx >= 0 {
-                if v.vars[idx.as(usize)].fd_source {
-                    let mut fail_branch: bool = is_then;
-                    if !is_fail_if_true { fail_branch = !is_then; }
-                    if fail_branch {
-                        v.vars[idx.as(usize)].fd_open = false;
-                    } else if !v.vars[idx.as(usize)].fd_closed {
-                        v.vars[idx.as(usize)].fd_open = true;
-                    }
-                }
-            }
-        }
-    }
     return "";
-}
-
-// 'name', or for a compiler temporary the expression it holds the value of.
-fn print_fd_name(name: string) {
-    if starts_with(name, "__") {
-        print_str_raw("(the value of a try or catch expression)");
-        return;
-    }
-    print_str_raw("'");
-    print_str_raw(name);
-    print_str_raw("'");
-}
-
-fn check_fd_leaks_range(v: *mut Validator, lo: usize, hi: usize, tok: Token, ctx_msg: string) -> bool {
-    let mut i: usize = lo;
-    while i < hi {
-        if v.vars[i].fd_open {
-            print_src_loc(v.srcmap, tok);
-            print_str_raw("security error: file descriptor ");
-            print_fd_name(v.vars[i].name);
-            print_str_raw(" leaked ");
-            print_str_raw(ctx_msg);
-            print_str_raw(" without sys_close (CWE-775)\n");
-            v.has_error = true;
-            return false;
-        }
-        i = i + 1;
-    }
-    return true;
 }
 
 // At an exit of the function: what its parameters (the first variables) now hold besides
@@ -2819,17 +2458,6 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             v.has_error = true;
             return false;
         }
-        let mut let_fd_open: bool = expr_is_fd_acq(v.fx, stmt.left);
-        let mut let_fd_src: bool = let_fd_open;
-        // Out of `u.value`, or into or out of a try / catch temporary (#141): the descriptor moves.
-        if fd_take(v, stmt.left, starts_with(stmt.tok.slice, "__err")) {
-            let_fd_open = true;
-            let_fd_src = true;
-        }
-        // A copy of a tracked descriptor shares its owner's state (linear tracking, #86).
-        let mut let_fd_owner: usize = 0;
-        let mut let_fd_field: string = "";
-        if !let_fd_open { let_fd_owner = fd_link_of(v, stmt.left, &mut let_fd_field); }
         let let_cmd_taint: u32 = expr_taint(v, stmt.left, true);
         let let_path_taint: u32 = expr_taint(v, stmt.left, false);
         let let_deref: bool = points_to_local && pointee_holds_stack(v, stmt.left);
@@ -2853,13 +2481,8 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             borrowed_from_var: var_source,
             is_invalidated: false,
             is_mut: stmt.tok.tag == TOK_MUT,
-            fd_open: let_fd_open,
-            fd_closed: false,
-            fd_source: let_fd_src,
             cmd_taint: let_cmd_taint,
             path_taint: let_path_taint,
-            fd_owner: let_fd_owner,
-            fd_field: let_fd_field,
             arena_ref: let_arena_ref,
             stack_ref_kinds: let_srk,
             min_mut_depth: let_mmd,
@@ -3004,32 +2627,6 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
 
         if !is_direct_ident {
-            // s.f = fd: s holds the descriptor in field f, as after `S { f: fd }`.
-            if stmt.left.tag == NODE_FIELD_ACCESS {
-                if stmt.left.left != (0).as(*mut AstNode) {
-                    if stmt.left.left.tag == NODE_IDENT {
-                        let h_idx: i32 = validator_find_var(v, stmt.left.left.tok.slice);
-                        if h_idx >= 0 {
-                            let hi: usize = h_idx.as(usize);
-                            let mut sub: string = "";
-                            let o: usize = fd_link_of(v, stmt.right, &mut sub);
-                            if o > 0 {
-                                if sub.len == 0 { // the value is the descriptor itself
-                                    if o != hi + 1 {
-                                        v.vars[hi].fd_owner = o;
-                                        v.vars[hi].fd_field = stmt.left.tok.slice;
-                                    }
-                                }
-                            } else if v.vars[hi].fd_owner > 0 {
-                                if str_eq(v.vars[hi].fd_field, stmt.left.tok.slice) { // overwritten
-                                    v.vars[hi].fd_owner = 0;
-                                    v.vars[hi].fd_field = "";
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             // a[i] = x, s.f = x, *p = x: the variable at the root holds x as well as what it held.
             let rhs_ct: u32 = expr_taint(v, stmt.right, true);
             let rhs_pt: u32 = expr_taint(v, stmt.right, false);
@@ -3085,34 +2682,8 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if is_direct_ident {
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
             if lhs_idx >= 0 {
-                // `u catch d` assigns d to its value temporary only when u failed, and then that
-                // temporary holds no descriptor (#141); no user name starts with __.
-                if starts_with(stmt.left.tok.slice, "__err") { v.vars[lhs_idx.as(usize)].fd_open = false; }
-                if v.vars[lhs_idx.as(usize)].fd_open {
-                    print_src_loc(v.srcmap, stmt.tok);
-                    print_str_raw("security error: open file descriptor ");
-                    print_fd_name(stmt.left.tok.slice);
-                    print_str_raw(" overwritten without sys_close (CWE-775)\n");
-                    v.has_error = true;
-                    return false;
-                }
                 v.vars[lhs_idx.as(usize)].is_invalidated = false;
                 v.vars[lhs_idx.as(usize)].borrowed_from_arena = rhs_arena;
-                let mut new_fd_open: bool = expr_is_fd_acq(v.fx, stmt.right);
-                let mut new_fd_src: bool = new_fd_open;
-                if fd_take(v, stmt.right, false) {
-                    new_fd_open = true;
-                    new_fd_src = true;
-                }
-                v.vars[lhs_idx.as(usize)].fd_open = new_fd_open;
-                v.vars[lhs_idx.as(usize)].fd_closed = false;
-                v.vars[lhs_idx.as(usize)].fd_source = new_fd_src;
-                let mut new_fd_field: string = "";
-                let mut new_fd_owner: usize = 0;
-                if !new_fd_open { new_fd_owner = fd_link_of(v, stmt.right, &mut new_fd_field); }
-                if new_fd_owner == lhs_idx.as(usize) + 1 { new_fd_owner = 0; } // fd = fd
-                v.vars[lhs_idx.as(usize)].fd_owner = new_fd_owner;
-                v.vars[lhs_idx.as(usize)].fd_field = new_fd_field;
                 v.vars[lhs_idx.as(usize)].cmd_taint = expr_taint(v, stmt.right, true);
                 v.vars[lhs_idx.as(usize)].path_taint = expr_taint(v, stmt.right, false);
                 let mut new_var_borrow: string = "";
@@ -3290,24 +2861,6 @@ fn validate_return(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     k = k + 1;
                 }
             }
-            let ret_fd_name: string = expr_fd_ident(stmt.left);
-            if ret_fd_name.len > 0 {
-                let mut r_idx: i32 = validator_find_var(v, ret_fd_name);
-                if r_idx >= 0 {
-                    let rv: VarInfo = v.vars[r_idx.as(usize)];
-                    if rv.fd_owner > 0 {
-                        if rv.fd_field.len == 0 { r_idx = (rv.fd_owner - 1).as(i32); }
-                    }
-                }
-                if r_idx >= 0 {
-                    if v.vars[r_idx.as(usize)].fd_open {
-                        v.vars[r_idx.as(usize)].fd_open = false;
-                    }
-                }
-            }
-        }
-        if !check_fd_leaks_range(v, 0, v.vars_count, stmt.tok, "before return") {
-            return false;
         }
         return true;
 }
@@ -3315,22 +2868,8 @@ fn validate_return(v: *mut Validator, stmt: *mut AstNode) -> bool {
 fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if stmt == (0).as(*mut AstNode) { return true; }
 
-    if stmt.tag == NODE_BREAK {
-        if v.loop_depth > 0 {
-            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop break") {
-                return false;
-            }
-        }
-        return true;
-    }
-    if stmt.tag == NODE_CONTINUE {
-        if v.loop_depth > 0 {
-            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop continue") {
-                return false;
-            }
-        }
-        return true;
-    }
+    if stmt.tag == NODE_BREAK { return true; }
+    if stmt.tag == NODE_CONTINUE { return true; }
 
     if stmt.tag == NODE_LET { return validate_let(v, stmt); }
     if stmt.tag == NODE_ASSIGN { return validate_assign(v, stmt); }
@@ -3347,12 +2886,6 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 return false;
             }
             s = s.next;
-        }
-        if !block_always_returns(stmt) {
-            if !check_fd_leaks_range(v, prev_len, v.vars_count, stmt.tok, "at end of scope") {
-                if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth - 1; }
-                return false;
-            }
         }
         if stmt.is_unsafe { v.unsafe_depth = v.unsafe_depth - 1; }
         v.scope_depth = v.scope_depth - 1;
@@ -3404,14 +2937,6 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     // Expression stmt (arena reset/deinit effects of calls are applied in check_expr_use)
     v.stmt_expr = stmt;
     if !check_expr_use(v, stmt) { return false; }
-    if stmt.tag == NODE_CALL && expr_is_fd_acq(v.fx, stmt) {
-        print_src_loc(v.srcmap, stmt.tok);
-        print_str_raw("security error: file descriptor returned by '");
-        print_str_raw(stmt.tok.slice);
-        print_str_raw("' leaked (CWE-775)\n");
-        v.has_error = true;
-        return false;
-    }
     return true;
 }
 
@@ -3432,9 +2957,6 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             borrowed_from_var: "",
             is_invalidated: false,
             is_mut: false,
-            fd_open: false,
-            fd_closed: false,
-            fd_source: false,
         }],
         vars_count: 0,
         deinit_arenas: [""],
@@ -3490,9 +3012,6 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             borrowed_from_var: "",
             is_invalidated: false,
             is_mut: param_is_mut,
-            fd_open: false,
-            fd_closed: false,
-            fd_source: false,
             cmd_taint: param_taint,
             path_taint: param_taint,
         };
@@ -3510,7 +3029,6 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         stmt = stmt.next;
     }
     if !block_always_returns(body_block) {
-        if !check_fd_leaks_range(&mut v, 0, v.vars_count, f.tok, "at end of scope") { return false; }
         taint_record_exit(&mut v);
     }
     if v.has_error {
@@ -3524,6 +3042,9 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     if !cfg_verify(&mut cfg, snaps) {
         print_src_loc(m, f.tok);
         print("error: internal compiler error: invalid CFG invariant");
+        return false;
+    }
+    if !check_fd_cfg(f, &cfg, fx, m, snaps, true) {
         return false;
     }
     // Rewind scratch arena after per-function CFG verification.
