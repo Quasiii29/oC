@@ -10,6 +10,7 @@ import "compiler/typecheck.oc";
 import "compiler/cfg.oc";
 import "compiler/check_fd.oc";
 import "compiler/check_taint.oc";
+import "compiler/check_mem.oc";
 import "compiler/validate.oc";
 import "compiler/generics.oc";
 import "compiler/desugar.oc";

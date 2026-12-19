@@ -281,7 +281,7 @@ fn cfg_emit_sc_expr(b: *mut CfgBuilder, expr: *mut AstNode) {
         cfg_enter_block(b, merge_bb);
         return;
     }
-    cfg_emit(b, CFG_OP_EVAL, 0, 0, 0, expr);
+    cfg_emit(b, CFG_OP_EVAL, 0, 0, b.scope_depth.as(usize), expr);
 }
 
 fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
@@ -437,7 +437,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
             cfg_emit_sc_expr(b, stmt.left);
             fl = CFG_FLAG_RHS_SPLIT;
         }
-        cfg_emit(b, CFG_OP_STMT, fl, b.vars_count, 0, stmt);
+        cfg_emit(b, CFG_OP_STMT, fl, b.vars_count, b.scope_depth.as(usize), stmt);
         if b.vars_count < 512 { b.vars_count = b.vars_count + 1; }
         if b.vars_count > b.max_vars { b.max_vars = b.vars_count; }
         return;
@@ -449,7 +449,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
             cfg_emit_sc_expr(b, stmt.right);
             fl = CFG_FLAG_RHS_SPLIT;
         }
-        cfg_emit(b, CFG_OP_STMT, fl, 0, 0, stmt);
+        cfg_emit(b, CFG_OP_STMT, fl, 0, b.scope_depth.as(usize), stmt);
         return;
     }
 
@@ -459,7 +459,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
             cfg_emit_sc_expr(b, stmt.left);
             fl = CFG_FLAG_RHS_SPLIT;
         }
-        cfg_emit(b, CFG_OP_STMT, fl, 0, 0, stmt);
+        cfg_emit(b, CFG_OP_STMT, fl, 0, b.scope_depth.as(usize), stmt);
         return;
     }
 
@@ -467,7 +467,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
     if cfg_has_sc_call(stmt) {
         cfg_emit_sc_expr(b, stmt);
     } else {
-        cfg_emit(b, CFG_OP_STMT, 0, 0, 0, stmt);
+        cfg_emit(b, CFG_OP_STMT, 0, 0, b.scope_depth.as(usize), stmt);
     }
 }
 

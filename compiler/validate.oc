@@ -7,6 +7,7 @@ import "compiler/typecheck.oc";
 import "compiler/cfg.oc";
 import "compiler/check_fd.oc";
 import "compiler/check_taint.oc";
+import "compiler/check_mem.oc";
 
 // -------------------------------------------------------------
 // Compile-time Active Safety Validator (Escape, Arena, Taint, FD)
@@ -21,144 +22,6 @@ fn validator_find_var(v: *mut Validator, name: string) -> i32 {
         }
     }
     return -1;
-}
-
-fn validator_set_points_to_stack_local(v: *mut Validator, name: string, kinds: u8) {
-    let mut i: usize = v.vars_count;
-    while i > 0 {
-        i = i - 1;
-        if str_eq(v.vars[i].name, name) {
-            v.vars[i].points_to_stack_local = true;
-            if kinds == 0 { v.vars[i].stack_ref_kinds = 7; } else { v.vars[i].stack_ref_kinds = v.vars[i].stack_ref_kinds | kinds; }
-            return;
-        }
-    }
-}
-
-fn validator_is_arena_deinit(v: *mut Validator, name: string) -> bool {
-    let mut i: usize = 0;
-    while i < v.deinit_count {
-        if str_eq(v.deinit_arenas[i], name) {
-            return true;
-        }
-        i = i + 1;
-    }
-    return false;
-}
-
-fn validator_mark_deinit(v: *mut Validator, name: string) -> bool {
-    if validator_is_arena_deinit(v, name) { return true; }
-    if v.deinit_count >= 128 {
-        print("error: compiler limit: a function deinitializes more than 128 arenas");
-        v.has_error = true;
-        return false;
-    }
-    v.deinit_arenas[v.deinit_count] = name;
-    v.deinit_count = v.deinit_count + 1;
-    return true;
-}
-
-// What a variable borrows from is a list of arena names, "a0" or "a0,a1": after an `if` whose
-// branches assigned it from different arenas, or for an array or struct holding pointers from
-// several. A reset or deinit of any of them ends it.
-fn arena_list_has(list: string, name: string) -> bool {
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    while i <= list.len {
-        let mut at_end: bool = i == list.len;
-        if !at_end { at_end = list[i] == 44; } // ','
-        if at_end {
-            if str_eq(list[start..i], name) { return true; }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return false;
-}
-
-fn arena_list_union(v: *mut Validator, a: string, b: string) -> string {
-    if b.len == 0 { return a; }
-    if a.len == 0 { return b; }
-    let mut out: string = a;
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    while i <= b.len {
-        let mut at_end: bool = i == b.len;
-        if !at_end { at_end = b[i] == 44; }
-        if at_end {
-            let name: string = b[start..i];
-            if !arena_list_has(out, name) {
-                out = str_concat(v.arena, str_concat(v.arena, out, ","), name);
-            }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return out;
-}
-
-extern fn validator_is_arena_deinit(v: *mut Validator, name: string) -> bool;
-
-// The first arena of the list that is deinitialized, or "".
-fn arena_list_deinit(v: *mut Validator, list: string) -> string {
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    while i <= list.len {
-        let mut at_end: bool = i == list.len;
-        if !at_end { at_end = list[i] == 44; }
-        if at_end {
-            if i > start {
-                if validator_is_arena_deinit(v, list[start..i]) { return list[start..i]; }
-            }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return "";
-}
-
-fn validator_invalidate_arena(v: *mut Validator, arena_name: string) {
-    let mut i: usize = 0;
-    while i < v.vars_count {
-        if arena_list_has(v.vars[i].borrowed_from_arena, arena_name) {
-            v.vars[i].is_invalidated = true;
-            v.vars[i].borrowed_from_arena = arena_name; // the one named in the error
-        }
-        i = i + 1;
-    }
-}
-
-fn arena_list_subset(a: string, b: string) -> bool {
-    let mut start: usize = 0;
-    let mut i: usize = 0;
-    while i <= a.len {
-        let mut at_end: bool = i == a.len;
-        if !at_end { at_end = a[i] == 44; }
-        if at_end {
-            if i > start {
-                if !arena_list_has(b, a[start..i]) { return false; }
-            }
-            start = i + 1;
-        }
-        i = i + 1;
-    }
-    return true;
-}
-
-fn arena_list_eq(a: string, b: string) -> bool {
-    if !arena_list_subset(a, b) { return false; }
-    return arena_list_subset(b, a);
-}
-
-fn validator_invalidate_var(v: *mut Validator, var_name: string) {
-    let mut i: usize = 0;
-    while i < v.vars_count {
-        if arena_list_has(v.vars[i].borrowed_from_var, var_name) {
-            v.vars[i].is_invalidated = true;
-            v.vars[i].borrowed_from_var = var_name;
-        }
-        i = i + 1;
-    }
 }
 
 fn get_ident_name(expr: *mut AstNode) -> string {
@@ -176,141 +39,6 @@ fn get_underlying_address_of(expr: *mut AstNode) -> string {
     if expr.tag == NODE_ADDRESS_OF { return get_ident_name(expr.left); }
     if expr.tag == NODE_CAST { return get_underlying_address_of(expr.left); }
     return "";
-}
-
-
-// summary says its return value borrows from an arena argument. "" if none.
-fn get_arena_source(v: *mut Validator, expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    if expr.tag == NODE_CALL {
-        let mut all: string = "";
-        let mut arg: *mut AstNode = expr.left;
-        let mut ai: usize = 0;
-        while arg != (0).as(*mut AstNode) {
-            if fx_param_borrows(v.fx, expr.tok.slice, ai) {
-                let name: string = v_arena_arg_name(v, arg);
-                if name.len > 0 { all = arena_list_union(v, all, name); }
-            }
-            arg = arg.next;
-            ai = ai + 1;
-        }
-        return all;
-    }
-    if expr.tag == NODE_CAST { return get_arena_source(v, expr.left); }
-    return "";
-}
-
-fn get_expr_arena_borrow(v: *mut Validator, expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    let direct: string = get_arena_source(v, expr);
-    if expr.tag == NODE_CALL {
-        // trim(s), s2 = substr(s, ...): a view of an argument borrows what that argument does.
-        let mut all: string = direct;
-        let mut a: *mut AstNode = expr.left;
-        let mut ai: usize = 0;
-        while a != (0).as(*mut AstNode) {
-            if fx_param_views(v.fx, expr.tok.slice, ai) {
-                all = arena_list_union(v, all, get_expr_arena_borrow(v, a));
-            }
-            a = a.next;
-            ai = ai + 1;
-        }
-        return all;
-    }
-    if direct.len > 0 { return direct; }
-    if expr.tag == NODE_IDENT {
-        let idx: i32 = validator_find_var(v, expr.tok.slice);
-        if idx >= 0 {
-            return v.vars[idx.as(usize)].borrowed_from_arena;
-        }
-        return "";
-    }
-    if expr.tag == NODE_CAST { return get_expr_arena_borrow(v, expr.left); }
-    if expr.tag == NODE_SLICE { return get_expr_arena_borrow(v, expr.left); }
-    if expr.tag == NODE_STRUCT_INIT {
-        // A struct literal that stores an arena pointer (e.g. string { ptr: p, len: n })
-        // borrows from that arena just like the pointer does.
-        let mut all: string = "";
-        let mut f: *mut AstNode = expr.left;
-        while f != (0).as(*mut AstNode) {
-            all = arena_list_union(v, all, get_expr_arena_borrow(v, f.left));
-            f = f.next;
-        }
-        return all;
-    }
-    if expr.tag == NODE_ARRAY_INIT {
-        // An array literal holding an arena pointer borrows from that arena as a whole.
-        let mut all: string = "";
-        let mut el: *mut AstNode = expr.left;
-        while el != (0).as(*mut AstNode) {
-            all = arena_list_union(v, all, get_expr_arena_borrow(v, el));
-            el = el.next;
-        }
-        return all;
-    }
-    let mut is_load: bool = expr.tag == NODE_INDEX;
-    if expr.tag == NODE_FIELD_ACCESS { is_load = true; }
-    if expr.tag == NODE_DEREF { is_load = true; }
-    if is_load {
-        // Reading `a.buffer` on an Arena (or pointer to Arena) borrows from that arena.
-        if expr.tag == NODE_FIELD_ACCESS && str_eq(expr.tok.slice, "buffer") {
-            let mut abt: string = validator_expr_type(v, expr.left);
-            if is_ptr_type_name(abt) { abt = strip_ptr_type(abt); }
-            if str_eq(abt, "Arena") {
-                return v_arena_arg_name(v, expr.left);
-            }
-        }
-        // A pointer, string or struct read out of a local array or struct (ptrs[0], h.p)
-        // inherits what the aggregate borrows, and one read through a pointer (*slot, q[i],
-        // h.p with h a pointer) what the pointer leads to (#146). Scalars (s.len, bytes[i])
-        // carry no pointer.
-        let mut loaded_t: string = validator_stack_place_type(v, expr);
-        if loaded_t.len == 0 { loaded_t = validator_expr_type(v, expr); }
-        if loaded_t.len == 0 { return ""; }
-        if is_scalar_value_type(loaded_t) { return ""; }
-        if is_float_type_name(loaded_t) { return ""; }
-        if str_eq(loaded_t, "bool") { return ""; }
-        let root_idx: i32 = validator_find_var(v, get_ident_name(expr));
-        if root_idx < 0 { return ""; }
-        return v.vars[root_idx.as(usize)].borrowed_from_arena;
-    }
-    if expr.tag == NODE_ADDRESS_OF {
-        let id: string = get_ident_name(expr.left);
-        if id.len > 0 {
-            let idx: i32 = validator_find_var(v, id);
-            if idx >= 0 {
-                return v.vars[idx.as(usize)].borrowed_from_arena;
-            }
-        }
-        return get_expr_arena_borrow(v, expr.left);
-    }
-    if expr.tag == NODE_BINARY {
-        return arena_list_union(v, get_expr_arena_borrow(v, expr.left), get_expr_arena_borrow(v, expr.right));
-    }
-    return "";
-}
-
-// `buf[a..b]` on a local fixed-size array borrows the stack frame, like `&buf`. Returns the
-// array's name, or "" when `expr` is not such a slice.
-// Declared type of field `f_name` of struct `s_name` ("" if unknown).
-// False (after reporting at `at`) when struct or string `s_name` has no field `f_name`; true for
-// a base whose type is not known here.
-
-fn get_local_array_slice_source(v: *mut Validator, expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    if expr.tag != NODE_SLICE { return ""; }
-    if !starts_with(validator_stack_place_type(v, expr.left), "[") { return ""; }
-    return get_ident_name(expr.left);
-}
-
-// Lifetimes of memory, as scope depths: a local's block (parameters are at 0, the body's
-// outermost locals at 1; both live until the call returns), or -1 for memory that may outlive this call (what a parameter or an arena pointer points to,
-// or anything not known). A store of a stack reference into memory that outlives it escapes.
-
-fn min_depth(a: i64, b: i64) -> i64 {
-    if a == -1 || b == -1 { return -1; }
-    if a < b { return a; }
-    return b;
 }
 
 // x.f, x[i] and *x read or write through x, not inside it, when x is a pointer (x[i] also when
@@ -403,405 +131,6 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
     return true;
 }
 
-// The lifetime of the memory a place names (#126): a variable's own slot, part of a value, or
-// what a pointer points to.
-fn place_mem_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
-    let pl: PlaceInfo = analyze_place(v, e);
-    if pl.via_ptr != (0).as(*mut AstNode) { return pointee_depth(v, pl.via_ptr); }
-    if pl.root_idx < 0 { return -1; } // a top-level constant
-    return v.vars[pl.root_idx.as(usize)].scope_depth.as(i64);
-}
-
-// When `e` stores through a single pointer variable allocated from local arena(s),
-// returns the shallowest scope_depth of those arenas (or -1 if any is non-local or unknown).
-fn place_arena_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
-    let pl: PlaceInfo = analyze_place(v, e);
-    if pl.via_ptr == (0).as(*mut AstNode) { return -1; }
-    let mut p: *mut AstNode = pl.via_ptr;
-    while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
-    if p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") && !place_goes_through(v, p) {
-        p = p.left;
-        while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
-    }
-    if p == (0).as(*mut AstNode) || p.tag != NODE_IDENT { return -1; }
-    let pi: i32 = validator_find_var(v, p.tok.slice);
-    if pi < 0 { return -1; }
-    let ba: string = v.vars[pi.as(usize)].borrowed_from_arena;
-    if ba.len == 0 { return -1; }
-    let mut min_d: i64 = -1;
-    let mut st: usize = 0;
-    let mut k: usize = 0;
-    while k <= ba.len {
-        let mut at_end: bool = k == ba.len;
-        if !at_end { at_end = ba[k] == 44; }
-        if at_end {
-            if k > st {
-                let ai: i32 = validator_find_var(v, ba[st..k]);
-                if ai < 0 || !v.vars[ai.as(usize)].is_stack_local { return -1; }
-                let d: i64 = v.vars[ai.as(usize)].scope_depth.as(i64);
-                if min_d == -1 || d < min_d { min_d = d; }
-            }
-            st = k + 1;
-        }
-        k = k + 1;
-    }
-    return min_d;
-}
-
-// The lifetime of the memory the pointer, slice or string value `e` points to. A local that is
-// not known to point to this frame (a copy of a parameter, an arena pointer) may point anywhere;
-// so may a pointer read from memory (h.p) or returned by a call.
-fn pointee_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
-    if e == (0).as(*mut AstNode) { return -1; }
-    if e.tag == NODE_CAST { return pointee_depth(v, e.left); }
-    if e.tag == NODE_ADDRESS_OF { return place_mem_depth(v, e.left); }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i < 0 { return -1; }
-        let r: VarInfo = v.vars[i.as(usize)];
-        if !r.points_to_stack_local { return -1; }
-        let src: i32 = validator_find_var(v, r.borrowed_from_var);
-        if src >= 0 { return v.vars[src.as(usize)].scope_depth.as(i64); }
-        if starts_with(r.type_name, "__Slice__") || str_eq(r.type_name, "string") { return 1; }
-        return -1; // unknown pointee could outlive this frame
-    }
-    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "ptr") && !place_goes_through(v, e) {
-        return pointee_depth(v, e.left); // s.ptr of a slice or string s
-    }
-    return -1;
-}
-
-// Whether the memory `e` (a pointer, slice or string value) points to may hold pointers to this
-// frame's stack: what a value loaded through it can point to (#133).
-fn pointee_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
-    if e == (0).as(*mut AstNode) { return false; }
-    if e.tag == NODE_CAST { return pointee_holds_stack(v, e.left); }
-    if e.tag == NODE_ADDRESS_OF { return place_holds_stack(v, e.left); }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i < 0 { return false; }
-        if v.vars[i.as(usize)].deref_stack { return true; }
-        let bvar: string = v.vars[i.as(usize)].borrowed_from_var;
-        if bvar.len > 0 {
-            let mut st: usize = 0;
-            let mut k: usize = 0;
-            while k <= bvar.len {
-                let mut at_end: bool = k == bvar.len;
-                if !at_end { at_end = bvar[k] == 44; }
-                if at_end {
-                    if k > st {
-                        let bi: i32 = validator_find_var(v, bvar[st..k]);
-                        if bi >= 0 && v.vars[bi.as(usize)].points_to_stack_local { return true; }
-                    }
-                    st = k + 1;
-                }
-                k = k + 1;
-            }
-        }
-        return false;
-    }
-    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "ptr") && !place_goes_through(v, e) {
-        return pointee_holds_stack(v, e.left);
-    }
-    if e.tag == NODE_SLICE { // a[i..j]: of an array value, its contents; else through it
-        if starts_with(validator_expr_type(v, e.left), "[") { return place_holds_stack(v, e.left); }
-        return pointee_holds_stack(v, e.left);
-    }
-    if e.tag == NODE_STRUCT_INIT { // a slice literal: { ptr: ..., len: ... }
-        let mut f: *mut AstNode = e.left;
-        while f != (0).as(*mut AstNode) {
-            if str_eq(f.tok.slice, "ptr") { return pointee_holds_stack(v, f.left); }
-            f = f.next;
-        }
-    }
-    if e.tag == NODE_BINARY { return pointee_holds_stack(v, e.left); } // p + n
-    return contains_stack_ref(v, e).len > 0; // a call, a loaded pointer: as much as it can reach
-}
-
-// Whether the memory a place names holds pointers to this frame's stack.
-fn place_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
-    let pl: PlaceInfo = analyze_place(v, e);
-    if pl.via_ptr != (0).as(*mut AstNode) { return pointee_holds_stack(v, pl.via_ptr); }
-    if pl.root_idx >= 0 { return v.vars[pl.root_idx.as(usize)].points_to_stack_local; }
-    if pl.root_name.len > 0 { return false; } // a top-level constant
-    return true;
-}
-
-// Kinds of stack references held inside `expr`: bit 0=string, 1=*Arena, 2=other/unknown.
-fn expr_stack_ref_kinds(v: *mut Validator, expr: *mut AstNode) -> u8 {
-    if expr == (0).as(*mut AstNode) { return 0; }
-    if expr.tag == NODE_SLICE {
-        if get_local_array_slice_source(v, expr).len > 0 {
-            let et: string = validator_expr_type(v, expr);
-            if str_eq(et, "string") { return 1; }
-            return 4;
-        }
-        return expr_stack_ref_kinds(v, expr.left);
-    }
-    if expr.tag == NODE_ADDRESS_OF {
-        if contains_stack_ref(v, expr).len == 0 { return 0; }
-        let et: string = validator_expr_type(v, expr);
-        if fx_type_esc_kind(et) == 2 { return 2; }
-        return 4;
-    }
-    if expr.tag == NODE_IDENT {
-        let idx: i32 = validator_find_var(v, expr.tok.slice);
-        if idx < 0 { return 0; }
-        if !v.vars[idx.as(usize)].points_to_stack_local { return 0; }
-        let rk: u8 = v.vars[idx.as(usize)].stack_ref_kinds;
-        if rk == 0 { return 7; }
-        return rk;
-    }
-    if expr.tag == NODE_CAST {
-        let k: u8 = expr_stack_ref_kinds(v, expr.left);
-        if k == 0 { return 0; }
-        if k == 2 && fx_type_esc_kind(expr.type_name) != 2 { return 7; }
-        return k;
-    }
-    if expr.tag == NODE_STRUCT_INIT {
-        let mut rk: u8 = 0;
-        let mut f: *mut AstNode = expr.left;
-        while f != (0).as(*mut AstNode) {
-            rk = rk | expr_stack_ref_kinds(v, f.left);
-            f = f.next;
-        }
-        return rk;
-    }
-    if expr.tag == NODE_ARRAY_INIT {
-        let mut rk: u8 = 0;
-        let mut el: *mut AstNode = expr.left;
-        while el != (0).as(*mut AstNode) {
-            rk = rk | expr_stack_ref_kinds(v, el);
-            el = el.next;
-        }
-        return rk;
-    }
-    if contains_stack_ref(v, expr).len > 0 { return 7; }
-    return 0;
-}
-
-// Kinds of stack references readable THROUGH argument `arg` (for loose esc / esc_str / esc_arena).
-fn arg_pointee_stack_kinds(v: *mut Validator, arg: *mut AstNode) -> u8 {
-    let mut a: *mut AstNode = arg;
-    while a != (0).as(*mut AstNode) && a.tag == NODE_CAST { a = a.left; }
-    if a == (0).as(*mut AstNode) { return 7; }
-    if a.tag == NODE_ADDRESS_OF { return expr_stack_ref_kinds(v, a.left); }
-    if a.tag == NODE_IDENT {
-        let idx: i32 = validator_find_var(v, a.tok.slice);
-        if idx < 0 { return 0; }
-        let t: string = v.vars[idx.as(usize)].type_name;
-        if starts_with(t, "*") || starts_with(t, "&") || starts_with(t, "__Slice__") {
-            let bvar: string = v.vars[idx.as(usize)].borrowed_from_var;
-            let mut rk: u8 = 0;
-            if bvar.len > 0 {
-                let mut st: usize = 0;
-                let mut k: usize = 0;
-                while k <= bvar.len {
-                    let mut at_end: bool = k == bvar.len;
-                    if !at_end { at_end = bvar[k] == 44; }
-                    if at_end {
-                        if k > st {
-                            let bi: i32 = validator_find_var(v, bvar[st..k]);
-                            if bi >= 0 && v.vars[bi.as(usize)].points_to_stack_local {
-                                let brk: u8 = v.vars[bi.as(usize)].stack_ref_kinds;
-                                if brk == 0 { rk = rk | 7; } else { rk = rk | brk; }
-                            }
-                        }
-                        st = k + 1;
-                    }
-                    k = k + 1;
-                }
-            }
-            if rk == 0 && v.vars[idx.as(usize)].deref_stack { return 7; }
-            return rk;
-        }
-        return expr_stack_ref_kinds(v, a);
-    }
-    return expr_stack_ref_kinds(v, arg);
-}
-
-// Shallowest scope depth (0 = external/hidden mutable local, >=1 = local scope/arena) of
-// mutable memory reachable through `expr`. Returns 999999 for scalars, floats, and strings.
-fn expr_min_mut_depth(v: *mut Validator, expr: *mut AstNode, top_arg: bool) -> i64 {
-    if expr == (0).as(*mut AstNode) { return 999999; }
-    if expr.tag == NODE_INT || expr.tag == NODE_FLOAT || expr.tag == NODE_BOOL || expr.tag == NODE_STRING { return 999999; }
-    if expr.tag == NODE_BINARY || expr.tag == NODE_UNARY { return 999999; }
-    let et: string = validator_expr_type(v, expr);
-    if is_scalar_value_type(et) || is_float_type_name(et) || str_eq(et, "string") { return 999999; }
-    if expr.tag == NODE_CAST { return expr_min_mut_depth(v, expr.left, top_arg); }
-    if expr.tag == NODE_ADDRESS_OF {
-        if !top_arg && str_eq(expr.type_name, "mut") {
-            let tt: string = validator_expr_type(v, expr.left);
-            if !type_contains_arena(v.gen.decls, v.program, tt) && fx_can_point(tt) {
-                return 0; // &mut local pointer-holder stored in a struct/var: esc callee could hide a stack ref in it
-            }
-        }
-        return expr_min_mut_depth(v, expr.left, false);
-    }
-    if expr.tag == NODE_SLICE || expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF {
-        return expr_min_mut_depth(v, expr.left, false);
-    }
-    if expr.tag == NODE_IDENT {
-        let idx: i32 = validator_find_var(v, expr.tok.slice);
-        if idx < 0 { return 0; }
-        let vi: VarInfo = v.vars[idx.as(usize)];
-        if !vi.is_stack_local && vi.scope_depth == 0 { return 0; }
-        let mut d: i64 = vi.min_mut_depth;
-        if vi.scope_depth.as(i64) < d { d = vi.scope_depth.as(i64); }
-        if vi.borrowed_from_arena.len > 0 {
-            let mut st: usize = 0;
-            let mut k: usize = 0;
-            while k <= vi.borrowed_from_arena.len {
-                let mut at_end: bool = k == vi.borrowed_from_arena.len;
-                if !at_end { at_end = vi.borrowed_from_arena[k] == 44; }
-                if at_end {
-                    if k > st {
-                        let ai: i32 = validator_find_var(v, vi.borrowed_from_arena[st..k]);
-                        if ai < 0 || !v.vars[ai.as(usize)].is_stack_local { return 0; }
-                        let ad: i64 = v.vars[ai.as(usize)].scope_depth.as(i64);
-                        if ad < d { d = ad; }
-                    }
-                    st = k + 1;
-                }
-                k = k + 1;
-            }
-        }
-        if vi.borrowed_from_var.len > 0 {
-            let mut st: usize = 0;
-            let mut k: usize = 0;
-            while k <= vi.borrowed_from_var.len {
-                let mut at_end: bool = k == vi.borrowed_from_var.len;
-                if !at_end { at_end = vi.borrowed_from_var[k] == 44; }
-                if at_end {
-                    if k > st {
-                        let bi: i32 = validator_find_var(v, vi.borrowed_from_var[st..k]);
-                        if bi < 0 { return 0; }
-                        let bd: i64 = v.vars[bi.as(usize)].min_mut_depth;
-                        if bd < d { d = bd; }
-                    }
-                    st = k + 1;
-                }
-                k = k + 1;
-            }
-        }
-        return d;
-    }
-    if expr.tag == NODE_STRUCT_INIT {
-        let mut d: i64 = 999999;
-        let mut f: *mut AstNode = expr.left;
-        while f != (0).as(*mut AstNode) {
-            let fd: i64 = expr_min_mut_depth(v, f.left, false);
-            if fd < d { d = fd; }
-            f = f.next;
-        }
-        return d;
-    }
-    if expr.tag == NODE_ARRAY_INIT {
-        let mut d: i64 = 999999;
-        let mut el: *mut AstNode = expr.left;
-        while el != (0).as(*mut AstNode) {
-            let ed: i64 = expr_min_mut_depth(v, el, false);
-            if ed < d { d = ed; }
-            el = el.next;
-        }
-        return d;
-    }
-    if expr.tag == NODE_CALL {
-        let mut known: bool = fx_lookup(v.fx, expr.tok.slice) >= 0;
-        if str_eq(expr.tok.slice, "arena_alloc") || str_eq(expr.tok.slice, "arena_new") || str_eq(expr.tok.slice, "arena_slice") || str_eq(expr.tok.slice, "arena_try_new") || str_eq(expr.tok.slice, "arena_try_slice") || str_eq(expr.tok.slice, "arena_init") {
-            known = true;
-        }
-        if !known { return 0; }
-        let mut d: i64 = v.scope_depth.as(i64);
-        let mut a: *mut AstNode = expr.left;
-        let mut ai: usize = 0;
-        while a != (0).as(*mut AstNode) {
-            let ta: bool = !fx_param_views_addr(v.fx, expr.tok.slice, ai);
-            let ad: i64 = expr_min_mut_depth(v, a, ta);
-            if ad < d { d = ad; }
-            a = a.next;
-            ai = ai + 1;
-        }
-        return d;
-    }
-    return 0;
-}
-
-// A stack reference was stored into the place `e`: what holds it now holds a stack pointer.
-fn mark_place_holds_stack(v: *mut Validator, e: *mut AstNode, kinds: u8) {
-    let mut rk: u8 = kinds;
-    if rk == 0 { rk = 7; }
-    let pl: PlaceInfo = analyze_place(v, e);
-    if pl.via_ptr == (0).as(*mut AstNode) {
-        if pl.root_idx >= 0 {
-            v.vars[pl.root_idx.as(usize)].points_to_stack_local = true;
-            v.vars[pl.root_idx.as(usize)].stack_ref_kinds = v.vars[pl.root_idx.as(usize)].stack_ref_kinds | rk;
-        }
-        return;
-    }
-    // through a pointer: it, and the local it was taken from if known, now reach a stack pointer
-    // shortcut: a slice of a local array does not record the array; its loads stay tracked through the slice only.
-    let mut p: *mut AstNode = pl.via_ptr;
-    while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
-    if p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") { p = p.left; }
-    if p == (0).as(*mut AstNode) { return; }
-    if p.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, p.tok.slice);
-        if i >= 0 {
-            v.vars[i.as(usize)].deref_stack = true;
-            let src: i32 = validator_find_var(v, v.vars[i.as(usize)].borrowed_from_var);
-            if src >= 0 {
-                v.vars[src.as(usize)].points_to_stack_local = true;
-                v.vars[src.as(usize)].stack_ref_kinds = v.vars[src.as(usize)].stack_ref_kinds | rk;
-            }
-        }
-    } else if p.tag == NODE_ADDRESS_OF {
-        mark_place_holds_stack(v, p.left, rk);
-    }
-}
-
-// The memory a callee can store into through argument `arg` (#117, #126), as a lifetime: for
-// `&mut x` the place x, and when x is itself a pointer or slice also what it points to (the
-// callee may store through it: pp[0].v = v); for a pointer or slice argument what it points to.
-// -2: not something a callee can store through.
-fn store_target_depth(v: *mut Validator, arg: *mut AstNode) -> i64 {
-    let mut a: *mut AstNode = arg;
-    while a.tag == NODE_CAST { a = a.left; } // (&mut buf).as(*mut u8)
-    if a.tag == NODE_ADDRESS_OF {
-        if a == arg && !str_eq(a.type_name, "mut") { return -2; }
-        let d: i64 = place_mem_depth(v, a.left);
-        let t: string = validator_expr_type(v, a.left);
-        let mut holds_ptr: bool = starts_with(t, "*") || starts_with(t, "&") || starts_with(t, "__Slice__");
-        if str_eq(t, "string") { holds_ptr = true; }
-        if holds_ptr { return min_depth(d, pointee_depth(v, a.left)); }
-        return d;
-    }
-    let t: string = validator_expr_type(v, arg);
-    if !starts_with(t, "*mut ") && !starts_with(t, "&mut ") && !starts_with(t, "__Slice__") { return -2; }
-    return pointee_depth(v, a);
-}
-
-// &x, &x.f, x[..], or a pointer local to a stack value x that holds no stack pointers itself:
-// only a callee that stores this address (not values read through it) can make it escape.
-fn is_stack_address(v: *mut Validator, arg: *mut AstNode) -> bool {
-    let mut a: *mut AstNode = arg;
-    while a.tag == NODE_CAST { a = a.left; }
-    if a.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, a.tok.slice);
-        if i < 0 { return false; }
-        let t: string = v.vars[i.as(usize)].type_name;
-        if !starts_with(t, "*") && !starts_with(t, "&") && !starts_with(t, "__Slice__") { return false; }
-        if !v.vars[i.as(usize)].points_to_stack_local { return false; }
-        if v.vars[i.as(usize)].borrowed_from_var.len == 0 { return false; }
-        return !pointee_holds_stack(v, a);
-    }
-    if a.tag != NODE_ADDRESS_OF && a.tag != NODE_SLICE { return false; }
-    let i: i32 = validator_find_var(v, fx_root_name(a.left));
-    if i < 0 { return false; }
-    if v.vars[i.as(usize)].points_to_stack_local { return false; }
-    return v.vars[i.as(usize)].is_stack_local;
-}
-
 // x[i], read or written: i must be an integer (#111, #115). A struct, string, array or
 // pointer index reached gcc on C, and native used its bits as a number.
 fn check_index_type(v: *mut Validator, expr: *mut AstNode) -> bool {
@@ -831,200 +160,6 @@ fn check_bound_type(v: *mut Validator, b: *mut AstNode, at: Token) -> bool {
     if is_float_type_name(t) || str_eq(t, "bool") { print_str_raw("; convert it with .as(usize)"); }
     print_str_raw("\n");
     v.has_error = true;
-    return false;
-}
-
-fn contains_stack_ref(v: *mut Validator, expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    if expr.tag == NODE_SLICE {
-        let arr: string = get_local_array_slice_source(v, expr);
-        if arr.len > 0 { return arr; }
-        return contains_stack_ref(v, expr.left);
-    }
-    if expr.tag == NODE_ADDRESS_OF {
-        let id: string = get_ident_name(expr.left);
-        if id.len > 0 {
-            let idx: i32 = validator_find_var(v, id);
-            if idx >= 0 {
-                if v.vars[idx.as(usize)].is_stack_local { return id; }
-            }
-        }
-        return "";
-    }
-    if expr.tag == NODE_IDENT {
-        let id: string = expr.tok.slice;
-        let idx: i32 = validator_find_var(v, id);
-        if idx >= 0 {
-            if v.vars[idx.as(usize)].points_to_stack_local { return id; }
-        }
-        return "";
-    }
-    if expr.tag == NODE_CAST { return contains_stack_ref(v, expr.left); }
-    if expr.tag == NODE_STRUCT_INIT {
-        let mut f: *mut AstNode = expr.left;
-        while f != (0).as(*mut AstNode) {
-            let s: string = contains_stack_ref(v, f.left);
-            if s.len > 0 { return s; }
-            f = f.next;
-        }
-        return "";
-    }
-    if expr.tag == NODE_ARRAY_INIT {
-        let mut el: *mut AstNode = expr.left;
-        while el != (0).as(*mut AstNode) {
-            let s: string = contains_stack_ref(v, el);
-            if s.len > 0 { return s; }
-            el = el.next;
-        }
-        return "";
-    }
-    if expr.tag == NODE_CALL {
-        if str_eq(expr.tok.slice, "arena_alloc") { return ""; }
-        if str_eq(expr.tok.slice, "lexer_next") { return ""; }
-        if str_eq(expr.tok.slice, "read_file") { return ""; }
-        if str_eq(expr.tok.slice, "write_file") { return ""; }
-        if str_eq(expr.tok.slice, "sys_read") { return ""; }
-        if str_eq(expr.tok.slice, "sys_write") { return ""; }
-        if str_eq(expr.tok.slice, "sys_open") { return ""; }
-        if str_eq(expr.tok.slice, "sys_close") { return ""; }
-        if str_eq(expr.tok.slice, "sys_chmod") { return ""; }
-        if str_eq(expr.tok.slice, "sys_unlink") { return ""; }
-        if str_eq(expr.tok.slice, "sys_connect") { return ""; }
-        if str_eq(expr.tok.slice, "sys_bind") { return ""; }
-        if str_eq(expr.tok.slice, "sys_listen") { return ""; }
-        if str_eq(expr.tok.slice, "sys_accept") { return ""; }
-        if str_eq(expr.tok.slice, "sys_setsockopt_timeo") { return ""; }
-        if str_eq(expr.tok.slice, "sys_setsockopt_reuseaddr") { return ""; }
-        if str_eq(expr.tok.slice, "sys_net_read") { return ""; }
-        if str_eq(expr.tok.slice, "sys_net_write") { return ""; }
-        if str_eq(expr.tok.slice, "sys_net_close") { return ""; }
-        if str_eq(expr.tok.slice, "sys_getrandom") { return ""; }
-        if str_eq(expr.tok.slice, "sys_bss") { return ""; }
-        if str_eq(expr.tok.slice, "__lin_accept") { return ""; }
-        if str_eq(expr.tok.slice, "__lin_setsockopt") { return ""; }
-        if str_eq(expr.tok.slice, "__lin_sendto") { return ""; }
-        if str_eq(expr.tok.slice, "__lin_recvfrom") { return ""; }
-        if str_eq(expr.tok.slice, "win_call5") { return ""; }
-        if str_eq(expr.tok.slice, "win_call5_i32") { return ""; }
-        if str_eq(expr.tok.slice, "sys_rmdir") { return ""; }
-        if str_eq(expr.tok.slice, "system") { return ""; }
-        let has_def: bool = fx_lookup(v.fx, expr.tok.slice) >= 0;
-        let mut a: *mut AstNode = expr.left;
-        let mut ai: usize = 0;
-        while a != (0).as(*mut AstNode) {
-            // `&mut arena` passed to a function whose result points into that arena is not
-            // a stack reference: the result is tracked as an arena borrow instead, valid
-            // wherever the arena is (get_arena_source). For defined functions, only arguments
-            // that flow into the return value (fx_param_views) can escape via the call result.
-            if !fx_param_borrows(v.fx, expr.tok.slice, ai) {
-                let mut can_ret_arg: bool = true;
-                if has_def {
-                    can_ret_arg = fx_param_views(v.fx, expr.tok.slice, ai);
-                    if is_stack_address(v, a) { can_ret_arg = fx_param_views_addr(v.fx, expr.tok.slice, ai); }
-                }
-                if can_ret_arg {
-                    let s: string = contains_stack_ref(v, a);
-                    if s.len > 0 { return s; }
-                }
-            }
-            a = a.next;
-            ai = ai + 1;
-        }
-        return "";
-    }
-    let mut load: bool = expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX;
-    if expr.tag == NODE_DEREF { load = true; }
-    if load {
-        // Read through a pointer or slice: it points to the stack only if that memory holds
-        // stack pointers, not merely because the container is on the stack (#133).
-        if place_goes_through(v, expr) {
-            if !pointee_holds_stack(v, expr.left) { return ""; }
-        }
-        return contains_stack_ref(v, expr.left);
-    }
-    if expr.tag == NODE_BINARY {
-        if expr.tok.tag == TOK_EQEQ { return ""; }
-        if expr.tok.tag == TOK_NEQ { return ""; }
-        if expr.tok.tag == TOK_LT { return ""; }
-        if expr.tok.tag == TOK_LTE { return ""; }
-        if expr.tok.tag == TOK_GT { return ""; }
-        if expr.tok.tag == TOK_GTE { return ""; }
-        let s1: string = contains_stack_ref(v, expr.left);
-        if s1.len > 0 { return s1; }
-        return contains_stack_ref(v, expr.right);
-    }
-    if expr.tag == NODE_UNARY { return contains_stack_ref(v, expr.left); }
-    return "";
-}
-
-// Arena-owning local referenced by a struct/slice literal or variable copy (e.g. Ref { p: &mut a }, arr[0..2]).
-fn expr_arena_ref(v: *mut Validator, expr: *mut AstNode) -> string {
-    if expr == (0).as(*mut AstNode) { return ""; }
-    if expr.tag == NODE_STRUCT_INIT {
-        let sr: string = contains_stack_ref(v, expr);
-        if sr.len > 0 {
-            let sr_i: i32 = validator_find_var(v, sr);
-            if sr_i >= 0 {
-                if type_contains_arena(v.gen.decls, v.program, v.vars[sr_i.as(usize)].type_name) {
-                    return sr;
-                }
-                if v.vars[sr_i.as(usize)].arena_ref.len > 0 {
-                    return v.vars[sr_i.as(usize)].arena_ref;
-                }
-                let bv: string = v.vars[sr_i.as(usize)].borrowed_from_var;
-                if bv.len > 0 {
-                    let bi: i32 = validator_find_var(v, bv);
-                    if bi >= 0 && type_contains_arena(v.gen.decls, v.program, v.vars[bi.as(usize)].type_name) {
-                        return bv;
-                    }
-                }
-            }
-        }
-        return "";
-    }
-    if expr.tag == NODE_IDENT {
-        let ri: i32 = validator_find_var(v, expr.tok.slice);
-        if ri >= 0 { return v.vars[ri.as(usize)].arena_ref; }
-    }
-    return "";
-}
-
-// For a call whose result points into what an argument points to (fz_slot(&mut b) returning
-// &mut b.v: the callee's views summary), the local that argument is rooted in, so the result's
-// pointee lives as long as that local. With several, the one in the outermost scope (the
-// longest-lived target is the safe guess). "" if no viewed argument is rooted in a local.
-fn view_call_origin(v: *mut Validator, e: *mut AstNode) -> string {
-    if e == (0).as(*mut AstNode) { return ""; }
-    if e.tag == NODE_CAST { return view_call_origin(v, e.left); }
-    if e.tag != NODE_CALL { return ""; }
-    let mut best: string = "";
-    let mut best_depth: u32 = 0;
-    let mut a: *mut AstNode = e.left;
-    let mut ai: usize = 0;
-    while a != (0).as(*mut AstNode) {
-        if fx_param_views(v.fx, e.tok.slice, ai) {
-            let o: string = contains_stack_ref(v, a);
-            let oi: i32 = validator_find_var(v, o);
-            if oi >= 0 {
-                let d: u32 = v.vars[oi.as(usize)].scope_depth;
-                if best.len == 0 || d < best_depth {
-                    best = o;
-                    best_depth = d;
-                }
-            }
-        }
-        a = a.next;
-        ai = ai + 1;
-    }
-    return best;
-}
-
-fn is_bytes_view_call(e: *mut AstNode) -> bool {
-    if e == (0).as(*mut AstNode) { return false; }
-    if e.tag != NODE_CALL { return false; }
-    if starts_with(e.tok.slice, "bytes_from_array") { return true; }
-    if str_eq(e.tok.slice, "bytes_sub") { return true; }
-    if str_eq(e.tok.slice, "bytes_view") { return true; }
     return false;
 }
 
@@ -1065,20 +200,7 @@ fn check_binary_use(v: *mut Validator, expr: *mut AstNode) -> bool {
             side = expr.right;
         }
         if !check_expr_use(v, expr.left) { return false; }
-        if v.snaps == (0).as(*mut Arena) { return check_expr_use(v, expr.right); }
-        // The right side may not run: afterwards, join the states with and without it,
-        // as for an `if` without `else` (a sys_close there may not have happened).
-        let mark: usize = v.snaps.offset;
-        let depth: usize = v.snap_depth;
-        let skipped: *mut VSnap = vsnap_alloc(v, expr.tok);
-        if skipped.as(usize) == 0 { return false; }
-        vsnap_take(v, skipped);
-        if !check_expr_use(v, expr.right) { return false; }
-        vsnap_join(v, skipped);
-        // Rewind snapshot arena to saved mark after short-circuit branch check.
-        unsafe { v.snaps.offset = mark; }
-        v.snap_depth = depth;
-        return true;
+        return check_expr_use(v, expr.right);
     }
     let mut bitwise: bool = expr.tok.tag == TOK_AMP;
     if expr.tok.tag == TOK_PIPE { bitwise = true; }
@@ -1207,25 +329,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         }
         if idx >= 0 {
             let i: usize = idx.as(usize);
-            if v.vars[i].is_invalidated {
-                if v.vars[i].borrowed_from_var.len > 0 {
-                    print_src_loc(v.srcmap, expr.tok);
-                    print_err_ref_invalidated(expr.tok.slice, v.vars[i].borrowed_from_var);
-                    v.has_error = true;
-                    return false;
-                }
-                print_src_loc(v.srcmap, expr.tok);
-                print_err_uaf_reset(expr.tok.slice, v.vars[i].borrowed_from_arena);
-                v.has_error = true;
-                return false;
-            }
-            let dead: string = arena_list_deinit(v, v.vars[i].borrowed_from_arena);
-            if dead.len > 0 {
-                print_src_loc(v.srcmap, expr.tok);
-                print_err_uaf_deinit(expr.tok.slice, dead);
-                v.has_error = true;
-                return false;
-            }
             expr.var_id = (i + 1).as(u16);
             expr.resolved_type = v.vars[i].type_name;
         }
@@ -1283,178 +386,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 }
             }
         }
-        let mut out_arg: *mut AstNode = expr.left;
-        let mut oi: usize = 0;
-        while out_arg != (0).as(*mut AstNode) {
-            if fx_param_outs(v.fx, expr.tok.slice, oi) != 0 {
-                // split_once(line, "=", &mut kv): kv now holds views of line.
-                let tgt_name: string = fx_root_name(out_arg);
-                let tgt_idx: i32 = validator_find_var(v, tgt_name);
-                if tgt_idx >= 0 {
-                    let mut src: *mut AstNode = expr.left;
-                    while src != (0).as(*mut AstNode) {
-                        if src != out_arg {
-                            let b: string = get_expr_arena_borrow(v, src);
-                            v.vars[tgt_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[tgt_idx.as(usize)].borrowed_from_arena, b);
-                        }
-                        src = src.next;
-                    }
-                }
-            }
-            out_arg = out_arg.next;
-            oi = oi + 1;
-        }
-        // put(&mut slot, &mut a), where put stores memory of a's arena through its first
-        // parameter: slot now borrows a (#146).
-        let mut aa: *mut AstNode = expr.left;
-        let mut ai2: usize = 0;
-        while aa != (0).as(*mut AstNode) {
-            let b: u32 = fx_param_out_allocs(v.fx, expr.tok.slice, ai2);
-            if b != 0 {
-                let t_idx: i32 = validator_find_var(v, fx_root_name(aa));
-                if t_idx >= 0 {
-                    let mut aj: *mut AstNode = expr.left;
-                    let mut j: u32 = 0;
-                    while aj != (0).as(*mut AstNode) && j < 16 {
-                        if ((b >> j) & 1) != 0 {
-                            let a_name: string = v_arena_arg_name(v, aj);
-                            if a_name.len > 0 {
-                                v.vars[t_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[t_idx.as(usize)].borrowed_from_arena, a_name);
-                            }
-                        }
-                        aj = aj.next;
-                        j = j + 1;
-                    }
-                }
-            }
-            aa = aa.next;
-            ai2 = ai2 + 1;
-        }
-        // A call may store one argument into what another points to (keep(b, v) doing
-        // b.v = v): a stack reference stored that way must not outlive its frame or block.
-        // Defined functions say which pointer parameters they store through (fx_param_outs).
-        let call_has_def: bool = fx_lookup(v.fx, expr.tok.slice) >= 0;
-        let mut call_min_d: i64 = 999999;
-        let mut ma: *mut AstNode = expr.left;
-        while ma != (0).as(*mut AstNode) {
-            let md: i64 = expr_min_mut_depth(v, ma, true);
-            if md < call_min_d { call_min_d = md; }
-            ma = ma.next;
-        }
-        if call_has_def { // a callee that may keep an argument where no parameter names it (#138)
-            let fs: usize = fx_lookup(v.fx, expr.tok.slice).as(usize);
-            let mut ea: *mut AstNode = expr.left;
-            let mut ei: u32 = 0;
-            while ea != (0).as(*mut AstNode) && ei < 16 {
-                // The argument itself, or an address into it, stored where the caller can't name it.
-                let mut hit: bool = ((v.fx.esc_addr[fs] >> ei) & 1) != 0;
-                let mut loose_hit: bool = false;
-                if !hit && !is_stack_address(v, ea) {
-                    let rk: u8 = arg_pointee_stack_kinds(v, ea);
-                    if ((v.fx.esc[fs] >> ei) & 1) != 0 { loose_hit = true; }
-                    if !loose_hit && ((v.fx.esc_str[fs] >> ei) & 1) != 0 && (rk & 1) != 0 { loose_hit = true; }
-                    if !loose_hit && ((v.fx.esc_arena[fs] >> ei) & 1) != 0 && (rk & 2) != 0 { loose_hit = true; }
-                }
-                if hit || loose_hit {
-                    let origin: string = contains_stack_ref(v, ea);
-                    if origin.len > 0 {
-                        let mut may_outlive: bool = true;
-                        if !hit {
-                            let oi: i32 = validator_find_var(v, origin);
-                            if oi >= 0 && call_min_d >= v.vars[oi.as(usize)].scope_depth.as(i64) {
-                                may_outlive = false;
-                            }
-                        }
-                        if may_outlive {
-                            print_src_loc(v.srcmap, expr.tok);
-                            print_str_raw("error: borrowed argument '");
-                            print_str_raw(origin);
-                            print_str_raw("' does not live long enough ('");
-                            print_str_raw(expr.tok.slice);
-                            print_str_raw("' may store it through a pointer that outlives it)\n");
-                            v.has_error = true;
-                            return false;
-                        }
-                    }
-                }
-                ea = ea.next;
-                ei = ei + 1;
-            }
-        }
-        // Any mutable argument may receive a shallower pointer from sibling arguments during the call.
-        if call_min_d < 999999 {
-            let mut ua: *mut AstNode = expr.left;
-            while ua != (0).as(*mut AstNode) {
-                let ut: string = validator_expr_type(v, ua);
-                if !is_scalar_value_type(ut) && !is_float_type_name(ut) && !str_eq(ut, "string") {
-                    let ui: i32 = validator_find_var(v, fx_root_name(ua));
-                    if ui >= 0 && call_min_d < v.vars[ui.as(usize)].min_mut_depth {
-                        v.vars[ui.as(usize)].min_mut_depth = call_min_d;
-                    }
-                }
-                ua = ua.next;
-            }
-        }
-        let mut tgt_arg: *mut AstNode = expr.left;
-        let mut ti: usize = 0;
-        while tgt_arg != (0).as(*mut AstNode) {
-            let is_mut_ref: bool = tgt_arg.tag == NODE_ADDRESS_OF && str_eq(tgt_arg.type_name, "mut");
-            let tgt_name: string = fx_root_name(tgt_arg);
-            if is_mut_ref {
-                if tgt_name.len > 0 { validator_invalidate_var(v, tgt_name); }
-            }
-            // bit k: argument k (or, in stores_addr, its address) may be stored through this one
-            let mut stores: u32 = 0;
-            let mut stores_addr: u32 = 0;
-            if is_mut_ref { stores = 0xffffffff; stores_addr = 0xffffffff; }
-            if call_has_def {
-                stores = fx_param_outs(v.fx, expr.tok.slice, ti);
-                stores_addr = fx_param_outs_addr(v.fx, expr.tok.slice, ti);
-            }
-            let tgt_depth: i64 = store_target_depth(v, tgt_arg);
-            if stores != 0 && tgt_depth >= -1 {
-                let tgt_idx: i32 = validator_find_var(v, tgt_name);
-                let mut src: *mut AstNode = expr.left;
-                let mut si: u32 = 0;
-                while src != (0).as(*mut AstNode) {
-                    let mut mask: u32 = stores;
-                    if is_stack_address(v, src) { mask = stores_addr; }
-                    let mut stored: bool = src != tgt_arg;
-                    if si < 32 && ((mask >> si) & 1) == 0 { stored = false; }
-                    if stored {
-                        let mut origin: string = contains_stack_ref(v, src);
-                        let mut escapes: bool = false;
-                        if origin.len > 0 {
-                            let o_idx: i32 = validator_find_var(v, origin);
-                            if o_idx >= 0 {
-                                escapes = tgt_depth == -1;
-                                if v.vars[o_idx.as(usize)].scope_depth.as(i64) > tgt_depth { escapes = true; }
-                            }
-                        } else if is_mut_ref && tgt_idx >= 0 {
-                            // a pointer into an arena that ends with an inner block: what counts is
-                            // where the arena lives, not the variable holding the pointer (#146)
-                            origin = get_ident_name(src);
-                            if src.tag == NODE_ADDRESS_OF { origin = get_ident_name(src.left); }
-                            let s_idx: i32 = validator_find_var(v, origin);
-                            if s_idx >= 0 {
-                                escapes = arena_list_deeper(v, v.vars[s_idx.as(usize)].borrowed_from_arena, v.vars[tgt_idx.as(usize)].scope_depth);
-                            }
-                        }
-                        if escapes {
-                            print_src_loc(v.srcmap, expr.tok);
-                            print_err_borrow_escape(origin, tgt_name);
-                            v.has_error = true;
-                            return false;
-                        }
-                    }
-                    src = src.next;
-                    si = si + 1;
-                }
-            }
-            tgt_arg = tgt_arg.next;
-            ti = ti + 1;
-        }
-
         let mut a: *mut AstNode = expr.left;
         while a != (0).as(*mut AstNode) {
             if !check_expr_use(v, a) { return false; }
@@ -1497,38 +428,6 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 prm = prm.next;
                 arg_v = arg_v.next;
             }
-        }
-
-        // The call may reset or deinit an arena passed to it, directly or through its callees.
-        let mut ea: *mut AstNode = expr.left;
-        let mut ei: usize = 0;
-        while ea != (0).as(*mut AstNode) {
-            let eff: u8 = fx_param_effect(v.fx, expr.tok.slice, ei);
-            if eff > 0 {
-                let a_name: string = v_arena_arg_name(v, ea);
-                if a_name.len > 0 {
-                    let mut st: usize = 0;
-                    let mut k: usize = 0;
-                    while k <= a_name.len {
-                        let mut at_end: bool = k == a_name.len;
-                        if !at_end { at_end = a_name[k] == 44; }
-                        if at_end {
-                            if k > st {
-                                let one_a: string = a_name[st..k];
-                                if eff == 2 {
-                                    if !validator_mark_deinit(v, one_a) { return false; }
-                                } else {
-                                    validator_invalidate_arena(v, one_a);
-                                }
-                            }
-                            st = k + 1;
-                        }
-                        k = k + 1;
-                    }
-                }
-            }
-            ea = ea.next;
-            ei = ei + 1;
         }
         return true;
     }
@@ -1714,233 +613,37 @@ fn validator_type_int_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
     return true;
 }
 
-// The part of the validator state that differs between paths: per variable, whether it is
-// invalidated and what it borrows from; and the deinitialized arenas. An `if` checks each
-// branch from the state before it and then joins them; a loop joins the states at its head.
-struct VSnap {
-    inv: [512]bool,
-    arenas: [512]string,
-    vars: [512]string,
-    srk: [512]u8,
-    mmd: [512]i64,
-    deinit: [128]string,
-    deinit_count: usize,
-}
-
-fn vsnap_take(v: *mut Validator, s: *mut VSnap) {
-    let mut i: usize = 0;
-    while i < v.vars_count {
-        s.inv[i] = v.vars[i].is_invalidated;
-        s.arenas[i] = v.vars[i].borrowed_from_arena;
-        s.vars[i] = v.vars[i].borrowed_from_var;
-        s.srk[i] = v.vars[i].stack_ref_kinds;
-        s.mmd[i] = v.vars[i].min_mut_depth;
-        i = i + 1;
-    }
-    i = 0;
-    while i < v.deinit_count {
-        s.deinit[i] = v.deinit_arenas[i];
-        i = i + 1;
-    }
-    s.deinit_count = v.deinit_count;
-}
-
-fn vsnap_restore(v: *mut Validator, s: *VSnap) {
-    let mut i: usize = 0;
-    while i < v.vars_count {
-        v.vars[i].is_invalidated = s.inv[i];
-        v.vars[i].borrowed_from_arena = s.arenas[i];
-        v.vars[i].borrowed_from_var = s.vars[i];
-        v.vars[i].stack_ref_kinds = s.srk[i];
-        v.vars[i].min_mut_depth = s.mmd[i];
-        i = i + 1;
-    }
-    i = 0;
-    while i < s.deinit_count {
-        v.deinit_arenas[i] = s.deinit[i];
-        i = i + 1;
-    }
-    v.deinit_count = s.deinit_count;
-}
-
-// Current state := current joined with s: what is invalid or deinitialized on either path is
-// afterwards, and a variable may borrow from the arenas of both paths.
-fn vsnap_join(v: *mut Validator, s: *VSnap) {
-    let mut i: usize = 0;
-    while i < v.vars_count {
-        if s.inv[i] { v.vars[i].is_invalidated = true; }
-        v.vars[i].borrowed_from_arena = arena_list_union(v, v.vars[i].borrowed_from_arena, s.arenas[i]);
-        v.vars[i].borrowed_from_var = arena_list_union(v, v.vars[i].borrowed_from_var, s.vars[i]);
-        v.vars[i].stack_ref_kinds = v.vars[i].stack_ref_kinds | s.srk[i];
-        if s.mmd[i] < v.vars[i].min_mut_depth { v.vars[i].min_mut_depth = s.mmd[i]; }
-        i = i + 1;
-    }
-    i = 0;
-    while i < s.deinit_count {
-        validator_mark_deinit(v, s.deinit[i]);
-        i = i + 1;
-    }
-}
-
-fn vsnap_changed(v: *mut Validator, s: *VSnap, n: usize) -> bool {
-    if v.deinit_count != s.deinit_count { return true; }
-    let mut i: usize = 0;
-    while i < n {
-        if v.vars[i].is_invalidated != s.inv[i] { return true; }
-        if !arena_list_eq(v.vars[i].borrowed_from_arena, s.arenas[i]) { return true; }
-        if !arena_list_eq(v.vars[i].borrowed_from_var, s.vars[i]) { return true; }
-        if v.vars[i].stack_ref_kinds != s.srk[i] { return true; }
-        if v.vars[i].min_mut_depth != s.mmd[i] { return true; }
-        i = i + 1;
-    }
-    return false;
-}
-
-// True if control never falls out of the end of `block` (return, break, continue, or all-exiting if/block).
-fn block_always_returns(block: *mut AstNode) -> bool {
-    if block == (0).as(*mut AstNode) { return false; }
-    if block.tag == NODE_RETURN { return true; }
-    if block.tag == NODE_BREAK { return true; }
-    if block.tag == NODE_CONTINUE { return true; }
-    if block.tag == NODE_BLOCK {
-        let mut cur: *mut AstNode = block.left;
-        while cur != (0).as(*mut AstNode) {
-            if block_always_returns(cur) { return true; }
-            cur = cur.next;
-        }
-        return false;
-    }
-    if block.tag == NODE_IF {
-        let mut ic: *mut AstNode = block;
-        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
-            if ic.right == (0).as(*mut AstNode) { return false; }
-            if ic.right.next == (0).as(*mut AstNode) { return false; }
-            if !block_always_returns(ic.right) { return false; }
-            ic = ic.right.next;
-        }
-        return block_always_returns(ic);
-    }
-    return false;
-}
-
 extern fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool;
 
-fn vsnap_limit_err(v: *mut Validator, at: Token) {
-    print_src_loc(v.srcmap, at);
-    print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
-    print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
-    print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
-    v.has_error = true;
-}
-
-// An `if` / `else if` chain (iterated on the else-if spine so long matches use O(1) stack
-// frames and 2 VSnaps while enforcing the same 1024-branch limit, #164, #179).
+// An `if` / `else if` chain iterated on the spine (O(1) stack frames, no branch nesting limit;
+// path-sensitive FD, taint, and arena/borrow lifetime checks run over the per-function CFG).
 fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
-    let mark: usize = v.snaps.offset;
-    let depth: usize = v.snap_depth;
-    let acc: *mut VSnap = vsnap_alloc(v, stmt.tok);
-    if acc.as(usize) == 0 { return false; }
-    let before: *mut VSnap = vsnap_alloc(v, stmt.tok);
-    if before.as(usize) == 0 { return false; }
-    v.snap_depth = depth;
-    let mut has_acc: bool = false;
     let mut cur: *mut AstNode = stmt;
-    let mut arm_count: usize = 0;
     while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
         if !check_expr_use(v, cur.left) { return false; }
-        if depth + arm_count + 2 > 1024 {
-            vsnap_limit_err(v, cur.tok);
-            return false;
-        }
-        v.snap_depth = depth + arm_count + 2;
-        vsnap_take(v, before);
-        let ok_then: bool = validate_stmt(v, cur.right);
-        if !ok_then { return false; }
-        if !block_always_returns(cur.right) {
-            if !has_acc {
-                vsnap_take(v, acc);
-                has_acc = true;
-            } else {
-                vsnap_join(v, acc);
-                vsnap_take(v, acc);
-            }
-        }
-        vsnap_restore(v, before);
-        arm_count = arm_count + 1;
-        v.snap_depth = depth + arm_count;
+        let saved_vars: usize = v.vars_count;
+        if !validate_stmt(v, cur.right) { return false; }
+        v.vars_count = saved_vars;
         if cur.right != (0).as(*mut AstNode) {
             cur = cur.right.next;
         } else {
             cur = (0).as(*mut AstNode);
         }
     }
-    let mut else_returns: bool = false;
     if cur != (0).as(*mut AstNode) {
-        let ok_else: bool = validate_stmt(v, cur);
-        if !ok_else { return false; }
-        else_returns = block_always_returns(cur);
+        let saved_vars: usize = v.vars_count;
+        if !validate_stmt(v, cur) { return false; }
+        v.vars_count = saved_vars;
     }
-    if else_returns {
-        if has_acc { vsnap_restore(v, acc); }
-    } else if has_acc {
-        vsnap_join(v, acc);
-    }
-    // Rewind snapshot arena to saved mark after if-statement merge.
-    unsafe { v.snaps.offset = mark; }
-    v.snap_depth = depth;
     return true;
-}
-
-// Room for one snapshot in v.snaps; null (with an error at `at`) when nesting exhausts it.
-// Each branch the checkers are inside holds one: an `if` while it checks its `else`, a loop,
-// the right side of && / ||. Every arm of a match and every `else if` is lowered into the
-// `else` of the one before, so a long match or if chain nests as deeply as it is long.
-fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
-    // At most 1024 live at once so every build of the compiler stops at the same place with
-    // the same message.
-    if v.snap_depth < 1024 {
-        let r: *mut VSnap!MemError = arena_try_new<VSnap>(v.snaps);
-        match r {
-            Ok(p) => {
-                v.snap_depth = v.snap_depth + 1;
-                return p;
-            }
-            Err(_) => {}
-        }
-    }
-    vsnap_limit_err(v, at);
-    return (0).as(*mut VSnap);
 }
 
 fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
-    // Iterate until the join at the loop head reaches a fixed point.
     let pre_vars_len: usize = v.vars_count;
-    if v.loop_depth < 32 {
-        v.loop_var_marks[v.loop_depth] = pre_vars_len;
-        v.loop_depth = v.loop_depth + 1;
-    }
-    let mark: usize = v.snaps.offset;
-    let depth: usize = v.snap_depth;
-    let head: *mut VSnap = vsnap_alloc(v, stmt.tok);
-    if head.as(usize) == 0 { return false; }
-    let mut running: bool = true;
-    while running {
-        vsnap_take(v, head);
-        if !check_expr_use(v, stmt.left) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
-        if !validate_stmt(v, stmt.right) { if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; } return false; }
-        v.vars_count = pre_vars_len;
-        if block_always_returns(stmt.right) {
-            vsnap_restore(v, head);
-            break;
-        }
-        vsnap_join(v, head);
-        running = vsnap_changed(v, head, pre_vars_len);
-    }
-    if v.loop_depth > 0 { v.loop_depth = v.loop_depth - 1; }
-    // Rewind snapshot arena to saved mark after while-loop fixed point.
-    unsafe { v.snaps.offset = mark; }
-    v.snap_depth = depth;
-    return true;
+    if !check_expr_use(v, stmt.left) { return false; }
+    let ok: bool = validate_stmt(v, stmt.right);
+    v.vars_count = pre_vars_len;
+    return ok;
 }
 
 // Split out of validate_stmt so recursive block/if frames stay small at -O0 (#179).
@@ -1984,72 +687,6 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
         if !validator_check_conversion(v, inferred_type, stmt.left, "a variable initializer") { return false; }
 
-        let mut points_to_local: bool = false;
-        let arena_source: string = get_expr_arena_borrow(v, stmt.left);
-
-        let src_name: string = get_underlying_address_of(stmt.left);
-        if src_name.len > 0 {
-            let idx: i32 = validator_find_var(v, src_name);
-            if idx >= 0 {
-                if v.vars[idx.as(usize)].is_stack_local {
-                    points_to_local = true;
-                }
-            }
-        } else {
-            let mut id: string = "";
-            if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_IDENT { id = stmt.left.tok.slice; }
-            if id.len > 0 {
-                let idx: i32 = validator_find_var(v, id);
-                if idx >= 0 {
-                    if v.vars[idx.as(usize)].points_to_stack_local {
-                        points_to_local = true;
-                    }
-                }
-            } else if contains_stack_ref(v, stmt.left).len > 0 { // a load: what it reads (#133)
-                if !is_scalar_value_type(inferred_type) {
-                    points_to_local = true;
-                }
-            }
-        }
-
-        let mut var_source: string = "";
-        let mut is_addr_of: bool = false;
-        let mut init_unwrapped: *mut AstNode = stmt.left;
-        while init_unwrapped != (0).as(*mut AstNode) && init_unwrapped.tag == NODE_CAST { init_unwrapped = init_unwrapped.left; }
-        if init_unwrapped != (0).as(*mut AstNode) {
-            if init_unwrapped.tag == NODE_ADDRESS_OF {
-                is_addr_of = true;
-            }
-        }
-        if is_addr_of {
-            var_source = get_ident_name(init_unwrapped.left);
-            if init_unwrapped.left != (0).as(*mut AstNode) && init_unwrapped.left.tag != NODE_IDENT {
-                let vs_idx: i32 = validator_find_var(v, var_source);
-                if vs_idx >= 0 && v.vars[vs_idx.as(usize)].borrowed_from_var.len > 0 {
-                    var_source = v.vars[vs_idx.as(usize)].borrowed_from_var;
-                }
-            }
-        } else {
-            let id: string = get_ident_name(stmt.left);
-            if id.len > 0 {
-                let idx: i32 = validator_find_var(v, id);
-                if idx >= 0 {
-                    if v.vars[idx.as(usize)].borrowed_from_var.len > 0 {
-                        var_source = v.vars[idx.as(usize)].borrowed_from_var;
-                    }
-                }
-            }
-            if var_source.len == 0 {
-                if points_to_local {
-                    if is_bytes_view_call(stmt.left) {
-                        var_source = contains_stack_ref(v, stmt.left);
-                    } else {
-                        var_source = view_call_origin(v, stmt.left);
-                    }
-                }
-            }
-        }
-
         // A name is declared once per block (docs/syntax.html, scope rules); `let _ = e;`
         // discards e and may repeat.
         if !str_eq(stmt.tok.slice, "_") {
@@ -2073,30 +710,12 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             v.has_error = true;
             return false;
         }
-        let let_deref: bool = points_to_local && pointee_holds_stack(v, stmt.left);
-        let let_arena_ref: string = expr_arena_ref(v, stmt.left);
-        let mut let_srk: u8 = 0;
-        if points_to_local {
-            let_srk = expr_stack_ref_kinds(v, stmt.left);
-            if let_srk == 0 { let_srk = 7; }
-        }
-        let mut let_mmd: i64 = v.scope_depth.as(i64);
-        let init_mmd: i64 = expr_min_mut_depth(v, stmt.left, false);
-        if init_mmd < let_mmd { let_mmd = init_mmd; }
         v.vars[v.vars_count] = VarInfo {
             name: stmt.tok.slice,
             type_name: inferred_type,
             scope_depth: v.scope_depth,
             is_stack_local: true,
-            points_to_stack_local: points_to_local,
-            deref_stack: let_deref,
-            borrowed_from_arena: arena_source,
-            borrowed_from_var: var_source,
-            is_invalidated: false,
             is_mut: stmt.tok.tag == TOK_MUT,
-            arena_ref: let_arena_ref,
-            stack_ref_kinds: let_srk,
-            min_mut_depth: let_mmd,
         };
         v.vars_count = v.vars_count + 1;
         stmt.var_id = v.vars_count.as(u16);
@@ -2140,6 +759,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
             } else {
                 if !check_expr_use(v, stmt.left) { return false; }
             }
+            if !check_place_writable(v, stmt.left, stmt.tok) { return false; }
         } else {
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
             if lhs_idx < 0 && program_find_global(v.program, stmt.left.tok.slice) != (0).as(*mut AstNode) {
@@ -2160,231 +780,6 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
             }
         }
         stamp_place(v, stmt.left);
-
-        let mut src_opt: string = get_underlying_address_of(stmt.right);
-        if src_opt.len == 0 { src_opt = get_local_array_slice_source(v, stmt.right); }
-        let tgt_opt: string = get_ident_name(stmt.left);
-        let mut val_ident: string = ""; // x = y; a load (y.f, y[i]) is judged by what it reads
-        if stmt.right != (0).as(*mut AstNode) && stmt.right.tag == NODE_IDENT { val_ident = stmt.right.tok.slice; }
-        if !is_direct_ident {
-            if !check_place_writable(v, stmt.left, stmt.tok) { return false; }
-            // A store through a pointer, slice or string writes what it points to (#126): a local
-            // copy of a pointer parameter or a pointer held in a struct may point outside the frame.
-            let rt: string = validator_expr_type(v, stmt.right);
-            if !is_scalar_value_type(rt) && !is_float_type_name(rt) {
-                let held: string = contains_stack_ref(v, stmt.right);
-                let h_idx: i32 = validator_find_var(v, held);
-                if h_idx >= 0 {
-                    let pd: i64 = place_mem_depth(v, stmt.left);
-                    if pd == -1 || v.vars[h_idx.as(usize)].scope_depth.as(i64) > pd {
-                        print_src_loc(v.srcmap, stmt.tok);
-                        print("error: borrowed pointer escapes enclosing scope");
-                        v.has_error = true;
-                        return false;
-                    }
-                    mark_place_holds_stack(v, stmt.left, expr_stack_ref_kinds(v, stmt.right));
-                }
-            }
-        }
-        let rhs_arena: string = get_expr_arena_borrow(v, stmt.right);
-
-        if rhs_arena.len > 0 {
-            if tgt_opt.len > 0 {
-                let t_idx: i32 = validator_find_var(v, tgt_opt);
-                let mut start: usize = 0;
-                let mut k: usize = 0;
-                while k <= rhs_arena.len { // each arena the value may borrow from
-                    let mut at_end: bool = k == rhs_arena.len;
-                    if !at_end { at_end = rhs_arena[k] == 44; }
-                    if at_end {
-                        if t_idx < 0 { break; }
-                        let one: string = rhs_arena[start..k];
-                        start = k + 1;
-                        let a_idx: i32 = validator_find_var(v, one);
-                        let mut arena_depth: u32 = v.scope_depth;
-                        // An arena the caller passed in outlives this call, like any target the
-                        // caller passed in; only an arena owned by this function can die first.
-                        let mut arena_is_local: bool = true;
-                        if a_idx >= 0 {
-                            arena_depth = v.vars[a_idx.as(usize)].scope_depth;
-                            arena_is_local = v.vars[a_idx.as(usize)].is_stack_local;
-                        }
-                        let mut cross_escape: bool = false;
-                        if !is_direct_ident {
-                            let mut pd: i64 = place_mem_depth(v, stmt.left);
-                            if pd == -1 { pd = place_arena_depth(v, stmt.left); }
-                            if pd == -1 {
-                                cross_escape = arena_is_local;
-                            } else if pd < arena_depth.as(i64) {
-                                cross_escape = true;
-                            }
-                        } else {
-                            if v.vars[t_idx.as(usize)].scope_depth < arena_depth {
-                                cross_escape = true;
-                            } else if !v.vars[t_idx.as(usize)].is_stack_local {
-                                cross_escape = arena_is_local;
-                            }
-                        }
-                        if cross_escape {
-                            print_src_loc(v.srcmap, stmt.tok);
-                            print_err_cross_arena(one, tgt_opt);
-                            v.has_error = true;
-                            return false;
-                        }
-                    }
-                    k = k + 1;
-                }
-            }
-        }
-
-        if !is_direct_ident {
-            // a[i] = x, s.f = x, *p = x: the variable at the root holds x as well as what it held.
-            let st_idx: i32 = validator_find_var(v, fx_root_name(stmt.left));
-            if st_idx >= 0 {
-                let si: usize = st_idx.as(usize);
-                let rhs_mmd: i64 = expr_min_mut_depth(v, stmt.right, false);
-                if rhs_mmd < v.vars[si].min_mut_depth { v.vars[si].min_mut_depth = rhs_mmd; }
-            }
-        }
-
-        if !is_direct_ident {
-            // ptrs[i] = arena_alloc(...) or h.p = ...: storing an arena pointer into a local
-            // array or struct makes the whole aggregate borrow from that arena. Storing it
-            // through a pointer (*slot = p, q[i] = p, h.f = p with h a pointer) does the same
-            // for the pointer: what it leads to now holds p, so after p's arena is reset, reading
-            // through it is a use after free (#146).
-            if rhs_arena.len > 0 {
-                let agg_idx: i32 = validator_find_var(v, tgt_opt);
-                if agg_idx >= 0 {
-                    // It keeps borrowing from what it held before: other elements still point there.
-                    v.vars[agg_idx.as(usize)].borrowed_from_arena = arena_list_union(v, v.vars[agg_idx.as(usize)].borrowed_from_arena, rhs_arena);
-                }
-            }
-        }
-
-        if is_direct_ident {
-            let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
-            if lhs_idx >= 0 {
-                v.vars[lhs_idx.as(usize)].is_invalidated = false;
-                v.vars[lhs_idx.as(usize)].borrowed_from_arena = rhs_arena;
-                let mut new_var_borrow: string = "";
-                let mut rhs_unwrapped: *mut AstNode = stmt.right;
-                while rhs_unwrapped != (0).as(*mut AstNode) && rhs_unwrapped.tag == NODE_CAST { rhs_unwrapped = rhs_unwrapped.left; }
-                if rhs_unwrapped != (0).as(*mut AstNode) {
-                    if rhs_unwrapped.tag == NODE_ADDRESS_OF {
-                        new_var_borrow = get_ident_name(rhs_unwrapped.left);
-                        if rhs_unwrapped.left != (0).as(*mut AstNode) && rhs_unwrapped.left.tag != NODE_IDENT {
-                            let vs_i: i32 = validator_find_var(v, new_var_borrow);
-                            if vs_i >= 0 && v.vars[vs_i.as(usize)].borrowed_from_var.len > 0 {
-                                new_var_borrow = v.vars[vs_i.as(usize)].borrowed_from_var;
-                            }
-                        }
-                    } else if rhs_unwrapped.tag == NODE_CALL {
-                        new_var_borrow = view_call_origin(v, rhs_unwrapped);
-                    } else if val_ident.len > 0 {
-                        let vi: i32 = validator_find_var(v, val_ident);
-                        if vi >= 0 {
-                            new_var_borrow = v.vars[vi.as(usize)].borrowed_from_var;
-                        }
-                    }
-                }
-                v.vars[lhs_idx.as(usize)].borrowed_from_var = new_var_borrow;
-                v.vars[lhs_idx.as(usize)].arena_ref = expr_arena_ref(v, stmt.right);
-                let mut new_mmd: i64 = v.vars[lhs_idx.as(usize)].scope_depth.as(i64);
-                let rhs_mmd2: i64 = expr_min_mut_depth(v, stmt.right, false);
-                if rhs_mmd2 < new_mmd { new_mmd = rhs_mmd2; }
-                v.vars[lhs_idx.as(usize)].min_mut_depth = new_mmd;
-                v.vars[lhs_idx.as(usize)].points_to_stack_local = false;
-                v.vars[lhs_idx.as(usize)].stack_ref_kinds = 0;
-                v.vars[lhs_idx.as(usize)].deref_stack = false;
-                if stmt.right != (0).as(*mut AstNode) && pointee_holds_stack(v, stmt.right) && contains_stack_ref(v, stmt.right).len > 0 {
-                    v.vars[lhs_idx.as(usize)].deref_stack = true; // p = &y, with y holding stack pointers
-                }
-            }
-        }
-
-        if src_opt.len > 0 {
-            let s_idx: i32 = validator_find_var(v, src_opt);
-            if s_idx >= 0 {
-                if tgt_opt.len > 0 {
-                    let t_idx: i32 = validator_find_var(v, tgt_opt);
-                    if t_idx >= 0 {
-                        let mut ptr_escape: bool = false;
-                        if v.vars[t_idx.as(usize)].scope_depth < v.vars[s_idx.as(usize)].scope_depth {
-                            ptr_escape = true;
-                        } else if !v.vars[t_idx.as(usize)].is_stack_local {
-                            if v.vars[s_idx.as(usize)].is_stack_local {
-                                ptr_escape = true;
-                            }
-                        }
-                        if ptr_escape {
-                            print_src_loc(v.srcmap, stmt.tok);
-                            print("error: borrowed pointer escapes enclosing scope");
-                            v.has_error = true;
-                            return false;
-                        }
-                    }
-                }
-                if v.vars[s_idx.as(usize)].is_stack_local {
-                    if tgt_opt.len > 0 {
-                        validator_set_points_to_stack_local(v, tgt_opt, expr_stack_ref_kinds(v, stmt.right));
-                    }
-                }
-            }
-        } else if val_ident.len > 0 {
-            let val_idx: i32 = validator_find_var(v, val_ident);
-            if val_idx >= 0 {
-                if v.vars[val_idx.as(usize)].points_to_stack_local {
-                    if tgt_opt.len > 0 {
-                        let t_idx: i32 = validator_find_var(v, tgt_opt);
-                        if t_idx >= 0 {
-                            let mut val_escape: bool = false;
-                            if v.vars[t_idx.as(usize)].scope_depth < v.vars[val_idx.as(usize)].scope_depth {
-                                val_escape = true;
-                            } else if !v.vars[t_idx.as(usize)].is_stack_local {
-                                val_escape = true;
-                            }
-                            if val_escape {
-                                print_src_loc(v.srcmap, stmt.tok);
-                            print("error: borrowed pointer escapes enclosing scope");
-                                v.has_error = true;
-                                return false;
-                            }
-                        }
-                        validator_set_points_to_stack_local(v, tgt_opt, v.vars[val_idx.as(usize)].stack_ref_kinds);
-                    }
-                }
-            }
-        } else if fx_can_point(validator_expr_type(v, stmt.right)) {
-            // b.v = id(buf[..]), b.v = S { p: &x }, ...: whatever stack memory the value holds.
-            let call_src: string = contains_stack_ref(v, stmt.right);
-            if call_src.len > 0 {
-                let s_idx2: i32 = validator_find_var(v, call_src);
-                if s_idx2 >= 0 {
-                    if tgt_opt.len > 0 {
-                        let t_idx2: i32 = validator_find_var(v, tgt_opt);
-                        if t_idx2 >= 0 {
-                            let mut cesc: bool = false;
-                            if v.vars[t_idx2.as(usize)].scope_depth < v.vars[s_idx2.as(usize)].scope_depth {
-                                cesc = true;
-                            } else if !v.vars[t_idx2.as(usize)].is_stack_local {
-                                if v.vars[s_idx2.as(usize)].is_stack_local { cesc = true; }
-                                if v.vars[s_idx2.as(usize)].points_to_stack_local { cesc = true; }
-                            }
-                            if cesc {
-                                print_src_loc(v.srcmap, stmt.tok);
-                                print("error: borrowed pointer escapes enclosing scope");
-                                v.has_error = true;
-                                return false;
-                            }
-                        }
-                        if v.vars[s_idx2.as(usize)].is_stack_local {
-                            validator_set_points_to_stack_local(v, tgt_opt, expr_stack_ref_kinds(v, stmt.right));
-                        }
-                    }
-                }
-            }
-        }
         return true;
 }
 
@@ -2392,50 +787,6 @@ fn validate_return(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if stmt.left != (0).as(*mut AstNode) {
             if !check_expr_use(v, stmt.left) { return false; }
             if !validator_check_conversion(v, v.ret_type, stmt.left, "a return value") { return false; }
-            let mut src_name: string = contains_stack_ref(v, stmt.left);
-            if stmt.left.tag == NODE_CALL {
-                // `return f(&mut local)` where f returns a number or bool: nothing to escape.
-                let callee: *mut AstNode = validator_find_fn(v, stmt.left.tok.slice);
-                if callee != (0).as(*mut AstNode) {
-                    if is_scalar_value_type(callee.type_name) { src_name = ""; }
-                }
-            }
-            if src_name.len > 0 {
-                print_src_loc(v.srcmap, stmt.tok);
-                print_err_ret_local(src_name);
-                v.has_error = true;
-                return false;
-            }
-            let arena_name: string = get_expr_arena_borrow(v, stmt.left);
-            if arena_name.len > 0 {
-                let mut start: usize = 0;
-                let mut k: usize = 0;
-                while k <= arena_name.len {
-                    let mut at_end: bool = k == arena_name.len;
-                    if !at_end { at_end = arena_name[k] == 44; }
-                    if at_end {
-                        if k > start {
-                            let one: string = arena_name[start..k];
-                            let a_idx: i32 = validator_find_var(v, one);
-                            if a_idx >= 0 {
-                                // A local pointer to an arena (`let b: *mut Arena = a;`) is not
-                                // a local arena: what it points to lives elsewhere.
-                                let a_ty: string = v.vars[a_idx.as(usize)].type_name;
-                                let mut holds_arena: bool = v.vars[a_idx.as(usize)].is_stack_local;
-                                if a_ty.len > 0 && (a_ty[0] == 42 || a_ty[0] == 38) { holds_arena = false; } // '*', '&'
-                                if holds_arena {
-                                    print_src_loc(v.srcmap, stmt.tok);
-                                    print_err_ret_arena(one);
-                                    v.has_error = true;
-                                    return false;
-                                }
-                            }
-                        }
-                        start = k + 1;
-                    }
-                    k = k + 1;
-                }
-            }
         }
         return true;
 }
@@ -2515,7 +866,7 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
-fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics, snaps: *mut Arena) -> bool {
+fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics, scratch: *mut Arena) -> bool {
     if f.right == (0).as(*mut AstNode) { return true; } // extern/prototype
 
     let mut v: Validator = Validator {
@@ -2527,15 +878,9 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             type_name: "",
             scope_depth: 0,
             is_stack_local: false,
-            points_to_stack_local: false,
-            borrowed_from_arena: "",
-            borrowed_from_var: "",
-            is_invalidated: false,
             is_mut: false,
         }],
         vars_count: 0,
-        deinit_arenas: [""],
-        deinit_count: 0,
         scope_depth: 1,
         has_error: false,
         initializing_var: "",
@@ -2543,13 +888,9 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         fn_name: f.tok.slice,
         gen: g,
         arena: arena,
-        loop_var_marks: [0],
-        loop_depth: 0,
         fn_slot: fx_lookup(fx, f.tok.slice),
         param_count: 0,
         std_fn: in_std_module(m, f.tok),
-        snaps: snaps,
-        snap_depth: 0,
         stmt_expr: (0).as(*mut AstNode),
         unsafe_depth: 0,
     };
@@ -2576,10 +917,6 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             type_name: p.type_name,
             scope_depth: 0,
             is_stack_local: param_is_local,
-            points_to_stack_local: false,
-            borrowed_from_arena: "",
-            borrowed_from_var: "",
-            is_invalidated: false,
             is_mut: param_is_mut,
         };
         v.vars_count = v.vars_count + 1;
@@ -2600,18 +937,21 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     }
     let typed: bool = bind_free_ints(&mut v, body_block.left);
     if !typed { return false; }
-    let cfg_mark: usize = snaps.offset;
-    let mut cfg: Cfg = cfg_build(f, snaps);
-    if !cfg_verify(&mut cfg, snaps) {
+    let cfg_mark: usize = scratch.offset;
+    let mut cfg: Cfg = cfg_build(f, scratch);
+    if !cfg_verify(&mut cfg, scratch) {
         print_src_loc(m, f.tok);
         print("error: internal compiler error: invalid CFG invariant");
         return false;
     }
-    if !check_fd_cfg(f, &cfg, fx, m, snaps, true) {
+    if !check_fd_cfg(f, &cfg, fx, m, scratch, true) {
+        return false;
+    }
+    if !check_mem_cfg(f, &cfg, fx, program, g.decls, m, scratch, true) {
         return false;
     }
     let mut cfg_tsum: TaintSummary = taint_summary_empty();
-    if !check_taint_cfg(f, &cfg, fx, m, snaps, v.std_fn, true, &mut cfg_tsum) {
+    if !check_taint_cfg(f, &cfg, fx, m, scratch, v.std_fn, true, &mut cfg_tsum) {
         return false;
     }
     if v.fn_slot >= 0 {
@@ -2628,8 +968,8 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         }
         fx.checked[s] = true;
     }
-    // Rewind scratch arena after per-function CFG verification.
-    unsafe { snaps.offset = cfg_mark; }
+    // Rewind scratch arena after per-function CFG dataflow passes.
+    unsafe { scratch.offset = cfg_mark; }
     return true;
 }
 
@@ -2757,9 +1097,9 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
         n_decls = n_decls + 1;
         cd = cd.next;
     }
-    // summaries (about 510 bytes a function, and 16 a declaration for fx.decls), then if/loop
-    // snapshots (v.snaps, 56 MiB: >1400 VSnaps, above the 1024 snap_depth limit)
-    let mut fx_arena: Arena = arena_init(58720256 + 1048576 + n_fns * 1024 + n_decls * 16);
+    // summaries (about 510 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
+    // rewound scratch region for per-function CFGs and dense dataflow bitsets (replaces 56 MiB VSnap).
+    let mut fx_arena: Arena = arena_init(16777216 + 1048576 + n_fns * 1024 + n_decls * 16);
     let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
     let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
     match fx_r {

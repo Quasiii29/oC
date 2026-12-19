@@ -65,25 +65,8 @@ struct VarInfo {
     type_name: string,
     scope_depth: u32,
     is_stack_local: bool,
-    points_to_stack_local: bool,
-    // A pointer, slice or string whose target memory may itself hold pointers to this frame's
-    // stack: a value loaded through it may point there (#133). points_to_stack_local says where
-    // the variable's own value points; for an array or struct it means what it holds.
-    deref_stack: bool,
-    borrowed_from_arena: string,
-    borrowed_from_var: string,
-    is_invalidated: bool,
     is_mut: bool,
-    // Arena-owning local pointed to by a struct/slice value (`Ref { p: &mut a }`, `arr[0..2]`).
-    // Unlike borrowed_from_var, does not invalidate on ordinary `&mut a` allocations.
-    arena_ref: string,
-    // Kinds of stack references held (bit 0 = string, bit 1 = *Arena, bit 2 = other/unknown).
-    stack_ref_kinds: u8,
-    // Shallowest scope depth of non-Arena mutable memory reachable through this variable (0 = external/hidden).
-    min_mut_depth: i64,
 }
-
-
 
 struct Validator {
     fx: *mut FnEffects,
@@ -91,25 +74,16 @@ struct Validator {
     ret_type: string, // declared return type of the function being checked
     vars: [512]VarInfo,
     vars_count: usize,
-    deinit_arenas: [128]string,
-    deinit_count: usize,
     scope_depth: u32,
     has_error: bool,
     initializing_var: string,
     srcmap: *SourceMap, // for file:line:col in diagnostics
     fn_name: string,    // function being checked
     gen: *Generics,     // generic instantiations, to say which one an error is in
-    arena: *mut Arena,  // for arena lists ("a0,a1")
-    loop_var_marks: [32]usize,
-    loop_depth: usize,
-    fn_slot: i32, // FnEffects slot of the function being checked, -1 if none
+    arena: *mut Arena,  // for synthesized pointer type names ("*T", "*mut T")
+    fn_slot: i32,       // FnEffects slot of the function being checked, -1 if none
     param_count: usize, // its parameters are vars[0 .. param_count]
     std_fn: bool,       // defined in std/: its file functions are the sanctioned path API
-    // Snapshots of the enclosing ifs and loops, taken and released in stack order. They live
-    // here, not on the native stack: an else-if chain nests one if per branch, and a few dozen
-    // ~25 KB snapshots would overflow the 1-2 MB default stack of Windows.
-    snaps: *mut Arena,
-    snap_depth: usize, // live snapshots in `snaps` (see vsnap_alloc)
     stmt_expr: *mut AstNode, // the expression statement being checked: its value is unused
     unsafe_depth: u32, // lexical nesting depth inside `unsafe { ... }` blocks
 }
@@ -1044,10 +1018,10 @@ fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut Ast
         }
     }
     // Returning a live local variable by bare identifier transfers sole ownership out of the frame
-    // (a `defer` in scope rewrites `return a` into `let __errN = a; <defers>; return __errN`,
-    // which is rejected above as a variable-initializer copy).
+    // (returning a deinitialized arena is rejected flow-sensitively by `check_mem_cfg`; a `defer`
+    // in scope rewrites `return a` into `let __errN = a; <defers>; return __errN`, rejected above).
     if str_eq(place, "a return value") && e.tag == NODE_IDENT {
-        if !validator_is_arena_deinit(v, e.tok.slice) { return true; }
+        return true;
     }
     print_src_loc(v.srcmap, value.tok);
     let mut bad_t: string = vt;
