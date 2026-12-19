@@ -321,46 +321,81 @@ fn place_goes_through(v: *mut Validator, e: *mut AstNode) -> bool {
     return false;
 }
 
+// Canonical decomposition of a place expression (`x`, `x.f`, `x[i]`, `*p`, `p.f[i]`, ...).
+// Walks through value projections and casts until either the first indirection boundary
+// (`via_ptr != null`: memory reached through `via_ptr` of type `via_type`) or the root
+// identifier (`root_name`, with `root_idx >= 0` for locals and `-1` for globals).
+struct PlaceInfo {
+    via_ptr: *mut AstNode,
+    via_type: string,
+    root_name: string,
+    root_idx: i32,
+}
+
+fn analyze_place(v: *mut Validator, e: *mut AstNode) -> PlaceInfo {
+    let mut p: *mut AstNode = e;
+    while p != (0).as(*mut AstNode) {
+        if p.tag == NODE_CAST {
+            p = p.left;
+        } else if p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX || p.tag == NODE_DEREF {
+            if place_goes_through(v, p) {
+                return PlaceInfo {
+                    via_ptr: p.left,
+                    via_type: validator_expr_type(v, p.left),
+                    root_name: "",
+                    root_idx: -1,
+                };
+            }
+            p = p.left;
+        } else {
+            if p.tag == NODE_IDENT {
+                return PlaceInfo {
+                    via_ptr: (0).as(*mut AstNode),
+                    via_type: "",
+                    root_name: p.tok.slice,
+                    root_idx: validator_find_var(v, p.tok.slice),
+                };
+            }
+            break;
+        }
+    }
+    return PlaceInfo {
+        via_ptr: (0).as(*mut AstNode),
+        via_type: "",
+        root_name: "",
+        root_idx: -1,
+    };
+}
+
 // A write into a place must reach writable memory (#131): a string (and []u8, the same type)
 // is read-only, and so is what a *T or &T points to; *mut T, &mut T and other slices are not.
 fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
-    let mut p: *mut AstNode = e;
-    while p != (0).as(*mut AstNode) {
-        let mut part: bool = p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX;
-        if p.tag == NODE_DEREF { part = true; }
-        if !part {
-            if p.tag == NODE_IDENT {
-                let idx: i32 = validator_find_var(v, p.tok.slice);
-                if idx >= 0 && !v.vars[idx.as(usize)].is_mut {
-                    print_src_loc(v.srcmap, at);
-                    print("security error: cannot assign to immutable variable");
-                    v.has_error = true;
-                    return false;
-                }
-            }
-            return true;
+    let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr != (0).as(*mut AstNode) { // the write lands in what via_ptr points to
+        let bt: string = pl.via_type;
+        let mut why: string = "";
+        if str_eq(bt, "string") {
+            why = "a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes";
+        } else if (starts_with(bt, "*") && !starts_with(bt, "*mut ")) || (starts_with(bt, "&") && !starts_with(bt, "&mut ")) {
+            why = "it is reached through a read-only pointer; use *mut or &mut";
         }
-        if place_goes_through(v, p) { // the write lands in what p.left points to
-            let bt: string = validator_expr_type(v, p.left);
-            let mut why: string = "";
-            if str_eq(bt, "string") {
-                why = "a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes";
-            } else if (starts_with(bt, "*") && !starts_with(bt, "*mut ")) || (starts_with(bt, "&") && !starts_with(bt, "&mut ")) {
-                why = "it is reached through a read-only pointer; use *mut or &mut";
-            }
-            if why.len > 0 {
-                print_src_loc(v.srcmap, at);
-                print_str_raw("error: cannot write here: ");
-                print_str_raw(why);
-                print_str_raw(" (");
-                print_str_raw(bt);
-                print_str_raw(")\n");
-                v.has_error = true;
-                return false;
-            }
-            return true;
+        if why.len > 0 {
+            print_src_loc(v.srcmap, at);
+            print_str_raw("error: cannot write here: ");
+            print_str_raw(why);
+            print_str_raw(" (");
+            print_str_raw(bt);
+            print_str_raw(")\n");
+            v.has_error = true;
+            return false;
         }
-        p = p.left;
+        return true;
+    }
+    if pl.root_idx >= 0 && !v.vars[pl.root_idx.as(usize)].is_mut {
+        print_src_loc(v.srcmap, at);
+        print("security error: cannot assign to immutable variable");
+        v.has_error = true;
+        return false;
     }
     return true;
 }
@@ -368,30 +403,18 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
 // The lifetime of the memory a place names (#126): a variable's own slot, part of a value, or
 // what a pointer points to.
 fn place_mem_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
-    if e == (0).as(*mut AstNode) { return -1; }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i < 0 { return -1; } // a top-level constant
-        return v.vars[i.as(usize)].scope_depth.as(i64);
-    }
-    if e.tag == NODE_CAST { return place_mem_depth(v, e.left); }
-    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
-    if e.tag == NODE_DEREF { part = true; }
-    if !part { return -1; }
-    if place_goes_through(v, e) { return pointee_depth(v, e.left); }
-    return place_mem_depth(v, e.left);
+    let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr != (0).as(*mut AstNode) { return pointee_depth(v, pl.via_ptr); }
+    if pl.root_idx < 0 { return -1; } // a top-level constant
+    return v.vars[pl.root_idx.as(usize)].scope_depth.as(i64);
 }
 
 // When `e` stores through a single pointer variable allocated from local arena(s),
 // returns the shallowest scope_depth of those arenas (or -1 if any is non-local or unknown).
 fn place_arena_depth(v: *mut Validator, e: *mut AstNode) -> i64 {
-    if e == (0).as(*mut AstNode) { return -1; }
-    if e.tag == NODE_CAST { return place_arena_depth(v, e.left); }
-    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
-    if e.tag == NODE_DEREF { part = true; }
-    if !part { return -1; }
-    if !place_goes_through(v, e) { return place_arena_depth(v, e.left); }
-    let mut p: *mut AstNode = e.left;
+    let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr == (0).as(*mut AstNode) { return -1; }
+    let mut p: *mut AstNode = pl.via_ptr;
     while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
     if p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") && !place_goes_through(v, p) {
         p = p.left;
@@ -494,18 +517,11 @@ fn pointee_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
 
 // Whether the memory a place names holds pointers to this frame's stack.
 fn place_holds_stack(v: *mut Validator, e: *mut AstNode) -> bool {
-    if e == (0).as(*mut AstNode) { return true; }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i < 0 { return false; }
-        return v.vars[i.as(usize)].points_to_stack_local;
-    }
-    if e.tag == NODE_CAST { return place_holds_stack(v, e.left); }
-    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
-    if e.tag == NODE_DEREF { part = true; }
-    if !part { return true; }
-    if place_goes_through(v, e) { return pointee_holds_stack(v, e.left); }
-    return place_holds_stack(v, e.left);
+    let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr != (0).as(*mut AstNode) { return pointee_holds_stack(v, pl.via_ptr); }
+    if pl.root_idx >= 0 { return v.vars[pl.root_idx.as(usize)].points_to_stack_local; }
+    if pl.root_name.len > 0 { return false; } // a top-level constant
+    return true;
 }
 
 // Kinds of stack references held inside `expr`: bit 0=string, 1=*Arena, 2=other/unknown.
@@ -710,27 +726,22 @@ fn expr_min_mut_depth(v: *mut Validator, expr: *mut AstNode, top_arg: bool) -> i
 
 // A stack reference was stored into the place `e`: what holds it now holds a stack pointer.
 fn mark_place_holds_stack(v: *mut Validator, e: *mut AstNode, kinds: u8) {
-    if e == (0).as(*mut AstNode) { return; }
     let mut rk: u8 = kinds;
     if rk == 0 { rk = 7; }
-    if e.tag == NODE_IDENT {
-        let i: i32 = validator_find_var(v, e.tok.slice);
-        if i >= 0 {
-            v.vars[i.as(usize)].points_to_stack_local = true;
-            v.vars[i.as(usize)].stack_ref_kinds = v.vars[i.as(usize)].stack_ref_kinds | rk;
+    let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr == (0).as(*mut AstNode) {
+        if pl.root_idx >= 0 {
+            v.vars[pl.root_idx.as(usize)].points_to_stack_local = true;
+            v.vars[pl.root_idx.as(usize)].stack_ref_kinds = v.vars[pl.root_idx.as(usize)].stack_ref_kinds | rk;
         }
         return;
     }
-    if e.tag == NODE_CAST { mark_place_holds_stack(v, e.left, rk); return; }
-    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
-    if e.tag == NODE_DEREF { part = true; }
-    if !part { return; }
-    if !place_goes_through(v, e) { mark_place_holds_stack(v, e.left, rk); return; }
     // through a pointer: it, and the local it was taken from if known, now reach a stack pointer
     // shortcut: a slice of a local array does not record the array; its loads stay tracked through the slice only.
-    let mut p: *mut AstNode = e.left;
-    while p.tag == NODE_CAST { p = p.left; }
-    if p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") { p = p.left; }
+    let mut p: *mut AstNode = pl.via_ptr;
+    while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
+    if p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") { p = p.left; }
+    if p == (0).as(*mut AstNode) { return; }
     if p.tag == NODE_IDENT {
         let i: i32 = validator_find_var(v, p.tok.slice);
         if i >= 0 {
