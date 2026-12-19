@@ -74,18 +74,11 @@ struct VarInfo {
     borrowed_from_var: string,
     is_invalidated: bool,
     is_mut: bool,
-    fd_open: bool,
-    fd_closed: bool,
-    fd_source: bool,
     // Taint masks, one for command sinks and one for path sinks (sanitize_path clears only
     // the path one): bit 0 = external input; bit k + 1 = data from parameter k of the function
     // being checked, so the function's summary can say what reaches its sinks and results.
     cmd_taint: u32,
     path_taint: u32,
-    // A copy of a file descriptor (`let g = fd`, or the field fd_field of `S { fd: fd }`):
-    // 1 + index of the variable that owns it, whose state closing either name changes. 0: none.
-    fd_owner: usize,
-    fd_field: string,
     // Arena-owning local pointed to by a struct/slice value (`Ref { p: &mut a }`, `arr[0..2]`).
     // Unlike borrowed_from_var, does not invalidate on ordinary `&mut a` allocations.
     arena_ref: string,
