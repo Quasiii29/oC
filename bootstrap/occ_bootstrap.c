@@ -1691,6 +1691,7 @@ bool fd_eval_lhs(FdCtx* ctx, FdState* st, AstNode* lhs, bool check);
 bool fd_transfer_block(FdCtx* ctx, Cfg* cfg, size_t bb, FdState* st, bool check);
 bool fd_expr_touches_fd(FnEffects* fx, AstNode* e);
 bool cfg_has_fd_ops(Cfg* cfg, FnEffects* fx);
+bool check_fd_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* ws, bool emit);
 bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool emit);
 TaintSummary taint_summary_empty(void);
 bool taint_is_combinator(oc_string fn_name);
@@ -1719,6 +1720,7 @@ void taint_apply_refine(TaintWork* st, AstNode* cond, bool is_then);
 bool taint_exec_op(TaintCtx* ctx, TaintWork* st, CfgOp op);
 void taint_load_block(size_t bb, size_t v_cnt, size_t alias_words, bool track_alias, __Slice__u32 in_cmd, __Slice__u32 in_path, __Slice__u64 in_alias, __Slice__i16 in_san, TaintWork* work);
 bool taint_join_edge(int32_t succ, TaintWork* work, __Slice__bool has_in, __Slice__bool dirty, __Slice__u32 in_cmd, __Slice__u32 in_path, __Slice__u64 in_alias, __Slice__i16 in_san);
+bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* ws, bool std_fn, bool emit, bool track_alias, size_t alias_words, TaintSummary* out_sum);
 bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool std_fn, bool emit, TaintSummary* out_sum);
 bool mem_bit_get(__Slice__u64 bits, size_t off, size_t slot, size_t words);
 void mem_bit_set(__Slice__u64 bits, size_t off, size_t slot, size_t words);
@@ -1778,6 +1780,9 @@ bool mem_check_expr(MemCtx* ctx, MemWork* st, AstNode* expr);
 bool mem_exec_op(MemCtx* ctx, MemWork* st, size_t op_idx, CfgOp op);
 void mem_load_block(size_t bb, size_t v_cnt, size_t words, bool has_reuse, __Slice__u64 in_deinit, __Slice__u64 in_pts, __Slice__u64 in_deref, __Slice__i32 in_inv_a, __Slice__i32 in_inv_v, __Slice__u16 in_srk, __Slice__i16 in_mmd, __Slice__u64 in_arenas, __Slice__u64 in_vars, __Slice__u64 in_aref, __Slice__u32 in_decl, MemWork* work);
 bool mem_join_edge(int32_t succ, MemWork* work, __Slice__bool has_in, __Slice__bool dirty, __Slice__u64 in_deinit, __Slice__u64 in_pts, __Slice__u64 in_deref, __Slice__i32 in_inv_a, __Slice__i32 in_inv_v, __Slice__u16 in_srk, __Slice__i16 in_mmd, __Slice__u64 in_arenas, __Slice__u64 in_vars, __Slice__u64 in_aref, __Slice__u32 in_decl);
+bool mem_expr_has_addr_or_call(AstNode* e);
+bool mem_cfg_can_skip(AstNode* f, Cfg* cfg);
+bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIndex decls, SourceMap* m, Arena* ws, bool emit, size_t let_count);
 bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIndex decls, SourceMap* m, Arena* scratch, bool emit);
 int32_t validator_find_var(Validator* v, oc_string name);
 oc_string get_ident_name(AstNode* expr);
@@ -10454,6 +10459,12 @@ Cfg cfg_build(AstNode* f, Arena* scratch) {
     }
     size_t max_blocks = __OC_ADD(__OC_ADD(__OC_ADD(((size_t)4), __OC_MUL(((counts).ifs), ((size_t)3))), __OC_MUL(((counts).whiles), ((size_t)3))), __OC_MUL(((counts).scs), ((size_t)2)));
     size_t max_ops = __OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)8), __OC_MUL(((counts).stmts), ((size_t)2))), __OC_MUL(((counts).ifs), ((size_t)4))), __OC_MUL(((counts).whiles), ((size_t)2))), __OC_MUL(((counts).scs), ((size_t)4)));
+    size_t cfg_need = __OC_ADD(__OC_ADD(__OC_MUL(max_blocks, ((size_t)28)), __OC_MUL(max_ops, ((size_t)16))), ((size_t)4096));
+    if (__OC_SEQ(cfg_need, >, arena_remaining(scratch))) {
+    __Slice__CfgBlock empty_b = arena_slice__CfgBlock(scratch, ((size_t)0));
+    __Slice__CfgOp empty_o = arena_slice__CfgOp(scratch, ((size_t)0));
+    return (Cfg){ .blocks = empty_b, .block_count = ((size_t)0), .ops = empty_o, .op_count = ((size_t)0), .param_count = param_count, .max_vars = ((size_t)0), .overflow = true };
+    }
     __Slice__CfgBlock blocks = arena_slice__CfgBlock(scratch, max_blocks);
     __Slice__CfgOp ops = arena_slice__CfgOp(scratch, max_ops);
     size_t init_max = param_count;
@@ -11500,10 +11511,7 @@ bool cfg_has_fd_ops(Cfg* cfg, FnEffects* fx) {
     return false;
 }
 
-bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool emit) {
-    if ((!cfg_has_fd_ops(cfg, fx))) {
-    return true;
-    }
+bool check_fd_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* ws, bool emit) {
     FdCtx ctx = (FdCtx){ .fx = fx, .srcmap = m, .names = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .emit = emit, .has_error = false };
     AstNode* p = ((__oc_notnull(f))->left);
     size_t pi = ((size_t)0);
@@ -11513,8 +11521,8 @@ bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scra
     pi = __OC_ADD(pi, ((size_t)1));
     }
     size_t n = ((__oc_notnull(cfg))->block_count);
-    __Slice__FdState in_states = arena_slice__FdState(scratch, n);
-    __Slice__bool has_in = arena_slice__bool(scratch, n);
+    __Slice__FdState in_states = arena_slice__FdState(ws, n);
+    __Slice__bool has_in = arena_slice__bool(ws, n);
     size_t zi = ((size_t)0);
     while (__OC_SEQ(zi, <, n)) {
     __OC_AT((((has_in).ptr)), (__oc_bound(zi, ((has_in).len)))) = false;
@@ -11571,6 +11579,36 @@ bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scra
     bi2 = __OC_ADD(bi2, ((size_t)1));
     }
     return (!((ctx).has_error));
+}
+
+bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool emit) {
+    if ((!cfg_has_fd_ops(cfg, fx))) {
+    return true;
+    }
+    size_t n = ((__oc_notnull(cfg))->block_count);
+    if (__OC_SEQ(n, ==, ((size_t)0))) {
+    return true;
+    }
+    size_t need = __OC_ADD(__OC_MUL(n, ((size_t)640)), ((size_t)4096));
+    if ((__OC_SEQ(n, >, ((size_t)400000)) || __OC_SEQ(need, >, ((size_t)268435456)))) {
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: CFG file-descriptor state for this function exceeds 256 MiB; split the function", sizeof("error: compiler limit: CFG file-descriptor state for this function exceeds 256 MiB; split the function") - 1);
+    }
+    return false;
+    }
+    if (__OC_SEQ(need, <=, arena_remaining(scratch))) {
+    size_t mark = ((__oc_notnull(scratch))->offset);
+    bool ok = check_fd_cfg_in(f, cfg, fx, m, scratch, emit);
+    {
+    ((__oc_notnull(scratch))->offset) = mark;
+    }
+    return ok;
+    }
+    Arena spill = arena_init(need);
+    bool ok = check_fd_cfg_in(f, cfg, fx, m, (&(spill)), emit);
+    arena_deinit((&(spill)));
+    return ok;
 }
 
 TaintSummary taint_summary_empty(void) {
@@ -12689,23 +12727,13 @@ bool taint_join_edge(int32_t succ, TaintWork* work, __Slice__bool has_in, __Slic
     return changed;
 }
 
-bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool std_fn, bool emit, TaintSummary* out_sum) {
-    (*(__oc_notnull(out_sum))) = taint_summary_empty();
+bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* ws, bool std_fn, bool emit, bool track_alias, size_t alias_words, TaintSummary* out_sum) {
     size_t n = ((__oc_notnull(cfg))->block_count);
-    if (__OC_SEQ(n, ==, ((size_t)0))) {
-    return true;
-    }
     size_t v_cnt = ((__oc_notnull(cfg))->max_vars);
-    bool track_alias = taint_cfg_needs_alias(cfg);
-    size_t alias_words = ((size_t)0);
-    if (track_alias) {
-    alias_words = __OC_SHR(size_t, __OC_ADD(v_cnt, ((size_t)63)), 6);
-    }
     TaintCtx ctx = (TaintCtx){ .fx = fx, .srcmap = m, .param_count = ((__oc_notnull(cfg))->param_count), .std_fn = std_fn, .emit = false, .record = false, .has_error = false, .non_carrier = { false }, .sum = taint_summary_empty() };
-    size_t mark = ((__oc_notnull(scratch))->offset);
-    __Slice__bool has_in = arena_slice__bool(scratch, n);
-    __Slice__bool dirty = arena_slice__bool(scratch, n);
-    __Slice__i16 in_san = arena_slice__i16(scratch, n);
+    __Slice__bool has_in = arena_slice__bool(ws, n);
+    __Slice__bool dirty = arena_slice__bool(ws, n);
+    __Slice__i16 in_san = arena_slice__i16(ws, n);
     size_t zi = ((size_t)0);
     while (__OC_SEQ(zi, <, n)) {
     __OC_AT((((has_in).ptr)), (__oc_bound(zi, ((has_in).len)))) = false;
@@ -12717,22 +12745,22 @@ bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* s
     if (__OC_SEQ(total_v, ==, ((size_t)0))) {
     total_v = ((size_t)1);
     }
-    __Slice__u32 in_cmd = arena_slice__u32(scratch, total_v);
-    __Slice__u32 in_path = arena_slice__u32(scratch, total_v);
+    __Slice__u32 in_cmd = arena_slice__u32(ws, total_v);
+    __Slice__u32 in_path = arena_slice__u32(ws, total_v);
     size_t work_v = v_cnt;
     if (__OC_SEQ(work_v, ==, ((size_t)0))) {
     work_v = ((size_t)1);
     }
-    __Slice__u32 w_cmd = arena_slice__u32(scratch, work_v);
-    __Slice__u32 w_path = arena_slice__u32(scratch, work_v);
+    __Slice__u32 w_cmd = arena_slice__u32(ws, work_v);
+    __Slice__u32 w_path = arena_slice__u32(ws, work_v);
     size_t total_a = ((size_t)1);
     size_t work_a = ((size_t)1);
     if (((track_alias && __OC_SEQ(v_cnt, >, ((size_t)0))) && __OC_SEQ(alias_words, >, ((size_t)0)))) {
     total_a = __OC_MUL(__OC_MUL(n, v_cnt), alias_words);
     work_a = __OC_MUL(v_cnt, alias_words);
     }
-    __Slice__u64 in_alias = arena_slice__u64(scratch, total_a);
-    __Slice__u64 w_alias = arena_slice__u64(scratch, work_a);
+    __Slice__u64 in_alias = arena_slice__u64(ws, total_a);
+    __Slice__u64 w_alias = arena_slice__u64(ws, work_a);
     size_t init_i = ((size_t)0);
     while (__OC_SEQ(init_i, <, v_cnt)) {
     __OC_AT((((in_cmd).ptr)), (__oc_bound(init_i, ((in_cmd).len)))) = ((uint32_t)0);
@@ -12784,7 +12812,7 @@ bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* s
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_9168_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
+    bool __oc_discard_9198_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -12816,9 +12844,6 @@ bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* s
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
     if ((!({ __auto_type __oc_arg55_0 = ((&(ctx))); __auto_type __oc_arg55_1 = ((&(work))); __auto_type __oc_arg55_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg55_0, __oc_arg55_1, __oc_arg55_2); }))) {
-    {
-    ((__oc_notnull(scratch))->offset) = mark;
-    }
     return false;
     }
     oi = __OC_ADD(oi, ((size_t)1));
@@ -12827,10 +12852,44 @@ bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* s
     b2 = __OC_ADD(b2, ((size_t)1));
     }
     (*(__oc_notnull(out_sum))) = ((ctx).sum);
+    return (!((ctx).has_error));
+}
+
+bool check_taint_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scratch, bool std_fn, bool emit, TaintSummary* out_sum) {
+    (*(__oc_notnull(out_sum))) = taint_summary_empty();
+    size_t n = ((__oc_notnull(cfg))->block_count);
+    if (__OC_SEQ(n, ==, ((size_t)0))) {
+    return true;
+    }
+    size_t v_cnt = ((__oc_notnull(cfg))->max_vars);
+    bool track_alias = taint_cfg_needs_alias(cfg);
+    size_t alias_words = ((size_t)0);
+    if (track_alias) {
+    alias_words = __OC_SHR(size_t, __OC_ADD(v_cnt, ((size_t)63)), 6);
+    }
+    size_t need = __OC_ADD(__OC_ADD(__OC_MUL(n, ((size_t)4)), __OC_MUL(__OC_MUL(__OC_ADD(n, ((size_t)1)), v_cnt), ((size_t)8))), ((size_t)4096));
+    if (((track_alias && __OC_SEQ(v_cnt, >, ((size_t)0))) && __OC_SEQ(alias_words, >, ((size_t)0)))) {
+    need = __OC_ADD(need, __OC_MUL(__OC_MUL(__OC_MUL(__OC_ADD(n, ((size_t)1)), v_cnt), alias_words), ((size_t)8)));
+    }
+    if ((__OC_SEQ(n, >, ((size_t)2000000)) || __OC_SEQ(need, >, ((size_t)268435456)))) {
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: CFG taint state for this function exceeds 256 MiB; split the function", sizeof("error: compiler limit: CFG taint state for this function exceeds 256 MiB; split the function") - 1);
+    }
+    return false;
+    }
+    if (__OC_SEQ(need, <=, arena_remaining(scratch))) {
+    size_t mark = ((__oc_notnull(scratch))->offset);
+    bool ok = check_taint_cfg_in(f, cfg, fx, m, scratch, std_fn, emit, track_alias, alias_words, out_sum);
     {
     ((__oc_notnull(scratch))->offset) = mark;
     }
-    return (!((ctx).has_error));
+    return ok;
+    }
+    Arena spill = arena_init(need);
+    bool ok = check_taint_cfg_in(f, cfg, fx, m, (&(spill)), std_fn, emit, track_alias, alias_words, out_sum);
+    arena_deinit((&(spill)));
+    return ok;
 }
 
 bool mem_bit_get(__Slice__u64 bits, size_t off, size_t slot, size_t words) {
@@ -13275,7 +13334,7 @@ void mem_expr_arena_borrow_or(MemCtx* ctx, MemWork* st, AstNode* expr, __typeof_
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
-    bool __oc_discard_9611_17 = mem_arena_source_or(ctx, st, cur, out);
+    bool __oc_discard_9681_17 = mem_arena_source_or(ctx, st, cur, out);
     AstNode* a = ((__oc_notnull(cur))->left);
     size_t ai = ((size_t)0);
     while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
@@ -15156,31 +15215,127 @@ bool mem_join_edge(int32_t succ, MemWork* work, __Slice__bool has_in, __Slice__b
     return changed;
 }
 
-bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIndex decls, SourceMap* m, Arena* scratch, bool emit) {
-    size_t n = ((__oc_notnull(cfg))->block_count);
-    size_t v_cnt = ((__oc_notnull(cfg))->max_vars);
-    if ((__OC_SEQ(n, ==, ((size_t)0)) || __OC_SEQ(v_cnt, ==, ((size_t)0)))) {
+bool mem_expr_has_addr_or_call(AstNode* e) {
+    AstNode* cur = e;
+    while (__OC_SEQ(cur, !=, ((AstNode*)(0)))) {
+    if ((__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_ADDRESS_OF) || __OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL))) {
     return true;
     }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_BINARY)) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(cur))->right))) {
+    return true;
+    }
+    cur = ((__oc_notnull(cur))->left);
+    continue;
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_STRUCT_INIT)) {
+    AstNode* f = ((__oc_notnull(cur))->left);
+    while (__OC_SEQ(f, !=, ((AstNode*)(0)))) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(f))->left))) {
+    return true;
+    }
+    f = ((__oc_notnull(f))->next);
+    }
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_ARRAY_INIT)) {
+    AstNode* el = ((__oc_notnull(cur))->left);
+    while (__OC_SEQ(el, !=, ((AstNode*)(0)))) {
+    if (mem_expr_has_addr_or_call(el)) {
+    return true;
+    }
+    el = ((__oc_notnull(el))->next);
+    }
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_SLICE)) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(cur))->left))) {
+    return true;
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->right), !=, ((AstNode*)(0)))) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(((__oc_notnull(cur))->right)))->left))) {
+    return true;
+    }
+    return mem_expr_has_addr_or_call(((__oc_notnull(((__oc_notnull(cur))->right)))->right));
+    }
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_INDEX)) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(cur))->right))) {
+    return true;
+    }
+    cur = ((__oc_notnull(cur))->left);
+    continue;
+    }
+    cur = ((__oc_notnull(cur))->left);
+    }
+    return false;
+}
+
+bool mem_cfg_can_skip(AstNode* f, Cfg* cfg) {
+    AstNode* p = ((__oc_notnull(f))->left);
+    while (__OC_SEQ(p, !=, ((AstNode*)(0)))) {
+    if (((!is_scalar_value_type(((__oc_notnull(p))->type_name))) && (!is_float_type_name(((__oc_notnull(p))->type_name))))) {
+    return false;
+    }
+    p = ((__oc_notnull(p))->next);
+    }
+    size_t i = ((size_t)0);
+    while (__OC_SEQ(i, <, ((__oc_notnull(cfg))->op_count))) {
+    CfgOp op = __OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(i, ((((__oc_notnull(cfg))->ops)).len))));
+    AstNode* n = ((op).node);
+    if ((__OC_SEQ(((op).kind), ==, CFG_OP_STMT) && __OC_SEQ(n, !=, ((AstNode*)(0))))) {
+    if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_LET)) {
+    if (((!is_scalar_value_type(((__oc_notnull(n))->resolved_type))) && (!is_float_type_name(((__oc_notnull(n))->resolved_type))))) {
+    return false;
+    }
+    if (mem_expr_has_addr_or_call(((__oc_notnull(n))->left))) {
+    return false;
+    }
+    }
+    else if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_ASSIGN)) {
+    if ((mem_expr_has_addr_or_call(((__oc_notnull(n))->left)) || mem_expr_has_addr_or_call(((__oc_notnull(n))->right)))) {
+    return false;
+    }
+    }
+    else if (__OC_SEQ(((__oc_notnull(n))->tag), ==, NODE_PRINT)) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(n))->left))) {
+    return false;
+    }
+    }
+    else {
+    if (mem_expr_has_addr_or_call(n)) {
+    return false;
+    }
+    }
+    }
+    else if ((__OC_SEQ(((op).kind), ==, CFG_OP_EVAL) && __OC_SEQ(n, !=, ((AstNode*)(0))))) {
+    if (mem_expr_has_addr_or_call(n)) {
+    return false;
+    }
+    }
+    else if ((__OC_SEQ(((op).kind), ==, CFG_OP_RETURN) && __OC_SEQ(n, !=, ((AstNode*)(0))))) {
+    if (mem_expr_has_addr_or_call(((__oc_notnull(n))->left))) {
+    return false;
+    }
+    }
+    i = __OC_ADD(i, ((size_t)1));
+    }
+    return true;
+}
+
+bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIndex decls, SourceMap* m, Arena* ws, bool emit, size_t let_count) {
+    size_t n = ((__oc_notnull(cfg))->block_count);
+    size_t v_cnt = ((__oc_notnull(cfg))->max_vars);
     size_t words = __OC_SHR(size_t, __OC_ADD(v_cnt, ((size_t)63)), 6);
-    size_t mark = ((__oc_notnull(scratch))->offset);
-    size_t let_count = ((size_t)0);
-    size_t oi0 = ((size_t)0);
-    while (__OC_SEQ(oi0, <, ((__oc_notnull(cfg))->op_count))) {
-    CfgOp op0 = __OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi0, ((((__oc_notnull(cfg))->ops)).len))));
-    if (((__OC_SEQ(((op0).kind), ==, CFG_OP_STMT) && __OC_SEQ(((op0).node), !=, ((AstNode*)(0)))) && __OC_SEQ(((__oc_notnull(((op0).node)))->tag), ==, NODE_LET))) {
-    let_count = __OC_ADD(let_count, ((size_t)1));
-    }
-    oi0 = __OC_ADD(oi0, ((size_t)1));
-    }
     size_t decl_cap = __OC_ADD(__OC_ADD(((size_t)1), ((__oc_notnull(cfg))->param_count)), let_count);
-    __Slice__MemDecl decl_meta = arena_slice__MemDecl(scratch, decl_cap);
-    __Slice__u32 static_decl = arena_slice__u32(scratch, v_cnt);
+    __Slice__MemDecl decl_meta = arena_slice__MemDecl(ws, decl_cap);
+    __Slice__u32 static_decl = arena_slice__u32(ws, v_cnt);
     size_t op_decl_len = ((__oc_notnull(cfg))->op_count);
     if (__OC_SEQ(op_decl_len, ==, ((size_t)0))) {
     op_decl_len = ((size_t)1);
     }
-    __Slice__u32 op_decl = arena_slice__u32(scratch, op_decl_len);
+    __Slice__u32 op_decl = arena_slice__u32(ws, op_decl_len);
     size_t zi0 = ((size_t)0);
     while (__OC_SEQ(zi0, <, v_cnt)) {
     __OC_AT((((static_decl).ptr)), (__oc_bound(zi0, ((static_decl).len)))) = ((uint32_t)0);
@@ -15220,8 +15375,8 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     }
     oi1 = __OC_ADD(oi1, ((size_t)1));
     }
-    __Slice__bool has_in = arena_slice__bool(scratch, n);
-    __Slice__bool dirty = arena_slice__bool(scratch, n);
+    __Slice__bool has_in = arena_slice__bool(ws, n);
+    __Slice__bool dirty = arena_slice__bool(ws, n);
     size_t zi = ((size_t)0);
     while (__OC_SEQ(zi, <, n)) {
     __OC_AT((((has_in).ptr)), (__oc_bound(zi, ((has_in).len)))) = false;
@@ -15232,23 +15387,23 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     size_t nv = __OC_MUL(n, v_cnt);
     size_t rlen = __OC_MUL(v_cnt, words);
     size_t nr = __OC_MUL(n, rlen);
-    __Slice__u64 in_deinit = arena_slice__u64(scratch, nw);
-    __Slice__u64 in_pts = arena_slice__u64(scratch, nw);
-    __Slice__u64 in_deref = arena_slice__u64(scratch, nw);
-    __Slice__i32 in_inv_a = arena_slice__i32(scratch, nv);
-    __Slice__i32 in_inv_v = arena_slice__i32(scratch, nv);
-    __Slice__u16 in_srk = arena_slice__u16(scratch, nv);
-    __Slice__i16 in_mmd = arena_slice__i16(scratch, nv);
-    __Slice__u64 in_arenas = arena_slice__u64(scratch, nr);
-    __Slice__u64 in_vars = arena_slice__u64(scratch, nr);
-    __Slice__u64 in_aref = arena_slice__u64(scratch, nr);
+    __Slice__u64 in_deinit = arena_slice__u64(ws, nw);
+    __Slice__u64 in_pts = arena_slice__u64(ws, nw);
+    __Slice__u64 in_deref = arena_slice__u64(ws, nw);
+    __Slice__i32 in_inv_a = arena_slice__i32(ws, nv);
+    __Slice__i32 in_inv_v = arena_slice__i32(ws, nv);
+    __Slice__u16 in_srk = arena_slice__u16(ws, nv);
+    __Slice__i16 in_mmd = arena_slice__i16(ws, nv);
+    __Slice__u64 in_arenas = arena_slice__u64(ws, nr);
+    __Slice__u64 in_vars = arena_slice__u64(ws, nr);
+    __Slice__u64 in_aref = arena_slice__u64(ws, nr);
     size_t decl_in_len = ((size_t)1);
     size_t decl_w_len = ((size_t)1);
     if (has_reuse) {
     decl_in_len = nv;
     decl_w_len = v_cnt;
     }
-    __Slice__u32 in_decl = arena_slice__u32(scratch, decl_in_len);
+    __Slice__u32 in_decl = arena_slice__u32(ws, decl_in_len);
     size_t iw = ((size_t)0);
     while (__OC_SEQ(iw, <, words)) {
     __OC_AT((((in_deinit).ptr)), (__oc_bound(iw, ((in_deinit).len)))) = ((uint64_t)0);
@@ -15284,7 +15439,7 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     }
     __OC_AT((((has_in).ptr)), (__oc_bound(0, ((has_in).len)))) = true;
     __OC_AT((((dirty).ptr)), (__oc_bound(0, ((dirty).len)))) = true;
-    MemWork work = (MemWork){ .deinit = arena_slice__u64(scratch, words), .pts_stack = arena_slice__u64(scratch, words), .deref_stack = arena_slice__u64(scratch, words), .inv_arena = arena_slice__i32(scratch, v_cnt), .inv_var = arena_slice__i32(scratch, v_cnt), .srk = arena_slice__u16(scratch, v_cnt), .mmd = arena_slice__i16(scratch, v_cnt), .arenas = arena_slice__u64(scratch, rlen), .vars = arena_slice__u64(scratch, rlen), .arena_ref = arena_slice__u64(scratch, rlen), .decl_id = arena_slice__u32(scratch, decl_w_len), .v_cnt = v_cnt, .words = words, .has_reuse = has_reuse };
+    MemWork work = (MemWork){ .deinit = arena_slice__u64(ws, words), .pts_stack = arena_slice__u64(ws, words), .deref_stack = arena_slice__u64(ws, words), .inv_arena = arena_slice__i32(ws, v_cnt), .inv_var = arena_slice__i32(ws, v_cnt), .srk = arena_slice__u16(ws, v_cnt), .mmd = arena_slice__i16(ws, v_cnt), .arenas = arena_slice__u64(ws, rlen), .vars = arena_slice__u64(ws, rlen), .arena_ref = arena_slice__u64(ws, rlen), .decl_id = arena_slice__u32(ws, decl_w_len), .v_cnt = v_cnt, .words = words, .has_reuse = has_reuse };
     MemCtx ctx = (MemCtx){ .fx = fx, .program = program, .decls = decls, .srcmap = m, .ret_type = ((__oc_notnull(f))->type_name), .decl_meta = decl_meta, .decl_count = decl_n, .static_decl = static_decl, .op_decl = op_decl, .v_cnt = v_cnt, .words = words, .has_reuse = has_reuse, .cur_depth = ((uint16_t)1), .check = false, .emit = false, .has_error = false };
     bool again = true;
     size_t iter = ((size_t)0);
@@ -15304,7 +15459,7 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_11309_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
+    bool __oc_discard_11442_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -15336,9 +15491,6 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
     if ((!({ __auto_type __oc_arg70_0 = ((&(ctx))); __auto_type __oc_arg70_1 = ((&(work))); __auto_type __oc_arg70_2 = (oi); __auto_type __oc_arg70_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg70_0, __oc_arg70_1, __oc_arg70_2, __oc_arg70_3); }))) {
-    {
-    ((__oc_notnull(scratch))->offset) = mark;
-    }
     return false;
     }
     oi = __OC_ADD(oi, ((size_t)1));
@@ -15346,10 +15498,54 @@ bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIn
     }
     b2 = __OC_ADD(b2, ((size_t)1));
     }
+    return (!((ctx).has_error));
+}
+
+bool check_mem_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, DeclIndex decls, SourceMap* m, Arena* scratch, bool emit) {
+    size_t n = ((__oc_notnull(cfg))->block_count);
+    size_t v_cnt = ((__oc_notnull(cfg))->max_vars);
+    if ((__OC_SEQ(n, ==, ((size_t)0)) || __OC_SEQ(v_cnt, ==, ((size_t)0)))) {
+    return true;
+    }
+    if (mem_cfg_can_skip(f, cfg)) {
+    return true;
+    }
+    size_t let_count = ((size_t)0);
+    size_t oi0 = ((size_t)0);
+    while (__OC_SEQ(oi0, <, ((__oc_notnull(cfg))->op_count))) {
+    CfgOp op0 = __OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi0, ((((__oc_notnull(cfg))->ops)).len))));
+    if (((__OC_SEQ(((op0).kind), ==, CFG_OP_STMT) && __OC_SEQ(((op0).node), !=, ((AstNode*)(0)))) && __OC_SEQ(((__oc_notnull(((op0).node)))->tag), ==, NODE_LET))) {
+    let_count = __OC_ADD(let_count, ((size_t)1));
+    }
+    oi0 = __OC_ADD(oi0, ((size_t)1));
+    }
+    size_t words = __OC_SHR(size_t, __OC_ADD(v_cnt, ((size_t)63)), 6);
+    size_t decl_cap = __OC_ADD(__OC_ADD(((size_t)1), ((__oc_notnull(cfg))->param_count)), let_count);
+    size_t op_decl_len = ((__oc_notnull(cfg))->op_count);
+    if (__OC_SEQ(op_decl_len, ==, ((size_t)0))) {
+    op_decl_len = ((size_t)1);
+    }
+    size_t rlen = __OC_MUL(v_cnt, words);
+    size_t need = __OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_MUL(decl_cap, ((size_t)48)), __OC_MUL(__OC_ADD(v_cnt, op_decl_len), ((size_t)4))), __OC_MUL(n, ((size_t)2))), __OC_MUL(__OC_MUL(__OC_ADD(n, ((size_t)1)), words), ((size_t)24))), __OC_MUL(__OC_MUL(__OC_ADD(n, ((size_t)1)), v_cnt), ((size_t)16))), __OC_MUL(__OC_MUL(__OC_ADD(n, ((size_t)1)), rlen), ((size_t)24))), ((size_t)4096));
+    if ((__OC_SEQ(n, >, ((size_t)2000000)) || __OC_SEQ(need, >, ((size_t)268435456)))) {
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: CFG memory-checker state for this function exceeds 256 MiB; split the function or reduce locals", sizeof("error: compiler limit: CFG memory-checker state for this function exceeds 256 MiB; split the function or reduce locals") - 1);
+    }
+    return false;
+    }
+    if (__OC_SEQ(need, <=, arena_remaining(scratch))) {
+    size_t mark = ((__oc_notnull(scratch))->offset);
+    bool ok = check_mem_cfg_in(f, cfg, fx, program, decls, m, scratch, emit, let_count);
     {
     ((__oc_notnull(scratch))->offset) = mark;
     }
-    return (!((ctx).has_error));
+    return ok;
+    }
+    Arena spill = arena_init(need);
+    bool ok = check_mem_cfg_in(f, cfg, fx, program, decls, m, (&(spill)), emit, let_count);
+    arena_deinit((&(spill)));
+    return ok;
 }
 
 int32_t validator_find_var(Validator* v, oc_string name) {
@@ -16458,7 +16654,18 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, Arena* arena
     }
     size_t cfg_mark = ((__oc_notnull(scratch))->offset);
     Cfg cfg = cfg_build(f, scratch);
+    if (((cfg).overflow)) {
+    {
+    ((__oc_notnull(scratch))->offset) = cfg_mark;
+    }
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: function CFG exceeds scratch workspace; split this function", sizeof("error: compiler limit: function CFG exceeds scratch workspace; split this function") - 1);
+    return false;
+    }
     if ((!cfg_verify((&(cfg)), scratch))) {
+    {
+    ((__oc_notnull(scratch))->offset) = cfg_mark;
+    }
     print_src_loc(m, ((__oc_notnull(f))->tok));
     __oc_print_bytes("error: internal compiler error: invalid CFG invariant", sizeof("error: internal compiler error: invalid CFG invariant") - 1);
     return false;
@@ -31562,7 +31769,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25096_25 = __err74;
+    size_t __oc_discard_25290_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -31863,7 +32070,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25351_9 = unlink_file(out_path);
+    bool __oc_discard_25545_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -31996,8 +32203,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_25484_9 = stderr_write(s);
-    __auto_type __oc_discard_25485_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25678_9 = stderr_write(s);
+    __auto_type __oc_discard_25679_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32074,7 +32281,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_25560_13 = unlink_file(vsix);
+    bool __oc_discard_25754_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

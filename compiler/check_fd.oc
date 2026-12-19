@@ -776,9 +776,7 @@ fn cfg_has_fd_ops(cfg: *Cfg, fx: *mut FnEffects) -> bool {
     return false;
 }
 
-fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, scratch: *mut Arena, emit: bool) -> bool {
-    if !cfg_has_fd_ops(cfg, fx) { return true; }
-
+fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, ws: *mut Arena, emit: bool) -> bool {
     let mut ctx: FdCtx = FdCtx {
         fx: fx,
         srcmap: m,
@@ -795,8 +793,8 @@ fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, s
     }
 
     let n: usize = cfg.block_count;
-    let in_states: []FdState = arena_slice<FdState>(scratch, n);
-    let has_in: []bool = arena_slice<bool>(scratch, n);
+    let in_states: []FdState = arena_slice<FdState>(ws, n);
+    let has_in: []bool = arena_slice<bool>(ws, n);
     let mut zi: usize = 0;
     while zi < n {
         has_in[zi] = false;
@@ -855,4 +853,28 @@ fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, s
         bi2 = bi2 + 1;
     }
     return !ctx.has_error;
+}
+
+fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, scratch: *mut Arena, emit: bool) -> bool {
+    if !cfg_has_fd_ops(cfg, fx) { return true; }
+    let n: usize = cfg.block_count;
+    if n == 0 { return true; }
+    let need: usize = n * 640 + 4096;
+    if n > 400000 || need > 268435456 {
+        if emit {
+            print_src_loc(m, f.tok);
+            print("error: compiler limit: CFG file-descriptor state for this function exceeds 256 MiB; split the function");
+        }
+        return false;
+    }
+    if need <= arena_remaining(scratch) {
+        let mark: usize = scratch.offset;
+        let ok: bool = check_fd_cfg_in(f, cfg, fx, m, scratch, emit);
+        unsafe { scratch.offset = mark; }
+        return ok;
+    }
+    let mut spill: Arena = arena_init(need);
+    let ok: bool = check_fd_cfg_in(f, cfg, fx, m, &mut spill, emit);
+    arena_deinit(&mut spill);
+    return ok;
 }

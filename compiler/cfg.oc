@@ -492,6 +492,20 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
     // short-circuit <= 2 blocks & 2 ops, each stmt <= 2 ops (+ entry/exit slack).
     let max_blocks: usize = 4 + counts.ifs * 3 + counts.whiles * 3 + counts.scs * 2;
     let max_ops: usize = 8 + counts.stmts * 2 + counts.ifs * 4 + counts.whiles * 2 + counts.scs * 4;
+    let cfg_need: usize = max_blocks * 28 + max_ops * 16 + 4096;
+    if cfg_need > arena_remaining(scratch) {
+        let empty_b: []CfgBlock = arena_slice<CfgBlock>(scratch, 0);
+        let empty_o: []CfgOp = arena_slice<CfgOp>(scratch, 0);
+        return Cfg {
+            blocks: empty_b,
+            block_count: 0,
+            ops: empty_o,
+            op_count: 0,
+            param_count: param_count,
+            max_vars: 0,
+            overflow: true,
+        };
+    }
     let blocks: []CfgBlock = arena_slice<CfgBlock>(scratch, max_blocks);
     let ops: []CfgOp = arena_slice<CfgOp>(scratch, max_ops);
 

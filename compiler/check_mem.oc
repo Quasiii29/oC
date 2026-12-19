@@ -1913,39 +1913,102 @@ fn mem_join_edge(
     return changed;
 }
 
-fn check_mem_cfg(
+fn mem_expr_has_addr_or_call(e: *mut AstNode) -> bool {
+    let mut cur: *mut AstNode = e;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_ADDRESS_OF || cur.tag == NODE_CALL { return true; }
+        if cur.tag == NODE_BINARY {
+            if mem_expr_has_addr_or_call(cur.right) { return true; }
+            cur = cur.left;
+            continue;
+        }
+        if cur.tag == NODE_STRUCT_INIT {
+            let mut f: *mut AstNode = cur.left;
+            while f != (0).as(*mut AstNode) {
+                if mem_expr_has_addr_or_call(f.left) { return true; }
+                f = f.next;
+            }
+            return false;
+        }
+        if cur.tag == NODE_ARRAY_INIT {
+            let mut el: *mut AstNode = cur.left;
+            while el != (0).as(*mut AstNode) {
+                if mem_expr_has_addr_or_call(el) { return true; }
+                el = el.next;
+            }
+            return false;
+        }
+        if cur.tag == NODE_SLICE {
+            if mem_expr_has_addr_or_call(cur.left) { return true; }
+            if cur.right != (0).as(*mut AstNode) {
+                if mem_expr_has_addr_or_call(cur.right.left) { return true; }
+                return mem_expr_has_addr_or_call(cur.right.right);
+            }
+            return false;
+        }
+        if cur.tag == NODE_INDEX {
+            if mem_expr_has_addr_or_call(cur.right) { return true; }
+            cur = cur.left;
+            continue;
+        }
+        cur = cur.left;
+    }
+    return false;
+}
+
+// Fast-path: pure scalar functions with no `&` and no calls have no pointers, borrows, or arenas.
+fn mem_cfg_can_skip(f: *mut AstNode, cfg: *Cfg) -> bool {
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        if !is_scalar_value_type(p.type_name) && !is_float_type_name(p.type_name) { return false; }
+        p = p.next;
+    }
+    let mut i: usize = 0;
+    while i < cfg.op_count {
+        let op: CfgOp = cfg.ops[i];
+        let n: *mut AstNode = op.node;
+        if op.kind == CFG_OP_STMT && n != (0).as(*mut AstNode) {
+            if n.tag == NODE_LET {
+                if !is_scalar_value_type(n.resolved_type) && !is_float_type_name(n.resolved_type) { return false; }
+                if mem_expr_has_addr_or_call(n.left) { return false; }
+            } else if n.tag == NODE_ASSIGN {
+                if mem_expr_has_addr_or_call(n.left) || mem_expr_has_addr_or_call(n.right) { return false; }
+            } else if n.tag == NODE_PRINT {
+                if mem_expr_has_addr_or_call(n.left) { return false; }
+            } else {
+                if mem_expr_has_addr_or_call(n) { return false; }
+            }
+        } else if op.kind == CFG_OP_EVAL && n != (0).as(*mut AstNode) {
+            if mem_expr_has_addr_or_call(n) { return false; }
+        } else if op.kind == CFG_OP_RETURN && n != (0).as(*mut AstNode) {
+            if mem_expr_has_addr_or_call(n.left) { return false; }
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+fn check_mem_cfg_in(
     f: *mut AstNode,
     cfg: *Cfg,
     fx: *mut FnEffects,
     program: *mut AstNode,
     decls: DeclIndex,
     m: *SourceMap,
-    scratch: *mut Arena,
+    ws: *mut Arena,
     emit: bool,
+    let_count: usize,
 ) -> bool {
     let n: usize = cfg.block_count;
     let v_cnt: usize = cfg.max_vars;
-    if n == 0 || v_cnt == 0 { return true; }
-
     let words: usize = (v_cnt + 63) >> 6;
-    let mark: usize = scratch.offset;
 
-    // Count declarations (params + NODE_LET ops) and detect lexical slot reuse.
-    let mut let_count: usize = 0;
-    let mut oi0: usize = 0;
-    while oi0 < cfg.op_count {
-        let op0: CfgOp = cfg.ops[oi0];
-        if op0.kind == CFG_OP_STMT && op0.node != (0).as(*mut AstNode) && op0.node.tag == NODE_LET {
-            let_count = let_count + 1;
-        }
-        oi0 = oi0 + 1;
-    }
     let decl_cap: usize = 1 + cfg.param_count + let_count;
-    let decl_meta: []MemDecl = arena_slice<MemDecl>(scratch, decl_cap);
-    let static_decl: []u32 = arena_slice<u32>(scratch, v_cnt);
+    let decl_meta: []MemDecl = arena_slice<MemDecl>(ws, decl_cap);
+    let static_decl: []u32 = arena_slice<u32>(ws, v_cnt);
     let mut op_decl_len: usize = cfg.op_count;
     if op_decl_len == 0 { op_decl_len = 1; }
-    let op_decl: []u32 = arena_slice<u32>(scratch, op_decl_len);
+    let op_decl: []u32 = arena_slice<u32>(ws, op_decl_len);
     let mut zi0: usize = 0;
     while zi0 < v_cnt { static_decl[zi0] = 0; zi0 = zi0 + 1; }
     decl_meta[0] = MemDecl { name: "", type_name: "", depth: 0, is_local: false };
@@ -1988,8 +2051,8 @@ fn check_mem_cfg(
         oi1 = oi1 + 1;
     }
 
-    let has_in: []bool = arena_slice<bool>(scratch, n);
-    let dirty: []bool = arena_slice<bool>(scratch, n);
+    let has_in: []bool = arena_slice<bool>(ws, n);
+    let dirty: []bool = arena_slice<bool>(ws, n);
     let mut zi: usize = 0;
     while zi < n { has_in[zi] = false; dirty[zi] = false; zi = zi + 1; }
 
@@ -1997,20 +2060,20 @@ fn check_mem_cfg(
     let nv: usize = n * v_cnt;
     let rlen: usize = v_cnt * words;
     let nr: usize = n * rlen;
-    let in_deinit: []u64 = arena_slice<u64>(scratch, nw);
-    let in_pts: []u64 = arena_slice<u64>(scratch, nw);
-    let in_deref: []u64 = arena_slice<u64>(scratch, nw);
-    let in_inv_a: []i32 = arena_slice<i32>(scratch, nv);
-    let in_inv_v: []i32 = arena_slice<i32>(scratch, nv);
-    let in_srk: []u16 = arena_slice<u16>(scratch, nv);
-    let in_mmd: []i16 = arena_slice<i16>(scratch, nv);
-    let in_arenas: []u64 = arena_slice<u64>(scratch, nr);
-    let in_vars: []u64 = arena_slice<u64>(scratch, nr);
-    let in_aref: []u64 = arena_slice<u64>(scratch, nr);
+    let in_deinit: []u64 = arena_slice<u64>(ws, nw);
+    let in_pts: []u64 = arena_slice<u64>(ws, nw);
+    let in_deref: []u64 = arena_slice<u64>(ws, nw);
+    let in_inv_a: []i32 = arena_slice<i32>(ws, nv);
+    let in_inv_v: []i32 = arena_slice<i32>(ws, nv);
+    let in_srk: []u16 = arena_slice<u16>(ws, nv);
+    let in_mmd: []i16 = arena_slice<i16>(ws, nv);
+    let in_arenas: []u64 = arena_slice<u64>(ws, nr);
+    let in_vars: []u64 = arena_slice<u64>(ws, nr);
+    let in_aref: []u64 = arena_slice<u64>(ws, nr);
     let mut decl_in_len: usize = 1;
     let mut decl_w_len: usize = 1;
     if has_reuse { decl_in_len = nv; decl_w_len = v_cnt; }
-    let in_decl: []u32 = arena_slice<u32>(scratch, decl_in_len);
+    let in_decl: []u32 = arena_slice<u32>(ws, decl_in_len);
 
     // Explicitly initialize entry block (bb = 0) state.
     let mut iw: usize = 0;
@@ -2043,17 +2106,17 @@ fn check_mem_cfg(
     dirty[0] = true;
 
     let mut work: MemWork = MemWork {
-        deinit: arena_slice<u64>(scratch, words),
-        pts_stack: arena_slice<u64>(scratch, words),
-        deref_stack: arena_slice<u64>(scratch, words),
-        inv_arena: arena_slice<i32>(scratch, v_cnt),
-        inv_var: arena_slice<i32>(scratch, v_cnt),
-        srk: arena_slice<u16>(scratch, v_cnt),
-        mmd: arena_slice<i16>(scratch, v_cnt),
-        arenas: arena_slice<u64>(scratch, rlen),
-        vars: arena_slice<u64>(scratch, rlen),
-        arena_ref: arena_slice<u64>(scratch, rlen),
-        decl_id: arena_slice<u32>(scratch, decl_w_len),
+        deinit: arena_slice<u64>(ws, words),
+        pts_stack: arena_slice<u64>(ws, words),
+        deref_stack: arena_slice<u64>(ws, words),
+        inv_arena: arena_slice<i32>(ws, v_cnt),
+        inv_var: arena_slice<i32>(ws, v_cnt),
+        srk: arena_slice<u16>(ws, v_cnt),
+        mmd: arena_slice<i16>(ws, v_cnt),
+        arenas: arena_slice<u64>(ws, rlen),
+        vars: arena_slice<u64>(ws, rlen),
+        arena_ref: arena_slice<u64>(ws, rlen),
+        decl_id: arena_slice<u32>(ws, decl_w_len),
         v_cnt: v_cnt,
         words: words,
         has_reuse: has_reuse,
@@ -2125,7 +2188,6 @@ fn check_mem_cfg(
             let oend: usize = oi + blk.op_count.as(usize);
             while oi < oend {
                 if !mem_exec_op(&mut ctx, &mut work, oi, cfg.ops[oi]) {
-                    unsafe { scratch.offset = mark; }
                     return false;
                 }
                 oi = oi + 1;
@@ -2134,6 +2196,61 @@ fn check_mem_cfg(
         b2 = b2 + 1;
     }
 
-    unsafe { scratch.offset = mark; }
     return !ctx.has_error;
+}
+
+fn check_mem_cfg(
+    f: *mut AstNode,
+    cfg: *Cfg,
+    fx: *mut FnEffects,
+    program: *mut AstNode,
+    decls: DeclIndex,
+    m: *SourceMap,
+    scratch: *mut Arena,
+    emit: bool,
+) -> bool {
+    let n: usize = cfg.block_count;
+    let v_cnt: usize = cfg.max_vars;
+    if n == 0 || v_cnt == 0 { return true; }
+    if mem_cfg_can_skip(f, cfg) { return true; }
+
+    let mut let_count: usize = 0;
+    let mut oi0: usize = 0;
+    while oi0 < cfg.op_count {
+        let op0: CfgOp = cfg.ops[oi0];
+        if op0.kind == CFG_OP_STMT && op0.node != (0).as(*mut AstNode) && op0.node.tag == NODE_LET {
+            let_count = let_count + 1;
+        }
+        oi0 = oi0 + 1;
+    }
+
+    let words: usize = (v_cnt + 63) >> 6;
+    let decl_cap: usize = 1 + cfg.param_count + let_count;
+    let mut op_decl_len: usize = cfg.op_count;
+    if op_decl_len == 0 { op_decl_len = 1; }
+    let rlen: usize = v_cnt * words;
+    let need: usize = decl_cap * 48
+        + (v_cnt + op_decl_len) * 4
+        + n * 2
+        + (n + 1) * words * 24
+        + (n + 1) * v_cnt * 16
+        + (n + 1) * rlen * 24
+        + 4096;
+    if n > 2000000 || need > 268435456 {
+        if emit {
+            print_src_loc(m, f.tok);
+            print("error: compiler limit: CFG memory-checker state for this function exceeds 256 MiB; split the function or reduce locals");
+        }
+        return false;
+    }
+    if need <= arena_remaining(scratch) {
+        let mark: usize = scratch.offset;
+        let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, scratch, emit, let_count);
+        unsafe { scratch.offset = mark; }
+        return ok;
+    }
+    let mut spill: Arena = arena_init(need);
+    let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, &mut spill, emit, let_count);
+    arena_deinit(&mut spill);
+    return ok;
 }
