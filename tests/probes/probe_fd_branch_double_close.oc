@@ -1,0 +1,2 @@
+import "std/fs.oc"
+fn main() { let mut fd: i32 = -1; unsafe { fd = sys_open("a", 0, 0); } let mut alias: i32 = -1; if true { alias = fd; unsafe { sys_close(alias); } } unsafe { sys_close(fd); } }

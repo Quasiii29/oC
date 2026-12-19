@@ -1,0 +1,2 @@
+fn bad(p: *[4]i64) -> []i64 { return p[0..4]; }
+fn main() { let a: [4]i64 = [1, 2, 3, 4]; let s: []i64 = bad(&a); s[0] = 9; }

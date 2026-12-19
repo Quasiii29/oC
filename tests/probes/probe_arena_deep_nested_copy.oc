@@ -1,0 +1,141 @@
+import "std/mem.oc"
+struct D0 { a: Arena }
+struct D1 { f: D0 }
+struct D2 { f: D1 }
+struct D3 { f: D2 }
+struct D4 { f: D3 }
+struct D5 { f: D4 }
+struct D6 { f: D5 }
+struct D7 { f: D6 }
+struct D8 { f: D7 }
+struct D9 { f: D8 }
+struct D10 { f: D9 }
+struct D11 { f: D10 }
+struct D12 { f: D11 }
+struct D13 { f: D12 }
+struct D14 { f: D13 }
+struct D15 { f: D14 }
+struct D16 { f: D15 }
+struct D17 { f: D16 }
+struct D18 { f: D17 }
+struct D19 { f: D18 }
+struct D20 { f: D19 }
+struct D21 { f: D20 }
+struct D22 { f: D21 }
+struct D23 { f: D22 }
+struct D24 { f: D23 }
+struct D25 { f: D24 }
+struct D26 { f: D25 }
+struct D27 { f: D26 }
+struct D28 { f: D27 }
+struct D29 { f: D28 }
+struct D30 { f: D29 }
+struct D31 { f: D30 }
+struct D32 { f: D31 }
+struct D33 { f: D32 }
+struct D34 { f: D33 }
+struct D35 { f: D34 }
+struct D36 { f: D35 }
+struct D37 { f: D36 }
+struct D38 { f: D37 }
+struct D39 { f: D38 }
+struct D40 { f: D39 }
+struct D41 { f: D40 }
+struct D42 { f: D41 }
+struct D43 { f: D42 }
+struct D44 { f: D43 }
+struct D45 { f: D44 }
+struct D46 { f: D45 }
+struct D47 { f: D46 }
+struct D48 { f: D47 }
+struct D49 { f: D48 }
+struct D50 { f: D49 }
+struct D51 { f: D50 }
+struct D52 { f: D51 }
+struct D53 { f: D52 }
+struct D54 { f: D53 }
+struct D55 { f: D54 }
+struct D56 { f: D55 }
+struct D57 { f: D56 }
+struct D58 { f: D57 }
+struct D59 { f: D58 }
+struct D60 { f: D59 }
+struct D61 { f: D60 }
+struct D62 { f: D61 }
+struct D63 { f: D62 }
+struct D64 { f: D63 }
+struct D65 { f: D64 }
+fn mk() -> D65 {
+    let a: Arena = arena_init(1024);
+    let d0: D0 = D0 { a: a };
+    let d1: D1 = D1 { f: d0 };
+    let d2: D2 = D2 { f: d1 };
+    let d3: D3 = D3 { f: d2 };
+    let d4: D4 = D4 { f: d3 };
+    let d5: D5 = D5 { f: d4 };
+    let d6: D6 = D6 { f: d5 };
+    let d7: D7 = D7 { f: d6 };
+    let d8: D8 = D8 { f: d7 };
+    let d9: D9 = D9 { f: d8 };
+    let d10: D10 = D10 { f: d9 };
+    let d11: D11 = D11 { f: d10 };
+    let d12: D12 = D12 { f: d11 };
+    let d13: D13 = D13 { f: d12 };
+    let d14: D14 = D14 { f: d13 };
+    let d15: D15 = D15 { f: d14 };
+    let d16: D16 = D16 { f: d15 };
+    let d17: D17 = D17 { f: d16 };
+    let d18: D18 = D18 { f: d17 };
+    let d19: D19 = D19 { f: d18 };
+    let d20: D20 = D20 { f: d19 };
+    let d21: D21 = D21 { f: d20 };
+    let d22: D22 = D22 { f: d21 };
+    let d23: D23 = D23 { f: d22 };
+    let d24: D24 = D24 { f: d23 };
+    let d25: D25 = D25 { f: d24 };
+    let d26: D26 = D26 { f: d25 };
+    let d27: D27 = D27 { f: d26 };
+    let d28: D28 = D28 { f: d27 };
+    let d29: D29 = D29 { f: d28 };
+    let d30: D30 = D30 { f: d29 };
+    let d31: D31 = D31 { f: d30 };
+    let d32: D32 = D32 { f: d31 };
+    let d33: D33 = D33 { f: d32 };
+    let d34: D34 = D34 { f: d33 };
+    let d35: D35 = D35 { f: d34 };
+    let d36: D36 = D36 { f: d35 };
+    let d37: D37 = D37 { f: d36 };
+    let d38: D38 = D38 { f: d37 };
+    let d39: D39 = D39 { f: d38 };
+    let d40: D40 = D40 { f: d39 };
+    let d41: D41 = D41 { f: d40 };
+    let d42: D42 = D42 { f: d41 };
+    let d43: D43 = D43 { f: d42 };
+    let d44: D44 = D44 { f: d43 };
+    let d45: D45 = D45 { f: d44 };
+    let d46: D46 = D46 { f: d45 };
+    let d47: D47 = D47 { f: d46 };
+    let d48: D48 = D48 { f: d47 };
+    let d49: D49 = D49 { f: d48 };
+    let d50: D50 = D50 { f: d49 };
+    let d51: D51 = D51 { f: d50 };
+    let d52: D52 = D52 { f: d51 };
+    let d53: D53 = D53 { f: d52 };
+    let d54: D54 = D54 { f: d53 };
+    let d55: D55 = D55 { f: d54 };
+    let d56: D56 = D56 { f: d55 };
+    let d57: D57 = D57 { f: d56 };
+    let d58: D58 = D58 { f: d57 };
+    let d59: D59 = D59 { f: d58 };
+    let d60: D60 = D60 { f: d59 };
+    let d61: D61 = D61 { f: d60 };
+    let d62: D62 = D62 { f: d61 };
+    let d63: D63 = D63 { f: d62 };
+    let d64: D64 = D64 { f: d63 };
+    let d65: D65 = D65 { f: d64 };
+    return d65;
+}
+fn main() {
+    let x: D65 = mk();
+    let y: D65 = x;
+}

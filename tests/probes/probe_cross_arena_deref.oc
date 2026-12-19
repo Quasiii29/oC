@@ -1,0 +1,2 @@
+import "std/mem.oc"
+fn main() { let mut out: *mut i64 = (0).as(*mut i64); let pp: *mut *mut i64 = &mut out; if true { let mut a: Arena = arena_init(4096); *pp = arena_new<i64>(&mut a); arena_deinit(&mut a); } print(*out); }

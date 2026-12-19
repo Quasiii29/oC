@@ -1,0 +1,4 @@
+import "std/mem.oc"
+import "std/os.oc"
+extern fn system(cmd: string) -> i32;
+fn main() { let mut a: Arena = arena_init(4096); let b: MutBytes = arena_bytes(&mut a, 64); let _n: usize = bytes_copy(bytes_sub(b, 0, 16), arg_at(1)) catch 0; unsafe { let _r: i32 = system(bytes_view(b)); } arena_deinit(&mut a); }

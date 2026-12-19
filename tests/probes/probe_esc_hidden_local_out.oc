@@ -1,0 +1,5 @@
+struct Box { p: *mut i64 }
+struct Slot { dst: *mut *mut i64 }
+fn stash(s: *mut Slot, b: *mut Box) { let d: *mut *mut i64 = s.dst; *d = b.p; }
+fn bad() -> *mut i64 { let mut out: *mut i64 = (0).as(*mut i64); let mut s: Slot = Slot { dst: &mut out }; let mut x: i64 = 42; let mut b: Box = Box { p: &mut x }; stash(&mut s, &mut b); return out; }
+fn main() { let _p: *mut i64 = bad(); }

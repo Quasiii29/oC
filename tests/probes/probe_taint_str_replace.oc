@@ -1,0 +1,5 @@
+import "std/mem.oc"
+import "std/str.oc"
+import "std/os.oc"
+extern fn system(cmd: string) -> i32;
+fn main() { let mut a: Arena = arena_init(4096); let s: string = str_replace(&mut a, arg_at(1), "a", "b"); unsafe { let _r: i32 = system(s); } arena_deinit(&mut a); }

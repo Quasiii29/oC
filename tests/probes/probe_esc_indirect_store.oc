@@ -1,0 +1,5 @@
+struct Box { p: *mut i64 }
+struct Slot { dst: *mut *mut i64 }
+fn sneak(s: *mut Slot, b: *mut Box) { let d: *mut *mut i64 = s.dst; *d = b.p; }
+fn leak(s: *mut Slot) { let mut x: i64 = 42; let mut b: Box = Box { p: &mut x }; sneak(s, &mut b); }
+fn main() { let mut r: *mut i64 = (0).as(*mut i64); let mut s: Slot = Slot { dst: &mut r }; leak(&mut s); }

@@ -405,6 +405,7 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_IDENT { return cg_var_type(out, expr.tok.slice); }
     if expr.tag == NODE_CAST { return expr.type_name; }
+    if expr.tag == NODE_STRUCT_INIT { return expr.tok.slice; }
     if expr.tag == NODE_BINARY { // p + n, p - n: still a pointer of p's type
         let mut step: bool = expr.tok.tag == TOK_PLUS;
         if expr.tok.tag == TOK_MINUS { step = true; }
@@ -419,6 +420,11 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     let mut elem_of: bool = expr.tag == NODE_DEREF;
     if expr.tag == NODE_INDEX { elem_of = true; }
     if elem_of { // *p, p[i], a[i]: the element type, which may be a pointer (*mut *S, [4]*S)
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            let inner: string = cg_expr_type(expr.left.left, out);
+            if expr.tag == NODE_INDEX && starts_with(inner, "[") { return cg_pointee_elem(inner); }
+            return inner;
+        }
         let pt: string = cg_expr_type(expr.left, out);
         let to: string = cg_pointee(pt);
         if to.len > 0 { // through a pointer or reference; p[i] on a *[N]T or &[N]T is an element
@@ -451,7 +457,9 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     }
     if expr.tag == NODE_FIELD_ACCESS {
         let mut st: string = cg_expr_type(expr.left, out);
-        if cg_pointee(st).len > 0 { st = cg_pointee(st); } // p.f through *S or &S
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            st = cg_expr_type(expr.left.left, out);
+        } else if cg_pointee(st).len > 0 { st = cg_pointee(st); } // p.f through *S or &S
         if str_eq(st, "string") {
             if str_eq(expr.tok.slice, "len") { return "usize"; }
             if str_eq(expr.tok.slice, "ptr") { return "*u8"; }
@@ -1185,7 +1193,10 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         // __OC_AT bounds-checks fixed-size arrays ([N]T) against N; raw pointers stay unchecked.
         // Through p: *[N]T, p[i] is element i of the array p points to.
         let base_t: string = cg_expr_type(expr.left, out);
-        let via_array_ptr: bool = starts_with(cg_pointee(base_t), "["); // also &[N]T (#135)
+        let mut via_array_ptr: bool = starts_with(cg_pointee(base_t), "["); // also &[N]T (#135)
+        if !via_array_ptr && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            via_array_ptr = starts_with(cg_expr_type(expr.left.left, out), "[");
+        }
         buf_append(out, "__OC_AT((");
         if via_array_ptr {
             buf_append(out, "*(__oc_notnull(");
@@ -1249,6 +1260,94 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
     }
 
     if expr.tag == NODE_STRUCT_INIT {
+        let mut has_arr_copy: bool = false;
+        let mut sd: *mut AstNode = (0).as(*mut AstNode);
+        if out.program != (0).as(*mut AstNode) {
+            let mut d: *mut AstNode = out.program.left;
+            while d != (0).as(*mut AstNode) {
+                if d.tag == NODE_STRUCT_DECL && str_eq(d.tok.slice, expr.tok.slice) { sd = d; break; }
+                d = d.next;
+            }
+        }
+        if sd != (0).as(*mut AstNode) {
+            let mut fc: *mut AstNode = expr.left;
+            while fc != (0).as(*mut AstNode) {
+                if fc.left != (0).as(*mut AstNode) && fc.left.tag != NODE_ARRAY_INIT {
+                    let mut sf: *mut AstNode = sd.left;
+                    while sf != (0).as(*mut AstNode) {
+                        if str_eq(sf.tok.slice, fc.tok.slice) {
+                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { has_arr_copy = true; }
+                            break;
+                        }
+                        sf = sf.next;
+                    }
+                }
+                fc = fc.next;
+            }
+        }
+        if has_arr_copy {
+            buf_append(out, "({ ");
+            buf_append_c_type(out, expr.tok.slice);
+            buf_append(out, " _oc_s = {");
+            let mut f: *mut AstNode = expr.left;
+            let mut has_init: bool = false;
+            while f != (0).as(*mut AstNode) {
+                let mut is_arr_copy: bool = false;
+                if f.left != (0).as(*mut AstNode) && f.left.tag != NODE_ARRAY_INIT {
+                    let mut sf: *mut AstNode = sd.left;
+                    while sf != (0).as(*mut AstNode) {
+                        if str_eq(sf.tok.slice, f.tok.slice) {
+                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { is_arr_copy = true; }
+                            break;
+                        }
+                        sf = sf.next;
+                    }
+                }
+                if !is_arr_copy {
+                    if has_init { buf_append(out, ", "); } else { buf_append(out, " "); }
+                    buf_append(out, ".");
+                    buf_append_ident(out, f.tok.slice);
+                    buf_append(out, " = ");
+                    codegen_expr(f.left, out);
+                    has_init = true;
+                }
+                f = f.next;
+            }
+            if !has_init { buf_append(out, "0"); } else { buf_append(out, " "); }
+            buf_append(out, "}; ");
+            f = expr.left;
+            while f != (0).as(*mut AstNode) {
+                let mut is_arr_copy: bool = false;
+                if f.left != (0).as(*mut AstNode) && f.left.tag != NODE_ARRAY_INIT {
+                    let mut sf: *mut AstNode = sd.left;
+                    while sf != (0).as(*mut AstNode) {
+                        if str_eq(sf.tok.slice, f.tok.slice) {
+                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { is_arr_copy = true; }
+                            break;
+                        }
+                        sf = sf.next;
+                    }
+                }
+                if is_arr_copy {
+                    buf_append(out, "memcpy(_oc_s.");
+                    buf_append_ident(out, f.tok.slice);
+                    buf_append(out, ", ");
+                    if f.left.tag == NODE_DEREF {
+                        buf_append(out, "__oc_notnull(");
+                        codegen_expr(f.left.left, out);
+                        buf_append(out, ")");
+                    } else {
+                        codegen_expr(f.left, out);
+                    }
+                    buf_append(out, ", sizeof(_oc_s.");
+                    buf_append_ident(out, f.tok.slice);
+                    buf_append(out, ")); ");
+                }
+                f = f.next;
+            }
+            buf_append(out, "_oc_s; })");
+            return;
+        }
         buf_append(out, "(");
         buf_append_c_type(out, expr.tok.slice);
         buf_append(out, "){ ");
@@ -1655,8 +1754,10 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
         return;
     }
 
-    // Locals declared inside a block go out of scope with it (keeps cg_var_type exact).
+    // Locals declared inside a block go out of scope with it (keeps cg_var_type/ptr_vars/str_vars exact).
     let scope_mark: usize = out.var_types_len;
+    let ptr_mark: usize = out.ptr_vars_count;
+    let str_mark: usize = out.str_vars_count;
 
     if stmt.tag == NODE_IF {
         buf_append(out, "    if (");
@@ -1670,6 +1771,8 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             }
         }
         out.var_types_len = scope_mark;
+        out.ptr_vars_count = ptr_mark;
+        out.str_vars_count = str_mark;
         buf_append(out, "    }\n");
         if stmt.right != (0).as(*mut AstNode) {
             if stmt.right.next != (0).as(*mut AstNode) {
@@ -1684,6 +1787,8 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
                     }
                 }
                 out.var_types_len = scope_mark;
+                out.ptr_vars_count = ptr_mark;
+                out.str_vars_count = str_mark;
                 buf_append(out, "    }\n");
             }
         }
@@ -1707,6 +1812,8 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             }
         }
         out.var_types_len = scope_mark;
+        out.ptr_vars_count = ptr_mark;
+        out.str_vars_count = str_mark;
         buf_append(out, "    }\n");
         return;
     }
@@ -1719,6 +1826,8 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             s = s.next;
         }
         out.var_types_len = scope_mark;
+        out.ptr_vars_count = ptr_mark;
+        out.str_vars_count = str_mark;
         buf_append(out, "    }\n");
         return;
     }
@@ -2082,8 +2191,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     // / % & | ^ give a result of the same type as + - * (C would give a narrow one int), and
     // it must fit. A divisor of -1 is 0 - a (MIN / -1 overflows instead of faulting in C), and
     // MIN % -1 overflows too.
-    buf_append(out, "#define __OC_DIV(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a / _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
-    buf_append(out, "#define __OC_MOD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) && (__OC_RANK(_a, _b))-1 < 0 : __builtin_add_overflow(_a % _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } if ((__typeof__(_b))-1 < 0 && _b == -1) { _r = 0; } _r; })\n");
+    buf_append(out, "#define __OC_DIV(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a / _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
+    buf_append(out, "#define __OC_MOD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a % _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1) { _r = 0; } _r; })\n");
     buf_append(out, "#define __OC_SEQ(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); _a op _b; })\n");
     buf_append(out, "#define __OC_BIT(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); (__OC_RANK(_a, _b))(_a op _b); })\n");
     buf_append(out, "#define __OC_ADD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_add_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
