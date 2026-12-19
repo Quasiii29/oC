@@ -2360,7 +2360,11 @@ fn arena_list_deeper(v: *mut Validator, list: string, depth: u32) -> bool {
 
 fn v_arena_arg_name(v: *mut Validator, arg: *mut AstNode) -> string {
     let name: string = get_arena_arg_name(arg);
-    if get_underlying_address_of(arg).len > 0 { return name; }
+    let mut e: *mut AstNode = arg;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e != (0).as(*mut AstNode) && e.tag == NODE_ADDRESS_OF {
+        if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT { return name; }
+    }
     let idx: i32 = validator_find_var(v, name);
     if idx >= 0 {
         if v.vars[idx.as(usize)].borrowed_from_var.len > 0 { return v.vars[idx.as(usize)].borrowed_from_var; }
@@ -2428,7 +2432,7 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                 if pi < 16 && str_eq(prm.tok.slice, bname) {
                     let mut pt: string = prm.type_name;
                     if is_ptr_type_name(pt) { pt = strip_ptr_type(pt); }
-                    if str_eq(pt, "Arena") && !fx.borrows[slot * 16 + pi] {
+                    if type_contains_arena(fx.decls, fx.program, pt) && !fx.borrows[slot * 16 + pi] {
                         fx.borrows[slot * 16 + pi] = true;
                         changed = true;
                     }
@@ -3205,6 +3209,7 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr.tag == NODE_INDEX {
         let mut base: string = validator_expr_type(v, expr.left);
         if str_eq(base, "string") { return "u8"; }
+        if starts_with(base, "__Slice__") { return strip_ptr_type(validator_field_type(v, base, "ptr")); }
         if starts_with(base, "*") || starts_with(base, "&") { // p[i]; on a *[N]T it indexes the array p points to
             base = strip_ptr_type(base);
             if !starts_with(base, "[") { return base; }
@@ -3500,6 +3505,75 @@ fn array_elem_type(t: string) -> string {
     return "";
 }
 
+// True if type `t` is Arena or transitively owns an Arena by value (struct field, fixed array,
+// generic struct, or error union). Pointers (*T, &T) and slices ([]T / __Slice__T) do not own
+// an Arena by value.
+fn type_contains_arena_d(ix: DeclIndex, program: *mut AstNode, t: string, depth: u32) -> bool {
+    if t.len == 0 || depth >= 32 { return false; }
+    if str_eq(t, "Arena") { return true; }
+    if t[0] == 42 || t[0] == 38 { return false; } // '*', '&'
+    if starts_with(t, "[]") || starts_with(t, "__Slice__") { return false; }
+    if t[0] == 91 { // '[N]T'
+        let el: string = array_elem_type(t);
+        if el.len == 0 { return false; }
+        return type_contains_arena_d(ix, program, el, depth + 1);
+    }
+    let sd: *mut AstNode = find_decl(ix, program, t, NODE_STRUCT_DECL);
+    if sd == (0).as(*mut AstNode) { return false; }
+    let mut f: *mut AstNode = sd.left;
+    while f != (0).as(*mut AstNode) {
+        if type_contains_arena_d(ix, program, f.type_name, depth + 1) { return true; }
+        f = f.next;
+    }
+    return false;
+}
+
+fn type_contains_arena(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
+    return type_contains_arena_d(ix, program, t, 0);
+}
+
+// An Arena (and any struct, array, generic instance, or error union holding one by value) is a
+// linear resource and cannot be copied by value from an existing place (variable, field, deref,
+// or index). Fresh constructors (calls, struct/array literals whose inputs are themselves fresh)
+// and single-use compiler temporaries from try/catch/match/defer lowering do not copy an owner.
+fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+    if value == (0).as(*mut AstNode) { return true; }
+    let vt: string = validator_expr_type(v, value);
+    let t_has: bool = type_contains_arena(v.gen.decls, v.program, target);
+    let v_has: bool = type_contains_arena(v.gen.decls, v.program, vt);
+    if !t_has && !v_has { return true; }
+    let mut e: *mut AstNode = value;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e == (0).as(*mut AstNode) { return true; }
+    if e.tag == NODE_CALL || e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT { return true; }
+    if e.tag == NODE_IDENT && starts_with(e.tok.slice, "__err") { return true; }
+    if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "value") {
+        if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT && starts_with(e.left.tok.slice, "__err") {
+            return true;
+        }
+    }
+    // Returning a live local variable by bare identifier transfers sole ownership out of the frame
+    // (a `defer` in scope rewrites `return a` into `let __errN = a; <defers>; return __errN`,
+    // which is rejected above as a variable-initializer copy).
+    if str_eq(place, "a return value") && e.tag == NODE_IDENT {
+        if !validator_is_arena_deinit(v, e.tok.slice) { return true; }
+    }
+    print_src_loc(v.srcmap, value.tok);
+    let mut bad_t: string = vt;
+    if bad_t.len == 0 { bad_t = target; }
+    if str_eq(bad_t, "Arena") {
+        print("security error: Arena cannot be copied by value (linear resource)");
+    } else if starts_with(bad_t, "__ErrorUnion") {
+        print("security error: an error union containing Arena cannot be copied by value (linear resource)");
+    } else {
+        print_str_raw("security error: type '");
+        print_type_as_written(bad_t, false);
+        print_str_raw("' contains an Arena and cannot be copied by value (linear resource)\n");
+    }
+    v.has_error = true;
+    return false;
+}
+
 // All implicit-conversion rules for `value` going into a place of type `target`, including
 // the elements of an array literal.
 fn validator_check_conversion(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
@@ -3526,11 +3600,18 @@ fn validator_check_conversion(v: *mut Validator, target: string, value: *mut Ast
                 if !validator_check_conversion(v, elem, el, "an array element") { return false; }
                 el = el.next;
             }
+        } else {
+            let mut el: *mut AstNode = value.left;
+            while el != (0).as(*mut AstNode) {
+                if !validator_check_arena_copy(v, "", el, "an array element") { return false; }
+                el = el.next;
+            }
         }
         return true;
     }
     if !validator_check_no_float_to_int(v, target, value, place) { return false; }
     if !validator_check_kind(v, target, value, place) { return false; }
+    if !validator_check_arena_copy(v, target, value, place) { return false; }
     if !validator_check_int_narrowing(v, target, value, place) { return false; }
     return validator_check_lossless_to_float(v, target, value, place);
 }
@@ -5232,6 +5313,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         let mut el: *mut AstNode = expr.left;
         while el != (0).as(*mut AstNode) {
             if !check_expr_use(v, el) { return false; }
+            if !validator_check_arena_copy(v, "", el, "an array element") { return false; }
             el = el.next;
         }
         return true;
@@ -5862,28 +5944,6 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
         if !validator_check_conversion(v, inferred_type, stmt.left, "a variable initializer") { return false; }
 
-        if stmt.left != (0).as(*mut AstNode) {
-            if stmt.left.tag == NODE_IDENT {
-                let mut is_arena_copy: bool = false;
-                if str_eq(inferred_type, "Arena") {
-                    is_arena_copy = true;
-                } else {
-                    let rhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
-                    if rhs_idx >= 0 {
-                        if str_eq(v.vars[rhs_idx.as(usize)].type_name, "Arena") {
-                            is_arena_copy = true;
-                        }
-                    }
-                }
-                if is_arena_copy {
-                    print_src_loc(v.srcmap, stmt.tok);
-                    print("security error: Arena cannot be copied by value (linear resource)");
-                    v.has_error = true;
-                    return false;
-                }
-            }
-        }
-
         let mut points_to_local: bool = false;
         let arena_source: string = get_expr_arena_borrow(v, stmt.left);
 
@@ -5921,6 +5981,12 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         }
         if is_addr_of {
             var_source = get_ident_name(stmt.left.left);
+            if stmt.left.left != (0).as(*mut AstNode) && stmt.left.left.tag != NODE_IDENT {
+                let vs_idx: i32 = validator_find_var(v, var_source);
+                if vs_idx >= 0 && v.vars[vs_idx.as(usize)].borrowed_from_var.len > 0 {
+                    var_source = v.vars[vs_idx.as(usize)].borrowed_from_var;
+                }
+            }
         } else {
             let id: string = get_ident_name(stmt.left);
             if id.len > 0 {
@@ -6054,27 +6120,6 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     print("security error: cannot assign to immutable variable");
                     v.has_error = true;
                     return false;
-                }
-                if stmt.right != (0).as(*mut AstNode) {
-                    if stmt.right.tag == NODE_IDENT {
-                        let mut is_arena_assign: bool = false;
-                        if str_eq(v.vars[lhs_idx.as(usize)].type_name, "Arena") {
-                            is_arena_assign = true;
-                        } else {
-                            let rhs_idx: i32 = validator_find_var(v, stmt.right.tok.slice);
-                            if rhs_idx >= 0 {
-                                if str_eq(v.vars[rhs_idx.as(usize)].type_name, "Arena") {
-                                    is_arena_assign = true;
-                                }
-                            }
-                        }
-                        if is_arena_assign {
-                            print_src_loc(v.srcmap, stmt.tok);
-                            print("security error: Arena cannot be copied by value (linear resource)");
-                            v.has_error = true;
-                            return false;
-                        }
-                    }
                 }
             }
         }

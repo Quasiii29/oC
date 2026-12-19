@@ -1,0 +1,11 @@
+// #176: copying an Arena by dereferencing a pointer must be rejected.
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut Arena = &mut a;
+    let mut c: Arena = *p;
+    arena_deinit(&mut c);
+    let b: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(b, 0, 1);
+}

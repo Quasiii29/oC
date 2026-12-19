@@ -1,0 +1,12 @@
+// #176: passing an existing Arena by value to a function must be rejected.
+import "std/mem.oc";
+
+fn pass(x: Arena) {
+    print(x.capacity);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    pass(a);
+    arena_deinit(&mut a);
+}

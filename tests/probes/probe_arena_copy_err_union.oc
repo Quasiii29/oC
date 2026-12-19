@@ -1,0 +1,14 @@
+// #176: copying an error union variable containing an Arena (via match/try/catch) must be rejected.
+import "std/mem.oc";
+
+enum E { Fail }
+
+fn mk() -> Arena!E { return Ok(arena_init(4096)); }
+
+fn main() {
+    let r: Arena!E = mk();
+    match r {
+        Ok(a) => { print(a.capacity); }
+        Err(_) => {}
+    }
+}

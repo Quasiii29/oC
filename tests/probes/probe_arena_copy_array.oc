@@ -1,0 +1,10 @@
+// #176: copying a fixed array of Arenas by value must be rejected.
+import "std/mem.oc";
+
+fn main() {
+    let mut arr: [2]Arena = [arena_init(4096), arena_init(4096)];
+    let mut arr2: [2]Arena = arr;
+    arena_deinit(&mut arr2[0]);
+    let m: MutBytes = arena_bytes(&mut arr[0], 8);
+    bytes_set(m, 0, 1);
+}

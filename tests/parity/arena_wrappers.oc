@@ -1,0 +1,57 @@
+// #176 positive cases: fresh Arena ownership in structs, local returns, error unions, and StrBuf pointer holders.
+import "std/str.oc";
+
+struct ArenaHolder {
+    a: Arena,
+    tag: i32,
+}
+
+enum MkErr {
+    Zero,
+}
+
+fn make_local_arena(sz: usize) -> Arena {
+    let mut a: Arena = arena_init(sz);
+    return a;
+}
+
+fn try_make_arena(sz: usize) -> Arena!MkErr {
+    if sz == 0 {
+        return Err(MkErr.Zero);
+    }
+    return Ok(arena_init(sz));
+}
+
+fn use_try_arena() -> i32!MkErr {
+    let mut a: Arena = try try_make_arena(4096);
+    let b: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(b, 0, 77);
+    let v: i32 = bytes_get(b, 0).as(i32);
+    arena_deinit(&mut a);
+    return Ok(v);
+}
+
+fn main() -> i32 {
+    let mut h: ArenaHolder = ArenaHolder { a: arena_init(4096), tag: 9 };
+    let b: MutBytes = arena_bytes(&mut h.a, 8);
+    bytes_set(b, 0, 42);
+    print(bytes_get(b, 0));
+    print(h.tag);
+    arena_deinit(&mut h.a);
+
+    let mut a1: Arena = make_local_arena(4096);
+    let mut sb: StrBuf = strbuf_init(&mut a1, 32);
+    strbuf_push_str(&mut sb, "ok");
+    let sb2: StrBuf = sb;
+    print(strbuf_to_string(&sb2));
+    arena_deinit(&mut a1);
+
+    let mut a2: Arena = try_make_arena(0) catch arena_init(4096);
+    let b2: MutBytes = arena_bytes(&mut a2, 4);
+    bytes_set(b2, 0, 11);
+    print(bytes_get(b2, 0));
+    arena_deinit(&mut a2);
+
+    print(use_try_arena() catch 0);
+    return 0;
+}

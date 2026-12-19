@@ -1,0 +1,15 @@
+// #176: returning a local Arena that has a pending defer arena_deinit must be rejected.
+import "std/mem.oc";
+
+fn bad() -> Arena {
+    let mut a: Arena = arena_init(4096);
+    defer arena_deinit(&mut a);
+    return a;
+}
+
+fn main() {
+    let mut a: Arena = bad();
+    let m: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(m, 0, 1);
+    arena_deinit(&mut a);
+}

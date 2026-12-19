@@ -1,0 +1,12 @@
+// #176: copying an Arena into a struct literal field must be rejected.
+import "std/mem.oc";
+
+struct W { a: Arena }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut w: W = W { a: a };
+    arena_deinit(&mut w.a);
+    let m: MutBytes = arena_bytes(&mut a, 8);
+    bytes_set(m, 0, 1);
+}
