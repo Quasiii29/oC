@@ -1,0 +1,597 @@
+import "std/mem.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+
+// -------------------------------------------------------------
+// Per-Function Flat Control-Flow Graph (CFG)
+// -------------------------------------------------------------
+// Built in a per-function scratch arena for dataflow checkers (FD, taint, arena/borrow
+// lifetime). Basic blocks reference the typed AST statements/expressions directly so
+// diagnostics keep exact source tokens without duplicating expression lowering.
+// Iterative on `if` / `else if` spines so arbitrarily long `match` chains use O(1) stack.
+
+let CFG_OP_STMT: u8 = 1;         // statement: NODE_LET, NODE_ASSIGN, NODE_PRINT, expr-stmt
+let CFG_OP_EVAL: u8 = 2;         // predicate / short-circuit operand evaluation
+let CFG_OP_REFINE_TRUE: u8 = 3;  // branch refinement when predicate `node` is true
+let CFG_OP_REFINE_FALSE: u8 = 4; // branch refinement when predicate `node` is false
+let CFG_OP_SCOPE_EXIT: u8 = 5;   // leaving scope: check/kill var slots [lo..hi)
+let CFG_OP_RETURN: u8 = 6;       // function return (node = NODE_RETURN, live slots [0..hi))
+
+let CFG_FLAG_RHS_SPLIT: u8 = 1;  // RHS/initializer short-circuit calls already ran on prior blocks
+
+let CFG_EXIT_BLOCK: u8 = 0;      // normal block exit ("at end of scope")
+let CFG_EXIT_BREAK: u8 = 1;      // loop break ("across loop break")
+let CFG_EXIT_CONTINUE: u8 = 2;   // loop continue ("across loop continue")
+let CFG_EXIT_FN: u8 = 3;         // function fallthrough exit ("at end of scope")
+
+let CFG_TERM_NONE: u8 = 0;
+let CFG_TERM_JUMP: u8 = 1;
+let CFG_TERM_BRANCH: u8 = 2;
+let CFG_TERM_RETURN: u8 = 3;
+
+let CFG_BLK_LOOP_HEAD: u8 = 1;
+let CFG_BLK_REACHABLE: u8 = 2;
+
+struct CfgOp {
+    kind: u8,
+    flags: u8,
+    lo: u16,
+    hi: u16,
+    node: *mut AstNode,
+}
+
+struct CfgBlock {
+    op_start: u32,
+    op_count: u32,
+    succ0: i32,
+    succ1: i32,
+    term: u8,
+    flags: u8,
+    scope_depth: u16,
+}
+
+struct Cfg {
+    blocks: []CfgBlock,
+    block_count: usize,
+    ops: []CfgOp,
+    op_count: usize,
+    param_count: usize,
+    overflow: bool,
+}
+
+struct CfgCounts {
+    stmts: usize,
+    ifs: usize,
+    whiles: usize,
+    scs: usize,
+}
+
+struct CfgBuilder {
+    blocks: []CfgBlock,
+    block_count: usize,
+    ops: []CfgOp,
+    op_count: usize,
+    cur_bb: i32,
+    vars_count: usize,
+    scope_depth: u16,
+    loop_break_bb: [64]i32,
+    loop_cont_bb: [64]i32,
+    loop_var_marks: [64]usize,
+    loop_depth: usize,
+    overflow: bool,
+}
+
+fn cfg_expr_has_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_CALL { return true; }
+    if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
+        let mut el: *mut AstNode = e.left;
+        while el != (0).as(*mut AstNode) {
+            if e.tag == NODE_STRUCT_INIT {
+                if cfg_expr_has_call(el.left) { return true; }
+            } else if cfg_expr_has_call(el) {
+                return true;
+            }
+            el = el.next;
+        }
+        return false;
+    }
+    if cfg_expr_has_call(e.left) { return true; }
+    return cfg_expr_has_call(e.right);
+}
+
+fn cfg_has_sc_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_UNARY && e.tok.tag == TOK_BANG {
+        return cfg_has_sc_call(e.left);
+    }
+    if e.tag == NODE_BINARY && is_logical_tok(e.tok.tag) {
+        if cfg_expr_has_call(e.right) { return true; }
+        return cfg_has_sc_call(e.left);
+    }
+    return false;
+}
+
+fn cfg_count_sc(e: *mut AstNode, c: *mut CfgCounts) {
+    if e == (0).as(*mut AstNode) { return; }
+    if e.tag == NODE_UNARY && e.tok.tag == TOK_BANG {
+        cfg_count_sc(e.left, c);
+        return;
+    }
+    if e.tag == NODE_BINARY && is_logical_tok(e.tok.tag) {
+        if cfg_expr_has_call(e.right) {
+            c.scs = c.scs + 1;
+            cfg_count_sc(e.left, c);
+            cfg_count_sc(e.right, c);
+            return;
+        }
+        cfg_count_sc(e.left, c);
+    }
+}
+
+fn cfg_count_stmt(stmt: *mut AstNode, c: *mut CfgCounts) {
+    if stmt == (0).as(*mut AstNode) { return; }
+    c.stmts = c.stmts + 1;
+    if stmt.tag == NODE_BLOCK {
+        let mut s: *mut AstNode = stmt.left;
+        while s != (0).as(*mut AstNode) {
+            cfg_count_stmt(s, c);
+            s = s.next;
+        }
+        return;
+    }
+    if stmt.tag == NODE_IF {
+        let mut cur: *mut AstNode = stmt;
+        while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+            c.ifs = c.ifs + 1;
+            cfg_count_sc(cur.left, c);
+            cfg_count_stmt(cur.right, c);
+            if cur.right != (0).as(*mut AstNode) {
+                cur = cur.right.next;
+            } else {
+                cur = (0).as(*mut AstNode);
+            }
+        }
+        if cur != (0).as(*mut AstNode) { cfg_count_stmt(cur, c); }
+        return;
+    }
+    if stmt.tag == NODE_WHILE {
+        c.whiles = c.whiles + 1;
+        cfg_count_sc(stmt.left, c);
+        cfg_count_stmt(stmt.right, c);
+        return;
+    }
+    if stmt.tag == NODE_LET || stmt.tag == NODE_RETURN || stmt.tag == NODE_PRINT {
+        cfg_count_sc(stmt.left, c);
+        return;
+    }
+    if stmt.tag == NODE_ASSIGN {
+        cfg_count_sc(stmt.right, c);
+        return;
+    }
+    cfg_count_sc(stmt, c);
+}
+
+fn cfg_new_block(b: *mut CfgBuilder) -> i32 {
+    if b.block_count >= b.blocks.len {
+        b.overflow = true;
+        return -1;
+    }
+    let id: usize = b.block_count;
+    b.blocks[id] = CfgBlock {
+        op_start: 0,
+        op_count: 0,
+        succ0: -1,
+        succ1: -1,
+        term: CFG_TERM_NONE,
+        flags: 0,
+        scope_depth: b.scope_depth,
+    };
+    b.block_count = id + 1;
+    return id.as(i32);
+}
+
+fn cfg_enter_block(b: *mut CfgBuilder, bb: i32) {
+    b.cur_bb = bb;
+    if bb >= 0 {
+        let u: usize = bb.as(usize);
+        b.blocks[u].op_start = b.op_count.as(u32);
+        b.blocks[u].op_count = 0;
+        b.blocks[u].scope_depth = b.scope_depth;
+    }
+}
+
+fn cfg_emit(b: *mut CfgBuilder, kind: u8, flags: u8, lo: usize, hi: usize, node: *mut AstNode) {
+    if b.cur_bb < 0 { return; }
+    if b.op_count >= b.ops.len {
+        b.overflow = true;
+        return;
+    }
+    let idx: usize = b.op_count;
+    b.ops[idx] = CfgOp {
+        kind: kind,
+        flags: flags,
+        lo: lo.as(u16),
+        hi: hi.as(u16),
+        node: node,
+    };
+    b.op_count = idx + 1;
+    let u: usize = b.cur_bb.as(usize);
+    b.blocks[u].op_count = b.blocks[u].op_count + 1;
+}
+
+fn cfg_term_jump(b: *mut CfgBuilder, target: i32) {
+    if b.cur_bb < 0 { return; }
+    let u: usize = b.cur_bb.as(usize);
+    if target < 0 {
+        b.blocks[u].term = CFG_TERM_RETURN;
+        b.blocks[u].succ0 = -1;
+        b.blocks[u].succ1 = -1;
+    } else {
+        b.blocks[u].term = CFG_TERM_JUMP;
+        b.blocks[u].succ0 = target;
+        b.blocks[u].succ1 = -1;
+    }
+    b.cur_bb = -1;
+}
+
+fn cfg_term_branch(b: *mut CfgBuilder, t_bb: i32, f_bb: i32) {
+    if b.cur_bb < 0 { return; }
+    let u: usize = b.cur_bb.as(usize);
+    if t_bb < 0 || f_bb < 0 {
+        b.blocks[u].term = CFG_TERM_RETURN;
+        b.blocks[u].succ0 = -1;
+        b.blocks[u].succ1 = -1;
+    } else {
+        b.blocks[u].term = CFG_TERM_BRANCH;
+        b.blocks[u].succ0 = t_bb;
+        b.blocks[u].succ1 = f_bb;
+    }
+    b.cur_bb = -1;
+}
+
+fn cfg_term_return(b: *mut CfgBuilder) {
+    if b.cur_bb < 0 { return; }
+    let u: usize = b.cur_bb.as(usize);
+    b.blocks[u].term = CFG_TERM_RETURN;
+    b.blocks[u].succ0 = -1;
+    b.blocks[u].succ1 = -1;
+    b.cur_bb = -1;
+}
+
+fn cfg_emit_sc_expr(b: *mut CfgBuilder, expr: *mut AstNode) {
+    if expr == (0).as(*mut AstNode) || b.cur_bb < 0 { return; }
+    if expr.tag == NODE_UNARY && expr.tok.tag == TOK_BANG {
+        if cfg_has_sc_call(expr.left) {
+            cfg_emit_sc_expr(b, expr.left);
+            return;
+        }
+    }
+    if expr.tag == NODE_BINARY && is_logical_tok(expr.tok.tag) && cfg_expr_has_call(expr.right) {
+        cfg_emit_sc_expr(b, expr.left);
+        if b.cur_bb < 0 { return; }
+        let rhs_bb: i32 = cfg_new_block(b);
+        let merge_bb: i32 = cfg_new_block(b);
+        cfg_term_branch(b, rhs_bb, merge_bb);
+        cfg_enter_block(b, rhs_bb);
+        cfg_emit_sc_expr(b, expr.right);
+        cfg_term_jump(b, merge_bb);
+        cfg_enter_block(b, merge_bb);
+        return;
+    }
+    cfg_emit(b, CFG_OP_EVAL, 0, 0, 0, expr);
+}
+
+fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
+    if stmt == (0).as(*mut AstNode) || b.cur_bb < 0 { return; }
+
+    if stmt.tag == NODE_BLOCK {
+        b.scope_depth = b.scope_depth + 1;
+        let prev_vars: usize = b.vars_count;
+        let mut s: *mut AstNode = stmt.left;
+        while s != (0).as(*mut AstNode) {
+            if b.cur_bb < 0 { break; }
+            cfg_build_stmt(b, s);
+            s = s.next;
+        }
+        if b.cur_bb >= 0 && b.vars_count > prev_vars {
+            cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_BLOCK, prev_vars, b.vars_count, stmt);
+        }
+        b.vars_count = prev_vars;
+        b.scope_depth = b.scope_depth - 1;
+        return;
+    }
+
+    if stmt.tag == NODE_IF {
+        let join_bb: i32 = cfg_new_block(b);
+        let mut has_join: bool = false;
+        let mut cur: *mut AstNode = stmt;
+        while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+            if b.cur_bb < 0 { break; }
+            cfg_emit_sc_expr(b, cur.left);
+            if b.cur_bb < 0 { break; }
+            let true_bb: i32 = cfg_new_block(b);
+            let false_bb: i32 = cfg_new_block(b);
+            cfg_term_branch(b, true_bb, false_bb);
+
+            cfg_enter_block(b, true_bb);
+            cfg_emit(b, CFG_OP_REFINE_TRUE, 0, 0, 0, cur.left);
+            let saved_vars: usize = b.vars_count;
+            cfg_build_stmt(b, cur.right);
+            if b.cur_bb >= 0 && b.vars_count > saved_vars {
+                cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_BLOCK, saved_vars, b.vars_count, cur.right);
+            }
+            b.vars_count = saved_vars;
+            if b.cur_bb >= 0 {
+                cfg_term_jump(b, join_bb);
+                has_join = true;
+            }
+
+            cfg_enter_block(b, false_bb);
+            cfg_emit(b, CFG_OP_REFINE_FALSE, 0, 0, 0, cur.left);
+            if cur.right != (0).as(*mut AstNode) {
+                cur = cur.right.next;
+            } else {
+                cur = (0).as(*mut AstNode);
+            }
+        }
+        if cur != (0).as(*mut AstNode) {
+            let saved_vars: usize = b.vars_count;
+            cfg_build_stmt(b, cur);
+            if b.cur_bb >= 0 && b.vars_count > saved_vars {
+                cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_BLOCK, saved_vars, b.vars_count, cur);
+            }
+            b.vars_count = saved_vars;
+            if b.cur_bb >= 0 {
+                cfg_term_jump(b, join_bb);
+                has_join = true;
+            }
+        } else if b.cur_bb >= 0 {
+            cfg_term_jump(b, join_bb);
+            has_join = true;
+        }
+        if has_join {
+            cfg_enter_block(b, join_bb);
+        } else {
+            b.cur_bb = -1;
+        }
+        return;
+    }
+
+    if stmt.tag == NODE_WHILE {
+        let head_bb: i32 = cfg_new_block(b);
+        let body_bb: i32 = cfg_new_block(b);
+        let exit_bb: i32 = cfg_new_block(b);
+        if head_bb >= 0 { b.blocks[head_bb.as(usize)].flags = CFG_BLK_LOOP_HEAD; }
+        cfg_term_jump(b, head_bb);
+
+        cfg_enter_block(b, head_bb);
+        cfg_emit_sc_expr(b, stmt.left);
+        cfg_term_branch(b, body_bb, exit_bb);
+
+        let pushed: bool = b.loop_depth < 64;
+        if pushed {
+            b.loop_break_bb[b.loop_depth] = exit_bb;
+            b.loop_cont_bb[b.loop_depth] = head_bb;
+            b.loop_var_marks[b.loop_depth] = b.vars_count;
+            b.loop_depth = b.loop_depth + 1;
+        }
+        cfg_enter_block(b, body_bb);
+        let saved_vars: usize = b.vars_count;
+        cfg_build_stmt(b, stmt.right);
+        if b.cur_bb >= 0 && b.vars_count > saved_vars {
+            cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_BLOCK, saved_vars, b.vars_count, stmt.right);
+        }
+        b.vars_count = saved_vars;
+        if b.cur_bb >= 0 {
+            cfg_term_jump(b, head_bb);
+        }
+        if pushed { b.loop_depth = b.loop_depth - 1; }
+
+        cfg_enter_block(b, exit_bb);
+        return;
+    }
+
+    if stmt.tag == NODE_BREAK {
+        if b.loop_depth > 0 {
+            let lm: usize = b.loop_var_marks[b.loop_depth - 1];
+            if b.vars_count > lm {
+                cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_BREAK, lm, b.vars_count, stmt);
+            }
+            cfg_term_jump(b, b.loop_break_bb[b.loop_depth - 1]);
+        } else {
+            cfg_term_return(b);
+        }
+        return;
+    }
+
+    if stmt.tag == NODE_CONTINUE {
+        if b.loop_depth > 0 {
+            let lm: usize = b.loop_var_marks[b.loop_depth - 1];
+            if b.vars_count > lm {
+                cfg_emit(b, CFG_OP_SCOPE_EXIT, CFG_EXIT_CONTINUE, lm, b.vars_count, stmt);
+            }
+            cfg_term_jump(b, b.loop_cont_bb[b.loop_depth - 1]);
+        } else {
+            cfg_term_return(b);
+        }
+        return;
+    }
+
+    if stmt.tag == NODE_RETURN {
+        let mut fl: u8 = 0;
+        if stmt.left != (0).as(*mut AstNode) && cfg_has_sc_call(stmt.left) {
+            cfg_emit_sc_expr(b, stmt.left);
+            fl = CFG_FLAG_RHS_SPLIT;
+        }
+        cfg_emit(b, CFG_OP_RETURN, fl, 0, b.vars_count, stmt);
+        cfg_term_return(b);
+        return;
+    }
+
+    if stmt.tag == NODE_LET {
+        let mut fl: u8 = 0;
+        if stmt.left != (0).as(*mut AstNode) && cfg_has_sc_call(stmt.left) {
+            cfg_emit_sc_expr(b, stmt.left);
+            fl = CFG_FLAG_RHS_SPLIT;
+        }
+        cfg_emit(b, CFG_OP_STMT, fl, b.vars_count, 0, stmt);
+        if b.vars_count < 512 { b.vars_count = b.vars_count + 1; }
+        return;
+    }
+
+    if stmt.tag == NODE_ASSIGN {
+        let mut fl: u8 = 0;
+        if stmt.right != (0).as(*mut AstNode) && cfg_has_sc_call(stmt.right) {
+            cfg_emit_sc_expr(b, stmt.right);
+            fl = CFG_FLAG_RHS_SPLIT;
+        }
+        cfg_emit(b, CFG_OP_STMT, fl, 0, 0, stmt);
+        return;
+    }
+
+    if stmt.tag == NODE_PRINT {
+        let mut fl: u8 = 0;
+        if stmt.left != (0).as(*mut AstNode) && cfg_has_sc_call(stmt.left) {
+            cfg_emit_sc_expr(b, stmt.left);
+            fl = CFG_FLAG_RHS_SPLIT;
+        }
+        cfg_emit(b, CFG_OP_STMT, fl, 0, 0, stmt);
+        return;
+    }
+
+    // Expression statement
+    if cfg_has_sc_call(stmt) {
+        cfg_emit_sc_expr(b, stmt);
+    } else {
+        cfg_emit(b, CFG_OP_STMT, 0, 0, 0, stmt);
+    }
+}
+
+fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
+    let mut param_count: usize = 0;
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        param_count = param_count + 1;
+        p = p.next;
+    }
+
+    let mut counts: CfgCounts = CfgCounts { stmts: 0, ifs: 0, whiles: 0, scs: 0 };
+    if f.right != (0).as(*mut AstNode) {
+        let mut s: *mut AstNode = f.right.left;
+        while s != (0).as(*mut AstNode) {
+            cfg_count_stmt(s, &mut counts);
+            s = s.next;
+        }
+    }
+
+    // Exact upper bounds: every if adds <= 3 blocks & 3 ops, while <= 3 blocks & 1 op,
+    // short-circuit <= 2 blocks & 2 ops, each stmt <= 2 ops (+ entry/exit slack).
+    let max_blocks: usize = 4 + counts.ifs * 3 + counts.whiles * 3 + counts.scs * 2;
+    let max_ops: usize = 8 + counts.stmts * 2 + counts.ifs * 4 + counts.whiles * 2 + counts.scs * 4;
+    let blocks: []CfgBlock = arena_slice<CfgBlock>(scratch, max_blocks);
+    let ops: []CfgOp = arena_slice<CfgOp>(scratch, max_ops);
+
+    let mut b: CfgBuilder = CfgBuilder {
+        blocks: blocks,
+        block_count: 0,
+        ops: ops,
+        op_count: 0,
+        cur_bb: -1,
+        vars_count: param_count,
+        scope_depth: 1,
+        loop_break_bb: [0],
+        loop_cont_bb: [0],
+        loop_var_marks: [0],
+        loop_depth: 0,
+        overflow: false,
+    };
+
+    let entry: i32 = cfg_new_block(&mut b);
+    cfg_enter_block(&mut b, entry);
+    if f.right != (0).as(*mut AstNode) {
+        let mut s: *mut AstNode = f.right.left;
+        while s != (0).as(*mut AstNode) {
+            if b.cur_bb < 0 { break; }
+            cfg_build_stmt(&mut b, s);
+            s = s.next;
+        }
+    }
+    if b.cur_bb >= 0 {
+        cfg_emit(&mut b, CFG_OP_SCOPE_EXIT, CFG_EXIT_FN, 0, b.vars_count, f);
+        cfg_term_return(&mut b);
+    }
+
+    return Cfg {
+        blocks: b.blocks,
+        block_count: b.block_count,
+        ops: b.ops,
+        op_count: b.op_count,
+        param_count: param_count,
+        overflow: b.overflow,
+    };
+}
+
+// Verify all structural CFG invariants and mark CFG_BLK_REACHABLE via iterative BFS.
+fn cfg_verify(cfg: *mut Cfg, scratch: *mut Arena) -> bool {
+    if cfg.overflow { return false; }
+    if cfg.block_count == 0 || cfg.block_count > cfg.blocks.len { return false; }
+    if cfg.op_count > cfg.ops.len { return false; }
+
+    let mut i: usize = 0;
+    while i < cfg.block_count {
+        let blk: CfgBlock = cfg.blocks[i];
+        let op_end: usize = blk.op_start.as(usize) + blk.op_count.as(usize);
+        if op_end > cfg.op_count { return false; }
+        if blk.term == CFG_TERM_JUMP {
+            if blk.succ0 < 0 || blk.succ0.as(usize) >= cfg.block_count { return false; }
+            if blk.succ1 != -1 { return false; }
+        } else if blk.term == CFG_TERM_BRANCH {
+            if blk.succ0 < 0 || blk.succ0.as(usize) >= cfg.block_count { return false; }
+            if blk.succ1 < 0 || blk.succ1.as(usize) >= cfg.block_count { return false; }
+        } else if blk.term == CFG_TERM_RETURN || blk.term == CFG_TERM_NONE {
+            if blk.succ0 != -1 || blk.succ1 != -1 { return false; }
+        } else {
+            return false;
+        }
+        let mut oi: usize = blk.op_start.as(usize);
+        while oi < op_end {
+            let op: CfgOp = cfg.ops[oi];
+            if op.kind == CFG_OP_SCOPE_EXIT {
+                if op.lo > op.hi || op.hi > 512 { return false; }
+            }
+            oi = oi + 1;
+        }
+        i = i + 1;
+    }
+
+    let queue: []i32 = arena_slice<i32>(scratch, cfg.block_count);
+    let mut head: usize = 0;
+    let mut tail: usize = 0;
+    cfg.blocks[0].flags = cfg.blocks[0].flags | CFG_BLK_REACHABLE;
+    queue[tail] = 0;
+    tail = tail + 1;
+    while head < tail {
+        let u: usize = queue[head].as(usize);
+        head = head + 1;
+        let blk: CfgBlock = cfg.blocks[u];
+        if blk.term == CFG_TERM_NONE { return false; }
+        if blk.succ0 >= 0 {
+            let v0: usize = blk.succ0.as(usize);
+            if (cfg.blocks[v0].flags & CFG_BLK_REACHABLE) == 0 {
+                cfg.blocks[v0].flags = cfg.blocks[v0].flags | CFG_BLK_REACHABLE;
+                queue[tail] = blk.succ0;
+                tail = tail + 1;
+            }
+        }
+        if blk.succ1 >= 0 {
+            let v1: usize = blk.succ1.as(usize);
+            if (cfg.blocks[v1].flags & CFG_BLK_REACHABLE) == 0 {
+                cfg.blocks[v1].flags = cfg.blocks[v1].flags | CFG_BLK_REACHABLE;
+                queue[tail] = blk.succ1;
+                tail = tail + 1;
+            }
+        }
+    }
+    return true;
+}

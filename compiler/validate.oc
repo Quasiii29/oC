@@ -4,6 +4,7 @@ import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
 import "compiler/typecheck.oc";
+import "compiler/cfg.oc";
 
 // -------------------------------------------------------------
 // Compile-time Active Safety Validator (Escape, Arena, Taint, FD)
@@ -3517,7 +3518,17 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     }
     if v.fn_slot >= 0 { fx.checked[v.fn_slot.as(usize)] = true; }
     let typed: bool = bind_free_ints(&mut v, body_block.left);
-    return typed;
+    if !typed { return false; }
+    let cfg_mark: usize = snaps.offset;
+    let mut cfg: Cfg = cfg_build(f, snaps);
+    if !cfg_verify(&mut cfg, snaps) {
+        print_src_loc(m, f.tok);
+        print("error: internal compiler error: invalid CFG invariant");
+        return false;
+    }
+    // Rewind scratch arena after per-function CFG verification.
+    unsafe { snaps.offset = cfg_mark; }
+    return true;
 }
 
 // Arithmetic on literals that no place or operand gave a type (print(3 * 4), a cast's
