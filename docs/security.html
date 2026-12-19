@@ -134,7 +134,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
           
           <h3>2. Regional Escape Analyzer</h3>
           <p>
-            Implemented in <code>compiler/validate.oc</code> (with interprocedural summaries in <code>compiler/effects.oc</code> and type checks in <code>compiler/typecheck.oc</code>). The exact rules, with an accepted and a rejected program for each and what is deliberately conservative or out of scope, are in <a href="checkers.html">OC-CHECKERS(7)</a>.
+            Implemented as CFG dataflow passes in <code>compiler/check_mem.oc</code> and <code>compiler/check_fd.oc</code> over <code>compiler/cfg.oc</code> (driven by <code>compiler/validate.oc</code>, with interprocedural summaries in <code>compiler/effects.oc</code> and type checks in <code>compiler/typecheck.oc</code>). The exact rules, with an accepted and a rejected program for each and what is deliberately conservative or out of scope, are in <a href="checkers.html">OC-CHECKERS(7)</a>.
           </p>
           <ul>
             <li><strong>Stack Address Escape Prevention (CWE-562):</strong> The AST walker recursively tracks the lexical declaration depth of every binding. If a return statement or enclosing outer scope attempts to store or return an address to an inner stack variable, compilation halts immediately with an explanatory error.</li>
@@ -151,7 +151,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
           
           <h3>3. Static Taint Tracking</h3>
           <p>
-            Implemented in <code>compiler/validate.oc</code> and <code>compiler/effects.oc</code> with zero runtime overhead; its rules are in <a href="checkers.html#taint">OC-CHECKERS(7)</a>:
+            Implemented as a CFG dataflow pass in <code>compiler/check_taint.oc</code> (with interprocedural summaries in <code>compiler/effects.oc</code>) with zero runtime overhead; its rules are in <a href="checkers.html#taint">OC-CHECKERS(7)</a>:
           </p>
           <ul>
             <li><strong>Tainted Input Sources (CWE-20):</strong> Values originating from untrusted external interfaces (<code>getenv</code>, <code>env_get</code>, <code>arg_at</code>, <code>args_slice</code>, <code>stdin_line</code>, <code>stdin_all</code>, <code>stdin_bytes</code>, <code>sys_read</code>, <code>file_read_arena</code>, <code>sys_net_read</code>, <code>net_recv</code>, <code>net_recv_exact</code>, and helpers returning them) carry a static taint bit.</li>
