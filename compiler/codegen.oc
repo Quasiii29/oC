@@ -1760,37 +1760,46 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
     let str_mark: usize = out.str_vars_count;
 
     if stmt.tag == NODE_IF {
-        buf_append(out, "    if (");
-        codegen_expr(stmt.left, out);
-        buf_append(out, ") {\n");
-        if stmt.right != (0).as(*mut AstNode) {
-            let mut s: *mut AstNode = stmt.right.left;
-            while s != (0).as(*mut AstNode) {
-                codegen_stmt(s, out);
-                s = s.next;
-            }
-        }
-        out.var_types_len = scope_mark;
-        out.ptr_vars_count = ptr_mark;
-        out.str_vars_count = str_mark;
-        buf_append(out, "    }\n");
-        if stmt.right != (0).as(*mut AstNode) {
-            if stmt.right.next != (0).as(*mut AstNode) {
-                buf_append(out, "    else {\n");
-                if stmt.right.next.tag == NODE_IF {
-                    codegen_stmt(stmt.right.next, out);
-                } else {
-                    let mut es: *mut AstNode = stmt.right.next.left;
-                    while es != (0).as(*mut AstNode) {
-                        codegen_stmt(es, out);
-                        es = es.next;
-                    }
+        let mut ic: *mut AstNode = stmt;
+        let mut first: bool = true;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if first {
+                buf_append(out, "    if (");
+                first = false;
+            } else {
+                buf_append(out, "    else if (");
+                if out.loc_fn {
+                    buf_append(out, "(__oc_loc = \"");
+                    buf_append_src_loc(out, out.srcmap, ic.tok, true);
+                    buf_append(out, "\"), ");
                 }
-                out.var_types_len = scope_mark;
-                out.ptr_vars_count = ptr_mark;
-                out.str_vars_count = str_mark;
-                buf_append(out, "    }\n");
             }
+            codegen_expr(ic.left, out);
+            buf_append(out, ") {\n");
+            if ic.right != (0).as(*mut AstNode) {
+                let mut s: *mut AstNode = ic.right.left;
+                while s != (0).as(*mut AstNode) {
+                    codegen_stmt(s, out);
+                    s = s.next;
+                }
+            }
+            out.var_types_len = scope_mark;
+            out.ptr_vars_count = ptr_mark;
+            out.str_vars_count = str_mark;
+            buf_append(out, "    }\n");
+            if ic.right != (0).as(*mut AstNode) { ic = ic.right.next; } else { ic = (0).as(*mut AstNode); }
+        }
+        if ic != (0).as(*mut AstNode) {
+            buf_append(out, "    else {\n");
+            let mut es: *mut AstNode = ic.left;
+            while es != (0).as(*mut AstNode) {
+                codegen_stmt(es, out);
+                es = es.next;
+            }
+            out.var_types_len = scope_mark;
+            out.ptr_vars_count = ptr_mark;
+            out.str_vars_count = str_mark;
+            buf_append(out, "    }\n");
         }
         return;
     }

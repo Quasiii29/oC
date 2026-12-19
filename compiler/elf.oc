@@ -1437,6 +1437,22 @@ fn ng_ra_walk(ng: *mut NativeGen, first: *mut AstNode, weight: u64) {
                 if h >= 0 { ng.ra_addr[h.as(usize)] = true; }
             }
         }
+        if n.tag == NODE_IF {
+            let mut ic: *mut AstNode = n;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                ng_ra_walk(ng, ic.left, weight);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { ng_ra_walk(ng, ic.right.left, weight); }
+                    else { ng_ra_walk(ng, ic.right.left, weight); ng_ra_walk(ng, ic.right.right, weight); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { ng_ra_walk(ng, ic, weight); }
+            n = n.next;
+            continue;
+        }
         let mut w: u64 = weight;
         if n.tag == NODE_WHILE && weight < 1099511627776 { w = weight * 8; }
         ng_ra_walk(ng, n.left, w);
@@ -4547,39 +4563,49 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     if stmt.tag == NODE_IF {
-        let jz_pos: usize = ng_emit_jump_if(ng, code, data, stmt.left, false);
-
         let nn_base: usize = ng.nn_count;
-        ng_nn_from_true(ng, stmt.left);
-        ng_emit_stmt(ng, code, data, stmt.right);
-        ng.nn_count = nn_base;
-
-        if stmt.right != (0).as(*mut AstNode) {
-            if stmt.right.next != (0).as(*mut AstNode) {
+        let mut end_chain: usize = 0; // 0 = empty; otherwise 1 + chain head
+        let mut ic: *mut AstNode = stmt;
+        let mut first_arm: bool = true;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if !first_arm && ng.loc_fn { ng_emit_set_loc(ng, code, data, ic.tok); }
+            first_arm = false;
+            let jz_pos: usize = ng_emit_jump_if(ng, code, data, ic.left, false);
+            let arm_nn: usize = ng.nn_count;
+            ng_nn_from_true(ng, ic.left);
+            ng_emit_stmt(ng, code, data, ic.right);
+            ng.nn_count = arm_nn;
+            let mut next_else: *mut AstNode = (0).as(*mut AstNode);
+            if ic.right != (0).as(*mut AstNode) { next_else = ic.right.next; }
+            if next_else != (0).as(*mut AstNode) {
                 buf_append_u8(code, 233);
                 let jmp_pos: usize = code.len;
                 elf_append_u32(code, 0);
-
+                if end_chain == 0 {
+                    end_chain = jmp_pos + 1;
+                } else {
+                    end_chain = ng_chain_join(code, end_chain - 1, jmp_pos) + 1;
+                }
                 let else_target: usize = code.len;
                 ng_patch_chain(code, jz_pos, else_target);
-
-                ng_nn_from_false(ng, stmt.left);
-                ng_emit_stmt(ng, code, data, stmt.right.next);
-                ng.nn_count = nn_base;
-
-                let if_end: usize = code.len;
-                let jmp_rel: i32 = (if_end.as(i64) - (jmp_pos + 4).as(i64)).as(i32);
-                elf_patch_i32(code, jmp_pos, jmp_rel);
+                ng_nn_from_false(ng, ic.left);
+                ic = next_else;
             } else {
                 let if_end: usize = code.len;
                 ng_patch_chain(code, jz_pos, if_end);
+                if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
+                ng.nn_count = nn_base;
                 // if p == null { return } : past it, p is not null (until the block ends)
-                if ng_always_leaves(stmt.right) { ng_nn_from_false(ng, stmt.left); }
+                if ic == stmt && ng_always_leaves(ic.right) { ng_nn_from_false(ng, ic.left); }
+                return;
             }
-        } else {
-            let if_end: usize = code.len;
-            ng_patch_chain(code, jz_pos, if_end);
         }
+        if ic != (0).as(*mut AstNode) {
+            ng_emit_stmt(ng, code, data, ic);
+        }
+        ng.nn_count = nn_base;
+        let if_end: usize = code.len;
+        if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
         return;
     }
 
@@ -4819,11 +4845,14 @@ fn calc_locals_bytes_stmt(ng: *mut NativeGen, stmt: *mut AstNode) -> i32 {
         return total;
     }
     if stmt.tag == NODE_IF {
-        let mut total: i32 = calc_locals_bytes_stmt(ng, stmt.right);
-        if stmt.right != (0).as(*mut AstNode) {
-            if stmt.right.next != (0).as(*mut AstNode) {
-                total = total + calc_locals_bytes_stmt(ng, stmt.right.next);
-            }
+        let mut total: i32 = 0;
+        let mut ic: *mut AstNode = stmt;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            total = total + calc_locals_bytes_stmt(ng, ic.right);
+            if ic.right != (0).as(*mut AstNode) { ic = ic.right.next; } else { ic = (0).as(*mut AstNode); }
+        }
+        if ic != (0).as(*mut AstNode) {
+            total = total + calc_locals_bytes_stmt(ng, ic);
         }
         return total;
     }

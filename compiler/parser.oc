@@ -1939,6 +1939,22 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
                 }
             }
         }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                fx_taint(fx, ic.left, list, count);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { fx_taint(fx, ic.right.left, list, count); }
+                    else { fx_taint(fx, ic.right.left, list, count); fx_taint(fx, ic.right.right, list, count); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { fx_taint(fx, ic, list, count); }
+            cur = cur.next;
+            continue;
+        }
         fx_taint(fx, cur.left, list, count);
         fx_taint(fx, cur.right, list, count);
         cur = cur.next;
@@ -1992,6 +2008,22 @@ fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usiz
                 ta = ta.next;
                 ti = ti + 1;
             }
+        }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                fx_find_escapes(fx, ic.left, list, count, params, rets, outs);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { fx_find_escapes(fx, ic.right.left, list, count, params, rets, outs); }
+                    else { fx_find_escapes(fx, ic.right.left, list, count, params, rets, outs); fx_find_escapes(fx, ic.right.right, list, count, params, rets, outs); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { fx_find_escapes(fx, ic, list, count, params, rets, outs); }
+            cur = cur.next;
+            continue;
         }
         fx_find_escapes(fx, cur.left, list, count, params, rets, outs);
         fx_find_escapes(fx, cur.right, list, count, params, rets, outs);
@@ -2558,6 +2590,28 @@ fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool,
                 oa = oa.next;
                 oi = oi + 1;
             }
+        }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.left) { changed = true; }
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK {
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.left) { changed = true; }
+                    } else {
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.left) { changed = true; }
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.right) { changed = true; }
+                    }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) {
+                if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic) { changed = true; }
+            }
+            cur = cur.next;
+            continue;
         }
         if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.left) { changed = true; }
         if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.right) { changed = true; }
@@ -5962,10 +6016,14 @@ fn block_always_returns(block: *mut AstNode) -> bool {
         return false;
     }
     if block.tag == NODE_IF {
-        if block.right == (0).as(*mut AstNode) { return false; }
-        if block.right.next == (0).as(*mut AstNode) { return false; }
-        if !block_always_returns(block.right) { return false; }
-        return block_always_returns(block.right.next);
+        let mut ic: *mut AstNode = block;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if ic.right == (0).as(*mut AstNode) { return false; }
+            if ic.right.next == (0).as(*mut AstNode) { return false; }
+            if !block_always_returns(ic.right) { return false; }
+            ic = ic.right.next;
+        }
+        return block_always_returns(ic);
     }
     return false;
 }
@@ -6285,49 +6343,78 @@ fn taint_record_exit(v: *mut Validator) {
 
 extern fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool;
 
-// An `if` (its snapshots live in this frame only, not in every nested validate_stmt).
+fn vsnap_limit_err(v: *mut Validator, at: Token) {
+    print_src_loc(v.srcmap, at);
+    print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
+    print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
+    print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
+    v.has_error = true;
+}
+
+// An `if` / `else if` chain (iterated on the else-if spine so long matches use O(1) stack
+// frames and 2 VSnaps while enforcing the same 1024-branch limit, #164, #179).
 fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
-    if !check_expr_use(v, stmt.left) { return false; }
-    // Each branch starts from the state before the `if`; afterwards the paths that fall
-    // out of a branch are joined. A branch that always returns adds no path.
-    // after_then lives until the end; `before` only until the else branch starts, so it is
-    // allocated last and given back then: an else-if chain holds one snapshot per `if` (#164).
     let mark: usize = v.snaps.offset;
     let depth: usize = v.snap_depth;
-    let after_then: *mut VSnap = vsnap_alloc(v, stmt.tok);
-    if after_then.as(usize) == 0 { return false; }
-    let mid: usize = v.snaps.offset;
-    let mid_depth: usize = v.snap_depth;
+    let acc: *mut VSnap = vsnap_alloc(v, stmt.tok);
+    if acc.as(usize) == 0 { return false; }
     let before: *mut VSnap = vsnap_alloc(v, stmt.tok);
     if before.as(usize) == 0 { return false; }
-    vsnap_take(v, before);
+    v.snap_depth = depth;
     let prev_san: string = v.sanitized_arr;
-    let then_san: string = apply_if_refinement(v, stmt.left, true);
-    if then_san.len > 0 { v.sanitized_arr = then_san; }
-    let ok_then: bool = validate_stmt(v, stmt.right);
-    v.sanitized_arr = prev_san;
-    if !ok_then { return false; }
-    let then_returns: bool = block_always_returns(stmt.right);
-    vsnap_take(v, after_then);
-    vsnap_restore(v, before);
-    // Rewind snapshot arena to mid mark; `before` is no longer needed.
-    unsafe { v.snaps.offset = mid; }
-    v.snap_depth = mid_depth;
-    let else_san: string = apply_if_refinement(v, stmt.left, false);
-    let mut else_returns: bool = false;
-    if stmt.right != (0).as(*mut AstNode) {
-        if stmt.right.next != (0).as(*mut AstNode) {
-            if else_san.len > 0 { v.sanitized_arr = else_san; }
-            let ok_else: bool = validate_stmt(v, stmt.right.next);
+    let mut chain_san: string = prev_san;
+    let mut has_acc: bool = false;
+    let mut cur: *mut AstNode = stmt;
+    let mut arm_count: usize = 0;
+    while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+        v.sanitized_arr = chain_san;
+        if !check_expr_use(v, cur.left) { v.sanitized_arr = prev_san; return false; }
+        if depth + arm_count + 2 > 1024 {
+            vsnap_limit_err(v, cur.tok);
             v.sanitized_arr = prev_san;
-            if !ok_else { return false; }
-            else_returns = block_always_returns(stmt.right.next);
+            return false;
+        }
+        v.snap_depth = depth + arm_count + 2;
+        vsnap_take(v, before);
+        let then_san: string = apply_if_refinement(v, cur.left, true);
+        if then_san.len > 0 { v.sanitized_arr = then_san; }
+        let ok_then: bool = validate_stmt(v, cur.right);
+        v.sanitized_arr = chain_san;
+        if !ok_then { v.sanitized_arr = prev_san; return false; }
+        if !block_always_returns(cur.right) {
+            if !has_acc {
+                vsnap_take(v, acc);
+                has_acc = true;
+            } else {
+                vsnap_join(v, acc);
+                vsnap_take(v, acc);
+            }
+        }
+        vsnap_restore(v, before);
+        let else_san: string = apply_if_refinement(v, cur.left, false);
+        if else_san.len > 0 { chain_san = else_san; }
+        arm_count = arm_count + 1;
+        v.snap_depth = depth + arm_count;
+        if cur.right != (0).as(*mut AstNode) {
+            cur = cur.right.next;
+        } else {
+            cur = (0).as(*mut AstNode);
         }
     }
+    let mut else_returns: bool = false;
+    if cur != (0).as(*mut AstNode) {
+        v.sanitized_arr = chain_san;
+        let ok_else: bool = validate_stmt(v, cur);
+        v.sanitized_arr = prev_san;
+        if !ok_else { return false; }
+        else_returns = block_always_returns(cur);
+    } else {
+        v.sanitized_arr = prev_san;
+    }
     if else_returns {
-        if !then_returns { vsnap_restore(v, after_then); }
-    } else if !then_returns {
-        vsnap_join(v, after_then);
+        if has_acc { vsnap_restore(v, acc); }
+    } else if has_acc {
+        vsnap_join(v, acc);
     }
     // Rewind snapshot arena to saved mark after if-statement merge.
     unsafe { v.snaps.offset = mark; }
@@ -6340,9 +6427,8 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
 // the right side of && / ||. Every arm of a match and every `else if` is lowered into the
 // `else` of the one before, so a long match or if chain nests as deeply as it is long.
 fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
-    // At most 1024 live at once: below where the arena (about 1360) or, in a compiler built
-    // without optimization, the stack (about 1190 levels) would run out, so every build of the
-    // compiler stops at the same place with the same message.
+    // At most 1024 live at once so every build of the compiler stops at the same place with
+    // the same message.
     if v.snap_depth < 1024 {
         let r: *mut VSnap!MemError = arena_try_new<VSnap>(v.snaps);
         match r {
@@ -6353,11 +6439,7 @@ fn vsnap_alloc(v: *mut Validator, at: Token) -> *mut VSnap {
             Err(_) => {}
         }
     }
-    print_src_loc(v.srcmap, at);
-    print_str_raw("error: compiler limit: the checkers follow at most about 1000 nested branches, and ");
-    print_str_raw("each arm of a match and each `else if` is nested in the one before: split this ");
-    print_str_raw("match or if chain (by ranges of values, say), or nest less deeply\n");
-    v.has_error = true;
+    vsnap_limit_err(v, at);
     return (0).as(*mut VSnap);
 }
 
@@ -6392,27 +6474,8 @@ fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
-fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
-    if stmt == (0).as(*mut AstNode) { return true; }
-
-    if stmt.tag == NODE_BREAK {
-        if v.loop_depth > 0 {
-            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop break") {
-                return false;
-            }
-        }
-        return true;
-    }
-    if stmt.tag == NODE_CONTINUE {
-        if v.loop_depth > 0 {
-            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop continue") {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    if stmt.tag == NODE_LET {
+// Split out of validate_stmt so recursive block/if frames stay small at -O0 (#179).
+fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
         v.initializing_var = stmt.tok.slice;
         let ok_init: bool = check_expr_use(v, stmt.left);
         v.initializing_var = "";
@@ -6588,9 +6651,9 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
         };
         v.vars_count = v.vars_count + 1;
         return true;
-    }
+}
 
-    if stmt.tag == NODE_ASSIGN {
+fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
         if !check_expr_use(v, stmt.right) { return false; }
         if !validator_check_conversion(v, validator_expr_type(v, stmt.left), stmt.right, "an assignment") { return false; }
         if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_FIELD_ACCESS {
@@ -6953,9 +7016,9 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             }
         }
         return true;
-    }
+}
 
-    if stmt.tag == NODE_RETURN {
+fn validate_return(v: *mut Validator, stmt: *mut AstNode) -> bool {
         taint_record_exit(v);
         if stmt.left != (0).as(*mut AstNode) {
             if !check_expr_use(v, stmt.left) { return false; }
@@ -7029,7 +7092,31 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
             return false;
         }
         return true;
+}
+
+fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
+    if stmt == (0).as(*mut AstNode) { return true; }
+
+    if stmt.tag == NODE_BREAK {
+        if v.loop_depth > 0 {
+            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop break") {
+                return false;
+            }
+        }
+        return true;
     }
+    if stmt.tag == NODE_CONTINUE {
+        if v.loop_depth > 0 {
+            if !check_fd_leaks_range(v, v.loop_var_marks[v.loop_depth - 1], v.vars_count, stmt.tok, "across loop continue") {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    if stmt.tag == NODE_LET { return validate_let(v, stmt); }
+    if stmt.tag == NODE_ASSIGN { return validate_assign(v, stmt); }
+    if stmt.tag == NODE_RETURN { return validate_return(v, stmt); }
 
     if stmt.tag == NODE_BLOCK {
         v.scope_depth = v.scope_depth + 1;
@@ -8234,6 +8321,22 @@ fn gx_add_var(v: *mut Validator, name: string, t: string) {
 fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                gx_walk(g, v, ic.left);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { gx_walk(g, v, ic.right.left); }
+                    else { gx_walk(g, v, ic.right.left); gx_walk(g, v, ic.right.right); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { gx_walk(g, v, ic); }
+            cur = cur.next;
+            continue;
+        }
         gx_walk(g, v, cur.left);
         gx_walk(g, v, cur.right);
         if cur.type_name.len > 0 {
@@ -9383,10 +9486,14 @@ fn df_always_exits(s: *mut AstNode) -> bool {
         return false;
     }
     if s.tag == NODE_IF {
-        if s.right == (0).as(*mut AstNode) { return false; }
-        if s.right.next == (0).as(*mut AstNode) { return false; }
-        if !df_always_exits(s.right) { return false; }
-        return df_always_exits(s.right.next);
+        let mut ic: *mut AstNode = s;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if ic.right == (0).as(*mut AstNode) { return false; }
+            if ic.right.next == (0).as(*mut AstNode) { return false; }
+            if !df_always_exits(ic.right) { return false; }
+            ic = ic.right.next;
+        }
+        return df_always_exits(ic);
     }
     if s.tag == NODE_WHILE {
         if s.left == (0).as(*mut AstNode) { return false; }
@@ -9415,14 +9522,14 @@ fn df_uses_name(n: *mut AstNode, name: string) -> bool {
 }
 
 fn df_expand_if(ctx: *mut DeferCtx, if_node: *mut AstNode) {
-    if if_node == (0).as(*mut AstNode) { return; }
-    df_expand_block(ctx, if_node.right);
-    if if_node.right != (0).as(*mut AstNode) {
-        let els: *mut AstNode = if_node.right.next;
-        if els != (0).as(*mut AstNode) {
-            if els.tag == NODE_BLOCK { df_expand_block(ctx, els); }
-            else if els.tag == NODE_IF { df_expand_if(ctx, els); }
-        }
+    let mut cur: *mut AstNode = if_node;
+    while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+        df_expand_block(ctx, cur.right);
+        if cur.right == (0).as(*mut AstNode) { return; }
+        cur = cur.right.next;
+    }
+    if cur != (0).as(*mut AstNode) && cur.tag == NODE_BLOCK {
+        df_expand_block(ctx, cur);
     }
 }
 
@@ -9561,15 +9668,26 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     if s.tag == NODE_IF {
-        dz_expr(e, s.left);
-        s.right.left = dz_stmts(e, s.right.left);
-        let els: *mut AstNode = s.right.next;
-        if els != (0).as(*mut AstNode) {
-            if els.tag == NODE_BLOCK { els.left = dz_stmts(e, els.left); }
-            if els.tag == NODE_IF {
-                let lowered: *mut AstNode = dz_stmt(e, els);
-                if lowered != els { s.right.next = dz_block(e, lowered, els.tok); } // it hoisted statements
+        let mut cur: *mut AstNode = s;
+        let mut prev_if: *mut AstNode = (0).as(*mut AstNode);
+        while cur != (0).as(*mut AstNode) && cur.tag == NODE_IF {
+            let saved_pre: *mut AstNode = e.pre;
+            if prev_if != (0).as(*mut AstNode) { e.pre = (0).as(*mut AstNode); }
+            dz_expr(e, cur.left);
+            cur.right.left = dz_stmts(e, cur.right.left);
+            let els: *mut AstNode = cur.right.next;
+            if prev_if != (0).as(*mut AstNode) {
+                let pre_head: *mut AstNode = e.pre;
+                e.pre = saved_pre;
+                if pre_head != (0).as(*mut AstNode) {
+                    prev_if.right.next = dz_block(e, dz_append(pre_head, cur), cur.tok);
+                }
             }
+            prev_if = cur;
+            cur = els;
+        }
+        if cur != (0).as(*mut AstNode) && cur.tag == NODE_BLOCK {
+            cur.left = dz_stmts(e, cur.left);
         }
         return s;
     }
@@ -10165,10 +10283,14 @@ fn dz_always_returns(s: *mut AstNode) -> bool {
         return false;
     }
     if s.tag == NODE_IF {
-        if s.right == (0).as(*mut AstNode) { return false; }
-        if s.right.next == (0).as(*mut AstNode) { return false; } // no else
-        if !dz_always_returns(s.right) { return false; }
-        return dz_always_returns(s.right.next);
+        let mut ic: *mut AstNode = s;
+        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+            if ic.right == (0).as(*mut AstNode) { return false; }
+            if ic.right.next == (0).as(*mut AstNode) { return false; } // no else
+            if !dz_always_returns(ic.right) { return false; }
+            ic = ic.right.next;
+        }
+        return dz_always_returns(ic);
     }
     if s.tag == NODE_MATCH { // exhaustive (checked when it is lowered): every arm must return
         let mut arm: *mut AstNode = s.right;

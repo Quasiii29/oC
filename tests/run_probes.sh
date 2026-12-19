@@ -327,7 +327,7 @@ WORK="$(mktemp -d)"
 # nested branch: 682 arms were the limit, with a message about nested statements.
 python3 -c '
 import sys
-for arms, name in ((1000, "m1000.oc"), (1100, "m1100.oc")):
+for arms, name in ((1000, "m1000.oc"), (1020, "m1020.oc"), (1050, "m1050.oc"), (1100, "m1100.oc")):
     s = "enum Op { " + ", ".join("V%d" % i for i in range(1500)) + " }\nfn f(e: Op) -> i32 {\n    match e {\n"
     s += "".join("        Op.V%d => { return %d; }\n" % (i, i) for i in range(arms))
     s += "        _ => { return -1; }\n    }\n}\nfn main() {\n    print(f(Op.V5));\n    print(f(Op.V999));\n    print(f(Op.V1499));\n}\n"
@@ -345,14 +345,24 @@ for backend in c native; do
   fi
 done
 TOTAL=$((TOTAL + 1))
-got="$({ "$OCC" check "$WORK/m1100.oc" 2>&1 || true; } | head -n 1)"
-if grep -q "m1100.oc:[0-9]*:[0-9]*: error: compiler limit: the checkers follow at most about 1000 nested branches, and each arm of a match" <<<"$got"; then
-  echo "  [PASS] a match of 1100 arms: a compiler-limit error at the arm that reaches it"
+if "$OCC" check "$WORK/m1020.oc" >/dev/null 2>&1; then
+  echo "  [PASS] a match of 1020 arms (just below the 1024 limit) checks clean"
   PASS=$((PASS + 1))
 else
-  echo "  [FAIL] a match of 1100 arms printed: $got"
+  echo "  [FAIL] a match of 1020 arms failed check"
   exit 1
 fi
+for over in 1050 1100; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/m${over}.oc" 2>&1 || true; } | head -n 1)"
+  if grep -q "m${over}.oc:[0-9]*:[0-9]*: error: compiler limit: the checkers follow at most about 1000 nested branches, and each arm of a match" <<<"$got"; then
+    echo "  [PASS] a match of ${over} arms: a compiler-limit error at the arm that reaches it"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] a match of ${over} arms printed: $got"
+    exit 1
+  fi
+done
 rm -rf "$WORK"
 
 echo "=== Native: a loop with more than 1,024 break statements ==="
