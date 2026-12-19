@@ -472,6 +472,10 @@ fn ng_find_field_idx(ng: *mut NativeGen, s_name: string, f_name: string) -> i32 
 }
 
 fn ng_find_field_offset(ng: *mut NativeGen, s_name: string, f_name: string) -> i32 {
+    if str_eq(s_name, "string") {
+        if str_eq(f_name, "len") { return 8; }
+        return 0;
+    }
     let idx: i32 = ng_find_field_idx(ng, s_name, f_name);
     if idx < 0 { return 0; }
     return ng.field_offsets[idx.as(usize)];
@@ -797,15 +801,24 @@ fn ng_expr_type(ng: *mut NativeGen, expr: *mut AstNode) -> string {
         return "*u8";
     }
     if expr.tag == NODE_DEREF {
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            return ng_expr_type(ng, expr.left.left);
+        }
         let pt: string = ng_expr_type(ng, expr.left);
         return ng_strip_ptr_type(pt);
     }
     if expr.tag == NODE_FIELD_ACCESS {
-        let bt: string = ng_strip_ptr_type(ng_expr_type(ng, expr.left));
+        let mut bt: string = ng_strip_ptr_type(ng_expr_type(ng, expr.left));
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            bt = ng_expr_type(ng, expr.left.left);
+        }
         return ng_find_field_type(ng, bt, expr.tok.slice);
     }
     if expr.tag == NODE_INDEX {
-        let lt: string = ng_expr_type(ng, expr.left);
+        let mut lt: string = ng_expr_type(ng, expr.left);
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            lt = ng_expr_type(ng, expr.left.left);
+        }
         if str_eq(lt, "string") { return "u8"; }
         if lt.len > 0 {
             if lt[0] == 91 {
@@ -2222,7 +2235,10 @@ fn ng_emit_expr_as(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
 // is reached through a pointer); returns the field's offset in it.
 fn ng_emit_field_base(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) -> i32 {
     let bt: string = ng_expr_type(ng, expr.left);
-    let st: string = ng_strip_ptr_type(bt);
+    let mut st: string = ng_strip_ptr_type(bt);
+    if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+        st = ng_expr_type(ng, expr.left.left);
+    }
     let mut is_ptr_base: bool = false;
     if bt.len > 0 {
         if bt[0] == 42 { is_ptr_base = true; }
@@ -2268,10 +2284,19 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
         return;
     }
     if expr.tag == NODE_INDEX {
-        let lt: string = ng_expr_type(ng, expr.left);
+        let mut lt: string = ng_expr_type(ng, expr.left);
         let mut arr_len: usize = 0;
         let mut elem_t: string = "i64";
-        if lt.len > 0 {
+        if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
+            let inner_t: string = ng_expr_type(ng, expr.left.left);
+            if inner_t.len > 0 && inner_t[0] == 91 {
+                arr_len = ng_parse_array_len(inner_t);
+                elem_t = ng_parse_array_elem(inner_t);
+            } else if inner_t.len > 0 {
+                elem_t = inner_t;
+            }
+            ng_emit_ptr_checked(ng, code, data, expr.left);
+        } else if lt.len > 0 {
             if lt[0] == 91 {
                 arr_len = ng_parse_array_len(lt);
                 elem_t = ng_parse_array_elem(lt);
@@ -2768,19 +2793,15 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         if lt[0] == 38 { is_ptr_arith = true; }
     }
 
-    // A 64-bit unsigned result with one signed operand (u64 - i64): the carry alone is
-    // wrong for a negative operand. Exactly as C's __builtin_*_overflow, the result must
-    // be the true value: overflow = CF xor sign(signed operand), and for signed - unsigned
-    // CF or sign(left).
+    // An unsigned result with one signed operand (e.g. u64 - i64, i32 + u32, i64 * u64):
+    // the carry/overflow flags alone are wrong for a negative signed operand.
     let mut mixed: bool = false;
     let mut left_signed: bool = false;
     if !is_ptr_arith {
         if is_uns {
-            if ng_scalar_width(res_type) == 8 {
-                let rt0: string = ng_expr_type(ng, expr.right);
-                if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
-                if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
-            }
+            let rt0: string = ng_expr_type(ng, expr.right);
+            if is_int_type_name(lt) { if lt[0] == 105 { mixed = true; left_signed = true; } } // 'i'
+            if is_int_type_name(rt0) { if rt0[0] == 105 { mixed = true; } }
         }
     }
 
@@ -2843,6 +2864,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
             ng_add_fixup(ng, code.len, "__trap_overflow", true);
             buf_append_u8(code, 15); buf_append_u8(code, 133); // jnz
             elf_append_u32(code, 0);
+            ng_emit_range_check(ng, code, res_type, "__trap_overflow");
             return;
         }
     }
@@ -2895,6 +2917,22 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
     if expr.tok.tag == TOK_STAR {
         if is_uns {
+            if mixed {
+                // Signed * unsigned -> unsigned: negative signed * non-zero unsigned always overflows.
+                if left_signed {
+                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193); // mov %rax, %rcx
+                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 218); // mov %rbx, %rdx
+                } else {
+                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 217); // mov %rbx, %rcx
+                    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 194); // mov %rax, %rdx
+                }
+                buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 201); // test %rcx, %rcx
+                buf_append_u8(code, 121); buf_append_u8(code, 9);                            // jns +9
+                buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 210); // test %rdx, %rdx
+                ng_add_fixup(ng, code.len, "__trap_overflow", true);
+                buf_append_u8(code, 15); buf_append_u8(code, 133);                           // jnz __trap_overflow
+                elf_append_u32(code, 0);
+            }
             buf_append_u8(code, 72);
             buf_append_u8(code, 247);
             buf_append_u8(code, 227); // mul %rbx (OF = CF = high half non-zero)
@@ -2913,6 +2951,19 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
     let setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
     if setcc != 0 {
+        if mixed && ng_scalar_width(res_type) < 8 {
+            let cw: i32 = ng_scalar_width(res_type);
+            if cw == 4 {
+                buf_append_u8(code, 137); buf_append_u8(code, 192); // mov %eax, %eax
+                buf_append_u8(code, 137); buf_append_u8(code, 219); // mov %ebx, %ebx
+            } else if cw == 2 {
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 192); // movzwl %ax, %eax
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 219); // movzwl %bx, %ebx
+            } else if cw == 1 {
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219); // movzbl %bl, %ebx
+            }
+        }
         ng_emit_alu(code, 7, imm_ok, imm_v, src_r); // cmp
         if jump {
             buf_append_u8(code, 15);
@@ -2926,6 +2977,19 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         return;
     }
     if expr.tok.tag == TOK_SLASH {
+        if is_uns && ng_scalar_width(res_type) < 8 {
+            let dw: i32 = ng_scalar_width(res_type);
+            if dw == 4 {
+                buf_append_u8(code, 137); buf_append_u8(code, 192);
+                buf_append_u8(code, 137); buf_append_u8(code, 219);
+            } else if dw == 2 {
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 192);
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 219);
+            } else if dw == 1 {
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192);
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219);
+            }
+        }
         buf_append_u8(code, 72);
         buf_append_u8(code, 133);
         buf_append_u8(code, 219);
@@ -2946,6 +3010,19 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         return;
     }
     if expr.tok.tag == TOK_PERCENT {
+        if is_uns && ng_scalar_width(res_type) < 8 {
+            let mw: i32 = ng_scalar_width(res_type);
+            if mw == 4 {
+                buf_append_u8(code, 137); buf_append_u8(code, 192);
+                buf_append_u8(code, 137); buf_append_u8(code, 219);
+            } else if mw == 2 {
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 192);
+                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 219);
+            } else if mw == 1 {
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192);
+                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219);
+            }
+        }
         buf_append_u8(code, 72);
         buf_append_u8(code, 133);
         buf_append_u8(code, 219);
@@ -2970,14 +3047,17 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
     if expr.tok.tag == TOK_AMP {
         ng_emit_alu(code, 4, imm_ok, imm_v, src_r); // and
+        ng_emit_truncate(code, res_type);
         return;
     }
     if expr.tok.tag == TOK_PIPE {
         ng_emit_alu(code, 1, imm_ok, imm_v, src_r); // or
+        ng_emit_truncate(code, res_type);
         return;
     }
     if expr.tok.tag == TOK_CARET {
         ng_emit_alu(code, 6, imm_ok, imm_v, src_r); // xor
+        ng_emit_truncate(code, res_type);
         return;
     }
     let mut is_shift: bool = expr.tok.tag == TOK_SHL;
@@ -3237,9 +3317,13 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                 if f_type[0] == 91 {
                     if f.left.tag == NODE_ARRAY_INIT {
                         ng_emit_array_init_at(ng, code, data, f_off, f_type, f.left, true);
-                        f = f.next;
-                        continue;
+                    } else {
+                        let arr_bytes: i32 = ng_parse_array_len(f_type).as(i32) * ng_stride(ng, ng_parse_array_elem(f_type));
+                        ng_emit_expr(ng, code, data, f.left);
+                        ng_emit_memcpy_from_rax(code, f_off, arr_bytes, true);
                     }
+                    f = f.next;
+                    continue;
                 }
             }
             ng_emit_expr_as(ng, code, data, f.left, f_type);
@@ -3267,7 +3351,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         let raw_bt: string = ng_expr_type(ng, expr.left);
         let bt: string = ng_strip_ptr_type(raw_bt);
         if str_eq(bt, "string") && !str_eq(raw_bt, bt) { // p.len, p.ptr with p: *string
-            ng_emit_expr(ng, code, data, expr.left);
+            ng_emit_ptr_checked(ng, code, data, expr.left);
             if str_eq(expr.tok.slice, "len") {
                 buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 64); buf_append_u8(code, 8); // mov 8(%rax), %rax
             } else {

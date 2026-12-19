@@ -1,0 +1,2 @@
+struct A { x: i64 }
+fn main() { let y: i64 = (A { x: 9223372036854775807 }).x + 1; print(y); }

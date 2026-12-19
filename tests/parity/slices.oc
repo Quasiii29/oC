@@ -35,7 +35,7 @@ fn longest(ws: []string) -> string {
 
 fn count<T>(s: []T) -> usize { return s.len; }
 fn first<T>(s: []T) -> T { return s[0]; }
-fn middle(p: *[3]i32) -> []i32 { return p[1..2]; }
+fn middle(p: *mut [3]i32) -> []i32 { return p[1..2]; }
 
 struct Point { x: i64, y: i64 }
 
@@ -71,7 +71,7 @@ fn main() {
     print(longest(w[0..3]));        // ccc
     print(count(w[1..]));           // 2
     print(first(a[2..4]));          // 3
-    print(middle(&a)[0]);           // 20
+    print(middle(&mut a)[0]);           // 20
     let ps: [2]Point = [Point { x: 1, y: 10 }, Point { x: 2, y: 20 }];
     print(sum_y(ps[0..2]));         // 30
 }

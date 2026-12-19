@@ -1,0 +1,4 @@
+import "std/mem.oc"
+import "std/io.oc"
+extern fn system(cmd: string) -> i32;
+fn main() { let mut buf: [64]u8 = [0]; let _n: usize = stdin_bytes(bytes_from_array(&mut buf)) catch 0; unsafe { let _r: i32 = system(buf[0..10]); } }
