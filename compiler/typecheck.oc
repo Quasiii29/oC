@@ -609,6 +609,9 @@ fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, nod
 // type checker; this is enough to tell floats from integers.
 fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
+    if expr.resolved_type.len > 0 && expr.tag != NODE_UNARY {
+        if !(expr.tag == NODE_BINARY && is_shift_tok(expr.tok.tag)) { return expr.resolved_type; }
+    }
     if expr.tag == NODE_FLOAT {
         if expr.type_name.len > 0 { return expr.type_name; } // bound by its context (f32)
         return "f64";
@@ -716,6 +719,43 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     return "";
 }
 
+// Stamp canonical `resolved_type` and `var_id` onto an already-validated expression node so
+// both backends read one frontend-authoritative type instead of re-deriving types independently.
+fn stamp_expr(v: *mut Validator, expr: *mut AstNode) {
+    if expr == (0).as(*mut AstNode) { return; }
+    if expr.tag == NODE_IDENT {
+        let idx: i32 = validator_find_var(v, expr.tok.slice);
+        if idx >= 0 {
+            expr.var_id = (idx + 1).as(u16);
+            expr.resolved_type = v.vars[idx.as(usize)].type_name;
+            return;
+        }
+        let k: *mut AstNode = validator_find_decl(v, expr.tok.slice, NODE_LET);
+        if k != (0).as(*mut AstNode) && k.type_name.len > 0 {
+            expr.resolved_type = k.type_name;
+        }
+        return;
+    }
+    if expr.tag == NODE_INT {
+        if expr.type_name.len > 0 { expr.resolved_type = expr.type_name; }
+        return;
+    }
+    let mut rt: string = validator_expr_type(v, expr);
+    if rt.len == 0 && expr.type_name.len > 0 {
+        if expr.tag == NODE_UNARY || expr.tag == NODE_BINARY { rt = expr.type_name; }
+    }
+    if rt.len > 0 { expr.resolved_type = rt; }
+}
+
+// Stamp an assignment LHS place chain bottom-up (direct stack places skip `check_expr_use`).
+fn stamp_place(v: *mut Validator, expr: *mut AstNode) {
+    if expr == (0).as(*mut AstNode) { return; }
+    if expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF || expr.tag == NODE_CAST {
+        stamp_place(v, expr.left);
+    }
+    stamp_expr(v, expr);
+}
+
 fn is_int_literal(expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_UNARY {
@@ -757,15 +797,18 @@ fn bind_float_literals(expr: *mut AstNode, t: string) {
     if expr == (0).as(*mut AstNode) { return; }
     if expr.tag == NODE_FLOAT {
         if expr.type_name.len == 0 { expr.type_name = t; }
+        expr.resolved_type = t;
         return;
     }
     if expr.tag == NODE_UNARY {
         bind_float_literals(expr.left, t);
+        expr.resolved_type = t;
         return;
     }
     if expr.tag == NODE_BINARY {
         bind_float_literals(expr.left, t);
         bind_float_literals(expr.right, t);
+        expr.resolved_type = t;
     }
 }
 
@@ -1068,6 +1111,7 @@ fn validator_check_conversion(v: *mut Validator, target: string, value: *mut Ast
                 el = el.next;
             }
         }
+        if target.len > 0 { value.resolved_type = target; }
         return true;
     }
     if !validator_check_no_float_to_int(v, target, value, place) { return false; }
@@ -1275,27 +1319,35 @@ fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: st
     }
     if expr.tag == NODE_INT {
         expr.type_name = t;
+        expr.resolved_type = t;
         return true;
     }
     if expr.tag == NODE_UNARY {
         expr.type_name = t;
+        expr.resolved_type = t;
         if negative { // -<literal>: checked above as a negative value
             lit.type_name = t;
+            lit.resolved_type = t;
             return true;
         }
         return bind_int_literals(v, expr.left, t, place);
     }
     if is_wrapping_call(expr) { // both arguments, so the operation is done in t
         if !bind_int_literals(v, expr.left, t, place) { return false; }
-        return bind_int_literals(v, expr.left.next, t, place);
+        if !bind_int_literals(v, expr.left.next, t, place) { return false; }
+        expr.resolved_type = t;
+        return true;
     }
     if expr.tag == NODE_BINARY {
         if !bind_int_literals(v, expr.left, t, place) { return false; }
         if is_shift_tok(expr.tok.tag) {
             expr.type_name = t; // the count keeps its own (i64) type
+            expr.resolved_type = t;
             return true;
         }
-        return bind_int_literals(v, expr.right, t, place);
+        if !bind_int_literals(v, expr.right, t, place) { return false; }
+        expr.resolved_type = t;
+        return true;
     }
     return true;
 }
