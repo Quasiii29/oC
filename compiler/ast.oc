@@ -1,4 +1,5 @@
 import "std/mem.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 
 let NODE_PROGRAM: u32 = 1;
@@ -27,7 +28,9 @@ let NODE_STRUCT_INIT: u32 = 23;
 let NODE_ARRAY_INIT: u32 = 24;
 let NODE_STRUCT_DECL: u32 = 25;
 let NODE_UNARY: u32 = 26;
-let NODE_FLOAT: u32 = 29; // 27 and 28 are NODE_BREAK / NODE_CONTINUE (parser.oc)
+let NODE_BREAK: u32 = 27;
+let NODE_CONTINUE: u32 = 28;
+let NODE_FLOAT: u32 = 29;
 // A generic fn or struct template: left = its type parameters (NODE_PARAM; type_name is ""
 // for a type parameter, the declared type for `const N: usize`), right = the NODE_FN or
 // NODE_STRUCT_DECL. expand_generics replaces templates by their instantiations.
@@ -192,3 +195,176 @@ fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode 
     }
     return (0).as(*mut AstNode);
 }
+
+extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
+
+fn print_str_raw(s: string) {
+    // s.ptr is valid for s.len bytes; fd 1 is stdout.
+    unsafe { sys_write(1, s.ptr, s.len); }
+}
+
+fn print_u32_raw(n: u32) {
+    let mut digits: [10]u8 = [0];
+    let mut pos: usize = 10;
+    let mut v: u32 = n;
+    while pos > 0 {
+        pos = pos - 1;
+        digits[pos] = (48 + (v % 10)).as(u8);
+        v = v / 10;
+        if v == 0 { break; }
+    }
+    print_str_raw(digits[pos..10]);
+}
+
+// "file:line:col" for a token.
+fn print_src_pos(m: *SourceMap, tok: Token) {
+    let f: i32 = srcmap_file(m, tok.line);
+    if f >= 0 {
+        print_str_raw(m.path[f.as(usize)]);
+        print_str_raw(":");
+        print_u32_raw(tok.line - m.first_line[f.as(usize)] + 1);
+    } else {
+        print_u32_raw(tok.line);
+    }
+    print_str_raw(":");
+    print_u32_raw(tok.col);
+}
+
+// "file:line:col: " for a token, so a diagnostic points into the user's file.
+fn print_src_loc(m: *SourceMap, tok: Token) {
+    let f: i32 = srcmap_file(m, tok.line);
+    if f >= 0 {
+        print_str_raw(m.path[f.as(usize)]);
+        print_str_raw(":");
+        print_u32_raw(tok.line - m.first_line[f.as(usize)] + 1);
+    } else {
+        print_u32_raw(tok.line);
+    }
+    print_str_raw(":");
+    print_u32_raw(tok.col);
+    print_str_raw(": ");
+}
+
+// Whether `tok` is in a module of the standard library (std/..., or .../std/... when it was
+// found next to the compiler).
+fn in_std_module(m: *SourceMap, tok: Token) -> bool {
+    let f: i32 = srcmap_file(m, tok.line);
+    if f < 0 { return false; }
+    let path: string = m.path[f.as(usize)];
+    if starts_with(path, "std/") { return true; }
+    return contains(path, "/std/");
+}
+
+// Explicit modular arithmetic: wrapping_add / wrapping_sub / wrapping_mul(a, b) wrap at the
+// width of their operands instead of trapping (hashes, checksums, PRNGs). "" if not one of them.
+fn wrapping_op(fn_name: string) -> string {
+    if str_eq(fn_name, "wrapping_add") { return "add"; }
+    if str_eq(fn_name, "wrapping_sub") { return "sub"; }
+    if str_eq(fn_name, "wrapping_mul") { return "mul"; }
+    return "";
+}
+
+// && and ||: bool operands, a bool result, and the right side runs only when it decides it.
+fn is_logical_tok(tag: u32) -> bool {
+    if tag == TOK_ANDAND { return true; }
+    return tag == TOK_OROR;
+}
+
+fn is_comparison_tok(tag: u32) -> bool {
+    if tag == TOK_EQEQ { return true; }
+    if tag == TOK_NEQ { return true; }
+    if tag == TOK_LT { return true; }
+    if tag == TOK_LTE { return true; }
+    if tag == TOK_GT { return true; }
+    if tag == TOK_GTE { return true; }
+    return false;
+}
+
+// Operators whose result is a bool: comparisons and && / ||.
+fn is_bool_op_tok(tag: u32) -> bool {
+    if is_logical_tok(tag) { return true; }
+    return is_comparison_tok(tag);
+}
+
+fn is_shift_tok(tag: u32) -> bool {
+    if tag == TOK_SHL { return true; }
+    return tag == TOK_SHR;
+}
+
+fn is_scalar_value_type(t: string) -> bool {
+    if str_eq(t, "i32") { return true; }
+    if str_eq(t, "i64") { return true; }
+    if str_eq(t, "u64") { return true; }
+    if str_eq(t, "usize") { return true; }
+    if str_eq(t, "u32") { return true; }
+    if str_eq(t, "u16") { return true; }
+    if str_eq(t, "u8") { return true; }
+    if str_eq(t, "i16") { return true; }
+    if str_eq(t, "i8") { return true; }
+    if str_eq(t, "bool") { return true; }
+    return false;
+}
+
+fn is_float_type_name(t: string) -> bool {
+    if str_eq(t, "f64") { return true; }
+    return str_eq(t, "f32");
+}
+
+fn is_int_type_name(t: string) -> bool {
+    if !is_scalar_value_type(t) { return false; }
+    return !str_eq(t, "bool");
+}
+
+// The value of an integer literal ("1_000", "0xff", "0b101"); false if it exceeds u64.
+fn int_literal_mag(text: string, out: *mut u64) -> bool {
+    let mut base: u64 = 10;
+    let mut i: usize = 0;
+    if text.len > 1 {
+        if text[0] == 48 {
+            if text[1] == 120 { base = 16; i = 2; }  // 0x
+            if text[1] == 88 { base = 16; i = 2; }   // 0X
+            if text[1] == 98 { base = 2; i = 2; }    // 0b
+            if text[1] == 66 { base = 2; i = 2; }    // 0B
+        }
+    }
+    let mut val: u64 = 0;
+    while i < text.len {
+        let c: u8 = text[i];
+        if c != 95 { // '_'
+            let d: u64 = digit_value(c);
+            if val > (18446744073709551615 - d) / base { return false; }
+            val = val * base + d;
+        }
+        i = i + 1;
+    }
+    *out = val;
+    return true;
+}
+
+fn is_wrapping_call(e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) || e.tag != NODE_CALL { return false; }
+    if wrapping_op(e.tok.slice).len == 0 { return false; }
+    return e.left != (0).as(*mut AstNode) && e.left.next != (0).as(*mut AstNode);
+}
+
+// An integer literal, or arithmetic on literals only: it takes the type of its place.
+fn is_untyped_int(expr: *mut AstNode) -> bool {
+    if expr == (0).as(*mut AstNode) { return false; }
+    if expr.tag == NODE_INT { return expr.type_name.len == 0; }
+    if expr.tag == NODE_UNARY {
+        if expr.tok.tag == TOK_BANG { return false; }
+        if expr.type_name.len > 0 { return false; } // already bound
+        return is_untyped_int(expr.left);
+    }
+    if is_wrapping_call(expr) { // wrapping_sub(1 >> 63, 1): only literals, like 0 - 1
+        if !is_untyped_int(expr.left.next) { return false; }
+        return is_untyped_int(expr.left);
+    }
+    if expr.tag != NODE_BINARY { return false; }
+    if is_comparison_tok(expr.tok.tag) { return false; }
+    if expr.type_name.len > 0 { return false; }
+    if is_shift_tok(expr.tok.tag) { return is_untyped_int(expr.left); } // the count does not decide the type
+    if !is_untyped_int(expr.right) { return false; } // right first: see is_untyped_float
+    return is_untyped_int(expr.left);
+}
+

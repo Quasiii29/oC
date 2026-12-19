@@ -1,0 +1,1261 @@
+import "std/mem.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+
+// -------------------------------------------------------------
+// Interprocedural Call & Effect Summaries (FnEffects)
+// -------------------------------------------------------------
+
+// Call summaries: effect of each function on the arena behind its pointer parameters
+// (0 = none, 1 = may reset, 2 = may deinit). 16 parameter slots per function.
+struct FnEffects {
+    // A row per function with a body (16 entries per row for the per-parameter tables), in
+    // arrays sized to the program: cap rows (#155).
+    cap: usize,
+    names: []string,
+    index: []u32, // open-addressing hash of names, index_cap slots: 1 + slot, 0 = empty
+    index_cap: usize,
+    effects: []i8,
+    // borrows[f * 16 + n]: the value returned by function f may point into the arena behind
+    // its parameter n (f allocates from it, directly or through its callees).
+    borrows: []bool,
+    // views[f * 16 + n]: the value returned by f may point into the memory its parameter n
+    // points to (a view such as trim(s) or s[1..]): it borrows whatever argument n borrows.
+    views: []bool,
+    // outs[f * 16 + m]: bit n set if f stores into what its pointer parameter m points to a
+    // view of its parameter n (split_once's out), so that target then borrows argument n too.
+    outs: []u32,
+    // The same two summaries counting only addresses of the memory parameter n points to (n
+    // itself, &n.f, n[..]), not values loaded through it: storing a string read from *n is not
+    // storing a pointer to *n. fx.addr selects them while they are computed.
+    views_addr: []bool,
+    outs_addr: []u32,
+    // out_allocs[f * 16 + m]: bit n set if f stores, through its pointer parameter m, memory
+    // allocated from the arena behind its parameter n (`*out = arena_alloc(a, 8)`), so the
+    // caller's target for m then borrows that arena (#146).
+    out_allocs: []u32,
+    addr: bool,
+    // esc[f]: bit n set if f may store a view of its parameter n where no pointer parameter
+    // names the memory (through a pointer read from memory, a pointer held in a struct, or a
+    // local merely derived from a parameter): that argument may outlive the call (#138).
+    esc: []u32,
+    esc_str: []u32,
+    esc_arena: []u32,
+    esc_addr: []u32,
+    // While one function is summarized: for each parameter m, the names viewing it (loose,
+    // pnames[(m * 2) * 512 ..]) and holding its address (pnames[(m * 2 + 1) * 512 ..]).
+    pnames: [16384]string,
+    pcount: [32]usize,
+    cur_fn: *mut AstNode,
+    program: *mut AstNode,
+    // Its declarations by name (#160): an index of its own, since storing g.decls here would
+    // make g look to the escape checker as if it escaped into the program.
+    decls: DeclIndex,
+    esc_now: u8, // set by fx_find_escapes: bit 0=string, 1=*Arena, 2=other/any
+    fd_closes: []bool,
+    fd_returns: []bool,
+    ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
+    // Taint summaries recorded while each function is checked (callees are checked first):
+    // masks over the function's parameters as in VarInfo.cmd_taint. ret_*: what the result
+    // may hold; sink_*: parameters that reach a command / path sink; out_*[f * 16 + m]: what f
+    // may store into the memory its parameter m points to.
+    checked: []bool,
+    ret_cmd: []u32,
+    ret_path: []u32,
+    sink_cmd: []u32,
+    sink_path: []u32,
+    out_cmd: []u32,
+    out_path: []u32,
+    // names of the function being summarized whose elements are numbers (s: string, p: *u8,
+    // buf: [64]u8): s[i] reads a number, never a view
+    scalar_names: [512]string,
+    scalar_count: usize,
+    // names of the function being summarized that are pointers, slices or strings: a field or
+    // element read through one is a value loaded from that memory, not an address of it
+    ptr_names: [512]string,
+    ptr_count: usize,
+    overflow: bool,
+    count: usize,
+}
+
+fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
+    if idx == 0 {
+        if str_eq(fn_name, "arena_deinit") { return 2; }
+        if str_eq(fn_name, "arena_reset") { return 1; }
+    }
+    if idx >= 16 { return 0; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.effects[f.as(usize) * 16 + idx].as(u8);
+}
+
+// True if the value returned by `fn_name` may point into the arena passed as argument `idx`.
+fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+    if idx == 0 {
+        if str_eq(fn_name, "arena_alloc") { return true; }
+    }
+    if idx >= 16 { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.borrows[f.as(usize) * 16 + idx];
+}
+
+fn fx_hash(name: string, cap: usize) -> usize {
+    let mut h: u64 = 14695981039346656037; // FNV-1a
+    let mut i: usize = 0;
+    while i < name.len {
+        h = wrapping_mul(h ^ name[i].as(u64), 1099511628211);
+        i = i + 1;
+    }
+    return (h % cap.as(u64)).as(usize);
+}
+
+fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
+    if fx == (0).as(*mut FnEffects) { return -1; }
+    let mut h: usize = fx_hash(fn_name, fx.index_cap);
+    while fx.index[h] != 0 {
+        let slot: usize = (fx.index[h] - 1).as(usize);
+        if str_eq(fx.names[slot], fn_name) { return slot.as(i32); }
+        h = (h + 1) % fx.index_cap;
+    }
+    return -1;
+}
+
+// True if the value returned by `fn_name` may be a view of its argument `idx`.
+fn fx_param_views(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+    if idx >= 16 { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.views[f.as(usize) * 16 + idx];
+}
+
+fn fx_param_views_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+    if idx >= 16 { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.views_addr[f.as(usize) * 16 + idx];
+}
+
+fn fx_param_outs_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+    if idx >= 16 { return 0; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.outs_addr[f.as(usize) * 16 + idx];
+}
+
+// The arguments (bit n: argument n) of which `fn_name` stores a view into what argument `idx`
+// points to.
+fn fx_param_outs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+    if idx >= 16 { return 0; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.outs[f.as(usize) * 16 + idx];
+}
+
+fn fx_param_out_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+    if idx >= 16 { return 0; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    return fx.out_allocs[f.as(usize) * 16 + idx];
+}
+
+fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
+    if str_eq(fn_name, "sys_open") { return true; }
+    if str_eq(fn_name, "sys_socket") { return true; }
+    if str_eq(fn_name, "sys_accept") { return true; }
+    if str_eq(fn_name, "tcp_connect") { return true; }
+    if str_eq(fn_name, "tcp_listen") { return true; }
+    if str_eq(fn_name, "tcp_accept") { return true; }
+    if fx == (0).as(*mut FnEffects) { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.fd_returns[f.as(usize)];
+}
+
+fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+    if idx == 0 {
+        if str_eq(fn_name, "sys_close") { return true; }
+        if str_eq(fn_name, "sys_net_close") { return true; }
+        if str_eq(fn_name, "net_close") { return true; }
+    }
+    if idx >= 16 { return false; }
+    if fx == (0).as(*mut FnEffects) { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.fd_closes[f.as(usize) * 16 + idx];
+}
+
+// True if statement s (not its siblings) contains a return.
+fn fx_stmt_returns(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    if s.tag == NODE_RETURN { return true; }
+    return fx_list_returns(s.left) || fx_list_returns(s.right);
+}
+
+fn fx_list_returns(n: *mut AstNode) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if fx_stmt_returns(cur) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+// True if evaluating e always closes parameter p: a call that closes it as an argument
+// (sys_close(p), or a function whose summary says so), anywhere in e except the right side of
+// && and ||, which may not run.
+fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string) -> bool {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL {
+        let mut a: *mut AstNode = x.left;
+        let mut i: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, x.tok.slice, i) { return true; }
+            if fx_expr_closes(fx, a, p) { return true; } // arguments are always evaluated
+            a = a.next;
+            i = i + 1;
+        }
+        return false;
+    }
+    if x.tag == NODE_BINARY {
+        if fx_expr_closes(fx, x.left, p) { return true; }
+        if str_eq(x.tok.slice, "&&") || str_eq(x.tok.slice, "||") { return false; }
+        return fx_expr_closes(fx, x.right, p);
+    }
+    if x.tag == NODE_UNARY { return fx_expr_closes(fx, x.left, p); }
+    return false;
+}
+
+// True if statement s always closes parameter p: an expression statement, print, let or
+// assignment whose expression does, or a block or defer that does.
+fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string) -> bool {
+    // A plain block always runs (an expanded defer is one, at every exit after it).
+    if s.tag == NODE_BLOCK { return fx_block_closes(fx, s.left, p); }
+    if s.tag == NODE_DEFER {
+        if s.left == (0).as(*mut AstNode) { return false; }
+        return fx_block_closes(fx, s.left.left, p);
+    }
+    if s.tag == NODE_LET || s.tag == NODE_PRINT { return fx_expr_closes(fx, s.left, p); }
+    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p); }
+    return fx_expr_closes(fx, s, p);
+}
+
+// True if the statements from `first` close parameter p on every path: a closing statement
+// at this level comes before any return (a return before it is a path without the close).
+// Conservative: a close inside an if or a loop does not count.
+fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
+    let mut cur: *mut AstNode = first;
+    while cur != (0).as(*mut AstNode) {
+        if fx_stmt_closes(fx, cur, p) { return true; }
+        if fx_stmt_returns(cur) { return false; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
+    if is_taint_source(fn_name) { return true; }
+    if fx == (0).as(*mut FnEffects) { return false; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return false; }
+    return fx.ret_tainted[f.as(usize)];
+}
+
+fn is_taint_source(fn_name: string) -> bool {
+    if str_eq(fn_name, "getenv") { return true; }
+    if str_eq(fn_name, "sys_argv") { return true; }
+    if str_eq(fn_name, "stdin_line") { return true; }
+    if str_eq(fn_name, "stdin_all") { return true; }
+    if str_eq(fn_name, "read_line") { return true; }
+    if str_eq(fn_name, "read_all") { return true; }
+    if str_eq(fn_name, "arg_at") { return true; }
+    if str_eq(fn_name, "args_slice") { return true; }
+    if str_eq(fn_name, "env_get") { return true; }
+    if str_eq(fn_name, "net_recv") { return true; }
+    if str_eq(fn_name, "file_read_arena") { return true; }
+    return false;
+}
+
+fn taint_bit(k: usize) -> u32 { return (1).as(u32) << (k + 1).as(u32); }
+
+// Arenas hold allocator state, not data: storing a size derived from input does not make
+// what is allocated from them tainted.
+fn taint_carrier(t: string) -> bool {
+    if str_eq(t, "Arena") { return false; }
+    if str_eq(t, "*mut Arena") { return false; }
+    if str_eq(t, "*Arena") { return false; }
+    return true;
+}
+
+// The checked summary slot of the function a call names, -1 if it has none (yet).
+fn taint_summary_slot(fx: *mut FnEffects, fn_name: string) -> i32 {
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return -1; }
+    if !fx.checked[f.as(usize)] { return -1; }
+    return f;
+}
+
+fn fn_has_call_named(n: *mut AstNode, target: string) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL {
+            if str_eq(cur.tok.slice, target) { return true; }
+        }
+        if fn_has_call_named(cur.left, target) { return true; }
+        if fn_has_call_named(cur.right, target) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+// A parameter whose value can point to memory: not a number or bool, and not an arena
+// (whose memory is tracked by allocation instead).
+fn fx_can_point(t: string) -> bool {
+    if is_scalar_value_type(t) { return false; }
+    if is_float_type_name(t) { return false; }
+    if str_eq(t, "Arena") { return false; }
+    if str_eq(t, "*mut Arena") { return false; }
+    if str_eq(t, "*Arena") { return false; }
+    return t.len > 0;
+}
+
+fn fx_scalar_container(fx: *mut FnEffects, name: string) -> bool {
+    if name.len == 0 { return false; }
+    let mut i: usize = 0;
+    while i < fx.scalar_count {
+        if str_eq(fx.scalar_names[i], name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fx_elem_is_number(t: string) -> bool {
+    if str_eq(t, "string") { return true; }
+    let mut el: string = "";
+    if starts_with(t, "*mut ") { el = t[5..t.len]; } else if starts_with(t, "*") { el = t[1..t.len]; }
+    if starts_with(t, "[") {
+        let mut close: usize = 1;
+        while close < t.len {
+            if t[close] == 93 { break; }
+            close = close + 1;
+        }
+        if close + 1 < t.len { el = t[close + 1..t.len]; }
+    }
+    if el.len == 0 { return false; }
+    if is_scalar_value_type(el) { return true; }
+    return is_float_type_name(el);
+}
+
+fn fx_collect_scalars(fx: *mut FnEffects, n: *mut AstNode) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        let mut decl: bool = cur.tag == NODE_LET;
+        if cur.tag == NODE_PARAM { decl = true; }
+        if decl {
+            if fx_elem_is_number(cur.type_name) {
+                if fx.scalar_count < 512 {
+                    fx.scalar_names[fx.scalar_count] = cur.tok.slice;
+                    fx.scalar_count = fx.scalar_count + 1;
+                } else {
+                    fx.overflow = true;
+                }
+            }
+            let t: string = cur.type_name;
+            if starts_with(t, "*") || starts_with(t, "&") || starts_with(t, "[]") || str_eq(t, "string") {
+                if fx.ptr_count < 512 {
+                    fx.ptr_names[fx.ptr_count] = cur.tok.slice;
+                    fx.ptr_count = fx.ptr_count + 1;
+                } else {
+                    fx.overflow = true;
+                }
+            }
+        }
+        fx_collect_scalars(fx, cur.left);
+        fx_collect_scalars(fx, cur.right);
+        cur = cur.next;
+    }
+}
+
+fn fx_is_ptr_name(fx: *mut FnEffects, name: string) -> bool {
+    let mut i: usize = 0;
+    while i < fx.ptr_count {
+        if str_eq(fx.ptr_names[i], name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// True if expr may point into memory reached from one of the names in fx.pnames[list * 512 ..]:
+// through slicing, casts, fields (but not .len), elements, pointer arithmetic, literals that hold
+// it, or calls whose result is a view of such an argument.
+fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, list: usize, count: usize) -> bool {
+    if expr == (0).as(*mut AstNode) { return false; }
+    if expr.tag == NODE_IDENT {
+        let base: usize = list * 512;
+        let mut i: usize = 0;
+        while i < count {
+            if str_eq(fx.pnames[base + i], expr.tok.slice) { return true; }
+            i = i + 1;
+        }
+        return false;
+    }
+    if fx.addr {
+        let mut load: bool = expr.tag == NODE_DEREF;
+        if expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX {
+            load = fx_is_ptr_name(fx, fx_root_name(expr.left));
+        }
+        if load { return false; } // a value read through a pointer, not an address of its memory
+        if expr.tag == NODE_ADDRESS_OF {
+            fx.addr = false; // &place: an address of whatever memory place is in
+            let r: bool = fx_view_of(fx, expr.left, list, count);
+            fx.addr = true;
+            return r;
+        }
+        if expr.tag == NODE_SLICE {
+            // Only slicing an embedded array field (`s.arr[a..b]`) takes an address into `*s`;
+            // slicing a string/slice field (`s.name[a..b]`) or a call result (`bytes_view(b.buf)[..]`)
+            // slices the pointee read from `*s`, not `*s` itself.
+            if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_FIELD_ACCESS {
+                let mut st: string = "";
+                let root: string = fx_root_name(expr.left);
+                let mut rt: string = "";
+                if fx.cur_fn != (0).as(*mut AstNode) { rt = fx_name_type(fx, fx.cur_fn.left, root); }
+                let _k: u8 = fx_place_walk(fx, expr.left, rt, &mut st);
+                if starts_with(st, "[") && !starts_with(st, "[]") {
+                    fx.addr = false;
+                    let r: bool = fx_view_of(fx, expr.left, list, count);
+                    fx.addr = true;
+                    return r;
+                }
+            }
+            return fx_view_of(fx, expr.left, list, count);
+        }
+    }
+    if expr.tag == NODE_FIELD_ACCESS {
+        if str_eq(expr.tok.slice, "len") { return false; }
+        return fx_view_of(fx, expr.left, list, count);
+    }
+    if expr.tag == NODE_CALL {
+        let mut a: *mut AstNode = expr.left;
+        let mut ai: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            let mut viewed: bool = fx_param_views(fx, expr.tok.slice, ai);
+            if fx.addr { viewed = fx_param_views_addr(fx, expr.tok.slice, ai); }
+            if viewed {
+                if fx_view_of(fx, a, list, count) { return true; }
+            }
+            a = a.next;
+            ai = ai + 1;
+        }
+        return false;
+    }
+    let mut is_list: bool = expr.tag == NODE_STRUCT_INIT;
+    if expr.tag == NODE_ARRAY_INIT { is_list = true; }
+    if is_list {
+        let mut el: *mut AstNode = expr.left;
+        while el != (0).as(*mut AstNode) {
+            if expr.tag == NODE_STRUCT_INIT {
+                if fx_view_of(fx, el.left, list, count) { return true; }
+            } else if fx_view_of(fx, el, list, count) { return true; }
+            el = el.next;
+        }
+        return false;
+    }
+    if expr.tag == NODE_INDEX {
+        // s[i] of a string, *u8 or [N]u8 (any container of numbers) is a number, not a view.
+        if fx_scalar_container(fx, fx_root_name(expr.left)) { return false; }
+        return fx_view_of(fx, expr.left, list, count);
+    }
+    let mut passes: bool = expr.tag == NODE_SLICE;
+    if expr.tag == NODE_CAST { passes = true; }
+    if expr.tag == NODE_ADDRESS_OF { passes = true; }
+    if expr.tag == NODE_DEREF { passes = true; }
+    if expr.tag == NODE_UNARY { passes = true; }
+    if passes { return fx_view_of(fx, expr.left, list, count); }
+    if expr.tag == NODE_BINARY {
+        if is_bool_op_tok(expr.tok.tag) { return false; }
+        if fx_view_of(fx, expr.left, list, count) { return true; }
+        return fx_view_of(fx, expr.right, list, count);
+    }
+    return false;
+}
+
+// Adds to fx.pnames[list * 512 ..] every local (not of a number type) set from a view of a name already in it.
+fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize) {
+    let base: usize = list * 512;
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        let mut lhs: string = "";
+        let mut rhs: *mut AstNode = (0).as(*mut AstNode);
+        let mut lhs_t: string = "";
+        if cur.tag == NODE_LET {
+            lhs = cur.tok.slice;
+            lhs_t = cur.type_name;
+            rhs = cur.left;
+        }
+        if cur.tag == NODE_ASSIGN {
+            // x = view, and also parts[k] = view / h.s = view: the whole local holds it.
+            lhs = fx_root_name(cur.left);
+            rhs = cur.right;
+        }
+        if lhs.len > 0 {
+            let mut scalar: bool = is_scalar_value_type(lhs_t);
+            if is_float_type_name(lhs_t) { scalar = true; }
+            if !scalar {
+                if fx_view_of(fx, rhs, list, *count) {
+                    let mut known: bool = false;
+                    let mut i: usize = 0;
+                    while i < *count {
+                        if str_eq(fx.pnames[base + i], lhs) { known = true; }
+                        i = i + 1;
+                    }
+                    if !known {
+                        if *count < 512 {
+                            fx.pnames[base + *count] = lhs;
+                            *count = *count + 1;
+                        } else {
+                            fx.overflow = true;
+                        }
+                    }
+                }
+            }
+        }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                fx_taint(fx, ic.left, list, count);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { fx_taint(fx, ic.right.left, list, count); }
+                    else { fx_taint(fx, ic.right.left, list, count); fx_taint(fx, ic.right.right, list, count); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { fx_taint(fx, ic, list, count); }
+            cur = cur.next;
+            continue;
+        }
+        fx_taint(fx, cur.left, list, count);
+        fx_taint(fx, cur.right, list, count);
+        cur = cur.next;
+    }
+}
+
+// Sets *rets (when a return statement under n returns a view of list) and outs[m] (when
+// a store through pointer parameter m stores one).
+fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usize, params: *mut AstNode, rets: *mut bool, outs: *mut [16]bool) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_RETURN {
+            if fx_view_of(fx, cur.left, list, count) { *rets = true; }
+        }
+        if cur.tag == NODE_ASSIGN {
+            if cur.left != (0).as(*mut AstNode) {
+                if cur.left.tag != NODE_IDENT {
+                    if fx_view_of(fx, cur.right, list, count) { fx_store_through(fx, params, cur.left, true, outs); }
+                }
+            }
+        }
+        if cur.tag == NODE_CALL {
+            // keep(b, v) where keep stores its argument 1 through its argument 0: so do we.
+            let cf: i32 = fx_lookup(fx, cur.tok.slice);
+            let mut ta: *mut AstNode = cur.left;
+            let mut ti: usize = 0;
+            while ta != (0).as(*mut AstNode) {
+                let mut mask: u32 = fx_param_outs(fx, cur.tok.slice, ti);
+                if fx.addr { mask = fx_param_outs_addr(fx, cur.tok.slice, ti); }
+                if cf >= 0 && ti < 16 { // the callee may keep it anywhere
+                    let cu: usize = cf.as(usize);
+                    let mut ek: u8 = 0;
+                    if fx.addr {
+                        if ((fx.esc_addr[cu] >> ti.as(u32)) & 1) != 0 { ek = 7; }
+                    } else {
+                        if ((fx.esc[cu] >> ti.as(u32)) & 1) != 0 { ek = ek | 7; }
+                        if ((fx.esc_str[cu] >> ti.as(u32)) & 1) != 0 { ek = ek | 1; }
+                        if ((fx.esc_arena[cu] >> ti.as(u32)) & 1) != 0 { ek = ek | 2; }
+                    }
+                    if ek != 0 && fx_view_of(fx, ta, list, count) { fx.esc_now = fx.esc_now | ek; }
+                }
+                let mut sa: *mut AstNode = cur.left;
+                let mut si: u32 = 0;
+                while sa != (0).as(*mut AstNode) && mask != 0 {
+                    if si < 16 && ((mask >> si) & 1) != 0 {
+                        if fx_view_of(fx, sa, list, count) { fx_store_through(fx, params, ta, false, outs); }
+                    }
+                    sa = sa.next;
+                    si = si + 1;
+                }
+                ta = ta.next;
+                ti = ti + 1;
+            }
+        }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                fx_find_escapes(fx, ic.left, list, count, params, rets, outs);
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK { fx_find_escapes(fx, ic.right.left, list, count, params, rets, outs); }
+                    else { fx_find_escapes(fx, ic.right.left, list, count, params, rets, outs); fx_find_escapes(fx, ic.right.right, list, count, params, rets, outs); }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) { fx_find_escapes(fx, ic, list, count, params, rets, outs); }
+            cur = cur.next;
+            continue;
+        }
+        fx_find_escapes(fx, cur.left, list, count, params, rets, outs);
+        fx_find_escapes(fx, cur.right, list, count, params, rets, outs);
+        cur = cur.next;
+    }
+}
+
+// Escape kind bitmask for a stored place type: 0 = scalar/float (cannot hold a pointer),
+// 1 = string, 2 = *Arena/&Arena, 7 = any other pointer/struct/unknown (fail closed).
+fn fx_type_esc_kind(t: string) -> u8 {
+    if t.len > 0 && (is_scalar_value_type(t) || is_float_type_name(t)) { return 0; }
+    if str_eq(t, "string") { return 1; }
+    if str_eq(t, "*mut Arena") || str_eq(t, "*Arena") || str_eq(t, "&mut Arena") || str_eq(t, "&Arena") { return 2; }
+    return 7;
+}
+
+// A view of the parameter being summarized is stored (#126, #138). `e` is the place written
+// (is_place), or a pointer argument a callee stores through. A store into what pointer
+// parameter m points to (through embedded fields and arrays too), directly or through a local
+// holding m's address, is an out of m: the caller knows that memory. A store through a pointer
+// read from memory, held in a struct, or in a local merely derived from a parameter goes
+// somewhere the caller cannot name: the argument escapes (fx.esc_now).
+fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, is_place: bool, outs: *mut [16]bool) {
+    let mut a: *mut AstNode = e;
+    while a.tag == NODE_CAST { a = a.left; }
+    let mut place: *mut AstNode = a;
+    let mut via_ptr: bool = !is_place; // a callee writes what its pointer argument points to
+    if !is_place && a.tag == NODE_ADDRESS_OF { place = a.left; via_ptr = false; } // ... or into &mut place
+    let r: string = fx_root_name(place);
+    if r.len == 0 { fx.esc_now = fx.esc_now | 7; return; } // into memory from a call: anywhere
+    let pi: i32 = fx_param_index(params, r);
+    let mut exact: u32 = 0; // parameters whose address r holds
+    let mut loose: u32 = 0; // parameters r is a view of
+    if pi >= 0 {
+        exact = 1 << pi.as(u32);
+        loose = exact;
+    } else {
+        let mut m: usize = 0;
+        while m < 16 {
+            if fx_names_have(fx, m * 2 + 1, r) { exact = exact | (1 << m.as(u32)); }
+            if fx_names_have(fx, m * 2, r) { loose = loose | (1 << m.as(u32)); }
+            m = m + 1;
+        }
+        if loose == 0 && exact == 0 { return; } // a local of its own: the validator tracks it
+    }
+    let mut k: u8 = 2;
+    let mut ek: u8 = 7;
+    if via_ptr {
+        if place.tag == NODE_IDENT { k = 1; } // a pointer read from memory or computed: 2
+    } else {
+        let mut t: string = "";
+        k = fx_place_walk(fx, place, fx_name_type(fx, params, r), &mut t);
+        ek = fx_type_esc_kind(t);
+        if ek == 0 { return; } // storing into a scalar/float cannot escape a pointer
+    }
+    if k == 0 { return; } // the name's own storage: a local, or a parameter's copy
+    if k == 1 {
+        let mut marked: bool = false;
+        let mut m: usize = 0;
+        while m < 16 {
+            if ((exact >> m.as(u32)) & 1) != 0 && fx_param_is_ptr(params, m) {
+                outs[m] = true;
+                marked = true;
+            }
+            m = m + 1;
+        }
+        if marked { return; }
+    }
+    fx.esc_now = fx.esc_now | ek;
+}
+
+// What a write to `e` reaches, from the type root_t of its root name: 0 the name's own storage,
+// 1 the memory the name points to (embedded fields and arrays included), 2 memory reached
+// through a pointer read from memory, 3 not known (a type the summary cannot see). *t_out: e's type.
+fn fx_place_walk(fx: *mut FnEffects, e: *mut AstNode, root_t: string, t_out: *mut string) -> u8 {
+    if e == (0).as(*mut AstNode) { return 3; }
+    if e.tag == NODE_IDENT {
+        *t_out = root_t;
+        if root_t.len == 0 { return 3; }
+        return 0;
+    }
+    if e.tag == NODE_CAST {
+        let ck: u8 = fx_place_walk(fx, e.left, root_t, t_out);
+        *t_out = e.type_name;
+        return ck;
+    }
+    let mut part: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_INDEX;
+    if e.tag == NODE_DEREF { part = true; }
+    if !part { return 3; }
+    let mut bt: string = "";
+    let mut k: u8 = fx_place_walk(fx, e.left, root_t, &mut bt);
+    if k == 3 { return 3; }
+    let ptr: bool = starts_with(bt, "*") || starts_with(bt, "&");
+    let slice: bool = starts_with(bt, "__Slice__") || starts_with(bt, "[]");
+    let mut deref: bool = e.tag == NODE_DEREF;
+    if e.tag == NODE_INDEX && (ptr || slice || str_eq(bt, "string")) { deref = true; }
+    if e.tag == NODE_FIELD_ACCESS && ptr { deref = true; }
+    let mut t: string = bt;
+    if deref {
+        // the root's own pointer (p, or s.ptr of a slice s) reaches what it points to; any other
+        // pointer was read from memory
+        let mut own: bool = e.left.tag == NODE_IDENT;
+        if e.left.tag == NODE_FIELD_ACCESS && str_eq(e.left.tok.slice, "ptr") && e.left.left.tag == NODE_IDENT { own = true; }
+        if k == 0 && own { k = 1; } else { k = 2; }
+        if ptr { t = strip_ptr_type(bt); }
+        else if starts_with(bt, "__Slice__") { t = strip_ptr_type(fx_field_type(fx, bt, "ptr")); }
+        else if slice { t = array_elem_type(bt); }
+        else { t = "u8"; } // an element of a string
+        if e.tag == NODE_INDEX && starts_with(t, "[") { t = array_elem_type(t); } // p[i] on *[N]T
+        if e.tag == NODE_FIELD_ACCESS { t = fx_field_type(fx, t, e.tok.slice); }
+    } else if e.tag == NODE_FIELD_ACCESS {
+        t = fx_field_type(fx, bt, e.tok.slice); // part of a value: an embedded struct
+    } else { // e.tag == NODE_INDEX on an array value
+        t = array_elem_type(bt);
+    }
+    *t_out = t;
+    if t.len == 0 { return 3; }
+    return k;
+}
+
+fn fx_field_type(fx: *mut FnEffects, s_name: string, f_name: string) -> string {
+    if fx.program == (0).as(*mut AstNode) { return ""; }
+    if str_eq(s_name, "string") {
+        if str_eq(f_name, "ptr") { return "*u8"; }
+        if str_eq(f_name, "len") { return "usize"; }
+        return "";
+    }
+    let d: *mut AstNode = find_decl(fx.decls, fx.program, s_name, NODE_STRUCT_DECL);
+    if d == (0).as(*mut AstNode) { return ""; }
+    let mut f: *mut AstNode = d.left;
+    while f != (0).as(*mut AstNode) {
+        if str_eq(f.tok.slice, f_name) { return f.type_name; }
+        f = f.next;
+    }
+    return "";
+}
+
+// The declared type of a parameter or local of the function being summarized ("" if unknown).
+fn fx_name_type(fx: *mut FnEffects, params: *mut AstNode, name: string) -> string {
+    let mut p: *mut AstNode = params;
+    while p != (0).as(*mut AstNode) {
+        if str_eq(p.tok.slice, name) { return p.type_name; }
+        p = p.next;
+    }
+    if fx.cur_fn == (0).as(*mut AstNode) { return ""; }
+    return fx_let_type(fx.cur_fn.right, name);
+}
+
+fn fx_let_type(n: *mut AstNode, name: string) -> string {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_LET && str_eq(cur.tok.slice, name) { return cur.type_name; }
+        let l: string = fx_let_type(cur.left, name);
+        if l.len > 0 { return l; }
+        let r: string = fx_let_type(cur.right, name);
+        if r.len > 0 { return r; }
+        cur = cur.next;
+    }
+    return "";
+}
+
+// The initializer of local `name` in statements n ("null" if there is no such let).
+fn fx_let_init(n: *mut AstNode, name: string) -> *mut AstNode {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_LET && str_eq(cur.tok.slice, name) { return cur.left; }
+        let l: *mut AstNode = fx_let_init(cur.left, name);
+        if l != (0).as(*mut AstNode) { return l; }
+        let r: *mut AstNode = fx_let_init(cur.right, name);
+        if r != (0).as(*mut AstNode) { return r; }
+        cur = cur.next;
+    }
+    return (0).as(*mut AstNode);
+}
+
+// A local of the function being summarized that is a copy of another name
+// (`let b: *mut Arena = a;`) stands for it, so resetting through b resets a. Followed up to
+// 8 copies; a later reassignment of b is ignored, which can only add effects (conservative).
+fn fx_alias_root(fx: *mut FnEffects, name: string) -> string {
+    let mut cur: string = name;
+    let mut depth: usize = 0;
+    while depth < 8 {
+        if fx.cur_fn == (0).as(*mut AstNode) { return cur; }
+        let mut e: *mut AstNode = fx_let_init(fx.cur_fn.right, cur);
+        while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+        if e == (0).as(*mut AstNode) { return cur; }
+        if e.tag != NODE_IDENT { return cur; }
+        cur = e.tok.slice;
+        depth = depth + 1;
+    }
+    return cur;
+}
+
+// Bit n set if e is memory allocated from the arena behind parameter n of the function being
+// summarized: a call that allocates from it (arena_alloc(a, 8), or a function whose summary
+// says so), or a local initialized with one (followed up to 4 lets).
+fn fx_alloc_params(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, depth: usize) -> u32 {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return 0; }
+    if x.tag == NODE_IDENT {
+        if depth >= 4 || fx.cur_fn == (0).as(*mut AstNode) { return 0; }
+        return fx_alloc_params(fx, params, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);
+    }
+    if x.tag != NODE_CALL { return 0; }
+    let mut bits: u32 = 0;
+    let mut arg: *mut AstNode = x.left;
+    let mut ai: usize = 0;
+    while arg != (0).as(*mut AstNode) {
+        if fx_param_borrows(fx, x.tok.slice, ai) {
+            let n: i32 = fx_param_index(params, fx_alias_root(fx, fx_bare_name(arg)));
+            let one: u32 = 1;
+            if n >= 0 { bits = bits | (one << n.as(u32)); }
+        }
+        arg = arg.next;
+        ai = ai + 1;
+    }
+    return bits;
+}
+
+fn fx_param_index(params: *mut AstNode, name: string) -> i32 {
+    let mut p: *mut AstNode = params;
+    let mut i: i32 = 0;
+    while p != (0).as(*mut AstNode) {
+        if i < 16 && str_eq(p.tok.slice, name) { return i; }
+        p = p.next;
+        i = i + 1;
+    }
+    return -1;
+}
+
+// A parameter a callee can store through: a pointer, &mut reference or slice.
+fn fx_param_is_ptr(params: *mut AstNode, m: usize) -> bool {
+    let mut p: *mut AstNode = params;
+    let mut i: usize = 0;
+    while p != (0).as(*mut AstNode) {
+        if i == m {
+            let t: string = p.type_name;
+            return starts_with(t, "*") || starts_with(t, "&mut ") || starts_with(t, "__Slice__") || starts_with(t, "[]");
+        }
+        p = p.next;
+        i = i + 1;
+    }
+    return false;
+}
+
+fn fx_names_have(fx: *mut FnEffects, list: usize, name: string) -> bool {
+    let base: usize = list * 512;
+    let mut i: usize = 0;
+    while i < fx.pcount[list] {
+        if str_eq(fx.pnames[base + i], name) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The views of parameter n (list n * 2 + mode: loose, or addresses with fx.addr) into fx.pnames.
+fn fx_fill_names(fx: *mut FnEffects, f: *mut AstNode, n: usize, mode: usize) {
+    let list: usize = n * 2 + mode;
+    fx.pnames[list * 512] = fx_param_name(f, n);
+    let mut count: usize = 1;
+    let mut before: usize = 0;
+    while before != count { // locals set from locals set from the parameter, ...
+        before = count;
+        fx_taint(fx, f.right, list, &mut count);
+    }
+    fx.pcount[list] = count;
+}
+
+fn fx_param_esc(fx: *mut FnEffects, fn_name: string) -> u32 {
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return 0; }
+    if fx.addr { return fx.esc_addr[f.as(usize)]; }
+    return fx.esc[f.as(usize)];
+}
+
+// The variable at the root of a place: out.head, *p, p[i], &mut kv -> out, p, p, kv.
+fn fx_root_name(e: *mut AstNode) -> string {
+    let mut cur: *mut AstNode = e;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_IDENT { return cur.tok.slice; }
+        let mut step: bool = cur.tag == NODE_FIELD_ACCESS;
+        if cur.tag == NODE_INDEX { step = true; }
+        if cur.tag == NODE_DEREF { step = true; }
+        if cur.tag == NODE_ADDRESS_OF { step = true; }
+        if cur.tag == NODE_CAST { step = true; }
+        if !step { return ""; }
+        cur = cur.left;
+    }
+    return "";
+}
+
+// The views/outs summary (or, with fx.addr, views_addr/outs_addr) of f's parameter n.
+fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, ret_ptr: bool) -> bool {
+    let mut changed: bool = false;
+    let mut mode: usize = 0;
+    if fx.addr { mode = 1; }
+    let list: usize = n * 2 + mode;
+    let count: usize = fx.pcount[list];
+    let mut rets: bool = false;
+    let mut outs: [16]bool = [false];
+    fx.esc_now = 0;
+    fx_find_escapes(fx, f.right, list, count, f.left, &mut rets, &mut outs);
+    let bit: u32 = 1 << n.as(u32);
+    if fx.esc_now != 0 {
+        if fx.addr {
+            if (fx.esc_addr[slot] & bit) == 0 { fx.esc_addr[slot] = fx.esc_addr[slot] | bit; changed = true; }
+        } else {
+            if (fx.esc_now & 4) != 0 && (fx.esc[slot] & bit) == 0 { fx.esc[slot] = fx.esc[slot] | bit; changed = true; }
+            if (fx.esc_now & 1) != 0 && (fx.esc_str[slot] & bit) == 0 { fx.esc_str[slot] = fx.esc_str[slot] | bit; changed = true; }
+            if (fx.esc_now & 2) != 0 && (fx.esc_arena[slot] & bit) == 0 { fx.esc_arena[slot] = fx.esc_arena[slot] | bit; changed = true; }
+        }
+    }
+    let i: usize = slot * 16 + n;
+    if ret_ptr && rets {
+        if fx.addr {
+            if !fx.views_addr[i] { fx.views_addr[i] = true; changed = true; }
+        } else if !fx.views[i] { fx.views[i] = true; changed = true; }
+    }
+    let mut m: usize = 0;
+    while m < 16 {
+        if outs[m] && m != n {
+            let o: usize = slot * 16 + m;
+            if fx.addr {
+                if (fx.outs_addr[o] & bit) == 0 { fx.outs_addr[o] = fx.outs_addr[o] | bit; changed = true; }
+            } else if (fx.outs[o] & bit) == 0 { fx.outs[o] = fx.outs[o] | bit; changed = true; }
+        }
+        m = m + 1;
+    }
+    return changed;
+}
+
+fn fx_param_name(f: *mut AstNode, n: usize) -> string {
+    let mut prm: *mut AstNode = f.left;
+    let mut i: usize = 0;
+    while prm != (0).as(*mut AstNode) {
+        if i == n { return prm.tok.slice; }
+        prm = prm.next;
+        i = i + 1;
+    }
+    return "";
+}
+
+// The views/outs summary of function f (slot): for each parameter that can point to
+// memory, the names holding a view of it, and whether one is returned or stored through
+// another pointer parameter. True if the summary grew.
+fn fx_views(fx: *mut FnEffects, slot: usize, f: *mut AstNode, ret_ptr: bool) -> bool {
+    let mut changed: bool = false;
+    fx.scalar_count = 0;
+    fx.ptr_count = 0;
+    fx_collect_scalars(fx, f.left);
+    fx_collect_scalars(fx, f.right);
+    fx.cur_fn = f;
+    let mut prm: *mut AstNode = f.left;
+    let mut n: usize = 0;
+    while prm != (0).as(*mut AstNode) { // every parameter's views first: stores are judged by them
+        if n < 16 {
+            fx.pcount[n * 2] = 0;
+            fx.pcount[n * 2 + 1] = 0;
+            if fx_can_point(prm.type_name) {
+                fx.addr = false;
+                fx_fill_names(fx, f, n, 0);
+                fx.addr = true;
+                fx_fill_names(fx, f, n, 1);
+                fx.addr = false;
+            }
+        }
+        prm = prm.next;
+        n = n + 1;
+    }
+    prm = f.left;
+    n = 0;
+    while prm != (0).as(*mut AstNode) {
+        if n < 16 {
+            if fx_can_point(prm.type_name) {
+                fx.addr = false;
+                if fx_param_summary(fx, slot, f, n, ret_ptr) { changed = true; }
+                fx.addr = true;
+                if fx_param_summary(fx, slot, f, n, ret_ptr) { changed = true; }
+                fx.addr = false;
+            }
+        }
+        prm = prm.next;
+        n = n + 1;
+    }
+    return changed;
+}
+
+// Arena (or arena-owning variable) named by a call argument: `&mut a`, `a`, `p.arena`, ...
+fn get_arena_arg_name(arg: *mut AstNode) -> string {
+    let u: string = get_underlying_address_of(arg);
+    if u.len > 0 { return u; }
+    return get_ident_name(arg);
+}
+
+// The arena an argument stands for: `&mut a`, or a local pointer that holds `&mut a`
+// (`let ap: *mut Arena = &mut a;`), so memory allocated or reset through the alias is
+// attributed to `a` itself.
+// True if one of the arenas in a comma-separated list is a local declared in a scope deeper
+// than `depth`, so it ends before something at that depth.
+fn arena_list_deeper(v: *mut Validator, list: string, depth: u32) -> bool {
+    let mut start: usize = 0;
+    let mut k: usize = 0;
+    while k <= list.len {
+        let mut at_end: bool = k == list.len;
+        if !at_end { at_end = list[k] == 44; } // ','
+        if at_end {
+            if k > start {
+                let a_idx: i32 = validator_find_var(v, list[start..k]);
+                if a_idx >= 0 {
+                    if v.vars[a_idx.as(usize)].scope_depth > depth { return true; }
+                }
+            }
+            start = k + 1;
+        }
+        k = k + 1;
+    }
+    return false;
+}
+
+fn v_arena_arg_name(v: *mut Validator, arg: *mut AstNode) -> string {
+    let name: string = get_arena_arg_name(arg);
+    let mut e: *mut AstNode = arg;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e != (0).as(*mut AstNode) && e.tag == NODE_ADDRESS_OF {
+        if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT { return name; }
+    }
+    let idx: i32 = validator_find_var(v, name);
+    if idx >= 0 {
+        if v.vars[idx.as(usize)].borrowed_from_var.len > 0 { return v.vars[idx.as(usize)].borrowed_from_var; }
+        if v.vars[idx.as(usize)].arena_ref.len > 0 { return v.vars[idx.as(usize)].arena_ref; }
+    }
+    return name;
+}
+
+// Folds the effects of every call under `n` into the summary of function `slot` when the
+// affected argument is one of its own parameters. Returns true if the summary grew.
+// `ret_ptr` says the function returns something that can hold a pointer (not a scalar, not
+// void): then allocating from a parameter's arena makes the return value borrow from it.
+fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool, allow_ret_taint: bool, n: *mut AstNode) -> bool {
+    let mut changed: bool = false;
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL {
+            let mut arg: *mut AstNode = cur.left;
+            let mut ai: usize = 0;
+            while arg != (0).as(*mut AstNode) {
+                let eff: u8 = fx_param_effect(fx, cur.tok.slice, ai);
+                let mut allocs: bool = false;
+                if ret_ptr { allocs = fx_param_borrows(fx, cur.tok.slice, ai); }
+                let mut relevant: bool = eff > 0;
+                if allocs { relevant = true; }
+                if relevant {
+                    let name: string = fx_alias_root(fx, get_arena_arg_name(arg));
+                    let mut prm: *mut AstNode = params;
+                    let mut pi: usize = 0;
+                    while prm != (0).as(*mut AstNode) {
+                        if pi < 16 {
+                            if str_eq(prm.tok.slice, name) {
+                                if fx.effects[slot * 16 + pi].as(u8) < eff {
+                                    fx.effects[slot * 16 + pi] = eff.as(i8);
+                                    changed = true;
+                                }
+                                if allocs {
+                                    if !fx.borrows[slot * 16 + pi] {
+                                        fx.borrows[slot * 16 + pi] = true;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                        }
+                        prm = prm.next;
+                        pi = pi + 1;
+                    }
+                }
+                arg = arg.next;
+                ai = ai + 1;
+            }
+            if allow_ret_taint {
+                if fx_ret_tainted(fx, cur.tok.slice) {
+                    if !fx.ret_tainted[slot] {
+                        fx.ret_tainted[slot] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if ret_ptr && cur.tag == NODE_FIELD_ACCESS && str_eq(cur.tok.slice, "buffer") {
+            let bname: string = fx_alias_root(fx, get_arena_arg_name(cur.left));
+            let mut prm: *mut AstNode = params;
+            let mut pi: usize = 0;
+            while prm != (0).as(*mut AstNode) {
+                if pi < 16 && str_eq(prm.tok.slice, bname) {
+                    let mut pt: string = prm.type_name;
+                    if is_ptr_type_name(pt) { pt = strip_ptr_type(pt); }
+                    if type_contains_arena(fx.decls, fx.program, pt) && !fx.borrows[slot * 16 + pi] {
+                        fx.borrows[slot * 16 + pi] = true;
+                        changed = true;
+                    }
+                }
+                prm = prm.next;
+                pi = pi + 1;
+            }
+        }
+        if cur.tag == NODE_RETURN {
+            if cur.left != (0).as(*mut AstNode) {
+                if cur.left.tag != NODE_STRUCT_INIT {
+                    if fx_is_fd_value(fx, cur.left, 0) {
+                        if !fx.fd_returns[slot] {
+                            fx.fd_returns[slot] = true;
+                            changed = true;
+                        }
+                    }
+                } else {
+                    if starts_with(cur.left.tok.slice, "__ErrorUnion") {
+                        let mut fl: *mut AstNode = cur.left.left;
+                        while fl != (0).as(*mut AstNode) {
+                            if str_eq(fl.tok.slice, "value") {
+                                if fx_is_fd_value(fx, fl.left, 0) {
+                                    if !fx.fd_returns[slot] {
+                                        fx.fd_returns[slot] = true;
+                                        changed = true;
+                                    }
+                                }
+                            }
+                            fl = fl.next;
+                        }
+                    }
+                }
+            }
+        }
+        // *out = <memory of parameter n's arena>, directly or through a callee: out_allocs (#146).
+        if cur.tag == NODE_ASSIGN && cur.left != (0).as(*mut AstNode) {
+            if cur.left.tag != NODE_IDENT {
+                let m: i32 = fx_param_index(params, fx_alias_root(fx, fx_root_name(cur.left)));
+                if m >= 0 {
+                    if fx_add_out_allocs(fx, slot * 16 + m.as(usize), fx_alloc_params(fx, params, cur.right, 0)) { changed = true; }
+                }
+            }
+        }
+        if cur.tag == NODE_CALL {
+            let mut oa: *mut AstNode = cur.left;
+            let mut oi: usize = 0;
+            while oa != (0).as(*mut AstNode) {
+                let b: u32 = fx_param_out_allocs(fx, cur.tok.slice, oi);
+                if b != 0 {
+                    let m: i32 = fx_param_index(params, fx_alias_root(fx, fx_root_name(oa)));
+                    if m >= 0 {
+                        let mut aj: *mut AstNode = cur.left;
+                        let mut j: u32 = 0;
+                        let mut bits: u32 = 0;
+                        while aj != (0).as(*mut AstNode) && j < 16 {
+                            if ((b >> j) & 1) != 0 {
+                                let n: i32 = fx_param_index(params, fx_alias_root(fx, fx_bare_name(aj)));
+                                let one: u32 = 1;
+                                if n >= 0 { bits = bits | (one << n.as(u32)); }
+                            }
+                            aj = aj.next;
+                            j = j + 1;
+                        }
+                        if fx_add_out_allocs(fx, slot * 16 + m.as(usize), bits) { changed = true; }
+                    }
+                }
+                oa = oa.next;
+                oi = oi + 1;
+            }
+        }
+        if cur.tag == NODE_IF {
+            let mut ic: *mut AstNode = cur;
+            while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+                if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.left) { changed = true; }
+                if ic.right != (0).as(*mut AstNode) {
+                    if ic.right.tag == NODE_BLOCK {
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.left) { changed = true; }
+                    } else {
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.left) { changed = true; }
+                        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic.right.right) { changed = true; }
+                    }
+                    ic = ic.right.next;
+                } else {
+                    ic = (0).as(*mut AstNode);
+                }
+            }
+            if ic != (0).as(*mut AstNode) {
+                if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, ic) { changed = true; }
+            }
+            cur = cur.next;
+            continue;
+        }
+        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.left) { changed = true; }
+        if fx_scan(fx, slot, params, ret_ptr, allow_ret_taint, cur.right) { changed = true; }
+        cur = cur.next;
+    }
+    return changed;
+}
+
+// The name an arena argument is when it is a plain variable (`a`, not `b.arena` or `&mut s.a`):
+// only then does a parameter of the callee stand for the arena itself. "" otherwise.
+fn fx_bare_name(arg: *mut AstNode) -> string {
+    let mut x: *mut AstNode = arg;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return ""; }
+    if x.tag == NODE_IDENT { return x.tok.slice; }
+    return "";
+}
+
+// True if e is a descriptor the function being summarized acquired: a call that returns one, or
+// a local holding one (`let fd = sys_open(...); return fd;`, also through the temporaries of
+// try and catch: `__errN.value`), followed up to 4 lets (#146).
+fn fx_is_fd_value(fx: *mut FnEffects, e: *mut AstNode, depth: usize) -> bool {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL { return fx_fd_returns(fx, x.tok.slice); }
+    if depth >= 4 || fx.cur_fn == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, "value") {
+        return fx_is_fd_value(fx, x.left, depth + 1);
+    }
+    if x.tag != NODE_IDENT { return false; }
+    return fx_is_fd_value(fx, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);
+}
+
+fn fx_add_out_allocs(fx: *mut FnEffects, k: usize, bits: u32) -> bool {
+    if (fx.out_allocs[k] | bits) == fx.out_allocs[k] { return false; }
+    fx.out_allocs[k] = fx.out_allocs[k] | bits;
+    return true;
+}
+
+// Arena a call result points into: arena_alloc(&mut a, n) directly, or any function whose
+
+// Appends slot `s` to `order` after every function it calls (depth first, post-order).
+fn callee_first_order(fx: *mut FnEffects, by_slot: []*mut AstNode, s: usize, seen: []bool, order: []usize, order_n: *mut usize) {
+    if seen[s] { return; }
+    seen[s] = true;
+    callee_first_calls(fx, by_slot, by_slot[s].right, seen, order, order_n);
+    order[*order_n] = s;
+    *order_n = *order_n + 1;
+}
+
+fn callee_first_calls(fx: *mut FnEffects, by_slot: []*mut AstNode, n: *mut AstNode, seen: []bool, order: []usize, order_n: *mut usize) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL {
+            let c: i32 = fx_lookup(fx, cur.tok.slice);
+            if c >= 0 { callee_first_order(fx, by_slot, c.as(usize), seen, order, order_n); }
+        }
+        callee_first_calls(fx, by_slot, cur.left, seen, order, order_n);
+        callee_first_calls(fx, by_slot, cur.right, seen, order, order_n);
+        cur = cur.next;
+    }
+}
+
