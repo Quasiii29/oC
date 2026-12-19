@@ -14064,7 +14064,7 @@ bool validate_program(AstNode* root, SourceMap* m, Generics* g) {
     n_decls = __OC_ADD(n_decls, ((size_t)1));
     cd = ((__oc_notnull(cd))->next);
     }
-    Arena fx_arena = arena_init(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)33554432), ((size_t)1048576)), __OC_MUL(n_fns, ((size_t)1024))), __OC_MUL(n_decls, ((size_t)16))));
+    Arena fx_arena = arena_init(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)58720256), ((size_t)1048576)), __OC_MUL(n_fns, ((size_t)1024))), __OC_MUL(n_decls, ((size_t)16))));
     __ErrorUnion__PmutFnEffects__u32 fx_r = arena_try_new__FnEffects((&(fx_arena)));
     FnEffects* fx = ((FnEffects*)(0));
     __ErrorUnion__PmutFnEffects__u32 __err71 = fx_r;
