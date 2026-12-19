@@ -353,6 +353,51 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Dense CFG state: 400 locals + 100 if blocks (scalar fast-path and spill arena) ==="
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+# 1. 400 scalar locals + 100 empty if blocks
+s1 = "fn main() {\n" + "".join("    let x%d: i64 = %d;\n" % (i, i) for i in range(400))
+s1 += "".join("    if x%d == 0 {}\n" % (i % 400) for i in range(100))
+s1 += "    print(x399);\n}\n"
+open(sys.argv[1] + "/dense_scalar.oc", "w").write(s1)
+# 2. 400 pointer/arena locals + 100 if blocks (>16 MiB CFG state -> exercises spill workspace)
+s2 = "import \"std/mem.oc\";\nfn main() {\n    let mut a: Arena = arena_init(65536);\n"
+s2 += "".join("    let p%d: *mut i64 = arena_new<i64>(&mut a);\n" % i for i in range(400))
+s2 += "".join("    if p%d.as(usize) == 0 {}\n" % (i % 400) for i in range(100))
+s2 += "    *p399 = 42;\n    print(*p399);\n    arena_deinit(&mut a);\n}\n"
+open(sys.argv[1] + "/dense_ptr.oc", "w").write(s2)
+# 3. Same 400 pointer locals + 100 if blocks, with a UAF after arena_reset (must still reject!)
+s3 = s2.replace("*p399 = 42;", "arena_reset(&mut a);\n    *p399 = 42;")
+open(sys.argv[1] + "/dense_ptr_uaf.oc", "w").write(s3)
+' "$WORK"
+for name_want in "dense_scalar.oc|399 " "dense_ptr.oc|42 "; do
+  fname="${name_want%%|*}"
+  want="${name_want#*|}"
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/$fname" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+    if [ "$got" = "$want" ]; then
+      echo "  [PASS] $fname builds and runs ($backend)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] $fname ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+TOTAL=$((TOTAL + 1))
+got_uaf="$({ "$OCC" check "$WORK/dense_ptr_uaf.oc" 2>&1 || true; } | head -n 1)"
+if grep -q "use-after-free: variable 'p399' used after arena 'a' was reset" <<<"$got_uaf"; then
+  echo "  [PASS] dense_ptr_uaf.oc still rejects UAF in spill workspace"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] dense_ptr_uaf.oc printed: $got_uaf"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

@@ -939,7 +939,14 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
     if !typed { return false; }
     let cfg_mark: usize = scratch.offset;
     let mut cfg: Cfg = cfg_build(f, scratch);
+    if cfg.overflow {
+        unsafe { scratch.offset = cfg_mark; }
+        print_src_loc(m, f.tok);
+        print("error: compiler limit: function CFG exceeds scratch workspace; split this function");
+        return false;
+    }
     if !cfg_verify(&mut cfg, scratch) {
+        unsafe { scratch.offset = cfg_mark; }
         print_src_loc(m, f.tok);
         print("error: internal compiler error: invalid CFG invariant");
         return false;
