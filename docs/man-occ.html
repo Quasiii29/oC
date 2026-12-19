@@ -499,7 +499,12 @@ $ cmp build/occ_lin_s1 build/occ_lin_s2</code></pre>
           <li><code>compiler/token.oc</code> — Lexical token tags and token structures</li>
           <li><code>compiler/lexer.oc</code> — Deterministic lexical scanner and keyword lookup</li>
           <li><code>compiler/ast.oc</code> — AST node representations and allocation arena helpers</li>
-          <li><code>compiler/parser.oc</code> — Pratt expression parser, <code>EscapeValidator</code>, and <code>unsafe</code> checker</li>
+          <li><code>compiler/parser.oc</code> — Recursive-descent and Pratt expression parser</li>
+          <li><code>compiler/desugar.oc</code> — Error unions, <code>match</code>, <code>for</code>, <code>defer</code>, and slice lowering</li>
+          <li><code>compiler/generics.oc</code> — Generic template monomorphization</li>
+          <li><code>compiler/effects.oc</code> — Interprocedural alias, escape, FD, and taint summaries</li>
+          <li><code>compiler/typecheck.oc</code> — Type resolution, literal binding, conversions, and <code>Arena</code> linearity</li>
+          <li><code>compiler/validate.oc</code> — Compile-time escape, arena lifetime, FD, taint, and <code>unsafe</code> validator</li>
           <li><code>compiler/symbols.oc</code> — Symbol table / <code>--symbols</code> JSON index for <code>occ lsp</code></li>
           <li><code>compiler/codegen.oc</code> — C11 backend code generator and type mapper</li>
           <li><code>compiler/elf.oc</code> — Direct x86_64 machine code generator, ELF64 and PE32+ serializers</li>
