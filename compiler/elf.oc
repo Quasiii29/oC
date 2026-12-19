@@ -2885,6 +2885,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
     }
 
+    let mut ptr_diff_stride: i32 = 1;
     if is_ptr_arith {
         // p + k and p - k move by k elements, as in C (not by k bytes).
         let rt1: string = ng_expr_type(ng, expr.right);
@@ -2899,6 +2900,8 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
                 buf_append_u8(code, 72); buf_append_u8(code, 105); buf_append_u8(code, 219); // imul $stride, %rbx, %rbx
                 elf_append_i32(code, stride);
             }
+        } else {
+            ptr_diff_stride = stride;
         }
     }
     if expr.tok.tag == TOK_PLUS {
@@ -2918,7 +2921,15 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
     }
     if expr.tok.tag == TOK_MINUS {
         ng_emit_alu(code, 5, imm_ok, imm_v, src_r); // sub
-        if !is_ptr_arith {
+        if is_ptr_arith {
+            if ptr_diff_stride > 1 {
+                // p - q is an element count, as in C: signed divide byte difference by stride.
+                buf_append_u8(code, 72); buf_append_u8(code, 153); // cqo
+                buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 195); // mov $stride, %rbx
+                elf_append_i32(code, ptr_diff_stride);
+                buf_append_u8(code, 72); buf_append_u8(code, 247); buf_append_u8(code, 251); // idiv %rbx
+            }
+        } else {
             ng_add_fixup(ng, code.len, "__trap_overflow", true);
             buf_append_u8(code, 15);
             if is_uns {

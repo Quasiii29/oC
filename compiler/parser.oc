@@ -3357,6 +3357,7 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
         if is_float_type_name(lt) { return lt; }
         if is_float_type_name(rt) { return rt; }
         if is_shift_tok(op) { return lt; }
+        if op == TOK_MINUS && is_ptr_type_name(lt) && is_ptr_type_name(rt) { return "i64"; }
         if is_int_type_name(lt) {
             if is_int_type_name(rt) { return int_rank_type(lt, rt); }
         }
