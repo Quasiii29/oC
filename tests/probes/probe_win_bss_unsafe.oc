@@ -1,0 +1,1 @@
+fn main() { let _x: u64 = __win_bss_get(0); }

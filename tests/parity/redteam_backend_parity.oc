@@ -1,0 +1,39 @@
+// Parity test for address-of/deref typing, *string field address, mixed-sign ops, and small-struct array copy.
+struct SmallArr { arr: [2]i64 }
+struct MixArr { a: [2]i64, b: [2]i64 }
+
+fn main() {
+    let x: i64 = 4660;
+    print(*(&x));
+
+    let s: string = "hello";
+    let p: *string = &s;
+    let lp: *usize = &p.len;
+    print(*lp);
+
+    let a: i32 = -1;
+    let b: u32 = 0;
+    print(a | b);
+    let c: u32 = 4294967295;
+    if a == c { print(1); } else { print(0); }
+    let u: u64 = 1;
+    let sn: i64 = -1;
+    print(u / sn);
+    print(u % sn);
+    let m: i32 = -1;
+    let d: u32 = 2;
+    print(m / d);
+    let k: i32 = 10;
+    let r: u32 = 5;
+    print(k + r);
+
+    let src: [2]i64 = [11, 22];
+    let sa: SmallArr = SmallArr { arr: src };
+    print(sa.arr[0]);
+    print(sa.arr[1]);
+    let ma: MixArr = MixArr { a: [33, 44], b: src };
+    print(ma.a[0]);
+    print(ma.a[1]);
+    print(ma.b[0]);
+    print(ma.b[1]);
+}

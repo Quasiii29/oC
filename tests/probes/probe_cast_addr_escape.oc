@@ -1,0 +1,3 @@
+struct Box { p: *mut i64 }
+fn leak(b: *mut Box) { let mut x: i64 = 42; let bp: *mut Box = (&mut *b).as(*mut Box); bp.p = &mut x; }
+fn main() { let mut z: i64 = 0; let mut b: Box = Box { p: &mut z }; leak(&mut b); }

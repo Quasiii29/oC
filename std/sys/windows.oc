@@ -162,13 +162,15 @@ unsafe fn sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32 {
 //   [2576..3600] getenv scratch buffer
 //   [3600..3688] cached advapi32 / ws2_32 pointers & wsa status
 
-fn __win_bss_get(off: usize) -> usize {
+// Safety: off must be 8-byte aligned and < 4096 (within the PE .bss page).
+unsafe fn __win_bss_get(off: usize) -> usize {
     let mut v: usize = 0;
     unsafe { v = *((sys_bss().as(usize) + off).as(*usize)); } // .bss is a 4 KiB page reserved by PE layout
     return v;
 }
 
-fn __win_bss_set(off: usize, val: usize) {
+// Safety: off must be 8-byte aligned and < 4096 (within the PE .bss page), and val must uphold slot invariants.
+unsafe fn __win_bss_set(off: usize, val: usize) {
     unsafe { // .bss is a 4 KiB page reserved by PE layout
         let p: *mut usize = (sys_bss().as(usize) + off).as(*mut usize);
         *p = val;
@@ -248,13 +250,14 @@ fn __win_init_args() {
 
 // Safety: reads argc saved in .bss by __win_init_args.
 unsafe fn sys_argc() -> i32 {
-    return __win_bss_get(0).as(i32);
+    unsafe { return __win_bss_get(0).as(i32); } // slot 0 holds argc in .bss
 }
 
 // Safety: reads argv pointer from .bss saved by __win_init_args; returns null if out of range.
 unsafe fn sys_argv(idx: i32) -> *u8 {
     if idx < 0 { return (0).as(*u8); }
-    let argc: usize = __win_bss_get(0);
+    let mut argc: usize = 0;
+    unsafe { argc = __win_bss_get(0); } // slot 0 holds argc in .bss
     if idx.as(usize) >= argc { return (0).as(*u8); }
     let mut p: *u8 = (0).as(*u8);
     unsafe { p = __win_bss_get(16 + idx.as(usize) * 8).as(*u8); } // .bss slot holds parsed argv[idx] pointer
@@ -321,7 +324,8 @@ unsafe fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64 {
 }
 
 fn __win_ensure_wsa() -> bool {
-    let st: usize = __win_bss_get(3608);
+    let mut st: usize = 0;
+    unsafe { st = __win_bss_get(3608); } // slot 3608 holds WSA init state
     if st == 1 { return true; }
     if st == 2 { return false; }
     unsafe { // loads ws2_32.dll entry points and calls WSAStartup(2.2)
@@ -475,10 +479,12 @@ unsafe fn sys_net_close(fd: i32) -> i32 {
     return -1;
 }
 
-fn __win_k32_proc(slot_off: usize, name: *u8) -> usize {
-    let mut fn_ptr: usize = __win_bss_get(slot_off);
-    if fn_ptr != 0 { return fn_ptr; }
+// Safety: slot_off must be a valid .bss cache slot (< 4096) and name a NUL-terminated ASCII proc name.
+unsafe fn __win_k32_proc(slot_off: usize, name: *u8) -> usize {
+    let mut fn_ptr: usize = 0;
     unsafe { // caches kernel32.dll GetProcAddress lookups in .bss
+        fn_ptr = __win_bss_get(slot_off);
+        if fn_ptr != 0 { return fn_ptr; }
         let mut k32: usize = __win_bss_get(3704);
         if k32 == 0 {
             k32 = win32_LoadLibraryA("kernel32.dll".ptr);
@@ -494,7 +500,8 @@ fn __win_k32_proc(slot_off: usize, name: *u8) -> usize {
 // Safety: buf must point to at least cap writable bytes.
 unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
     if cap == 0 { return -1; }
-    let fn_ptr: usize = __win_k32_proc(3712, "GetModuleFileNameA".ptr);
+    let mut fn_ptr: usize = 0;
+    unsafe { fn_ptr = __win_k32_proc(3712, "GetModuleFileNameA".ptr); } // kernel32 proc lookup in .bss slot 3712
     if fn_ptr == 0 { return -1; }
     let mut n: i32 = 0;
     unsafe { n = win_call5_i32(fn_ptr, 0, buf.as(usize), cap, 0, 0); } // kernel32!GetModuleFileNameA FFI
@@ -506,7 +513,8 @@ unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
 // Safety: tmpl must point to a writable NUL-terminated path buffer ending in 6 template bytes.
 unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
     if tmpl.as(usize) == 0 { return -1; }
-    let fn_ptr: usize = __win_k32_proc(3720, "CreateDirectoryA".ptr);
+    let mut fn_ptr: usize = 0;
+    unsafe { fn_ptr = __win_k32_proc(3720, "CreateDirectoryA".ptr); } // kernel32 proc lookup in .bss slot 3720
     if fn_ptr == 0 { return -1; }
     let mut len: usize = 0;
     unsafe { while tmpl[len] != 0 { len = len + 1; } } // caller guarantees NUL-terminated tmpl
@@ -534,7 +542,8 @@ unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
 // Safety: path must point to a valid NUL-terminated C string.
 unsafe fn sys_rmdir(path: *u8) -> i32 {
     if path.as(usize) == 0 { return -1; }
-    let fn_ptr: usize = __win_k32_proc(3728, "RemoveDirectoryA".ptr);
+    let mut fn_ptr: usize = 0;
+    unsafe { fn_ptr = __win_k32_proc(3728, "RemoveDirectoryA".ptr); } // kernel32 proc lookup in .bss slot 3728
     if fn_ptr == 0 { return -1; }
     let mut ok: i32 = 0;
     unsafe { ok = win_call5_i32(fn_ptr, path.as(usize), 0, 0, 0, 0); } // kernel32!RemoveDirectoryA FFI
@@ -545,9 +554,14 @@ unsafe fn sys_rmdir(path: *u8) -> i32 {
 // Safety: cmd must be null or point to a valid NUL-terminated command string.
 unsafe fn system(cmd: *u8) -> i32 {
     if cmd.as(usize) == 0 { return 1; }
-    let fn_cp: usize = __win_k32_proc(3736, "CreateProcessA".ptr);
-    let fn_wait: usize = __win_k32_proc(3744, "WaitForSingleObject".ptr);
-    let fn_exitc: usize = __win_k32_proc(3752, "GetExitCodeProcess".ptr);
+    let mut fn_cp: usize = 0;
+    let mut fn_wait: usize = 0;
+    let mut fn_exitc: usize = 0;
+    unsafe { // kernel32 proc lookups in .bss slots 3736..3752
+        fn_cp = __win_k32_proc(3736, "CreateProcessA".ptr);
+        fn_wait = __win_k32_proc(3744, "WaitForSingleObject".ptr);
+        fn_exitc = __win_k32_proc(3752, "GetExitCodeProcess".ptr);
+    }
     if fn_cp == 0 { return -1; }
     if fn_wait == 0 { return -1; }
     if fn_exitc == 0 { return -1; }

@@ -1,0 +1,3 @@
+import "std/os.oc"
+extern fn system(cmd: string) -> i32;
+fn main() { let mut s: string = "ok"; let p: *mut string = &mut s; *p = arg_at(1); unsafe { let _r: i32 = system(s); } }

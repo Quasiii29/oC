@@ -1,0 +1,2 @@
+fn f(out: *mut *mut i64) { let mut local: *mut i64 = (0).as(*mut i64); let mut p: *mut *mut i64 = &mut local; p = out; let mut x: i64 = 42; *p = &mut x; }
+fn main() { let mut r: *mut i64 = (0).as(*mut i64); f(&mut r); }

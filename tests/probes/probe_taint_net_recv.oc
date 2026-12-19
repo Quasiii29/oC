@@ -1,0 +1,4 @@
+import "std/mem.oc"
+import "std/net.oc"
+extern fn system(cmd: string) -> i32;
+fn main() { let mut a: Arena = arena_init(4096); let b: MutBytes = arena_bytes(&mut a, 64); let _n: usize!NetError = net_recv(3, b); unsafe { let _r: i32 = system(bytes_view(b)); } arena_deinit(&mut a); }

@@ -1,0 +1,1 @@
+fn main() { if true { let x: i64 = 1; let p: *i64 = &x; print(*p); } let p: i64 = 300; print(p.as(u8)); }

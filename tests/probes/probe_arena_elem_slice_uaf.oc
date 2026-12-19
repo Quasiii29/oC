@@ -1,0 +1,2 @@
+import "std/mem.oc"
+fn main() { let mut arr: [2]Arena = [arena_init(4096), arena_init(4096)]; let s: []Arena = arr[0..2]; let q: *mut i64 = arena_new<i64>(&mut arr[0]); *q = 7; arena_deinit(&mut s[0]); print(*q); arena_deinit(&mut arr[1]); }
