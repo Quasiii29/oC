@@ -1644,7 +1644,16 @@ fn ng_append_unescaped_str(data: *mut CodeBuffer, raw: string) -> usize {
 // Signed %rax / %rbx (or %, when `rem`) into %rax. A divisor of -1 never reaches idiv,
 // which faults on MIN / -1: the quotient is 0 - a, checked like any subtraction (so MIN of
 // the result type overflows), and the remainder is 0, but MIN % -1 panics too, as in C.
-fn ng_emit_signed_div(ng: *mut NativeGen, code: *mut CodeBuffer, res_type: string, rem: bool) {
+// not_minus1: the divisor is a constant other than -1, so MIN / -1 cannot happen.
+fn ng_emit_signed_div(ng: *mut NativeGen, code: *mut CodeBuffer, res_type: string, rem: bool, not_minus1: bool) {
+    if not_minus1 {
+        buf_append_u8(code, 72); buf_append_u8(code, 153); // cqo
+        buf_append_u8(code, 72); buf_append_u8(code, 247); buf_append_u8(code, 251); // idiv %rbx
+        if rem {
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 208); // mov %rdx, %rax
+        }
+        return;
+    }
     buf_append_u8(code, 72); buf_append_u8(code, 131); buf_append_u8(code, 251); buf_append_u8(code, 255); // cmp $-1, %rbx
     buf_append_u8(code, 15); buf_append_u8(code, 133); // jne .divide
     let jne_pos: usize = code.len;
@@ -2836,6 +2845,46 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
     }
 
+    // x / 2^k and x % 2^k by a constant: a shift or a mask instead of div, with no zero test.
+    // Unsigned x of any width; signed only 64-bit, rounding toward zero like idiv.
+    let is_divmod: bool = expr.tok.tag == TOK_SLASH || expr.tok.tag == TOK_PERCENT;
+    let mut dv: u64 = 0;
+    if is_divmod && !is_ptr_arith && !left_signed && ng_const_int(ng, expr.right, &mut dv) && dv != 0 && (dv & (dv - 1)) == 0 && dv <= 1073741824 {
+        let mut k: u8 = 0;
+        while ((1).as(u64) << k.as(u64)) < dv { k = k + 1; }
+        let signed64: bool = !is_uns && (str_eq(res_type, "i64") || str_eq(res_type, "isize"));
+        if is_uns || (signed64 && k > 0) {
+            ng_emit_expr(ng, code, data, expr.left);
+            if signed64 {
+                // %rdx = 2^k - 1 for negative x, else 0: added first so the shift rounds toward zero
+                buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 194);              // mov %rax, %rdx
+                buf_append_u8(code, 72); buf_append_u8(code, 193); buf_append_u8(code, 250); buf_append_u8(code, 63); // sar $63, %rdx
+                buf_append_u8(code, 72); buf_append_u8(code, 193); buf_append_u8(code, 234); buf_append_u8(code, 64 - k); // shr $(64-k), %rdx
+                buf_append_u8(code, 72); buf_append_u8(code, 1); buf_append_u8(code, 208);                 // add %rdx, %rax
+            } else {
+                let zw: i32 = ng_scalar_width(res_type); // a narrower unsigned x, as div sees it
+                if zw == 4 {
+                    buf_append_u8(code, 137); buf_append_u8(code, 192); // mov %eax, %eax
+                } else if zw == 2 {
+                    buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 192); // movzwl %ax, %eax
+                } else if zw == 1 {
+                    buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+                }
+            }
+            if expr.tok.tag == TOK_SLASH {
+                if k > 0 {
+                    buf_append_u8(code, 72); buf_append_u8(code, 193);
+                    if signed64 { buf_append_u8(code, 248); } else { buf_append_u8(code, 232); } // sar / shr $k, %rax
+                    buf_append_u8(code, k);
+                }
+            } else {
+                buf_append_u8(code, 72); buf_append_u8(code, 37); elf_append_u32(code, (dv - 1).as(u32)); // and $(2^k-1), %rax
+                if signed64 { buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 208); } // sub %rdx, %rax
+            }
+            return;
+        }
+    }
+
     // add, sub, and, or, xor and cmp take a literal that fits a sign-extended imm32, or a local
     // in a register, as their operand: no %rbx.
     let alu: i32 = ng_alu_op(expr.tok.tag);
@@ -3032,13 +3081,15 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
                 buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219);
             }
         }
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 219);
-        ng_add_fixup(ng, code.len, "__trap_div_zero", true);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        elf_append_u32(code, 0);
+        if !(ng_const_int(ng, expr.right, &mut dv) && dv != 0) { // a non-zero constant needs no test
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 133);
+            buf_append_u8(code, 219);
+            ng_add_fixup(ng, code.len, "__trap_div_zero", true);
+            buf_append_u8(code, 15);
+            buf_append_u8(code, 132);
+            elf_append_u32(code, 0);
+        }
         if is_uns {
             buf_append_u8(code, 49);
             buf_append_u8(code, 210); // xor %edx, %edx
@@ -3046,7 +3097,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
             buf_append_u8(code, 247);
             buf_append_u8(code, 243); // div %rbx
         } else {
-            ng_emit_signed_div(ng, code, res_type, false);
+            ng_emit_signed_div(ng, code, res_type, false, ng_const_int(ng, expr.right, &mut dv) && dv != 18446744073709551615);
         }
         ng_emit_range_check(ng, code, res_type, "__trap_overflow"); // i8 / u8 must fit u8
         return;
@@ -3065,13 +3116,15 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
                 buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219);
             }
         }
-        buf_append_u8(code, 72);
-        buf_append_u8(code, 133);
-        buf_append_u8(code, 219);
-        ng_add_fixup(ng, code.len, "__trap_div_zero", true);
-        buf_append_u8(code, 15);
-        buf_append_u8(code, 132);
-        elf_append_u32(code, 0);
+        if !(ng_const_int(ng, expr.right, &mut dv) && dv != 0) { // a non-zero constant needs no test
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 133);
+            buf_append_u8(code, 219);
+            ng_add_fixup(ng, code.len, "__trap_div_zero", true);
+            buf_append_u8(code, 15);
+            buf_append_u8(code, 132);
+            elf_append_u32(code, 0);
+        }
         if is_uns {
             buf_append_u8(code, 49);
             buf_append_u8(code, 210); // xor %edx, %edx
@@ -3082,7 +3135,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
             buf_append_u8(code, 137);
             buf_append_u8(code, 208); // mov %rdx, %rax
         } else {
-            ng_emit_signed_div(ng, code, res_type, true);
+            ng_emit_signed_div(ng, code, res_type, true, ng_const_int(ng, expr.right, &mut dv) && dv != 18446744073709551615);
         }
         ng_emit_range_check(ng, code, res_type, "__trap_overflow");
         return;
