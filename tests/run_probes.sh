@@ -549,6 +549,28 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Defer: a name shadowed after more than 256 declarations (#188) ==="
+# A defer body is copied to every exit, so a later let that shadows a name it uses is an error.
+# The check used to stop after 256 names, and the defer then silently used the new variable.
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+L = ["fn main() {", "    let x: i32 = 1;", "    if x == 1 {", "        defer { print(x); }"]
+L += ["        let v%d: i32 = %d;" % (i, i) for i in range(300)]
+L += ["        let x: i32 = 2;", "        print(0);", "    }", "}"]
+open(sys.argv[1] + "/defer_shadow_300.oc", "w").write("\n".join(L) + "\n")
+' "$WORK"
+TOTAL=$((TOTAL + 1))
+got="$({ "$OCC" check "$WORK/defer_shadow_300.oc" 2>&1 || true; } | head -n 1)"
+if grep -qF "'x' shadows a name used by a pending defer" <<<"$got"; then
+  echo "  [PASS] defer_shadow_300.oc rejected"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] defer_shadow_300.oc printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
