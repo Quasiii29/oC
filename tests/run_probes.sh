@@ -690,6 +690,51 @@ OC
 done
 rm -rf "$WORK"
 
+echo "=== Top-level constants written as a cast (#193) ==="
+# `let N: usize = (4096).as(usize);` failed to compile on C (a checked cast at file scope) and
+# was 0 on native. The cast is folded to its literal, checked like `.as` would be at run time.
+WORK="$(mktemp -d)"
+cat > "$WORK/const_casts.oc" <<'OC'
+enum Color { Red, Green, Blue }
+let N: usize = (4096).as(usize);
+let M: u8 = (200).as(u8);
+let F: f32 = (0.5).as(f32);
+let K = (3000000000).as(u32);
+let NEG: i8 = (-128).as(i8);
+let NESTED: u16 = ((65535).as(u64)).as(u16);
+let D: f64 = (2).as(f64);
+let H: u32 = (0xff).as(u32);
+let P: *u64 = (0).as(*u64);
+let C: Color = Color.Blue;
+fn main() { print(N); print(M); print(F); print(K); print(NEG); print(NESTED); print(D); print(H); print(P.as(usize)); print(C.as(u32)); }
+OC
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/const_casts.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "4096 200 0.500000 3000000000 -128 65535 2.000000 255 0 2 " ]; then
+    echo "  [PASS] const_casts.oc ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] const_casts.oc ($backend) printed: $got"
+    exit 1
+  fi
+done
+i=0
+for bad in "let X: u8 = (300).as(u8);" "let X: u8 = (-1).as(u8);" "let X: i32 = (2.5).as(i32);" "let X: u16 = ((70000).as(u64)).as(u16);"; do
+  i=$((i + 1))
+  printf '%s\nfn main() { print(X); }\n' "$bad" > "$WORK/bad_$i.oc"
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/bad_$i.oc" 2>&1 || true; } | head -n 1)"
+  if grep -qF "cannot be cast to" <<<"$got"; then
+    echo "  [PASS] $bad rejected"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $bad printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
