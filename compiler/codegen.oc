@@ -1917,6 +1917,7 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "sys_host_target") { return true; }
     if str_eq(fn_name, "sys_mprotect") { return true; }
     if str_eq(fn_name, "sys_arena_poison") { return true; }
+    if str_eq(fn_name, "sys_memzero") { return true; }
     return false;
 }
 
@@ -2112,6 +2113,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static inline uint64_t sys_f64_bits(const char* text) { double d = strtod(text, 0); uint64_t u; memcpy(&u, &d, sizeof u); return u; }\n");
     buf_append(out, "static inline uint64_t sys_f32_bits(const char* text) { float f = strtof(text, 0); uint32_t u; memcpy(&u, &f, sizeof u); return u; }\n");
     buf_append(out, "static inline void sys_exit(int32_t code) { _exit(code); }\n");
+    // Zeroes n bytes at p (std arena_scrub); memset needs a valid pointer even for n == 0.
+    buf_append(out, "static inline void sys_memzero(uint8_t* p, size_t n) { if (n) memset(p, 0, n); }\n");
     if (out.arena_poison) {
         buf_append(out, "static inline bool sys_arena_poison(void) { return 1; }\n");
     } else {
