@@ -1081,6 +1081,45 @@ fn check_const_value(m: *SourceMap, k: *mut AstNode) -> bool {
     return false;
 }
 
+// A constant written as a cast of a literal, `let N: usize = (4096).as(usize);`, becomes that
+// literal (#193): neither backend computes anything at the top level (C rejected the checked
+// cast there, native emitted 0). The literal must fit each type it is cast to, as `.as` checks at
+// run time; the declared type is checked after (check_const_value). The null pointer
+// (0).as(*T) stays a cast: both backends emit it.
+fn fold_const_cast(m: *SourceMap, k: *mut AstNode) -> bool {
+    if k.left.tag != NODE_CAST || is_ptr_type_name(k.left.type_name) { return true; }
+    let lit: *mut AstNode = fold_cast_literal(m, k, k.left);
+    if lit == (0).as(*mut AstNode) { return false; }
+    k.left = lit;
+    return check_const_value(m, k);
+}
+
+fn fold_cast_literal(m: *SourceMap, k: *mut AstNode, e: *mut AstNode) -> *mut AstNode {
+    if e.tag != NODE_CAST { return e; }
+    let lit: *mut AstNode = fold_cast_literal(m, k, e.left);
+    if lit == (0).as(*mut AstNode) { return lit; }
+    let negative: bool = lit.tag == NODE_UNARY;
+    let mut num: *mut AstNode = lit;
+    if negative { num = lit.left; }
+    let tk: string = type_kind(e.type_name);
+    let mut ok: bool = false;
+    if str_eq(tk, "int") { ok = num.tag == NODE_INT && int_literal_fits(num.tok.slice, negative, e.type_name); }
+    if str_eq(tk, "float") { ok = num.tag == NODE_INT || num.tag == NODE_FLOAT; }
+    if str_eq(tk, "bool") { ok = lit.tag == NODE_BOOL; }
+    if str_eq(tk, "string") { ok = lit.tag == NODE_STRING; }
+    if ok { return lit; }
+    print_src_loc(m, k.tok);
+    print_str_raw("error: top-level constant '");
+    print_str_raw(k.tok.slice);
+    print_str_raw("': ");
+    if negative { print_str_raw("-"); }
+    print_str_raw(num.tok.slice);
+    print_str_raw(" cannot be cast to ");
+    print_str_raw(e.type_name);
+    print_str_raw(" (it does not fit, or a constant cannot convert it)\n");
+    return (0).as(*mut AstNode);
+}
+
 fn const_literal_type(e: *mut AstNode) -> string {
     if e.tag == NODE_CAST { return e.type_name; }
     if e.tag == NODE_BOOL { return "bool"; }
@@ -1111,6 +1150,7 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
             if !check_const_decl(root, m, top) { return false; }
             // `let K = 9` is an i64, as a local would be; both backends declare it with this type.
             if top.type_name.len == 0 { top.type_name = const_literal_type(top.left); }
+            if !fold_const_cast(m, top) { return false; }
             bind_to_target(top.type_name, top.left); // let K: f32 = 0.1;
         }
         top = top.next;

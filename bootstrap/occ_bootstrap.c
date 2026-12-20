@@ -1813,6 +1813,8 @@ bool validate_function__oc(AstNode__oc* f, FnEffects__oc* fx, AstNode__oc* progr
 bool bind_free_ints__oc(Validator__oc* v, AstNode__oc* n);
 bool check_const_decl__oc(AstNode__oc* root, SourceMap__oc* m, AstNode__oc* k);
 bool check_const_value__oc(SourceMap__oc* m, AstNode__oc* k);
+bool fold_const_cast__oc(SourceMap__oc* m, AstNode__oc* k);
+AstNode__oc* fold_cast_literal__oc(SourceMap__oc* m, AstNode__oc* k, AstNode__oc* e);
 oc_string const_literal_type__oc(AstNode__oc* e);
 bool is_const_literal__oc(AstNode__oc* e);
 bool validate_program__oc(AstNode__oc* root, Arena* arena, SourceMap__oc* m, Generics__oc* g);
@@ -16872,6 +16874,62 @@ bool check_const_value__oc(SourceMap__oc* m, AstNode__oc* k) {
     return false;
 }
 
+bool fold_const_cast__oc(SourceMap__oc* m, AstNode__oc* k) {
+    if ((__OC_SEQ(((__oc_notnull(((__oc_notnull(k))->left)))->tag), !=, NODE_CAST__oc) || is_ptr_type_name__oc(((__oc_notnull(((__oc_notnull(k))->left)))->type_name)))) {
+    return true;
+    }
+    AstNode__oc* lit = fold_cast_literal__oc(m, k, ((__oc_notnull(k))->left));
+    if (__OC_SEQ(lit, ==, ((AstNode__oc*)(0)))) {
+    return false;
+    }
+    ((__oc_notnull(k))->left) = lit;
+    return check_const_value__oc(m, k);
+}
+
+AstNode__oc* fold_cast_literal__oc(SourceMap__oc* m, AstNode__oc* k, AstNode__oc* e) {
+    if (__OC_SEQ(((__oc_notnull(e))->tag), !=, NODE_CAST__oc)) {
+    return e;
+    }
+    AstNode__oc* lit = fold_cast_literal__oc(m, k, ((__oc_notnull(e))->left));
+    if (__OC_SEQ(lit, ==, ((AstNode__oc*)(0)))) {
+    return lit;
+    }
+    bool negative = __OC_SEQ(((__oc_notnull(lit))->tag), ==, NODE_UNARY__oc);
+    AstNode__oc* num = lit;
+    if (negative) {
+    num = ((__oc_notnull(lit))->left);
+    }
+    oc_string tk = type_kind__oc(((__oc_notnull(e))->type_name));
+    bool ok = false;
+    if (str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("int"), .len = sizeof("int") - 1 })) {
+    ok = (__OC_SEQ(((__oc_notnull(num))->tag), ==, NODE_INT__oc) && int_literal_fits__oc(((((__oc_notnull(num))->tok)).slice), negative, ((__oc_notnull(e))->type_name)));
+    }
+    if (str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("float"), .len = sizeof("float") - 1 })) {
+    ok = (__OC_SEQ(((__oc_notnull(num))->tag), ==, NODE_INT__oc) || __OC_SEQ(((__oc_notnull(num))->tag), ==, NODE_FLOAT__oc));
+    }
+    if (str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    ok = __OC_SEQ(((__oc_notnull(lit))->tag), ==, NODE_BOOL__oc);
+    }
+    if (str_eq(tk, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
+    ok = __OC_SEQ(((__oc_notnull(lit))->tag), ==, NODE_STRING__oc);
+    }
+    if (ok) {
+    return lit;
+    }
+    print_src_loc__oc(m, ((__oc_notnull(k))->tok));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("error: top-level constant '"), .len = sizeof("error: top-level constant '") - 1 });
+    print_str_raw__oc(((((__oc_notnull(k))->tok)).slice));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("': "), .len = sizeof("': ") - 1 });
+    if (negative) {
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 });
+    }
+    print_str_raw__oc(((((__oc_notnull(num))->tok)).slice));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(" cannot be cast to "), .len = sizeof(" cannot be cast to ") - 1 });
+    print_str_raw__oc(((__oc_notnull(e))->type_name));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(" (it does not fit, or a constant cannot convert it)\012"), .len = sizeof(" (it does not fit, or a constant cannot convert it)\012") - 1 });
+    return ((AstNode__oc*)(0));
+}
+
 oc_string const_literal_type__oc(AstNode__oc* e) {
     if (__OC_SEQ(((__oc_notnull(e))->tag), ==, NODE_CAST__oc)) {
     return ((__oc_notnull(e))->type_name);
@@ -16928,6 +16986,9 @@ bool validate_program__oc(AstNode__oc* root, Arena* arena, SourceMap__oc* m, Gen
     }
     if (__OC_SEQ(((((__oc_notnull(top))->type_name)).len), ==, ((size_t)0))) {
     ((__oc_notnull(top))->type_name) = const_literal_type__oc(((__oc_notnull(top))->left));
+    }
+    if ((!fold_const_cast__oc(m, top))) {
+    return false;
     }
     bind_to_target__oc(((__oc_notnull(top))->type_name), ((__oc_notnull(top))->left));
     }
@@ -25930,7 +25991,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng, CodeBuffer__oc* code, CodeBuffer
     buf_append_u8__oc(code, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len, >, ((size_t)0))) {
-    __auto_type __oc_discard_20462_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
+    __auto_type __oc_discard_20502_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
     ng_add_fixup__oc(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code, ((uint8_t)15));
     buf_append_u8__oc(code, ((uint8_t)131));
@@ -31883,7 +31944,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25404_25 = __err74;
+    size_t __oc_discard_25444_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32184,7 +32245,7 @@ int32_t check_as_json__oc(oc_string argv0, oc_string in_file, oc_string assume_p
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25659_9 = unlink_file(out_path);
+    bool __oc_discard_25699_9 = unlink_file(out_path);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json__oc(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -32317,8 +32378,8 @@ int32_t handle_install__oc(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr__oc(oc_string s) {
-    __auto_type __oc_discard_25792_9 = stderr_write(s);
-    __auto_type __oc_discard_25793_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25832_9 = stderr_write(s);
+    __auto_type __oc_discard_25833_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32395,7 +32456,7 @@ void install_vscode_extension__oc(int32_t host, oc_string repo) {
     buf_append__oc((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd__oc(buf_to_string__oc((&(cmd))));
     buf_deinit__oc((&(cmd)));
-    bool __oc_discard_25868_13 = unlink_file(vsix);
+    bool __oc_discard_25908_13 = unlink_file(vsix);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
