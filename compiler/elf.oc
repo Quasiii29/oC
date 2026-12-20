@@ -572,6 +572,23 @@ fn ng_strip_ptr_type(t: string) -> string {
     return t;
 }
 
+// cmp $n, %reg (reg 0 = %rax, 6 = %rsi) as an unsigned 64-bit comparison, for jae/jb after it.
+// cmp's 32-bit immediate is sign-extended, so a length of 2^31 or more would compare as about
+// 2^64 and accept almost any index (#191): such a length goes through %rdx, saved around it
+// (pop leaves the flags alone). Returns the number of bytes emitted.
+fn ng_emit_cmp_len(code: *mut CodeBuffer, reg: u8, n: usize) -> usize {
+    if n <= 2147483647 {
+        buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 248 + reg); // cmp $n, %reg
+        elf_append_u32(code, n.as(u32));
+        return 7;
+    }
+    buf_append_u8(code, 82);                                                         // push %rdx
+    buf_append_u8(code, 72); buf_append_u8(code, 186); elf_append_u64(code, n.as(u64)); // movabs $n, %rdx
+    buf_append_u8(code, 72); buf_append_u8(code, 57); buf_append_u8(code, 208 + reg); // cmp %rdx, %reg
+    buf_append_u8(code, 90);                                                         // pop %rdx
+    return 15;
+}
+
 fn ng_parse_array_len(t: string) -> usize {
     if t.len < 3 { return 0; }
     if t[0] != 91 { return 0; }
@@ -2340,10 +2357,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
             buf_append_u8(code, 89); // pop %rcx (base)
         }
         if arr_len > 0 {
-            buf_append_u8(code, 72);
-            buf_append_u8(code, 129);
-            buf_append_u8(code, 248);
-            elf_append_u32(code, arr_len.as(u32));
+            let _ = ng_emit_cmp_len(code, 0, arr_len); // index < N
             ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
             buf_append_u8(code, 15);
             buf_append_u8(code, 131); // jae
@@ -4790,13 +4804,12 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     ng_emit_lvalue_addr(ng, code, data, arg);
                     buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 199); // mov %rax, %rdi
                     buf_append_u8(code, 49); buf_append_u8(code, 246);                           // xor %esi, %esi
-                    buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 254); // scan: cmp $N, %rsi
-                    elf_append_u32(code, ng_parse_array_len(arg_t).as(u32));
+                    let cmp_n: usize = ng_emit_cmp_len(code, 6, ng_parse_array_len(arg_t)); // scan: cmp $N, %rsi
                     buf_append_u8(code, 115); buf_append_u8(code, 11);                           // jae done
                     buf_append_u8(code, 128); buf_append_u8(code, 60); buf_append_u8(code, 55); buf_append_u8(code, 0); // cmpb $0, (%rdi,%rsi)
                     buf_append_u8(code, 116); buf_append_u8(code, 5);                            // je done
                     buf_append_u8(code, 72); buf_append_u8(code, 255); buf_append_u8(code, 198); // inc %rsi
-                    buf_append_u8(code, 235); buf_append_u8(code, 236);                          // jmp scan
+                    buf_append_u8(code, 235); buf_append_u8(code, (256 - (cmp_n + 13)).as(u8)); // jmp scan
                     ng_emit_call(ng, code, "__print_slice");                                     // done: (%rdi = ptr, %rsi = len)
                     return;
                 }
