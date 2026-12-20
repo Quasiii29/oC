@@ -648,6 +648,48 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Fixed arrays of 2^31 elements or more: bounds and null checks (#191) ==="
+# cmp's 32-bit immediate is sign-extended, so native compared an index against a length of
+# 2^31..2^32-1 as about 2^64 and read past the array; from 2^32 on the compiler itself panicked
+# ("invalid unsigned cast") instead of compiling. A null pointer must report the null dereference.
+WORK="$(mktemp -d)"
+for n in 3000000000 8589934592; do
+  cat > "$WORK/big_$n.oc" <<OC
+fn main() {
+    let mut arr: [16]u8 = [0];
+    arr[0] = 104; arr[1] = 105; arr[2] = 33;
+    let mut q: *[$n]u8 = (0).as(*[$n]u8);
+    unsafe { q = (&arr).as(*[$n]u8); }
+    print(q[1]);
+    print(*q);
+    let i: usize = $n;
+    print(q[i]);
+}
+OC
+  printf 'fn main() {\n    let q: *mut [%s]u8 = (0).as(*mut [%s]u8);\n    q[5] = 7;\n}\n' "$n" "$n" > "$WORK/null_$n.oc"
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/big_$n.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+    if [ "$got" = "105 hi! panic: slice index out of bounds " ]; then
+      echo "  [PASS] big_$n.oc: index N is out of bounds ($backend)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] big_$n.oc ($backend) printed: $got"
+      exit 1
+    fi
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/null_$n.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+    if [ "$got" = "panic: null pointer dereference " ]; then
+      echo "  [PASS] null_$n.oc: null dereference ($backend)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] null_$n.oc ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
