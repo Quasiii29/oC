@@ -938,8 +938,9 @@ struct DeferCtx {
     names: [512]Token,      // variables declared by let, innermost last, while in scope
     name_count: usize,
     names_full: bool,       // reported the 512-variable limit
-    loop_base: [32]usize,
+    loop_base: [64]usize,   // defers pending when each enclosing loop began
     loop_depth: usize,
+    too_deep: bool,         // reported the 64-loop limit
     clone_id: u32,
 }
 
@@ -1089,12 +1090,18 @@ fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode) {
             df_expand_if(ctx, s);
             stmts_push(&mut out, s);
         } else if s.tag == NODE_WHILE {
-            if ctx.loop_depth < 32 {
+            // break and continue run only the defers of their own loop, so every enclosing loop
+            // needs its mark. Past 64 (the CFG builder's limit too) the function is rejected.
+            if ctx.loop_depth < 64 {
                 ctx.loop_base[ctx.loop_depth] = ctx.count;
                 ctx.loop_depth = ctx.loop_depth + 1;
                 df_expand_block(ctx, s.right);
                 ctx.loop_depth = ctx.loop_depth - 1;
             } else {
+                if !ctx.too_deep {
+                    ctx.too_deep = true;
+                    dz_err(ctx.e, s.tok, "compiler limit: loops nested more than 64 deep in one function; split the function", "", "");
+                }
                 df_expand_block(ctx, s.right);
             }
             stmts_push(&mut out, s);
@@ -1176,6 +1183,7 @@ fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
         names_full: false,
         loop_base: [0],
         loop_depth: 0,
+        too_deep: false,
         clone_id: 0,
     };
     df_expand_block(&mut ctx, f.right);
