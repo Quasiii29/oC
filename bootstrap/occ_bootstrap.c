@@ -807,6 +807,7 @@ struct Cfg {
     size_t param_count;
     size_t max_vars;
     bool overflow;
+    bool too_deep;
 };
 
 struct CfgCounts {
@@ -830,6 +831,7 @@ struct CfgBuilder {
     size_t loop_var_marks[64];
     size_t loop_depth;
     bool overflow;
+    bool too_deep;
 };
 
 struct FdState {
@@ -10344,6 +10346,9 @@ void cfg_build_stmt(CfgBuilder* b, AstNode* stmt) {
     cfg_emit_sc_expr(b, ((__oc_notnull(stmt))->left));
     cfg_term_branch(b, body_bb, exit_bb);
     bool pushed = __OC_SEQ(((__oc_notnull(b))->loop_depth), <, ((size_t)64));
+    if ((!pushed)) {
+    ((__oc_notnull(b))->too_deep) = true;
+    }
     if (pushed) {
     __OC_AT((((__oc_notnull(b))->loop_break_bb)), (((__oc_notnull(b))->loop_depth))) = exit_bb;
     __OC_AT((((__oc_notnull(b))->loop_cont_bb)), (((__oc_notnull(b))->loop_depth))) = head_bb;
@@ -10464,7 +10469,7 @@ Cfg cfg_build(AstNode* f, Arena* scratch) {
     if (__OC_SEQ(cfg_need, >, arena_remaining(scratch))) {
     __Slice__CfgBlock empty_b = arena_slice__CfgBlock(scratch, ((size_t)0));
     __Slice__CfgOp empty_o = arena_slice__CfgOp(scratch, ((size_t)0));
-    return (Cfg){ .blocks = empty_b, .block_count = ((size_t)0), .ops = empty_o, .op_count = ((size_t)0), .param_count = param_count, .max_vars = ((size_t)0), .overflow = true };
+    return (Cfg){ .blocks = empty_b, .block_count = ((size_t)0), .ops = empty_o, .op_count = ((size_t)0), .param_count = param_count, .max_vars = ((size_t)0), .overflow = true, .too_deep = false };
     }
     __Slice__CfgBlock blocks = arena_slice__CfgBlock(scratch, max_blocks);
     __Slice__CfgOp ops = arena_slice__CfgOp(scratch, max_ops);
@@ -10472,7 +10477,7 @@ Cfg cfg_build(AstNode* f, Arena* scratch) {
     if (__OC_SEQ(init_max, >, ((size_t)512))) {
     init_max = ((size_t)512);
     }
-    CfgBuilder b = (CfgBuilder){ .blocks = blocks, .block_count = ((size_t)0), .ops = ops, .op_count = ((size_t)0), .cur_bb = ((int32_t)(-(int64_t)1)), .vars_count = param_count, .max_vars = init_max, .scope_depth = ((uint16_t)1), .loop_break_bb = { ((int32_t)0) }, .loop_cont_bb = { ((int32_t)0) }, .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .overflow = false };
+    CfgBuilder b = (CfgBuilder){ .blocks = blocks, .block_count = ((size_t)0), .ops = ops, .op_count = ((size_t)0), .cur_bb = ((int32_t)(-(int64_t)1)), .vars_count = param_count, .max_vars = init_max, .scope_depth = ((uint16_t)1), .loop_break_bb = { ((int32_t)0) }, .loop_cont_bb = { ((int32_t)0) }, .loop_var_marks = { ((size_t)0) }, .loop_depth = ((size_t)0), .overflow = false, .too_deep = false };
     int32_t entry = cfg_new_block((&(b)));
     cfg_enter_block((&(b)), entry);
     if (__OC_SEQ(((__oc_notnull(f))->right), !=, ((AstNode*)(0)))) {
@@ -10489,7 +10494,7 @@ Cfg cfg_build(AstNode* f, Arena* scratch) {
     cfg_emit((&(b)), CFG_OP_SCOPE_EXIT, CFG_EXIT_FN, ((size_t)0), ((b).vars_count), f);
     cfg_term_return((&(b)));
     }
-    return (Cfg){ .blocks = ((b).blocks), .block_count = ((b).block_count), .ops = ((b).ops), .op_count = ((b).op_count), .param_count = param_count, .max_vars = ((b).max_vars), .overflow = ((b).overflow) };
+    return (Cfg){ .blocks = ((b).blocks), .block_count = ((b).block_count), .ops = ((b).ops), .op_count = ((b).op_count), .param_count = param_count, .max_vars = ((b).max_vars), .overflow = ((b).overflow), .too_deep = ((b).too_deep) };
 }
 
 bool cfg_verify(Cfg* cfg, Arena* scratch) {
@@ -12842,7 +12847,7 @@ bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_9233_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
+    bool __oc_discard_9240_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -13364,7 +13369,7 @@ void mem_expr_arena_borrow_or(MemCtx* ctx, MemWork* st, AstNode* expr, __typeof_
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
-    bool __oc_discard_9716_17 = mem_arena_source_or(ctx, st, cur, out);
+    bool __oc_discard_9723_17 = mem_arena_source_or(ctx, st, cur, out);
     AstNode* a = ((__oc_notnull(cur))->left);
     size_t ai = ((size_t)0);
     while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
@@ -15493,7 +15498,7 @@ bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, Dec
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_11485_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
+    bool __oc_discard_11492_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -16694,6 +16699,14 @@ bool validate_function(AstNode* f, FnEffects* fx, AstNode* program, Arena* arena
     }
     print_src_loc(m, ((__oc_notnull(f))->tok));
     __oc_print_bytes("error: compiler limit: function CFG exceeds scratch workspace; split this function", sizeof("error: compiler limit: function CFG exceeds scratch workspace; split this function") - 1);
+    return false;
+    }
+    if (((cfg).too_deep)) {
+    {
+    ((__oc_notnull(scratch))->offset) = cfg_mark;
+    }
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: loops nested more than 64 deep in one function; split the function", sizeof("error: compiler limit: loops nested more than 64 deep in one function; split the function") - 1);
     return false;
     }
     if ((!cfg_verify((&(cfg)), scratch))) {
@@ -31803,7 +31816,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25333_25 = __err74;
+    size_t __oc_discard_25346_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32104,7 +32117,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25588_9 = unlink_file(out_path);
+    bool __oc_discard_25601_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -32237,8 +32250,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_25721_9 = stderr_write(s);
-    __auto_type __oc_discard_25722_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25734_9 = stderr_write(s);
+    __auto_type __oc_discard_25735_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32315,7 +32328,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_25797_13 = unlink_file(vsix);
+    bool __oc_discard_25810_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
