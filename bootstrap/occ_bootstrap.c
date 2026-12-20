@@ -201,6 +201,7 @@ static inline int64_t sys_exe_path(char* buf, size_t cap) { ssize_t n = cap ? re
 static inline uint64_t sys_f64_bits(const char* text) { double d = strtod(text, 0); uint64_t u; memcpy(&u, &d, sizeof u); return u; }
 static inline uint64_t sys_f32_bits(const char* text) { float f = strtof(text, 0); uint32_t u; memcpy(&u, &f, sizeof u); return u; }
 static inline void sys_exit(int32_t code) { _exit(code); }
+static inline void sys_memzero(uint8_t* p, size_t n) { if (n) memset(p, 0, n); }
 static inline bool sys_arena_poison(void) { return 0; }
 #if defined(_WIN32)
 static inline int32_t sys_host_target(void) { return 2; }
@@ -22539,6 +22540,9 @@ bool is_builtin_c_fn__oc(oc_string fn_name) {
     if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("sys_arena_poison"), .len = sizeof("sys_arena_poison") - 1 })) {
     return true;
     }
+    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("sys_memzero"), .len = sizeof("sys_memzero") - 1 })) {
+    return true;
+    }
     return false;
 }
 
@@ -22726,6 +22730,7 @@ void codegen_program__oc(AstNode__oc* root, CodeBuffer__oc* out) {
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("static inline uint64_t sys_f64_bits(const char* text) { double d = strtod(text, 0); uint64_t u; memcpy(&u, &d, sizeof u); return u; }\012"), .len = sizeof("static inline uint64_t sys_f64_bits(const char* text) { double d = strtod(text, 0); uint64_t u; memcpy(&u, &d, sizeof u); return u; }\012") - 1 });
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("static inline uint64_t sys_f32_bits(const char* text) { float f = strtof(text, 0); uint32_t u; memcpy(&u, &f, sizeof u); return u; }\012"), .len = sizeof("static inline uint64_t sys_f32_bits(const char* text) { float f = strtof(text, 0); uint32_t u; memcpy(&u, &f, sizeof u); return u; }\012") - 1 });
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("static inline void sys_exit(int32_t code) { _exit(code); }\012"), .len = sizeof("static inline void sys_exit(int32_t code) { _exit(code); }\012") - 1 });
+    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("static inline void sys_memzero(uint8_t* p, size_t n) { if (n) memset(p, 0, n); }\012"), .len = sizeof("static inline void sys_memzero(uint8_t* p, size_t n) { if (n) memset(p, 0, n); }\012") - 1 });
     if (((__oc_notnull(out))->arena_poison)) {
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("static inline bool sys_arena_poison(void) { return 1; }\012"), .len = sizeof("static inline bool sys_arena_poison(void) { return 1; }\012") - 1 });
     }
@@ -26004,7 +26009,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng, CodeBuffer__oc* code, CodeBuffer
     buf_append_u8__oc(code, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len, >, ((size_t)0))) {
-    __auto_type __oc_discard_20511_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
+    __auto_type __oc_discard_20514_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
     ng_add_fixup__oc(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code, ((uint8_t)15));
     buf_append_u8__oc(code, ((uint8_t)131));
@@ -28407,6 +28412,16 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng, CodeBuffer__oc* code, CodeBuffer__
     else {
     elf_append_u32__oc(code, ((uint32_t)0));
     }
+    return;
+    }
+    if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("sys_memzero"), .len = sizeof("sys_memzero") - 1 })) {
+    buf_append_u8__oc(code, ((uint8_t)72));
+    buf_append_u8__oc(code, ((uint8_t)137));
+    buf_append_u8__oc(code, ((uint8_t)241));
+    buf_append_u8__oc(code, ((uint8_t)49));
+    buf_append_u8__oc(code, ((uint8_t)192));
+    buf_append_u8__oc(code, ((uint8_t)243));
+    buf_append_u8__oc(code, ((uint8_t)170));
     return;
     }
     if (str_eq(fn_name, (oc_string){ .ptr = (const uint8_t*)("sys_host_target"), .len = sizeof("sys_host_target") - 1 })) {
@@ -32030,7 +32045,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25497_25 = __err74;
+    size_t __oc_discard_25508_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32331,7 +32346,7 @@ int32_t check_as_json__oc(oc_string argv0, oc_string in_file, oc_string assume_p
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25752_9 = unlink_file(out_path);
+    bool __oc_discard_25763_9 = unlink_file(out_path);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     ({ __auto_type __oc_arg325_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg325_1 = (shown); print_diags_json__oc(__oc_arg325_0, __oc_arg325_1); });
     arena_deinit((&(arena)));
@@ -32464,8 +32479,8 @@ int32_t handle_install__oc(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr__oc(oc_string s) {
-    __auto_type __oc_discard_25885_9 = stderr_write(s);
-    __auto_type __oc_discard_25886_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25896_9 = stderr_write(s);
+    __auto_type __oc_discard_25897_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32542,7 +32557,7 @@ void install_vscode_extension__oc(int32_t host, oc_string repo) {
     buf_append__oc((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd__oc(buf_to_string__oc((&(cmd))));
     buf_deinit__oc((&(cmd)));
-    bool __oc_discard_25961_13 = unlink_file(vsix);
+    bool __oc_discard_25972_13 = unlink_file(vsix);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
