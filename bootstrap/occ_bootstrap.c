@@ -11532,7 +11532,7 @@ bool check_fd_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* w
     __OC_AT((((has_in).ptr)), (__oc_bound(0, ((has_in).len)))) = true;
     bool changed = true;
     size_t iters = ((size_t)0);
-    size_t max_iters = __OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4)));
+    size_t max_iters = __OC_ADD(__OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4))), __OC_MUL(((__oc_notnull(cfg))->max_vars), ((size_t)4)));
     while ((changed && __OC_SEQ(iters, <, max_iters))) {
     changed = false;
     iters = __OC_ADD(iters, ((size_t)1));
@@ -11567,6 +11567,13 @@ bool check_fd_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* w
     }
     bi = __OC_ADD(bi, ((size_t)1));
     }
+    }
+    if (changed) {
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: file-descriptor analysis of this function did not converge; split the function", sizeof("error: compiler limit: file-descriptor analysis of this function did not converge; split the function") - 1);
+    }
+    return false;
     }
     size_t bi2 = ((size_t)0);
     while (__OC_SEQ(bi2, <, n)) {
@@ -12796,12 +12803,16 @@ bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena
     TaintWork work = (TaintWork){ .cmd = w_cmd, .path = w_path, .alias = w_alias, .san = ((int16_t)(-(int64_t)1)), .v_cnt = v_cnt, .alias_words = alias_words, .track_alias = track_alias };
     bool again = true;
     size_t iter = ((size_t)0);
-    size_t max_iter = __OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4)));
+    size_t max_iter = __OC_ADD(__OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4))), __OC_MUL(v_cnt, ((size_t)4)));
     while (again) {
     again = false;
     iter = __OC_ADD(iter, ((size_t)1));
     if (__OC_SEQ(iter, >, max_iter)) {
-    break;
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: taint analysis of this function did not converge; split the function", sizeof("error: compiler limit: taint analysis of this function did not converge; split the function") - 1);
+    }
+    return false;
     }
     size_t b = ((size_t)0);
     while (__OC_SEQ(b, <, n)) {
@@ -12812,7 +12823,7 @@ bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_9198_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
+    bool __oc_discard_9215_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -13334,7 +13345,7 @@ void mem_expr_arena_borrow_or(MemCtx* ctx, MemWork* st, AstNode* expr, __typeof_
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
-    bool __oc_discard_9681_17 = mem_arena_source_or(ctx, st, cur, out);
+    bool __oc_discard_9698_17 = mem_arena_source_or(ctx, st, cur, out);
     AstNode* a = ((__oc_notnull(cur))->left);
     size_t ai = ((size_t)0);
     while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
@@ -15443,12 +15454,16 @@ bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, Dec
     MemCtx ctx = (MemCtx){ .fx = fx, .program = program, .decls = decls, .srcmap = m, .ret_type = ((__oc_notnull(f))->type_name), .decl_meta = decl_meta, .decl_count = decl_n, .static_decl = static_decl, .op_decl = op_decl, .v_cnt = v_cnt, .words = words, .has_reuse = has_reuse, .cur_depth = ((uint16_t)1), .check = false, .emit = false, .has_error = false };
     bool again = true;
     size_t iter = ((size_t)0);
-    size_t max_iter = __OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4)));
+    size_t max_iter = __OC_ADD(__OC_ADD(((size_t)64), __OC_MUL(n, ((size_t)4))), __OC_MUL(v_cnt, ((size_t)4)));
     while (again) {
     again = false;
     iter = __OC_ADD(iter, ((size_t)1));
     if (__OC_SEQ(iter, >, max_iter)) {
-    break;
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: memory-checker analysis of this function did not converge; split the function", sizeof("error: compiler limit: memory-checker analysis of this function did not converge; split the function") - 1);
+    }
+    return false;
     }
     size_t b = ((size_t)0);
     while (__OC_SEQ(b, <, n)) {
@@ -15459,7 +15474,7 @@ bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, Dec
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_11442_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
+    bool __oc_discard_11467_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -31769,7 +31784,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25290_25 = __err74;
+    size_t __oc_discard_25315_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32070,7 +32085,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25545_9 = unlink_file(out_path);
+    bool __oc_discard_25570_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -32203,8 +32218,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_25678_9 = stderr_write(s);
-    __auto_type __oc_discard_25679_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25703_9 = stderr_write(s);
+    __auto_type __oc_discard_25704_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32281,7 +32296,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_25754_13 = unlink_file(vsix);
+    bool __oc_discard_25779_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));

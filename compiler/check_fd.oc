@@ -804,9 +804,10 @@ fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap
     has_in[0] = true;
 
     // Phase 1: monotone fixed-point iteration over reachable CFG blocks (no diagnostics yet).
+    // A fact crosses one back edge per round, so a chain of copies in a loop needs a round per variable.
     let mut changed: bool = true;
     let mut iters: usize = 0;
-    let max_iters: usize = 64 + n * 4;
+    let max_iters: usize = 64 + n * 4 + cfg.max_vars * 4;
     while changed && iters < max_iters {
         changed = false;
         iters = iters + 1;
@@ -839,6 +840,14 @@ fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap
             }
             bi = bi + 1;
         }
+    }
+    if changed {
+        // Not converged: diagnostics on these states would miss errors, so fail closed.
+        if emit {
+            print_src_loc(m, f.tok);
+            print("error: compiler limit: file-descriptor analysis of this function did not converge; split the function");
+        }
+        return false;
     }
 
     // Phase 2: check every reachable block once with its converged entry state.

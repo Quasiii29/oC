@@ -398,6 +398,54 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Dataflow: copy chains across a loop back edge (no fail-open iteration cap) ==="
+# Each round of a checker's fixed-point iteration carries a fact across one back edge, so k
+# copies shifted in a loop need k rounds. Past a too-low cap the checkers used to stop early
+# and accept the program; they must converge or fail closed.
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+d, k = sys.argv[1], int(sys.argv[2])
+def chain(decl0, decl_i, shift, tail, k):
+    L = [decl0] + [decl_i % i for i in range(1, k + 1)]
+    L += ["        let mut i: usize = 0;", "        while i < %d {" % (k + 2)]
+    L += ["            " + shift % (j, j - 1) for j in range(k, 0, -1)]
+    L += ["            i = i + 1;", "        }"] + tail
+    return L
+m = ["import \"std/mem.oc\";", "fn main() {", "    let mut a: Arena = arena_init(4096);", "    let mut b: Arena = arena_init(4096);"]
+m += chain("        let p0: MutBytes = arena_bytes(&mut b, 8);", "        let mut p%d: MutBytes = arena_bytes(&mut a, 8);", "p%d = p%d;",
+           ["        arena_deinit(&mut b);", "        print(bytes_get(p%d, 0));" % k], k)
+m += ["    arena_deinit(&mut a);", "}"]
+open(d + "/chain_mem.oc", "w").write("\n".join(m) + "\n")
+t = ["import \"std/mem.oc\";", "import \"std/os.oc\";", "extern fn system(cmd: *u8) -> i32;", "fn main() {", "    let mut a: Arena = arena_init(4096);"]
+t += chain("        let s0: string = env_get(&mut a, \"CMD\");", "        let mut s%d: string = \"true\";", "s%d = s%d;",
+           ["        unsafe { let _ = system(s%d.ptr); }" % k], k)
+t += ["    arena_deinit(&mut a);", "}"]
+open(d + "/chain_taint.oc", "w").write("\n".join(t) + "\n")
+kf = 12
+f = ["extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;", "extern fn sys_close(fd: i32) -> i32;", "fn main() {", "    unsafe {"]
+f += chain("        let g0: i32 = sys_open(\"/dev/null\".ptr, 0, 0);\n        if g0 < 0 { return; }", "        let mut g%d: i32 = 0;", "g%d = g%d;",
+           ["        let _ = sys_close(g0);", "        print(sys_close(g%d));" % kf], kf)
+f += ["    }", "}"]
+open(d + "/chain_fd.oc", "w").write("\n".join(f) + "\n")
+' "$WORK" 200
+for case in "chain_mem.oc|use-after-free: variable 'p200' used after arena 'b' was deinitialized" \
+            "chain_taint.oc|tainted external input passed to command sink 'system'" \
+            "chain_fd.oc|double close of file descriptor 'g12'"; do
+  fname="${case%%|*}"
+  want="${case#*|}"
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/$fname" 2>&1 || true; } | head -n 1)"
+  if grep -qF "$want" <<<"$got"; then
+    echo "  [PASS] $fname rejected after the chain converges"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $fname printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
