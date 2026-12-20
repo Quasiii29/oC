@@ -1678,6 +1678,27 @@ fn ng_emit_signed_div(ng: *mut NativeGen, code: *mut CodeBuffer, res_type: strin
     elf_patch_i32(code, jmp_pos, (code.len - (jmp_pos + 4)).as(i32));
 }
 
+// Whether every value of integer type `src` is a value of integer type `dst`. Narrow values are
+// kept zero-extended (unsigned) or sign-extended (signed) to 64 bits in registers, so converting
+// such a value needs no instruction and no check.
+fn ng_int_widens(src: string, dst: string) -> bool {
+    if !is_int_type_name(src) || !is_int_type_name(dst) { return false; }
+    let bs: i32 = int_type_bits(src);
+    let bd: i32 = int_type_bits(dst);
+    let su: bool = is_unsigned_type_name(src);
+    let du: bool = is_unsigned_type_name(dst);
+    if su && du { return bs <= bd; }
+    if su { return bs < bd; }
+    if du { return false; }
+    return bs <= bd;
+}
+
+// The range check of storing `value` into a place of type `t`, unless its type already fits.
+fn ng_emit_store_check(ng: *mut NativeGen, code: *mut CodeBuffer, value: *mut AstNode, t: string) {
+    if ng_int_widens(ng_expr_type(ng, value), t) { return; }
+    ng_emit_range_check(ng, code, t, "__trap_overflow");
+}
+
 fn ng_emit_range_check(ng: *mut NativeGen, code: *mut CodeBuffer, t: string, trap: string) {
     if t.len == 0 { return; }
     if str_eq(t, "u8") {
@@ -3518,6 +3539,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             if src[0] == 42 { return; }
             if src[0] == 38 { return; }
         }
+        if ng_int_widens(src, dst) { return; } // e.g. u8 -> u32, i16 -> i64: always fits
         let src_uns: bool = ng_is_unsigned_expr(ng, expr.left);
         let mut cast_trap: string = "__trap_cast_signed";
         if is_unsigned_type_name(dst) { cast_trap = "__trap_cast_unsigned"; }
@@ -4141,7 +4163,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             // %rdi = p, %rsi = n: rep stosb, which CPUs with fast strings run at memset speed
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 241); // mov %rsi, %rcx
             buf_append_u8(code, 49); buf_append_u8(code, 192);                           // xor %eax, %eax
-            buf_append_u8(code, 243); buf_append_u8(code, 170);                          // rep stosb
+            buf_append_u8(code, 252); buf_append_u8(code, 243); buf_append_u8(code, 170); // cld; rep stosb
             return;
         }
 
@@ -4458,7 +4480,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
 
         // Scalar or slice local variable
         ng_emit_expr_as(ng, code, data, stmt.left, t_name);
-        ng_emit_range_check(ng, code, t_name, "__trap_overflow");
+        ng_emit_store_check(ng, code, stmt.left, t_name);
 
         ng.curr_off = ng.curr_off - 8;
         if is_slice {
@@ -4513,7 +4535,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     if s_sz >= 32 { ng_emit_disp_store_r8(code, off + 24); }
                     return;
                 }
-                ng_emit_range_check(ng, code, vt, "__trap_overflow");
+                ng_emit_store_check(ng, code, stmt.right, vt);
                 let a_idx: i32 = ng_find_var_idx(ng, stmt.left.tok.slice);
                 if a_idx >= 0 && ng.var_reg[a_idx.as(usize)] != 0 {
                     ng_emit_mov_to_r(code, ng.var_reg[a_idx.as(usize)].as(u8), 0);
@@ -4530,7 +4552,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             if lf != 0 && lhs_t.len > 0 && lhs_t[0] != 91 && !str_eq(lhs_t, "string") && ng_find_struct_size(ng, lhs_t) == 0 {
                 // A scalar field of a struct local: the value, then one store into the frame.
                 ng_emit_expr_as(ng, code, data, stmt.right, lhs_t);
-                ng_emit_range_check(ng, code, lhs_t, "__trap_overflow");
+                ng_emit_store_check(ng, code, stmt.right, lhs_t);
                 ng_emit_store_frame(code, ng_scalar_width(lhs_t), lf);
                 return;
             }
@@ -4582,7 +4604,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 }
                 return;
             }
-            ng_emit_range_check(ng, code, lhs_t, "__trap_overflow");
+            ng_emit_store_check(ng, code, stmt.right, lhs_t);
             buf_append_u8(code, 80); // push %rax (value)
             if lhs_words == 2 {
                 buf_append_u8(code, 82); // push %rdx (second word: string len or struct word 1)

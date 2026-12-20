@@ -1,0 +1,25 @@
+// Integer casts and stores whose target type holds every value of the source type need no range
+// check (the native backend emits none): u8 -> u32, i16 -> i64, u32 -> i64, ... Narrow values stay
+// zero- or sign-extended, so the results must equal the C backend's, at every edge value.
+fn widen_u8(x: u8) -> u64 { let a: u16 = x.as(u16); let b: u32 = a.as(u32); let c: i64 = b.as(i64); return c.as(u64); }
+fn widen_i8(x: i8) -> i64 { let a: i16 = x.as(i16); let b: i32 = a.as(i32); let mut c: i64 = 0; c = b.as(i64); return c; }
+fn main() {
+    let u8s: [4]u8 = [0, 1, 128, 255];
+    let i8s: [4]i8 = [-128, -1, 0, 127];
+    let mut i: usize = 0;
+    while i < 4 {
+        print(widen_u8(u8s[i]));
+        print(widen_i8(i8s[i]));
+        let w: u32 = u8s[i].as(u32);
+        let s: i32 = i8s[i].as(i32);
+        let m: i64 = w.as(i64) + s.as(i64);
+        print(m);
+        i = i + 1;
+    }
+    let big: u32 = 4294967295;
+    let as_i64: i64 = big.as(i64);
+    print(as_i64);
+    let neg: i32 = -2147483647 - 1;
+    let as_i64n: i64 = neg.as(i64);
+    print(as_i64n);
+}
