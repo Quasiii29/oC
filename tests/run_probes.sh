@@ -422,7 +422,7 @@ t += chain("        let s0: string = env_get(&mut a, \"CMD\");", "        let mu
            ["        unsafe { let _ = system(s%d.ptr); }" % k], k)
 t += ["    arena_deinit(&mut a);", "}"]
 open(d + "/chain_taint.oc", "w").write("\n".join(t) + "\n")
-kf = 12
+kf = 60
 f = ["extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;", "extern fn sys_close(fd: i32) -> i32;", "fn main() {", "    unsafe {"]
 f += chain("        let g0: i32 = sys_open(\"/dev/null\".ptr, 0, 0);\n        if g0 < 0 { return; }", "        let mut g%d: i32 = 0;", "g%d = g%d;",
            ["        let _ = sys_close(g0);", "        print(sys_close(g%d));" % kf], kf)
@@ -431,13 +431,42 @@ open(d + "/chain_fd.oc", "w").write("\n".join(f) + "\n")
 ' "$WORK" 200
 for case in "chain_mem.oc|use-after-free: variable 'p200' used after arena 'b' was deinitialized" \
             "chain_taint.oc|tainted external input passed to command sink 'system'" \
-            "chain_fd.oc|double close of file descriptor 'g12'"; do
+            "chain_fd.oc|double close of file descriptor 'g60'"; do
   fname="${case%%|*}"
   want="${case#*|}"
   TOTAL=$((TOTAL + 1))
   got="$({ "$OCC" check "$WORK/$fname" 2>&1 || true; } | head -n 1)"
   if grep -qF "$want" <<<"$got"; then
     echo "  [PASS] $fname rejected after the chain converges"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $fname printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
+echo "=== File descriptors: more live copies than the alias table holds ==="
+# The checker tracks up to 64 copies of descriptors at once. A copy past that used to be dropped,
+# hiding a double close (from 17 copies on); now the function is rejected as a compiler limit.
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+for n in (64, 65):
+    L = ["extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;", "extern fn sys_close(fd: i32) -> i32;", "fn main() {", "    unsafe {",
+         "        let fd: i32 = sys_open(\"/dev/null\".ptr, 0, 0);", "        if fd < 0 { return; }"]
+    L += ["        let g%d: i32 = fd;" % i for i in range(1, n + 1)]
+    L += ["        let _ = sys_close(fd);", "        print(sys_close(g%d));" % n, "    }", "}"]
+    open(sys.argv[1] + "/fd_copies_%d.oc" % n, "w").write("\n".join(L) + "\n")
+' "$WORK"
+for case in "fd_copies_64.oc|double close of file descriptor 'g64'" \
+            "fd_copies_65.oc|compiler limit: more than 64 copies of file descriptors"; do
+  fname="${case%%|*}"
+  want="${case#*|}"
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/$fname" 2>&1 || true; } | head -n 1)"
+  if grep -qF "$want" <<<"$got"; then
+    echo "  [PASS] $fname rejected: $want"
     PASS=$((PASS + 1))
   else
     echo "  [FAIL] $fname printed: $got"

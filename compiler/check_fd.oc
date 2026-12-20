@@ -11,16 +11,17 @@ import "compiler/cfg.oc";
 // monotonic fixed point across CFG branches and loops, then checked once with converged
 // per-block entry states. Skips in O(ops) when a function has no FD-acquiring or closing calls.
 
-// ponytail: 16 simultaneous FD aliases/struct-holders per function (slots themselves support 512);
-// upgrade to a dynamically sized alias table if a function ever aliases >16 distinct FDs at once.
+// Up to 64 copies or struct holders of descriptors are tracked at once. A copy that does not fit
+// sets alias_overflow, and the function is rejected (compiler limit) instead of losing the copy.
 struct FdState {
     open_bits: [8]u64,
     closed_bits: [8]u64,
     source_bits: [8]u64,
-    alias_var: [16]u16,    // 1-based slot holding the copy or struct
-    alias_owner: [16]u16,  // 1-based owning FD slot
-    alias_field: [16]string, // "" for direct copy, field name for struct holding an FD
+    alias_var: [64]u16,    // 1-based slot holding the copy or struct
+    alias_owner: [64]u16,  // 1-based owning FD slot
+    alias_field: [64]string, // "" for direct copy, field name for struct holding an FD
     alias_n: u16,
+    alias_overflow: bool,
 }
 
 struct FdCtx {
@@ -61,6 +62,7 @@ fn fd_state_empty() -> FdState {
         alias_owner: [0],
         alias_field: [""],
         alias_n: 0,
+        alias_overflow: false,
     };
 }
 
@@ -100,17 +102,23 @@ fn fd_alias_set(st: *mut FdState, slot: usize, owner: u16, field: string) {
         return;
     }
     let n: usize = st.alias_n.as(usize);
-    if n < 16 {
+    if n < 64 {
         st.alias_var[n] = (slot + 1).as(u16);
         st.alias_owner[n] = owner;
         st.alias_field[n] = field;
         st.alias_n = (n + 1).as(u16);
+    } else {
+        st.alias_overflow = true;
     }
 }
 
 // Monotonic join: dst := dst U src. Returns true if dst grew.
 fn fd_state_join(dst: *mut FdState, src: *FdState) -> bool {
     let mut changed: bool = false;
+    if src.alias_overflow && !dst.alias_overflow {
+        dst.alias_overflow = true;
+        changed = true;
+    }
     let mut w: usize = 0;
     while w < 8 {
         let no: u64 = dst.open_bits[w] | src.open_bits[w];
@@ -127,11 +135,14 @@ fn fd_state_join(dst: *mut FdState, src: *FdState) -> bool {
         let v_slot: usize = src.alias_var[i].as(usize) - 1;
         if fd_alias_find(dst, v_slot) < 0 {
             let dn: usize = dst.alias_n.as(usize);
-            if dn < 16 {
+            if dn < 64 {
                 dst.alias_var[dn] = src.alias_var[i];
                 dst.alias_owner[dn] = src.alias_owner[i];
                 dst.alias_field[dn] = src.alias_field[i];
                 dst.alias_n = (dn + 1).as(u16);
+                changed = true;
+            } else if !dst.alias_overflow {
+                dst.alias_overflow = true;
                 changed = true;
             }
         }
@@ -858,6 +869,13 @@ fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap
             if !fd_transfer_block(&mut ctx, cfg, bi2, &mut st, true) {
                 return false;
             }
+            if st.alias_overflow {
+                if emit {
+                    print_src_loc(m, f.tok);
+                    print("error: compiler limit: more than 64 copies of file descriptors are live at once in this function; split the function");
+                }
+                return false;
+            }
         }
         bi2 = bi2 + 1;
     }
@@ -868,7 +886,7 @@ fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, s
     if !cfg_has_fd_ops(cfg, fx) { return true; }
     let n: usize = cfg.block_count;
     if n == 0 { return true; }
-    let need: usize = n * 640 + 4096;
+    let need: usize = n * 1600 + 4096;
     if n > 400000 || need > 268435456 {
         if emit {
             print_src_loc(m, f.tok);
