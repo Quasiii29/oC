@@ -4137,6 +4137,14 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
 
+        if str_eq(fn_name, "sys_memzero") {
+            // %rdi = p, %rsi = n: rep stosb, which CPUs with fast strings run at memset speed
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 241); // mov %rsi, %rcx
+            buf_append_u8(code, 49); buf_append_u8(code, 192);                           // xor %eax, %eax
+            buf_append_u8(code, 243); buf_append_u8(code, 170);                          // rep stosb
+            return;
+        }
+
         if str_eq(fn_name, "sys_host_target") {
             buf_append_u8(code, 72);
             buf_append_u8(code, 199);

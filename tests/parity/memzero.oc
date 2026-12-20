@@ -1,0 +1,14 @@
+// sys_memzero (the runtime builtin behind arena_scrub): zero length is a no-op, and exactly
+// n bytes from p are zeroed, on both backends (native: rep stosb, C: memset).
+import "std/mem.oc";
+extern fn sys_memzero(p: *mut u8, n: usize);
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let b: MutBytes = arena_bytes(&mut a, 100);
+    bytes_fill(b, 7);
+    unsafe { sys_memzero(b.ptr, 0); }
+    print(bytes_get(b, 0));
+    unsafe { sys_memzero((b.ptr + 10).as(*mut u8), 50); }
+    print(bytes_get(b, 9)); print(bytes_get(b, 10)); print(bytes_get(b, 59)); print(bytes_get(b, 60));
+    arena_deinit(&mut a);
+}
