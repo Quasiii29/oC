@@ -475,6 +475,47 @@ for case in "fd_copies_64.oc|double close of file descriptor 'g64'" \
 done
 rm -rf "$WORK"
 
+echo "=== CFG: break and continue in loops nested more than 64 deep ==="
+# The CFG builder keeps 64 enclosing loops. Deeper, break used to jump to an outer loop's exit, so
+# a use after reset reached only through that break was accepted; now the function is rejected.
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+for d in (64, 65):
+    L = ["import \"std/mem.oc\";", "fn main() {", "    let mut a: Arena = arena_init(4096);",
+         "    let mut p: MutBytes = arena_bytes(&mut a, 8);", "    bytes_set(p, 0, 5);"]
+    ind = "    "
+    for k in range(1, d + 1):
+        L += [ind + "let mut i%d: usize = 0;" % k, ind + "while i%d < 1 {" % k]
+        ind += "    "
+        L.append(ind + "i%d = i%d + 1;" % (k, k))
+        if k == d - 1:
+            L.append(ind + "p = arena_bytes(&mut a, 8);")
+    L += [ind + "arena_reset(&mut a);", ind + "if i%d == 1 { break; }" % d, ind + "p = arena_bytes(&mut a, 8);"]
+    for k in range(d, 0, -1):
+        ind = ind[:-4]
+        L.append(ind + "}")
+        if k == d:
+            L.append(ind + "print(bytes_get(p, 0));")
+    L += ["    arena_deinit(&mut a);", "}"]
+    open(sys.argv[1] + "/nest_%d.oc" % d, "w").write("\n".join(L) + "\n")
+' "$WORK"
+for case in "nest_64.oc|use-after-free: variable 'p' used after arena 'a' was reset" \
+            "nest_65.oc|compiler limit: loops nested more than 64 deep"; do
+  fname="${case%%|*}"
+  want="${case#*|}"
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/$fname" 2>&1 || true; } | head -n 1)"
+  if grep -qF "$want" <<<"$got"; then
+    echo "  [PASS] $fname rejected: $want"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $fname printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

@@ -945,6 +945,12 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         print("error: compiler limit: function CFG exceeds scratch workspace; split this function");
         return false;
     }
+    if cfg.too_deep {
+        unsafe { scratch.offset = cfg_mark; }
+        print_src_loc(m, f.tok);
+        print("error: compiler limit: loops nested more than 64 deep in one function; split the function");
+        return false;
+    }
     if !cfg_verify(&mut cfg, scratch) {
         unsafe { scratch.offset = cfg_mark; }
         print_src_loc(m, f.tok);
