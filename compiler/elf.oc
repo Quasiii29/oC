@@ -3771,6 +3771,40 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         } else {
             ng_emit_expr(ng, code, data, expr.left);
         }
+
+        // Constant bounds (frame[0..14], s[4..]): lo <= hi is known, so one comparison with the
+        // length (%rdx) remains, and no push or pop. %rax = ptr + lo, %rdx = hi - lo.
+        let rn: *mut AstNode = expr.right;
+        let mut lo_c: u64 = 0;
+        let mut hi_c: u64 = 0;
+        let mut lo_ok: bool = true;
+        if rn != (0).as(*mut AstNode) && rn.left != (0).as(*mut AstNode) { lo_ok = ng_const_int(ng, rn.left, &mut lo_c); }
+        let hi_given: bool = rn != (0).as(*mut AstNode) && rn.right != (0).as(*mut AstNode);
+        let mut hi_ok: bool = true;
+        if hi_given { hi_ok = ng_const_int(ng, rn.right, &mut hi_c); }
+        if lo_ok && hi_ok && lo_c <= 2147483647 && hi_c <= 2147483647 && (!hi_given || lo_c <= hi_c) {
+            let mut need: u64 = lo_c;
+            if hi_given { need = hi_c; }
+            if need > 0 {
+                buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 250); // cmp $need, %rdx
+                elf_append_u32(code, need.as(u32));
+                ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
+                buf_append_u8(code, 15);
+                buf_append_u8(code, 130); // jb (len < need)
+                elf_append_u32(code, 0);
+            }
+            if lo_c > 0 {
+                buf_append_u8(code, 72); buf_append_u8(code, 5); elf_append_u32(code, lo_c.as(u32)); // add $lo, %rax
+            }
+            if hi_given {
+                buf_append_u8(code, 186); elf_append_u32(code, (hi_c - lo_c).as(u32)); // mov $(hi - lo), %edx
+            } else if lo_c > 0 {
+                buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 234); // sub $lo, %rdx
+                elf_append_u32(code, lo_c.as(u32));
+            }
+            return;
+        }
+
         buf_append_u8(code, 80); // push %rax
         buf_append_u8(code, 82); // push %rdx
 
