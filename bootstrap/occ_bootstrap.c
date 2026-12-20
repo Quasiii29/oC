@@ -836,10 +836,11 @@ struct FdState {
     uint64_t open_bits[8];
     uint64_t closed_bits[8];
     uint64_t source_bits[8];
-    uint16_t alias_var[16];
-    uint16_t alias_owner[16];
-    oc_string alias_field[16];
+    uint16_t alias_var[64];
+    uint16_t alias_owner[64];
+    oc_string alias_field[64];
     uint16_t alias_n;
+    bool alias_overflow;
 };
 
 struct FdCtx {
@@ -10605,7 +10606,7 @@ void fd_bit_clr(__typeof__(uint64_t[8])* bits, size_t slot) {
 }
 
 FdState fd_state_empty(void) {
-    return (FdState){ .open_bits = { ((uint64_t)0) }, .closed_bits = { ((uint64_t)0) }, .source_bits = { ((uint64_t)0) }, .alias_var = { ((uint16_t)0) }, .alias_owner = { ((uint16_t)0) }, .alias_field = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .alias_n = ((uint16_t)0) };
+    return (FdState){ .open_bits = { ((uint64_t)0) }, .closed_bits = { ((uint64_t)0) }, .source_bits = { ((uint64_t)0) }, .alias_var = { ((uint16_t)0) }, .alias_owner = { ((uint16_t)0) }, .alias_field = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .alias_n = ((uint16_t)0), .alias_overflow = false };
 }
 
 int32_t fd_alias_find(FdState* st, size_t slot) {
@@ -10648,16 +10649,23 @@ void fd_alias_set(FdState* st, size_t slot, uint16_t owner, oc_string field) {
     return;
     }
     size_t n = ({ __auto_type _v = (((__oc_notnull(st))->alias_n)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
-    if (__OC_SEQ(n, <, ((size_t)16))) {
+    if (__OC_SEQ(n, <, ((size_t)64))) {
     __OC_AT((((__oc_notnull(st))->alias_var)), (n)) = ({ __auto_type _v = (__OC_ADD(slot, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
     __OC_AT((((__oc_notnull(st))->alias_owner)), (n)) = owner;
     __OC_AT((((__oc_notnull(st))->alias_field)), (n)) = field;
     ((__oc_notnull(st))->alias_n) = ({ __auto_type _v = (__OC_ADD(n, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
     }
+    else {
+    ((__oc_notnull(st))->alias_overflow) = true;
+    }
 }
 
 bool fd_state_join(FdState* dst, FdState* src) {
     bool changed = false;
+    if ((((__oc_notnull(src))->alias_overflow) && (!((__oc_notnull(dst))->alias_overflow)))) {
+    ((__oc_notnull(dst))->alias_overflow) = true;
+    changed = true;
+    }
     size_t w = ((size_t)0);
     while (__OC_SEQ(w, <, ((size_t)8))) {
     uint64_t no = __OC_BIT(__OC_AT((((__oc_notnull(dst))->open_bits)), (w)), |, __OC_AT((((__oc_notnull(src))->open_bits)), (w)));
@@ -10683,11 +10691,15 @@ bool fd_state_join(FdState* dst, FdState* src) {
     size_t v_slot = __OC_SUB(({ __auto_type _v = (__OC_AT((((__oc_notnull(src))->alias_var)), (i))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1));
     if (__OC_SEQ(fd_alias_find(dst, v_slot), <, ((int32_t)0))) {
     size_t dn = ({ __auto_type _v = (((__oc_notnull(dst))->alias_n)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
-    if (__OC_SEQ(dn, <, ((size_t)16))) {
+    if (__OC_SEQ(dn, <, ((size_t)64))) {
     __OC_AT((((__oc_notnull(dst))->alias_var)), (dn)) = __OC_AT((((__oc_notnull(src))->alias_var)), (i));
     __OC_AT((((__oc_notnull(dst))->alias_owner)), (dn)) = __OC_AT((((__oc_notnull(src))->alias_owner)), (i));
     __OC_AT((((__oc_notnull(dst))->alias_field)), (dn)) = __OC_AT((((__oc_notnull(src))->alias_field)), (i));
     ((__oc_notnull(dst))->alias_n) = ({ __auto_type _v = (__OC_ADD(dn, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 65535ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint16_t)_v; });
+    changed = true;
+    }
+    else if ((!((__oc_notnull(dst))->alias_overflow))) {
+    ((__oc_notnull(dst))->alias_overflow) = true;
     changed = true;
     }
     }
@@ -11582,6 +11594,13 @@ bool check_fd_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* w
     if ((!fd_transfer_block((&(ctx)), cfg, bi2, (&(st)), true))) {
     return false;
     }
+    if (((st).alias_overflow)) {
+    if (emit) {
+    print_src_loc(m, ((__oc_notnull(f))->tok));
+    __oc_print_bytes("error: compiler limit: more than 64 copies of file descriptors are live at once in this function; split the function", sizeof("error: compiler limit: more than 64 copies of file descriptors are live at once in this function; split the function") - 1);
+    }
+    return false;
+    }
     }
     bi2 = __OC_ADD(bi2, ((size_t)1));
     }
@@ -11596,7 +11615,7 @@ bool check_fd_cfg(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena* scra
     if (__OC_SEQ(n, ==, ((size_t)0))) {
     return true;
     }
-    size_t need = __OC_ADD(__OC_MUL(n, ((size_t)640)), ((size_t)4096));
+    size_t need = __OC_ADD(__OC_MUL(n, ((size_t)1600)), ((size_t)4096));
     if ((__OC_SEQ(n, >, ((size_t)400000)) || __OC_SEQ(need, >, ((size_t)268435456)))) {
     if (emit) {
     print_src_loc(m, ((__oc_notnull(f))->tok));
@@ -12823,7 +12842,7 @@ bool check_taint_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, SourceMap* m, Arena
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_9215_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
+    bool __oc_discard_9233_25 = ({ __auto_type __oc_arg54_0 = ((&(ctx))); __auto_type __oc_arg54_1 = ((&(work))); __auto_type __oc_arg54_2 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); taint_exec_op(__oc_arg54_0, __oc_arg54_1, __oc_arg54_2); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -13345,7 +13364,7 @@ void mem_expr_arena_borrow_or(MemCtx* ctx, MemWork* st, AstNode* expr, __typeof_
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur))->tag), ==, NODE_CALL)) {
-    bool __oc_discard_9698_17 = mem_arena_source_or(ctx, st, cur, out);
+    bool __oc_discard_9716_17 = mem_arena_source_or(ctx, st, cur, out);
     AstNode* a = ((__oc_notnull(cur))->left);
     size_t ai = ((size_t)0);
     while (__OC_SEQ(a, !=, ((AstNode*)(0)))) {
@@ -15474,7 +15493,7 @@ bool check_mem_cfg_in(AstNode* f, Cfg* cfg, FnEffects* fx, AstNode* program, Dec
     size_t oi = ({ __auto_type _v = (((blk).op_start)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend = __OC_ADD(oi, ({ __auto_type _v = (((blk).op_count)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi, <, oend)) {
-    bool __oc_discard_11467_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
+    bool __oc_discard_11485_25 = ({ __auto_type __oc_arg69_0 = ((&(ctx))); __auto_type __oc_arg69_1 = ((&(work))); __auto_type __oc_arg69_2 = (oi); __auto_type __oc_arg69_3 = (__OC_AT((((((__oc_notnull(cfg))->ops)).ptr)), (__oc_bound(oi, ((((__oc_notnull(cfg))->ops)).len))))); mem_exec_op(__oc_arg69_0, __oc_arg69_1, __oc_arg69_2, __oc_arg69_3); });
     oi = __OC_ADD(oi, ((size_t)1));
     }
     if (__OC_SEQ(((blk).succ0), >=, ((int32_t)0))) {
@@ -31784,7 +31803,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25315_25 = __err74;
+    size_t __oc_discard_25333_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32085,7 +32104,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25570_9 = unlink_file(out_path);
+    bool __oc_discard_25588_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -32218,8 +32237,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_25703_9 = stderr_write(s);
-    __auto_type __oc_discard_25704_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25721_9 = stderr_write(s);
+    __auto_type __oc_discard_25722_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32296,7 +32315,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_25779_13 = unlink_file(vsix);
+    bool __oc_discard_25797_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
