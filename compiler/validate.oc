@@ -1021,6 +1021,19 @@ fn check_const_decl(root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool 
         d = d.next;
     }
     if what.len == 0 && !is_const_literal(k.left) { what = "a computed value"; }
+    if what.len == 0 && k.left.tag == NODE_CAST && is_ptr_type_name(k.left.type_name) {
+        // The unsafe rule for integer-to-pointer casts holds here too, and a constant cannot
+        // be inside `unsafe`: only the literal null `(0).as(*T)` is a pointer constant.
+        let inner: *mut AstNode = k.left.left;
+        let is_lit_zero: bool = inner != (0).as(*mut AstNode) && inner.tag == NODE_INT && str_eq(inner.tok.slice, "0");
+        if !is_lit_zero {
+            print_src_loc(m, k.left.tok);
+            print_str_raw("error: casting an integer to a pointer requires an `unsafe` block (only literal `(0).as(*T)` for null is safe), so top-level constant '");
+            print_str_raw(k.tok.slice);
+            print_str_raw("' cannot hold one; compute the pointer inside a function\n");
+            return false;
+        }
+    }
     if what.len == 0 { return check_const_value(m, k); }
     print_src_loc(m, k.tok);
     print_str_raw("error: top-level constant '");

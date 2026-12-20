@@ -16795,6 +16795,17 @@ bool check_const_decl(AstNode* root, SourceMap* m, AstNode* k) {
     if ((__OC_SEQ(((what).len), ==, ((size_t)0)) && (!is_const_literal(((__oc_notnull(k))->left))))) {
     what = (oc_string){ .ptr = (const uint8_t*)("a computed value"), .len = sizeof("a computed value") - 1 };
     }
+    if (((__OC_SEQ(((what).len), ==, ((size_t)0)) && __OC_SEQ(((__oc_notnull(((__oc_notnull(k))->left)))->tag), ==, NODE_CAST)) && is_ptr_type_name(((__oc_notnull(((__oc_notnull(k))->left)))->type_name)))) {
+    AstNode* inner = ((__oc_notnull(((__oc_notnull(k))->left)))->left);
+    bool is_lit_zero = ((__OC_SEQ(inner, !=, ((AstNode*)(0))) && __OC_SEQ(((__oc_notnull(inner))->tag), ==, NODE_INT)) && str_eq(((((__oc_notnull(inner))->tok)).slice), (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 }));
+    if ((!is_lit_zero)) {
+    print_src_loc(m, ((__oc_notnull(((__oc_notnull(k))->left)))->tok));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("error: casting an integer to a pointer requires an `unsafe` block (only literal `(0).as(*T)` for null is safe), so top-level constant '"), .len = sizeof("error: casting an integer to a pointer requires an `unsafe` block (only literal `(0).as(*T)` for null is safe), so top-level constant '") - 1 });
+    print_str_raw(((((__oc_notnull(k))->tok)).slice));
+    print_str_raw((oc_string){ .ptr = (const uint8_t*)("' cannot hold one; compute the pointer inside a function\012"), .len = sizeof("' cannot hold one; compute the pointer inside a function\012") - 1 });
+    return false;
+    }
+    }
     if (__OC_SEQ(((what).len), ==, ((size_t)0))) {
     return check_const_value(m, k);
     }
@@ -31816,7 +31827,7 @@ oc_string make_private_tmp_dir(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err73).code), !=, ((uint64_t)0))) {
     __err74 = ((size_t)0);
     }
-    size_t __oc_discard_25346_25 = __err74;
+    size_t __oc_discard_25359_25 = __err74;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32117,7 +32128,7 @@ int32_t check_as_json(oc_string argv0, oc_string in_file, oc_string assume_path,
     __err76 = ((size_t)0);
     }
     size_t n = __err76;
-    bool __oc_discard_25601_9 = unlink_file(out_path);
+    bool __oc_discard_25614_9 = unlink_file(out_path);
     remove_private_tmp_dir((&(arena)), tmp);
     ({ __auto_type __oc_arg323_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg323_1 = (shown); print_diags_json(__oc_arg323_0, __oc_arg323_1); });
     arena_deinit((&(arena)));
@@ -32250,8 +32261,8 @@ int32_t handle_install(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr(oc_string s) {
-    __auto_type __oc_discard_25734_9 = stderr_write(s);
-    __auto_type __oc_discard_25735_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25747_9 = stderr_write(s);
+    __auto_type __oc_discard_25748_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32328,7 +32339,7 @@ void install_vscode_extension(int32_t host, oc_string repo) {
     buf_append((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd(buf_to_string((&(cmd))));
     buf_deinit((&(cmd)));
-    bool __oc_discard_25810_13 = unlink_file(vsix);
+    bool __oc_discard_25823_13 = unlink_file(vsix);
     remove_private_tmp_dir((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
