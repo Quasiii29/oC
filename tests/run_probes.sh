@@ -516,6 +516,39 @@ for case in "nest_64.oc|use-after-free: variable 'p' used after arena 'a' was re
 done
 rm -rf "$WORK"
 
+echo "=== Top-level constants: integer-to-pointer casts need unsafe ==="
+# A constant cannot be inside `unsafe`, so only the literal null `(0).as(*T)` may be a pointer
+# constant. `(4096).as(*mut u8)` used to be accepted at the top level (and C and native disagreed
+# on its value), while the same cast in a function needs `unsafe`.
+WORK="$(mktemp -d)"
+printf 'let G: *mut u8 = (4096).as(*mut u8);\nfn main() { print(*G); }\n' > "$WORK/const_ptr.oc"
+printf 'let G: *u8 = ((4096).as(usize)).as(*u8);\nfn main() { print(*G); }\n' > "$WORK/const_ptr_nested.oc"
+printf 'let G: &u8 = (4096).as(&u8);\nfn main() { print(*G); }\n' > "$WORK/const_ref.oc"
+printf 'let H: *u64 = (0).as(*u64);\nfn main() { print(H.as(usize)); }\n' > "$WORK/const_null.oc"
+for fname in const_ptr.oc const_ptr_nested.oc const_ref.oc; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" check "$WORK/$fname" 2>&1 || true; } | head -n 1)"
+  if grep -qF "casting an integer to a pointer requires an \`unsafe\` block" <<<"$got"; then
+    echo "  [PASS] $fname rejected"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $fname printed: $got"
+    exit 1
+  fi
+done
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/const_null.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "0 " ]; then
+    echo "  [PASS] const_null.oc: a null pointer constant is allowed ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] const_null.oc ($backend) printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
