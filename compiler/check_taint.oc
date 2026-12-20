@@ -1005,14 +1005,22 @@ fn check_taint_cfg_in(
         track_alias: track_alias,
     };
 
-    // Phase 1: monotonic fixed-point iteration over dirty reachable blocks.
+    // Phase 1: monotonic fixed-point iteration over dirty reachable blocks. A fact crosses one
+    // back edge per round, so a chain of copies in a loop needs a round per variable.
     let mut again: bool = true;
     let mut iter: usize = 0;
-    let max_iter: usize = 64 + n * 4;
+    let max_iter: usize = 64 + n * 4 + v_cnt * 4;
     while again {
         again = false;
         iter = iter + 1;
-        if iter > max_iter { break; }
+        if iter > max_iter {
+            // Not converged: diagnostics on these states would miss errors, so fail closed.
+            if emit {
+                print_src_loc(m, f.tok);
+                print("error: compiler limit: taint analysis of this function did not converge; split the function");
+            }
+            return false;
+        }
         let mut b: usize = 0;
         while b < n {
             if dirty[b] && (cfg.blocks[b].flags & CFG_BLK_REACHABLE) != 0 && has_in[b] {
