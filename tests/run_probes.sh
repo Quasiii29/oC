@@ -571,6 +571,41 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== Defer: break in a loop nested more than 32 deep (#189) ==="
+# break runs only the defers of its own loop. The defer expansion kept 32 loops, so a break in
+# a 33rd ran the enclosing loop's defer too; it now keeps 64, the CFG builder's limit.
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+d = 33
+L = ["fn main() {"]
+ind = "    "
+for k in range(1, d + 1):
+    L += [ind + "let mut i%d: i32 = 0;" % k, ind + "while i%d < 1 {" % k]
+    ind += "    "
+    L.append(ind + "i%d = i%d + 1;" % (k, k))
+    if k == d - 1:
+        L.append(ind + "defer { print(100); }")
+L.append(ind + "if i%d == 1 { break; }" % d)
+for k in range(d, 0, -1):
+    ind = ind[:-4]
+    L.append(ind + "}")
+L.append("}")
+open(sys.argv[1] + "/defer_break_33.oc", "w").write("\n".join(L) + "\n")
+' "$WORK"
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/defer_break_33.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "100 " ]; then
+    echo "  [PASS] defer_break_33.oc runs the defer once ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] defer_break_33.oc ($backend) printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
