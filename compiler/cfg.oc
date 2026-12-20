@@ -58,6 +58,7 @@ struct Cfg {
     param_count: usize,
     max_vars: usize,
     overflow: bool,
+    too_deep: bool, // loops nested deeper than the builder's loop stack
 }
 
 struct CfgCounts {
@@ -81,6 +82,7 @@ struct CfgBuilder {
     loop_var_marks: [64]usize,
     loop_depth: usize,
     overflow: bool,
+    too_deep: bool,
 }
 
 fn cfg_expr_has_call(e: *mut AstNode) -> bool {
@@ -371,7 +373,9 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
         cfg_emit_sc_expr(b, stmt.left);
         cfg_term_branch(b, body_bb, exit_bb);
 
+        // Past 64 nested loops, break and continue would target an outer loop: reject instead.
         let pushed: bool = b.loop_depth < 64;
+        if !pushed { b.too_deep = true; }
         if pushed {
             b.loop_break_bb[b.loop_depth] = exit_bb;
             b.loop_cont_bb[b.loop_depth] = head_bb;
@@ -504,6 +508,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
             param_count: param_count,
             max_vars: 0,
             overflow: true,
+            too_deep: false,
         };
     }
     let blocks: []CfgBlock = arena_slice<CfgBlock>(scratch, max_blocks);
@@ -525,6 +530,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         loop_var_marks: [0],
         loop_depth: 0,
         overflow: false,
+        too_deep: false,
     };
 
     let entry: i32 = cfg_new_block(&mut b);
@@ -550,6 +556,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         param_count: param_count,
         max_vars: b.max_vars,
         overflow: b.overflow,
+        too_deep: b.too_deep,
     };
 }
 
