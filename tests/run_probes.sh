@@ -606,6 +606,48 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== C backend: program names that C headers also declare (#190) ==="
+# Every function, struct and constant the program defines gets its own name in the generated C,
+# so names the included headers declare (kill, stat, index, ...) cannot clash with them.
+WORK="$(mktemp -d)"
+cat > "$WORK/c_names.oc" <<'OC'
+let index: i32 = 5;
+let kill: i32 = 6;
+struct stat { a: i32 }
+struct sigaction { b: i32 }
+fn signal(x: i32) -> i32 { return x + 1; }
+fn wait(x: i32) -> i32 { return x * 2; }
+fn select(x: i32) -> i32 { return x - 1; }
+fn exit(code: i32) -> i32 { return code + 100; }
+fn read(n: i32) -> i32 { return n + 1000; }
+fn uses_shadows(index: i32) -> i32 { let kill: i32 = 1; return index + kill; }
+fn main() {
+    let s: stat = stat { a: 3 };
+    let g: sigaction = sigaction { b: 4 };
+    let p: *stat = &s;
+    print(index + kill);
+    print(s.a + g.b + p.a);
+    print(signal(1) + wait(2) + select(3));
+    print(exit(1));
+    print(read(2));
+    print(uses_shadows(10));
+    let stat: i32 = 9;
+    print(stat);
+}
+OC
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  got="$({ "$OCC" run "$WORK/c_names.oc" --backend "$backend" 2>&1 || true; } | tr '\n' ' ')"
+  if [ "$got" = "11 10 8 101 1002 11 9 " ]; then
+    echo "  [PASS] c_names.oc ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] c_names.oc ($backend) printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
