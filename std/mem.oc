@@ -6,6 +6,7 @@ extern fn sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32;
 extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 extern fn sys_exit(code: i32);
 extern fn sys_arena_poison() -> bool; // true when built with --arena-poison
+extern fn sys_memzero(p: *mut u8, n: usize); // memset / rep stosb
 
 // --arena-poison (a testing aid): memory given up by arena_reset or arena_deinit is made
 // inaccessible instead of being reused or unmapped, so a dangling pointer faults (SIGSEGV)
@@ -419,22 +420,9 @@ fn write_u64_le(b: MutBytes, off: usize, v: u64) {
     write_u32_le(b, off, (v & 4294967295).as(u32));
 }
 
-// Zeroes the used part of the arena (CWE-14), a word at a time: the buffer is page-aligned.
+// Zeroes the used part of the arena (CWE-14): memset on the C backend, rep stosb on native.
 fn arena_scrub(arena: *mut Arena) {
-    let n: usize = arena.offset / 8;
-    unsafe { // arena.buffer is page-aligned and valid for arena.offset <= arena.capacity bytes
-        let words: *mut u64 = arena.buffer.as(*mut u64);
-        let mut i: usize = 0;
-        while i < n {
-            words[i] = 0;
-            i = i + 1;
-        }
-        i = n * 8;
-        while i < arena.offset {
-            arena.buffer[i] = 0;
-            i = i + 1;
-        }
-    }
+    unsafe { sys_memzero(arena.buffer, arena.offset); } // arena.buffer is valid for arena.offset <= arena.capacity bytes
 }
 
 fn arena_reset(arena: *mut Arena) {
