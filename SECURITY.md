@@ -31,6 +31,7 @@ These are ordinary bugs; please open a normal issue:
 
 - `occ` crashes, hangs or prints a wrong diagnostic on malformed source.
 - A safe program is rejected (a false positive).
+- Memory or descriptor errors caused by a thread that your own `unsafe` code starts through an `extern` call (for example `pthread_create`): oC programs are single-threaded, and no guarantee covers memory shared between threads.
 - Behavior of code you opted into, such as `wrapping_*` arithmetic, IEEE 754 floating point without `--fp-trap`, or violated invariants inside your own `unsafe { ... }` block (unless a check that stays active inside `unsafe` — such as overflow, slice bounds, null, lifetime, descriptor, or taint checking — failed).
 
 If you are not sure, report it privately; it can be moved to a public issue later.
