@@ -1,0 +1,61 @@
+// An array that is indexed or sliced next to a try is still the array itself, not a copy; an array
+// passed by value is copied before a later argument changes it; bounds are evaluated in order.
+struct B { v: [4]i32, n: i32 }
+struct G { rows: [2]B }
+enum Fail { Bad }
+fn at(i: usize) -> usize!Fail { return Ok(i); }
+fn put(p: *mut B) -> i32!Fail {
+    p.v[try at(1)] = 5;
+    p.v[at(2) catch 0] = 6;
+    let r: *mut i32 = &mut p.v[try at(3)];
+    *r = 7;
+    let s: []i32 = p.v[0..try at(2)];
+    s[0] = 4;
+    return Ok(0);
+}
+fn local() -> i32!Fail {
+    let mut a: [4]i32 = [0, 0, 0, 0];
+    let all: []i32 = a[0..4];
+    a[try at(1)] = 5;
+    print(all[1]);
+    let mut g: G = G { rows: [B { v: [0], n: 0 }, B { v: [0], n: 0 }] };
+    let q: *mut G = &mut g;
+    q.rows[1].v[try at(2)] = 8;
+    g.rows[try at(1)].v[try at(3)] = 9;
+    g.rows[try at(0)].n = 3;
+    let s: []i32 = g.rows[1].v[0..try at(2)];
+    s[1] = 7;
+    print(g.rows[1].v[1] * 100 + g.rows[1].v[2] * 10 + g.rows[1].v[3]);
+    print(g.rows[0].n);
+    return Ok(0);
+}
+struct S { v: [2]i32, k: i32 }
+
+fn change(a: *mut [2]i32) -> i32!Fail { a[0] = 9; return Ok(1); }
+fn change_too(a: *mut [2]i32) -> i32 { a[0] = 9; return 1; }
+fn first(a: [2]i32, n: i32) -> i32 { return a[0] * 10 + n; }
+fn say(i: usize) -> usize { print(i); return i; }
+fn try_say(i: usize) -> usize!Fail { print(i); return Ok(i); }
+
+fn order() -> i32!Fail {
+    let mut a: [2]i32 = [3, 4];
+    print(first(a, try change(&mut a)));
+    let mut b: [2]i32 = [3, 4];
+    print(first(b, change_too(&mut b)));
+    let mut c: [4]i32 = [1, 2, 3, 4];
+    let part: []i32 = c[say(1)..try try_say(3)];
+    print(part.len);
+    c[try try_say(0)] = say(2).as(i32); // the value first, then the place
+    print(c[0]);
+    let s: S = S { v: [say(5).as(i32), 6], k: (try try_say(7)).as(i32) };
+    print(s.v[0] + s.k);
+    return Ok(0);
+}
+
+fn main() {
+    let mut b: B = B { v: [0, 0, 0, 0], n: 0 };
+    let x: i32 = put(&mut b) catch 1;
+    print(b.v[0] * 1000 + b.v[1] * 100 + b.v[2] * 10 + b.v[3]);
+    let y: i32 = local() catch 1;
+    let z: i32 = order() catch 1;
+}

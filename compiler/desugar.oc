@@ -388,11 +388,69 @@ fn dz_operand_done(e: *mut Errs, before: *mut AstNode, first: *mut AstNode, last
     while o != (0).as(*mut AstNode) && o != last {
         let mut x: *mut AstNode = o;
         if fields { x = o.left; }
-        if !dz_stable(e, x) { dz_hoist(e, x); }
+        dz_settle(e, x);
         if last == (0).as(*mut AstNode) { break; }
         o = o.next;
     }
     e.pre = dz_append(e.pre, hoisted);
+}
+
+fn dz_settle(e: *mut Errs, x: *mut AstNode) {
+    if dz_stable(e, x) { return; }
+    if x.tag != NODE_STRUCT_INIT && x.tag != NODE_ARRAY_INIT {
+        dz_hoist(e, x);
+        return;
+    }
+    let mut el: *mut AstNode = x.left; // its parts: they have types
+    while el != (0).as(*mut AstNode) {
+        if x.tag == NODE_STRUCT_INIT { dz_settle(e, el.left); } else { dz_settle(e, el); }
+        el = el.next;
+    }
+}
+
+// dz_operand_done when the operand is an index or a bound of `base` (and lo the lower bound before it).
+fn dz_base_done(e: *mut Errs, before: *mut AstNode, base: *mut AstNode, lo: *mut AstNode) {
+    let hoisted: *mut AstNode = e.pre;
+    e.pre = before;
+    if hoisted == (0).as(*mut AstNode) { return; }
+    let t: string = dz_type_of(e, base);
+    if str_eq(t, "string") || dz_is_slice_type(t) || starts_with(t, "*") || starts_with(t, "&") { dz_settle(e, base); }
+    else { dz_settle_place(e, base); }
+    dz_settle(e, lo);
+    e.pre = dz_append(e.pre, hoisted);
+}
+
+// Settles which array `place` is, not what is in it: the program may write to it. Only the
+// pointers and indexes on the way are values.
+fn dz_settle_place(e: *mut Errs, place: *mut AstNode) {
+    if place == (0).as(*mut AstNode) || place.tag == NODE_IDENT { return; }
+    if place.tag == NODE_FIELD_ACCESS || place.tag == NODE_INDEX || place.tag == NODE_DEREF {
+        let t: string = dz_type_of(e, place.left);
+        if place.tag == NODE_DEREF || starts_with(t, "*") || starts_with(t, "&") { dz_settle(e, place.left); }
+        else { dz_settle_place(e, place.left); }
+        if place.tag == NODE_INDEX { dz_settle(e, place.right); }
+        return;
+    }
+    dz_hoist(e, place);
+}
+
+// Evaluating x may change a variable: it holds a pointer, a slice, or a struct that may have one.
+// There is no other way, a function sees no variable but its own.
+fn dz_can_write(e: *mut Errs, x: *mut AstNode) -> bool {
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_ADDRESS_OF || x.tag == NODE_SLICE { return true; }
+    if x.tag == NODE_IDENT || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_INDEX {
+        let k: string = type_kind(dz_type_of(e, x));
+        let plain: bool = k.len > 0 && !str_eq(k, "ptr");
+        if x.tag == NODE_IDENT { return !plain; }
+        if plain && x.left != (0).as(*mut AstNode) && x.left.tag == NODE_IDENT { return dz_can_write(e, x.right); }
+    }
+    let mut part: *mut AstNode = x.left; // operands, arguments or fields
+    while part != (0).as(*mut AstNode) {
+        if dz_can_write(e, part) { return true; }
+        part = part.next;
+    }
+    return dz_can_write(e, x.right);
 }
 
 // Evaluating x later gives the same value, and nobody can tell: a literal, a variable nothing has
@@ -531,6 +589,10 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
             if prm != (0).as(*mut AstNode) {
                 if starts_with(prm.tok.slice, "__arg_") {
                     dz_expr(e, a);
+                    // The function copies the array when it starts: too late if a later argument can change it.
+                    let mut later: *mut AstNode = a.next;
+                    while later != (0).as(*mut AstNode) && !dz_can_write(e, later) { later = later.next; }
+                    if later != (0).as(*mut AstNode) && a.tag != NODE_ARRAY_INIT { dz_settle(e, a); }
                     dz_pass_array(e, a, prm.type_name[1..prm.type_name.len]);
                 } else {
                     dz_expect(e, a, prm.type_name);
@@ -594,10 +656,12 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x.tag == NODE_SLICE {
         dz_expr(e, x.left);
         if x.right != (0).as(*mut AstNode) {
-            let before: *mut AstNode = dz_operand(e);
+            let mut before: *mut AstNode = dz_operand(e);
             dz_expr(e, x.right.left);
+            dz_base_done(e, before, x.left, (0).as(*mut AstNode));
+            before = dz_operand(e);
             dz_expr(e, x.right.right);
-            dz_operand_done(e, before, x.left, (0).as(*mut AstNode), false);
+            dz_base_done(e, before, x.left, x.right.left);
         }
         dz_lower_slice(e, x);
         return;
@@ -607,7 +671,8 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x.right != (0).as(*mut AstNode) {
         let before: *mut AstNode = dz_operand(e);
         dz_expr(e, x.right);
-        dz_operand_done(e, before, x.left, (0).as(*mut AstNode), false);
+        if x.tag == NODE_INDEX { dz_base_done(e, before, x.left, (0).as(*mut AstNode)); }
+        else { dz_operand_done(e, before, x.left, (0).as(*mut AstNode), false); }
     }
     if x.tag == NODE_INDEX {
         dz_lower_index(e, x);
@@ -1356,8 +1421,10 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     if s.tag == NODE_ASSIGN {
-        dz_expr(e, s.left);
         dz_expect(e, s.right, dz_type_of(e, s.left));
+        let before: *mut AstNode = dz_operand(e); // the value comes first, then the place
+        dz_expr(e, s.left);
+        dz_operand_done(e, before, s.right, (0).as(*mut AstNode), false);
         return s;
     }
     if s.tag == NODE_RETURN {
