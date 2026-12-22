@@ -811,6 +811,35 @@ for bad in "let X: u8 = (300).as(u8);" "let X: u8 = (-1).as(u8);" "let X: i32 = 
 done
 rm -rf "$WORK"
 
+echo "=== main: only the parameters and results the system knows ==="
+WORK="$(mktemp -d)"
+# The native backend accepted any signature: s was a string over whatever the registers held.
+while IFS='|' read -r want src; do
+  printf '%s\n' "$src" > "$WORK/m.oc"
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/m.oc" --backend "$backend" 2>&1 || true; } | sed 's/.*error: //' | tr '\n' ' ')"
+    if [ "$got" = "$want " ]; then
+      echo "  [PASS] ${src%%\{*}($backend): $want"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] $src ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done <<'MAINS'
+1|fn main(n: i32) { print(n); }
+1|fn main(n: i32, words: *mut *u8) { print(n); }
+7|fn main() -> i64 { print(7); return 0; }
+main takes no parameters, or (argc: i32, argv: **u8)|fn main(s: string) { print(s.len); print(s[100]); }
+main takes no parameters, or (argc: i32, argv: **u8)|fn main(n: i32, v: **u8, s: string) { print(s.len); }
+main takes no parameters, or (argc: i32, argv: **u8)|fn main(n: i32, v: *u8) { print(n); }
+main takes no parameters, or (argc: i32, argv: **u8)|fn main(n: i64) { print(n); }
+main returns nothing or an integer, the exit status of the program|fn main() -> string { return "x"; }
+main returns nothing or an integer, the exit status of the program|fn main() -> f64 { return 2.5; }
+MAINS
+rm -rf "$WORK"
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

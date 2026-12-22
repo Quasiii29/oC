@@ -78,7 +78,7 @@
         <h2>1. Hello World &amp; Program Structure</h2>
         <div class="man-body">
           <p>
-            Every oC program starts execution at the <code>main</code> function. In oC, functions are declared with the <code>fn</code> keyword. The entry point can take arguments (<code>argc: i32, argv: **u8</code>) or run with zero parameters, returning an <code>i32</code> process exit status.
+            Every oC program starts execution at the <code>main</code> function. In oC, functions are declared with the <code>fn</code> keyword. The entry point can take arguments (<code>argc: i32, argv: **u8</code>) or run with zero parameters, returning nothing or an <code>i32</code> process exit status. Any other signature is an error.
           </p>
           <p>
             Unlike C, which requires pulling in tens of thousands of lines of macro-polluted headers (<code>#include &lt;stdio.h&gt;</code>), oC provides direct, built-in string and scalar printing with <code>print(...)</code>.
