@@ -665,9 +665,9 @@ struct AstNode__oc {
 
 struct SourceMap__oc {
     size_t count__0;
-    uint32_t first_line__0[1024];
-    oc_string path__0[1024];
-    bool std__0[1024];
+    uint32_t first_line__0[8192];
+    oc_string path__0[8192];
+    bool std__0[8192];
 };
 
 struct __Slice__PmutAstNode {
@@ -1271,8 +1271,9 @@ struct FileId__oc {
 };
 
 struct ModuleLoader__oc {
-    FileId__oc visited__0[1024];
+    FileId__oc visited__0[8192];
     size_t visited_count__0;
+    size_t depth__0;
     MutBytes file_buf__0;
     SourceMap__oc map__0;
     uint32_t lines__0;
@@ -33953,8 +33954,12 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     __oc_print_bytes("'", sizeof("'") - 1);
     return false;
     }
-    if (__OC_SEQ(((__oc_notnull(loader__0))->visited_count__0), >=, ((size_t)1024))) {
-    __oc_print_bytes("error: compiler limit: a program can have at most 1024 source files", sizeof("error: compiler limit: a program can have at most 1024 source files") - 1);
+    if (__OC_SEQ(((__oc_notnull(loader__0))->visited_count__0), >=, ((size_t)8192))) {
+    __oc_print_bytes("error: compiler limit: a program can have at most 8192 source files", sizeof("error: compiler limit: a program can have at most 8192 source files") - 1);
+    return false;
+    }
+    if (__OC_SEQ(((__oc_notnull(loader__0))->depth__0), >=, ((size_t)1024))) {
+    __oc_print_bytes("error: compiler limit: files that import one another in a chain of more than 1024", sizeof("error: compiler limit: files that import one another in a chain of more than 1024") - 1);
     return false;
     }
     __OC_AT((((__oc_notnull(loader__0))->visited__0)), (((__oc_notnull(loader__0))->visited_count__0))) = id__0;
@@ -34005,7 +34010,9 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     if (need_dot_oc__0) {
     sub_path__0 = str_concat(arena__0, raw__0, (oc_string){ .ptr = (const uint8_t*)(".oc"), .len = sizeof(".oc") - 1 });
     }
+    ((__oc_notnull(loader__0))->depth__0) = __OC_ADD(((__oc_notnull(loader__0))->depth__0), ((size_t)1));
     bool ok_sub__0 = load_module_recursive__oc(sub_path__0, cur_dir__0, exe_dir__0, out__0, loader__0, arena__0);
+    ((__oc_notnull(loader__0))->depth__0) = __OC_SUB(((__oc_notnull(loader__0))->depth__0), ((size_t)1));
     if ((!ok_sub__0)) {
     return false;
     }
@@ -34081,7 +34088,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err76__0).code__0), !=, ((uint64_t)0))) {
     __err77__0 = ((size_t)0);
     }
-    size_t __oc_discard_27058_25 = __err77__0;
+    size_t __oc_discard_27065_25 = __err77__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34382,7 +34389,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err79__0 = ((size_t)0);
     }
     size_t n__0 = __err79__0;
-    bool __oc_discard_27313_9 = unlink_file(out_path__0);
+    bool __oc_discard_27320_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg312_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg312_1 = (shown__0); print_diags_json__oc(__oc_arg312_0, __oc_arg312_1); });
     arena_deinit((&(arena__0)));
@@ -34515,8 +34522,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27446_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27447_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27453_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27454_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34593,7 +34600,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27522_13 = unlink_file(vsix__0);
+    bool __oc_discard_27529_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
@@ -34919,7 +34926,7 @@ int main(int argc, char** argv) {
     if (__OC_SEQ(((oc_home__0).len), >, ((size_t)0))) {
     std_root__0 = str_concat((&(arena__0)), oc_home__0, (oc_string){ .ptr = (const uint8_t*)("/"), .len = sizeof("/") - 1 });
     }
-    ModuleLoader__oc loader__0 = (ModuleLoader__oc){ .visited__0 = { (FileId__oc){ .exists__0 = false, .dev__0 = ((uint64_t)0), .num__0 = ((uint64_t)0) } }, .visited_count__0 = ((size_t)0), .file_buf__0 = arena_bytes((&(arena__0)), ((size_t)2097151)), .map__0 = (SourceMap__oc){ .count__0 = ((size_t)0), .first_line__0 = { ((uint32_t)0) }, .path__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .std__0 = { false } }, .lines__0 = ((uint32_t)0), .main_path__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .main_src__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } };
+    ModuleLoader__oc loader__0 = (ModuleLoader__oc){ .visited__0 = { (FileId__oc){ .exists__0 = false, .dev__0 = ((uint64_t)0), .num__0 = ((uint64_t)0) } }, .visited_count__0 = ((size_t)0), .depth__0 = ((size_t)0), .file_buf__0 = arena_bytes((&(arena__0)), ((size_t)2097151)), .map__0 = (SourceMap__oc){ .count__0 = ((size_t)0), .first_line__0 = { ((uint32_t)0) }, .path__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .std__0 = { false } }, .lines__0 = ((uint32_t)0), .main_path__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .main_src__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } };
     if ((is_check__0 && __OC_SEQ(((assume_path__0).len), >, ((size_t)0)))) {
     if (str_eq(in_file_str__0, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 })) {
     __ErrorUnion__string__u32 __err82__0 = stdin_all((&(arena__0)));
