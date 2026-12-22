@@ -32073,7 +32073,7 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     oc_string resolved_path__0 = path__0;
     oc_string shown_path__0 = path__0;
     FileId__oc id__0 = (FileId__oc){ .exists__0 = false, .dev__0 = ((uint64_t)0), .num__0 = ((uint64_t)0) };
-    bool from_mem__0 = ((__OC_SEQ(((((__oc_notnull(loader__0))->main_path__0)).len), >, ((size_t)0)) && __OC_SEQ(((base_dir__0).len), ==, ((size_t)0))) && str_eq(path__0, ((__oc_notnull(loader__0))->main_path__0)));
+    bool from_mem__0 = (__OC_SEQ(((((__oc_notnull(loader__0))->main_path__0)).len), >, ((size_t)0)) && __OC_SEQ(((__oc_notnull(loader__0))->visited_count__0), ==, ((size_t)0)));
     size_t k__0 = ((size_t)0);
     while (((__OC_SEQ(k__0, <, ((size_t)5)) && __OC_SEQ(bytes__0, <, ((int64_t)0))) && (!too_large__0))) {
     oc_string cand__0 = module_candidate__oc(arena__0, k__0, path__0, base_dir__0, exe_dir__0);
@@ -32085,6 +32085,9 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     return true;
     }
     i__0 = __OC_ADD(i__0, ((size_t)1));
+    }
+    if ((((!from_mem__0) && (!((id__0).exists__0))) && str_eq(cand__0, ((__oc_notnull(loader__0))->main_path__0)))) {
+    return true;
     }
     if (from_mem__0) {
     bytes__0 = ({ __auto_type _v = (((((__oc_notnull(loader__0))->main_src__0)).len)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; });
@@ -32239,7 +32242,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err74__0).code__0), !=, ((uint64_t)0))) {
     __err75__0 = ((size_t)0);
     }
-    size_t __oc_discard_25670_25 = __err75__0;
+    size_t __oc_discard_25672_25 = __err75__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -32540,7 +32543,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err77__0 = ((size_t)0);
     }
     size_t n__0 = __err77__0;
-    bool __oc_discard_25925_9 = unlink_file(out_path__0);
+    bool __oc_discard_25927_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg333_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg333_1 = (shown__0); print_diags_json__oc(__oc_arg333_0, __oc_arg333_1); });
     arena_deinit((&(arena__0)));
@@ -32673,8 +32676,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_26058_9 = stderr_write(s__0);
-    __auto_type __oc_discard_26059_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_26060_9 = stderr_write(s__0);
+    __auto_type __oc_discard_26061_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -32751,7 +32754,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_26134_13 = unlink_file(vsix__0);
+    bool __oc_discard_26136_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));

@@ -214,7 +214,7 @@ fn load_module_recursive(
     let mut id: FileId = FileId { exists: false, dev: 0, num: 0 };
     // The text of the file being checked comes from memory (an editor's unsaved buffer);
     // its imports resolve from P's directory, as for the file itself.
-    let from_mem: bool = loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path);
+    let from_mem: bool = loader.main_path.len > 0 && loader.visited_count == 0;
     let mut k: usize = 0;
     while k < 5 && bytes < 0 && !too_large {
         let cand: string = module_candidate(arena, k, path, base_dir, exe_dir);
@@ -225,6 +225,8 @@ fn load_module_recursive(
                 if loader.visited[i].num == id.num && loader.visited[i].dev == id.dev { return true; }
                 i = i + 1;
             }
+            // that text again, imported by another module and not saved to its file yet
+            if !from_mem && !id.exists && str_eq(cand, loader.main_path) { return true; }
             if from_mem {
                 bytes = loader.main_src.len.as(i64);
             } else {
