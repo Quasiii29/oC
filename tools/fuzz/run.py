@@ -39,6 +39,9 @@ stack: chains of functions with frames up to more than the stack, recursing to a
     rejected + safe         -> false-positive (false-positive-struct-field, a clean field of a
                                struct that also holds input, is known: conservative)
 
+order: expressions and assignments with calls that print, change variables or fail
+  (tools/fuzz/order.py). The model says what a program prints; both backends must print it.
+
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
 found. Seeds are deterministic: program i of a run uses seed S + i.
@@ -59,6 +62,7 @@ import arith       # noqa: E402
 import escape      # noqa: E402
 import fd as fdgen # noqa: E402
 import lifetime    # noqa: E402
+import order       # noqa: E402
 import syscount    # noqa: E402
 import stack       # noqa: E402
 import taint       # noqa: E402
@@ -448,9 +452,32 @@ def unsafe_job(args):
 
 
 # ---------------------------------------------------------------------------------------
+# order mode
+
+def order_verdict(stmts, work):
+    src, want = order.render(stmts), order.expected(stmts)
+    for backend in ("c", "native"):
+        path = os.path.join(work, "o_" + backend)
+        ok, msg = build(src, path, backend)
+        if not ok:
+            return "false-positive", "%s: %s" % (backend, first_error(msg)), "safe", False
+        rc, out, err = execute(path)
+        if (rc, out) != (0, want):
+            return "wrong-output", "%s: exit %s, printed %r, expected %r %s" % (backend, rc, out, want, err[:120]), "safe", True
+    return None, "", "safe", True
+
+
+def order_job(args):
+    seed, = args
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = order_verdict(order.generate(seed), work)
+    return {"mode": "order", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+# ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job}
+         "stack": stack_job, "unsafe": unsafe_job, "order": order_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -518,6 +545,8 @@ def main():
                 elif mode == "stack":
                     fns, depth, _, _ = stack.generate(r["seed"])
                     src = stack.render(fns, depth)   # small already: one chain
+                elif mode == "order":
+                    src = order.render(minimize_actions(order.generate(r["seed"]), order_verdict, cat, work))
                 elif mode == "unsafe":
                     prog = unsafe_check.generate(r["seed"])
                     eps = minimize_actions(prog.episodes, lambda es, w: unsafe_verdict(unsafe_check.Program(prog.helpers, es), w), cat, work)
