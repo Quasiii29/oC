@@ -374,6 +374,22 @@ fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
     return ok;
 }
 
+fn same_signature(a: *mut AstNode, b: *mut AstNode) -> bool {
+    let mut ret_a: string = a.type_name;
+    let mut ret_b: string = b.type_name;
+    if str_eq(ret_a, "void") { ret_a = ""; } // `-> void` or nothing
+    if str_eq(ret_b, "void") { ret_b = ""; }
+    if !str_eq(ret_a, ret_b) { return false; }
+    let mut p: *mut AstNode = a.left;
+    let mut q: *mut AstNode = b.left;
+    while p != (0).as(*mut AstNode) && q != (0).as(*mut AstNode) {
+        if !str_eq(p.type_name, q.type_name) { return false; }
+        p = p.next;
+        q = q.next;
+    }
+    return p == q;
+}
+
 // Functions, structs and top-level constants share one namespace (in the generated C they
 // are all plain identifiers), and each name may be defined once in the whole program,
 // imports included. Otherwise the C backend failed inside the C compiler and the native
@@ -382,6 +398,9 @@ fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
 // definition (a forward declaration).
 // A function with a body, a struct and a constant may not share a name; each repeat is
 // reported against the first. The names seen so far are hashed (#160).
+// A forward declaration has the types of the definition: calls follow whichever comes first, and
+// native code would pass an i32 parameter a pointer. The native runtime (std/sys) is left out: on
+// the C backend its functions have no oC definition to compare with.
 fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -408,6 +427,25 @@ fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
                 ok = false;
             } else {
                 decl_index_add(&mut seen, d);
+            }
+        }
+        d = d.next;
+    }
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) {
+            let def: *mut AstNode = find_decl(seen, root, d.tok.slice, NODE_FN);
+            if def != (0).as(*mut AstNode) && !same_signature(d, def) {
+                let f: i32 = srcmap_file(m, def.tok.line);
+                if f < 0 || !contains(m.path[f.as(usize)], "std/sys/") {
+                    print_src_loc(m, d.tok);
+                    print_str_raw("error: '");
+                    print_str_raw(d.tok.slice);
+                    print_str_raw("' is declared here with other types than it is defined with at ");
+                    print_src_pos(m, def.tok);
+                    print_str_raw("\n");
+                    ok = false;
+                }
             }
         }
         d = d.next;
