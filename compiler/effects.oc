@@ -73,6 +73,7 @@ struct FnEffects {
     al_to: [2048]string,
     al_seen: [2048]u32, // the last search (al_gen) that took entry i
     al_count: usize,
+    al_full: bool, // some are missing: a store through a pointer may reach any local
     al_gen: u32,
     al_build: bool, // fx_taint collects these instead of views
     // The types of the parameters and locals of cur_fn by name (open addressing, 1024 slots), an entry
@@ -889,7 +890,7 @@ fn fx_alias_add(fx: *mut FnEffects, ptr: string, to: string) {
         if str_eq(fx.al_ptr[i], ptr) && str_eq(fx.al_to[i], to) { return; }
         i = i + 1;
     }
-    if i >= 2048 { fx.overflow = true; return; }
+    if i >= 2048 { fx.al_full = true; return; }
     fx.al_ptr[i] = ptr;
     fx.al_to[i] = to;
     fx.al_seen[i] = 0;
@@ -966,28 +967,35 @@ fn fx_alias_out(fx: *mut FnEffects, ptr: string) {
     }
 }
 
-// Every name that ptr leads to gets the pointers of e.
-fn fx_alias_store(fx: *mut FnEffects, ptr: string, e: *mut AstNode) {
+// Every name that ptr points to, or with `deep` leads to, gets the pointers of e.
+fn fx_alias_store(fx: *mut FnEffects, ptr: string, deep: bool, e: *mut AstNode) {
     let mut i: usize = 0;
     while i < fx.al_count {
         if fx.al_seen[i] != fx.al_gen && str_eq(fx.al_ptr[i], ptr) {
             fx.al_seen[i] = fx.al_gen;
             fx_alias_from(fx, fx.al_to[i], e);
-            fx_alias_store(fx, fx.al_to[i], e);
+            if deep { fx_alias_store(fx, fx.al_to[i], deep, e); }
         }
         i = i + 1;
     }
 }
 
-// Adds every name that ptr leads to to list `list`.
-fn fx_add_behind(fx: *mut FnEffects, ptr: string, list: usize, count: *mut usize) {
+// Adds every name that ptr points to, or with `deep` leads to, to list `list`.
+fn fx_add_behind(fx: *mut FnEffects, ptr: string, deep: bool, list: usize, count: *mut usize) {
     if str_eq(ptr, "*") { return; }
     let mut i: usize = 0;
+    if fx.al_full {
+        while i < 1024 {
+            if fx.nt_name[i].len > 0 { fx_add_name(fx, fx.nt_name[i], list, count); }
+            i = i + 1;
+        }
+        return;
+    }
     while i < fx.al_count {
         if fx.al_seen[i] != fx.al_gen && str_eq(fx.al_ptr[i], ptr) {
             fx.al_seen[i] = fx.al_gen;
             fx_add_name(fx, fx.al_to[i], list, count);
-            fx_add_behind(fx, fx.al_to[i], list, count);
+            if deep { fx_add_behind(fx, fx.al_to[i], deep, list, count); }
         }
         i = i + 1;
     }
@@ -1010,6 +1018,7 @@ fn fx_target_name(fx: *mut FnEffects, e: *mut AstNode) -> string {
 
 // Whether everything that local `ptr` points to, or with `deep` leads to, is known to be a local.
 fn fx_leads_to_locals(fx: *mut FnEffects, ptr: string, deep: bool) -> bool {
+    if fx.al_full { return false; }
     fx.al_gen = fx.al_gen + 1;
     let mut i: usize = 0;
     let mut any: bool = false;
@@ -1039,28 +1048,29 @@ fn fx_leads_out(fx: *mut FnEffects, ptr: string) -> bool {
     return false;
 }
 
-// Whether a store to place e goes through a pointer (what is not known counts).
-fn fx_place_behind(fx: *mut FnEffects, e: *mut AstNode) -> bool {
+// What a store to place e reaches, as fx_place_walk has it: 0 the variable, 1 what it points to, more
+// (also if not known) what it leads to.
+fn fx_place_behind(fx: *mut FnEffects, e: *mut AstNode) -> u8 {
     let mut t: string = "";
-    return fx_walk(fx, e, &mut t) != 0;
+    return fx_walk(fx, e, &mut t);
 }
 
-// `e` is stored in the variable `to`, and, if behind, in what it points to.
-fn fx_taint_store(fx: *mut FnEffects, to: string, behind: bool, e: *mut AstNode, list: usize, count: *mut usize) {
+// `e` is stored in the variable `to`, or behind it (see fx_place_behind).
+fn fx_taint_store(fx: *mut FnEffects, to: string, behind: u8, e: *mut AstNode, list: usize, count: *mut usize) {
     if to.len == 0 { return; }
     fx.al_gen = fx.al_gen + 1;
     if fx.al_build {
-        if behind { fx_alias_store(fx, to, e); } else { fx_alias_from(fx, to, e); }
+        if behind != 0 { fx_alias_store(fx, to, behind > 1, e); } else { fx_alias_from(fx, to, e); }
         return;
     }
     if str_eq(to, "*") { return; }
     fx_add_name(fx, to, list, count);
-    if behind { fx_add_behind(fx, to, list, count); }
+    if behind != 0 { fx_add_behind(fx, to, behind > 1, list, count); }
     let d: usize = 32 + (list >> 1);
     if fx.addr && fx_to_holder(fx, e, list, *count) {
         fx.al_gen = fx.al_gen + 1;
         fx_add_name(fx, to, d, &mut fx.pcount[d]);
-        if behind { fx_add_behind(fx, to, d, &mut fx.pcount[d]); }
+        if behind != 0 { fx_add_behind(fx, to, behind > 1, d, &mut fx.pcount[d]); }
     }
 }
 
@@ -1082,7 +1092,9 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
         }
         if lhs.len > 0 && !is_scalar_value_type(lhs_t) && !is_float_type_name(lhs_t) {
             if fx.al_build || fx_view_of(fx, rhs, list, *count) || (fx.addr && fx_to_holder(fx, rhs, list, *count)) {
-                fx_taint_store(fx, lhs, cur.tag == NODE_ASSIGN && fx_place_behind(fx, cur.left), rhs, list, count);
+                let mut behind: u8 = 0;
+                if cur.tag == NODE_ASSIGN { behind = fx_place_behind(fx, cur.left); }
+                fx_taint_store(fx, lhs, behind, rhs, list, count);
             }
         }
         if cur.tag == NODE_CALL {
@@ -1098,16 +1110,18 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
                 if fx.outs[cf.as(usize) * 16 + ti] != 0 || (fx.mem && (fx.out_allocs[cf.as(usize) * 16 + ti] | fx.deep_allocs[cf.as(usize) * 16 + ti]) != 0) {
                     let base: *mut AstNode = fx_slice_base(ta);
                     let to: string = fx_target_name(fx, base);
-                    let own: bool = base.tag == NODE_ADDRESS_OF && !fx_place_behind(fx, base.left);
+                    let mut behind: u8 = 2; // a pointer found somewhere
+                    if base.tag == NODE_ADDRESS_OF { behind = fx_place_behind(fx, base.left); }
+                    if base.tag == NODE_IDENT { behind = 1; }
                     let mut sa: *mut AstNode = cur.left;
                     let mut si: u32 = 0;
                     while to.len > 0 && sa != (0).as(*mut AstNode) {
                         let links: bool = fx.al_build && si < 16 && ((fx.outs[cf.as(usize) * 16 + ti] >> si) & 1) != 0;
                         if links || (!fx.al_build && fx_call_stores(fx, cf.as(usize), ti, sa, si, list, *count)) {
-                            fx_taint_store(fx, to, !own, sa, list, count);
+                            fx_taint_store(fx, to, behind, sa, list, count);
                         }
                         if fx.mem && si < 16 && ((fx.deep_allocs[cf.as(usize) * 16 + ti] >> si) & 1) != 0 && fx_is_arena_of(fx, sa, list) {
-                            fx_taint_store(fx, to, true, sa, list, count);
+                            fx_taint_store(fx, to, 2, sa, list, count);
                         }
                         sa = sa.next;
                         si = si + 1;
@@ -1124,7 +1138,7 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
                     let mut oa: *mut AstNode = cur.left;
                     let mut oi: u32 = 0;
                     while oa != (0).as(*mut AstNode) {
-                        if oa != ta && ((fx.kept_to[cf.as(usize) * 16 + ti] >> oi) & 1) != 0 { fx_taint_store(fx, fx_target_name(fx, fx_slice_base(oa)), true, ta, list, count); }
+                        if oa != ta && ((fx.kept_to[cf.as(usize) * 16 + ti] >> oi) & 1) != 0 { fx_taint_store(fx, fx_target_name(fx, fx_slice_base(oa)), 2, ta, list, count); }
                         oa = oa.next;
                         oi = oi + 1;
                     }
@@ -1654,6 +1668,7 @@ fn fx_views(fx: *mut FnEffects, slot: usize, f: *mut AstNode, ret_ptr: bool) -> 
     fx_collect_scalars(fx, f.right);
     fx.cur_fn = f;
     fx.al_count = 0;
+    fx.al_full = false;
     fx.al_build = true;
     fx.grew = true;
     let mut none: usize = 0;
