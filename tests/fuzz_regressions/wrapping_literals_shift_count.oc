@@ -1,0 +1,5 @@
+// expect: panic shift count out of range
+// fuzz arith, seed 1797761133: the C backend shifted this i32 as an i64 and printed 0.
+fn main() {
+    print((wrapping_mul(wrapping_sub((-1), (-1)), (12).as(i32)) << 32));
+}
