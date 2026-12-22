@@ -410,7 +410,7 @@ for case in "enums:2" "generics:5" "blocks:9" "match:$limit" "infer:$limit" \
   "linked:third" "dense:error: borrowed argument 'b' does not live long enough ('f' may store it through a pointer that outlives it)"; do
   for backend in c native; do
     TOTAL=$((TOTAL + 1))
-    got="$({ "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true; } | sed 's/^.*\.oc:[0-9]*:[0-9]*: //' | head -1)"
+    got="$({ "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true; } | sed -n '1{s/^.*\.oc:[0-9]*:[0-9]*: //;p;}')"
     if [ "$got" = "${case#*:}" ]; then
       echo "  [PASS] ${case%%:*} ($backend): $got"
       PASS=$((PASS + 1))
