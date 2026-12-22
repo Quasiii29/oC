@@ -1,0 +1,8 @@
+// A descriptor in a temporary whose address is taken is followed like one in a variable.
+import "std/net.oc";
+fn open() -> i32 { return tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1; }
+
+fn main() {
+    let p: *mut i32 = &mut open();
+    print(*p > 0);
+}
