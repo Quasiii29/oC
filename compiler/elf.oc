@@ -4575,6 +4575,28 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         let root: string = ng_target_root(stmt.left);
         ng_nn_kill(ng, root);
         if ng.bc_ok && (str_eq(root, ng.bc_idx) || str_eq(root, ng.bc_str)) { ng.bc_ok = false; }
+        let at: string = ng_expr_type(ng, stmt.left);
+        if starts_with(at, "[") && !starts_with(at, "[]") {
+            // An array: the address of the value (it may read the target), then a copy.
+            let bytes: i32 = ng_parse_array_len(at).as(i32) * ng_stride(ng, ng_parse_array_elem(at));
+            if stmt.right.tag == NODE_ARRAY_INIT {
+                ng.curr_off = ng.curr_off - ((bytes + 7) / 8) * 8;
+                let tmp: i32 = ng.curr_off;
+                ng_emit_array_init_at(ng, code, data, tmp, at, stmt.right, false);
+                ng_emit_disp_lea_rax(code, tmp);
+            } else if stmt.right.tag == NODE_DEREF {
+                ng_emit_ptr_checked(ng, code, data, stmt.right.left);
+            } else {
+                ng_emit_lvalue_addr(ng, code, data, stmt.right);
+            }
+            buf_append_u8(code, 80); // push %rax
+            if stmt.left.tag == NODE_DEREF { ng_emit_ptr_checked(ng, code, data, stmt.left.left); }
+            else { ng_emit_lvalue_addr(ng, code, data, stmt.left); }
+            buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 199); // mov %rax, %rdi
+            buf_append_u8(code, 94); // pop %rsi
+            ng_emit_movsb(code, bytes);
+            return;
+        }
         if stmt.left != (0).as(*mut AstNode) {
             if stmt.left.tag == NODE_IDENT {
                 if ng_emit_update_in_place(ng, code, data, stmt) { return; }

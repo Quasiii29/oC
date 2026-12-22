@@ -1762,6 +1762,28 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
     }
 
     if stmt.tag == NODE_ASSIGN {
+        let at: string = cg_expr_type(stmt.left, out);
+        if starts_with(at, "[") && !starts_with(at, "[]") {
+            // C has no assignment of arrays: the value first (it may read the target), then a copy.
+            if stmt.right.tag == NODE_ARRAY_INIT {
+                let elem: string = array_elem_type(at);
+                buf_append(out, "    { ");
+                emit_c_type(elem, out);
+                buf_append(out, " _oc_a");
+                buf_append(out, at[0..at.len - elem.len]);
+                buf_append(out, " = ");
+                codegen_expr(stmt.right, out);
+            } else {
+                buf_append(out, "    { const void *_oc_a = ");
+                codegen_expr(stmt.right, out);
+            }
+            buf_append(out, "; memmove(");
+            codegen_expr(stmt.left, out);
+            buf_append(out, ", _oc_a, sizeof(");
+            codegen_expr(stmt.left, out);
+            buf_append(out, ")); }\n");
+            return;
+        }
         buf_append(out, "    ");
         codegen_expr(stmt.left, out);
         buf_append(out, " = ");
