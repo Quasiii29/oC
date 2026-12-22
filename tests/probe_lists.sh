@@ -154,6 +154,7 @@ COMPILE_REJECT=(
   "probe_field_on_untyped_let.oc|probe_field_on_untyped_let.oc:3:13: error: '.zz' on a value of type i64, which has no fields"
   "probe_untyped_array_let.oc|probe_untyped_array_let.oc:2:9: error: an array literal needs a declared type, as in let a: [N]i64 = [...]"
   "probe_replace_std_call.oc|probe_replace_std_call.oc:5:4: error: 'sys_argv' is a function that std calls (declared at "
+  "probe_reserved_type_param.oc|probe_reserved_type_param.oc:2:9: error: names starting with __ are reserved for the compiler: '__T'"
   "probe_reserved_fn.oc|probe_reserved_fn.oc:6:4: error: names starting with __ are reserved for the compiler: '__oc_sys_read'"
   "probe_reserved_name.oc|probe_reserved_name.oc:2:9: error: names starting with __ are reserved for the compiler: '__x'"
   "probe_const_array.oc|probe_const_array.oc:1:5: error: top-level constant 'TABLE' is an array; a constant must be a number, bool, string or enum literal"
