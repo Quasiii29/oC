@@ -50,7 +50,7 @@ unsafe fn sys_argv(idx: i32) -> *u8 {
 }
 
 // Safety: name must be null or point to a valid NUL-terminated C string.
-unsafe fn getenv(name: *u8) -> *u8 {
+unsafe fn __oc_getenv(name: *u8) -> *u8 {
     if name.as(usize) == 0 { return (0).as(*u8); }
     unsafe { // walks NUL-terminated name and kernel envp array at .bss+16
         let mut nlen: usize = 0;
@@ -191,7 +191,7 @@ unsafe fn sys_rmdir(path: *u8) -> i32 {
 }
 
 // Safety: cmd must be null or point to a valid NUL-terminated shell command string.
-unsafe fn system(cmd: *u8) -> i32 {
+unsafe fn __oc_system(cmd: *u8) -> i32 {
     if cmd.as(usize) == 0 { return 1; }
     let mut status: i32 = 0;
     unsafe { // fork + execve("/bin/sh", ["-c", cmd]) + wait4 syscalls using envp from .bss+16

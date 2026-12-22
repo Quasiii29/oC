@@ -1865,7 +1865,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
 
 fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "system") { return true; }
-    if str_eq(fn_name, "getenv") { return true; }
+    if str_eq(fn_name, "getenv") || str_eq(fn_name, "__oc_getenv") { return true; }
     if str_eq(fn_name, "sys_mkdtemp") { return true; }
     if str_eq(fn_name, "sys_rmdir") { return true; }
     if str_eq(fn_name, "sys_exe_path") { return true; }
@@ -1945,6 +1945,8 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#ifdef ntohs\n#undef ntohs\n#endif\n");
     buf_append(out, "#ifdef htonl\n#undef htonl\n#endif\n");
     buf_append(out, "#ifdef ntohl\n#undef ntohl\n#endif\n\n");
+    // std/os.oc calls getenv by this name, so that a program's own getenv does not replace it.
+    buf_append(out, "static inline uint8_t* __oc_getenv(const uint8_t* name) { return (uint8_t*)getenv((const char*)name); }\n");
     // system() returns the command's exit status (128 + the signal if one ended it), as the native
     // runtime does, not libc's raw wait status (#140). Windows' CRT already returns the exit code.
     buf_append(out, "#ifdef _WIN32\n");

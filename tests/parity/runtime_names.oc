@@ -1,0 +1,17 @@
+// A program may use the names getenv and system for its own functions and types (#195). The native
+// runtime defined functions with these names, and rejected them as already defined.
+import "std/os.oc";
+import "std/mem.oc";
+
+struct system { a: i32 }
+
+fn getenv(x: i32) -> i32 { return x + 1; }
+
+fn main() {
+    let s: system = system { a: getenv(1) };
+    print(s.a);                                       // 2
+    let mut arena: Arena = arena_init(65536);
+    print(env_get(&mut arena, "PATH").len > 0);       // true: std still asks the system
+    print(env_get(&mut arena, "OC_NO_SUCH_NAME").len); // 0
+    arena_deinit(&mut arena);
+}

@@ -265,7 +265,7 @@ unsafe fn sys_argv(idx: i32) -> *u8 {
 }
 
 // Safety: name must be null or point to a valid NUL-terminated C string.
-unsafe fn getenv(name: *u8) -> *u8 {
+unsafe fn __oc_getenv(name: *u8) -> *u8 {
     if name.as(usize) == 0 { return (0).as(*u8); }
     unsafe { // KERNEL32 GetEnvironmentVariableA into .bss scratch or VirtualAlloc buffer
         let buf: *mut u8 = (sys_bss().as(usize) + 2576).as(*mut u8);
@@ -574,7 +574,7 @@ unsafe fn sys_rmdir(path: *u8) -> i32 {
 }
 
 // Safety: cmd must be null or point to a valid NUL-terminated command string.
-unsafe fn system(cmd: *u8) -> i32 {
+unsafe fn __oc_system(cmd: *u8) -> i32 {
     if cmd.as(usize) == 0 { return 1; }
     let mut fn_cp: usize = 0;
     let mut fn_wait: usize = 0;
