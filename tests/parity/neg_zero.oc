@@ -21,5 +21,15 @@ fn main() {
     let small: f32 = -0.0;
     print(small);                             // -0.000000
     print(-1.0e-300 * 1.0e-300);              // -0.000000 (underflow keeps the sign)
+    // 0.0 - 0.0 is +0.0: gcc folded these to -(double)i, which is -0.0.
+    let i: i16 = 0;
+    let u: u32 = 0;
+    print(0.0 - i.as(f64));                   // 0.000000
+    print((0.0 * 2.0) - u.as(f64));           // 0.000000
+    print(0.0 - ((-0.1).as(i16)).as(f64));    // 0.000000
+    let f: f32 = 0.0 - i.as(f32);
+    print(f);                                 // 0.000000
+    print(1.0 / (0.0 - i.as(f64)));           // inf
+    print(-0.0 - i.as(f64));                  // -0.000000
     arena_deinit(&mut a);
 }
