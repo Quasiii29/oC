@@ -1,0 +1,4 @@
+// Type and const parameters are names a program declares, like any other.
+fn same<__T>(x: __T) -> __T { return x; }
+
+fn main() { print(same<i32>(1)); }
