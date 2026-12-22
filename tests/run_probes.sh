@@ -340,6 +340,24 @@ for case in $cases; do
 done
 rm -rf "$WORK"
 
+echo "=== Imports: the checked text may be in an import cycle before its file exists ==="
+WORK="$(mktemp -d)"
+printf 'import "new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/lib.oc"
+for text in 'import "new.oc";' 'import "lib.oc";'; do
+  for path in new.oc "$WORK/new.oc"; do
+    TOTAL=$((TOTAL + 1))
+    got="$(cd "$WORK" && printf '%s\nfn a() -> i32 { return 1; }\nfn main() { print(a()); }\n' "$text" | "$OCC" check - --assume-path "$path" 2>&1 || true)"
+    if [ -z "$got" ]; then
+      echo "  [PASS] unsaved ${path##*/} with $text ($([ "$path" = new.oc ] && echo relative || echo absolute) path)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] unsaved $path with $text printed: $got"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== A program in a directory named std is not the standard library ==="
 WORK="$(mktemp -d)"
 mkdir -p "$WORK/std/app"
