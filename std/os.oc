@@ -28,7 +28,7 @@ let OC_TARGET_MACOS_AARCH64: i32 = 4;
 extern fn sys_host_target() -> i32;
 extern fn sys_argc() -> i32;
 extern fn sys_argv(idx: i32) -> *u8;
-extern fn getenv(name: *u8) -> *u8;
+extern fn __oc_getenv(name: *u8) -> *u8; // getenv, under a name that no program defines
 
 fn arg_count() -> usize {
     let mut n: i32 = 0;
@@ -75,8 +75,8 @@ fn env_get(arena: *mut Arena, key: string) -> string {
     kbuf[key.len] = 0;
     let mut val: *u8 = (0).as(*u8);
     let mut vlen: usize = 0;
-    unsafe { // kbuf is NUL-terminated; getenv returns null or a NUL-terminated C string
-        val = getenv(kbuf[..].ptr);
+    unsafe { // kbuf is NUL-terminated; __oc_getenv returns null or a NUL-terminated C string
+        val = __oc_getenv(kbuf[..].ptr);
         if val.as(usize) == 0 { return ""; }
         while val[vlen] != 0 {
             vlen = vlen + 1;
