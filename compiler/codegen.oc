@@ -14,21 +14,9 @@ struct CodeBuffer {
     ptr_vars_count: usize,
     str_vars: [512]string,
     str_vars_count: usize,
-    ptr_fields: [256]string,
-    ptr_fields_count: usize,
-    str_fields: [256]string,
-    str_fields_count: usize,
-    ptr_fns: [256]string,
-    ptr_fns_count: usize,
-    str_fns: [256]string,
-    str_fns_count: usize,
     var_names: [512]string,
     var_types: [512]string,
     var_types_len: usize,
-    // Struct fields, functions and global constants whose type is f32 or f64, by name.
-    flt_names: [256]string,
-    flt_types: [256]string,
-    flt_count: usize,
     fp_trap: bool, // --fp-trap: panic when a float operation produces NaN or infinity
     panic_loc: bool, // --panic-loc: a panic names the statement it happened in
     loc_fn: bool,    // panic_loc, and the function being emitted is not in std/
@@ -67,20 +55,9 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         ptr_vars_count: 0,
         str_vars: [""],
         str_vars_count: 0,
-        ptr_fields: [""],
-        ptr_fields_count: 0,
-        str_fields: [""],
-        str_fields_count: 0,
-        ptr_fns: [""],
-        ptr_fns_count: 0,
-        str_fns: [""],
-        str_fns_count: 0,
         var_names: [""],
         var_types: [""],
         var_types_len: 0,
-        flt_names: [""],
-        flt_types: [""],
-        flt_count: 0,
         arg_seq: 0,
         fp_trap: false,
         panic_loc: false,
@@ -552,26 +529,7 @@ fn is_expr_string(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
         return false;
     }
     if expr.tag == NODE_INDEX { return is_type_str(cg_expr_type(expr, out)); } // w[1] of a [2]string
-    if expr.tag == NODE_FIELD_ACCESS {
-        let ft: string = cg_expr_type(expr, out);
-        if ft.len > 0 { return is_type_str(ft); }
-        let f: string = expr.tok.slice;
-        let mut i: usize = 0;
-        while i < out.str_fields_count {
-            if str_eq(out.str_fields[i], f) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-    if expr.tag == NODE_CALL {
-        let fn_name: string = expr.tok.slice;
-        let mut i: usize = 0;
-        while i < out.str_fns_count {
-            if str_eq(out.str_fns[i], fn_name) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
+    if expr.tag == NODE_FIELD_ACCESS { return is_type_str(cg_expr_type(expr, out)); }
     return false;
 }
 
@@ -584,26 +542,7 @@ fn is_expr_pointer(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     if expr.tag == NODE_CAST {
         return is_type_ptr(expr.type_name);
     }
-    if expr.tag == NODE_FIELD_ACCESS {
-        let ft: string = cg_expr_type(expr, out);
-        if ft.len > 0 { return is_type_ptr(ft); }
-        let f: string = expr.tok.slice;
-        let mut i: usize = 0;
-        while i < out.ptr_fields_count {
-            if str_eq(out.ptr_fields[i], f) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
-    if expr.tag == NODE_CALL {
-        let fn_name: string = expr.tok.slice;
-        let mut i: usize = 0;
-        while i < out.ptr_fns_count {
-            if str_eq(out.ptr_fns[i], fn_name) { return true; }
-            i = i + 1;
-        }
-        return false;
-    }
+    if expr.tag == NODE_FIELD_ACCESS { return is_type_ptr(cg_expr_type(expr, out)); }
     if expr.tag == NODE_IDENT {
         let id: string = expr.tok.slice;
         let mut i: usize = 0;
@@ -623,24 +562,6 @@ fn is_expr_pointer(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
 fn is_float_type(t: string) -> bool {
     if str_eq(t, "f64") { return true; }
     return str_eq(t, "f32");
-}
-
-fn cg_flt_add(out: *mut CodeBuffer, name: string, t: string) {
-    if !is_float_type(t) { return; }
-    if out.flt_count < 256 {
-        out.flt_names[out.flt_count] = name;
-        out.flt_types[out.flt_count] = t;
-        out.flt_count = out.flt_count + 1;
-    }
-}
-
-fn cg_flt_lookup(out: *mut CodeBuffer, name: string) -> string {
-    let mut i: usize = 0;
-    while i < out.flt_count {
-        if str_eq(out.flt_names[i], name) { return out.flt_types[i]; }
-        i = i + 1;
-    }
-    return "";
 }
 
 // "f64" or "f32" if `expr` is a floating-point value, "" if it is not. Floats take plain C
@@ -665,7 +586,7 @@ fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
             if is_float_type(vt) { return vt; }
             return "";
         }
-        return cg_flt_lookup(out, expr.tok.slice);
+        return "";
     }
     if expr.tag == NODE_UNARY {
         if expr.tok.tag == TOK_MINUS { return cg_float_type(expr.left, out); }
@@ -687,7 +608,7 @@ fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
     }
     if expr.tag == NODE_CALL {
         if str_eq(expr.tok.slice, "sqrt_f64") { return "f64"; }
-        return cg_flt_lookup(out, expr.tok.slice);
+        return "";
     }
     if expr.tag == NODE_FIELD_ACCESS {
         let ft: string = cg_expr_type(expr, out);
@@ -695,7 +616,7 @@ fn cg_float_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
             if is_float_type(ft) { return ft; }
             return "";
         }
-        return cg_flt_lookup(out, expr.tok.slice);
+        return "";
     }
     let mut via_elem: bool = expr.tag == NODE_INDEX;
     if expr.tag == NODE_DEREF { via_elem = true; }
@@ -2354,47 +2275,6 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#define __OC_SUB(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_sub_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
     buf_append(out, "#define __OC_MUL(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_mul_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
     buf_append(out, "#define __OC_WRAP(op, a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __typeof__(__builtin_choose_expr(sizeof(_a) < 4, _a, __builtin_choose_expr(sizeof(_b) < 4, _b, _a + _b))) _r; (void)__builtin_##op##_overflow(_a, _b, &_r); _r; })\n\n");
-
-    // Pre-populate struct field and function return type tables
-    out.ptr_fields[0] = "ptr";
-    out.ptr_fields_count = 1;
-    let mut scan_decl: *mut AstNode = root.left;
-    while scan_decl != (0).as(*mut AstNode) {
-        if scan_decl.tag == NODE_STRUCT_DECL {
-            let mut sf: *mut AstNode = scan_decl.left;
-            while sf != (0).as(*mut AstNode) {
-                cg_flt_add(out, sf.tok.slice, sf.type_name);
-                if is_type_ptr(sf.type_name) {
-                    if out.ptr_fields_count < 256 {
-                        out.ptr_fields[out.ptr_fields_count] = sf.tok.slice;
-                        out.ptr_fields_count = out.ptr_fields_count + 1;
-                    }
-                } else if is_type_str(sf.type_name) {
-                    if out.str_fields_count < 256 {
-                        out.str_fields[out.str_fields_count] = sf.tok.slice;
-                        out.str_fields_count = out.str_fields_count + 1;
-                    }
-                }
-                sf = sf.next;
-            }
-        } else if scan_decl.tag == NODE_LET {
-            cg_flt_add(out, scan_decl.tok.slice, scan_decl.type_name);
-        } else if scan_decl.tag == NODE_FN {
-            cg_flt_add(out, scan_decl.tok.slice, scan_decl.type_name);
-            if is_type_ptr(scan_decl.type_name) {
-                if out.ptr_fns_count < 256 {
-                    out.ptr_fns[out.ptr_fns_count] = scan_decl.tok.slice;
-                    out.ptr_fns_count = out.ptr_fns_count + 1;
-                }
-            } else if is_type_str(scan_decl.type_name) {
-                if out.str_fns_count < 256 {
-                    out.str_fns[out.str_fns_count] = scan_decl.tok.slice;
-                    out.str_fns_count = out.str_fns_count + 1;
-                }
-            }
-        }
-        scan_decl = scan_decl.next;
-    }
 
     // 1.5 Emit top-level let constants
     let mut g_decl: *mut AstNode = root.left;

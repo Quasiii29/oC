@@ -1103,20 +1103,9 @@ struct CodeBuffer__oc {
     size_t ptr_vars_count__0;
     oc_string str_vars__0[512];
     size_t str_vars_count__0;
-    oc_string ptr_fields__0[256];
-    size_t ptr_fields_count__0;
-    oc_string str_fields__0[256];
-    size_t str_fields_count__0;
-    oc_string ptr_fns__0[256];
-    size_t ptr_fns_count__0;
-    oc_string str_fns__0[256];
-    size_t str_fns_count__0;
     oc_string var_names__0[512];
     oc_string var_types__0[512];
     size_t var_types_len__0;
-    oc_string flt_names__0[256];
-    oc_string flt_types__0[256];
-    size_t flt_count__0;
     bool fp_trap__0;
     bool panic_loc__0;
     bool loc_fn__0;
@@ -2117,8 +2106,6 @@ oc_string cg_expr_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0);
 bool is_expr_string__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0);
 bool is_expr_pointer__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0);
 bool is_float_type__oc(oc_string t__0);
-void cg_flt_add__oc(CodeBuffer__oc* out__0, oc_string name__0, oc_string t__0);
-oc_string cg_flt_lookup__oc(CodeBuffer__oc* out__0, oc_string name__0);
 oc_string cg_float_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0);
 oc_string float_cast_lo__oc(oc_string t__0);
 oc_string float_cast_hi__oc(oc_string t__0);
@@ -22039,7 +22026,7 @@ MutBytes buf_map__oc(size_t capacity__0) {
 }
 
 CodeBuffer__oc buf_init__oc(size_t capacity__0) {
-    return (CodeBuffer__oc){ .buffer__0 = buf_map__oc(capacity__0), .len = ((size_t)0), .capacity__0 = capacity__0, .ptr_vars__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_vars_count__0 = ((size_t)0), .str_vars__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_vars_count__0 = ((size_t)0), .ptr_fields__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fields_count__0 = ((size_t)0), .str_fields__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fields_count__0 = ((size_t)0), .ptr_fns__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_fns_count__0 = ((size_t)0), .str_fns__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_fns_count__0 = ((size_t)0), .var_names__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types_len__0 = ((size_t)0), .flt_names__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .flt_count__0 = ((size_t)0), .arg_seq__0 = ((uint32_t)0), .fp_trap__0 = false, .panic_loc__0 = false, .loc_fn__0 = false, .arena_poison__0 = false, .srcmap__0 = ((SourceMap__oc*)(0)), .program__0 = ((AstNode__oc*)(0)), .top__0 = decl_index_empty__oc(), .lit64__0 = false, .in_main__0 = false, .overflow__0 = false };
+    return (CodeBuffer__oc){ .buffer__0 = buf_map__oc(capacity__0), .len = ((size_t)0), .capacity__0 = capacity__0, .ptr_vars__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .ptr_vars_count__0 = ((size_t)0), .str_vars__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .str_vars_count__0 = ((size_t)0), .var_names__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .var_types_len__0 = ((size_t)0), .arg_seq__0 = ((uint32_t)0), .fp_trap__0 = false, .panic_loc__0 = false, .loc_fn__0 = false, .arena_poison__0 = false, .srcmap__0 = ((SourceMap__oc*)(0)), .program__0 = ((AstNode__oc*)(0)), .top__0 = decl_index_empty__oc(), .lit64__0 = false, .in_main__0 = false, .overflow__0 = false };
 }
 
 bool buf_grow__oc(CodeBuffer__oc* buf__0) {
@@ -22052,7 +22039,7 @@ bool buf_grow__oc(CodeBuffer__oc* buf__0) {
     if (__OC_SEQ(((__err71__0).code__0), !=, ((uint64_t)0))) {
     __err72__0 = ((size_t)0);
     }
-    size_t __oc_discard_17110_9 = __err72__0;
+    size_t __oc_discard_17087_9 = __err72__0;
     {
     sys_munmap(((void*)(((((__oc_notnull(buf__0))->buffer__0)).ptr))), ((__oc_notnull(buf__0))->capacity__0));
     }
@@ -22640,30 +22627,7 @@ bool is_expr_string__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
     return is_type_str__oc(cg_expr_type__oc(expr__0, out__0));
     }
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_FIELD_ACCESS__oc)) {
-    oc_string ft__0 = cg_expr_type__oc(expr__0, out__0);
-    if (__OC_SEQ(((ft__0).len), >, ((size_t)0))) {
-    return is_type_str__oc(ft__0);
-    }
-    oc_string f__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(out__0))->str_fields_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(out__0))->str_fields__0)), (i__0)), f__0)) {
-    return true;
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return false;
-    }
-    if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_CALL__oc)) {
-    oc_string fn_name__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(out__0))->str_fns_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(out__0))->str_fns__0)), (i__0)), fn_name__0)) {
-    return true;
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return false;
+    return is_type_str__oc(cg_expr_type__oc(expr__0, out__0));
     }
     return false;
 }
@@ -22688,30 +22652,7 @@ bool is_expr_pointer__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
     return is_type_ptr__oc(((__oc_notnull(expr__0))->type_name__0));
     }
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_FIELD_ACCESS__oc)) {
-    oc_string ft__0 = cg_expr_type__oc(expr__0, out__0);
-    if (__OC_SEQ(((ft__0).len), >, ((size_t)0))) {
-    return is_type_ptr__oc(ft__0);
-    }
-    oc_string f__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(out__0))->ptr_fields_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(out__0))->ptr_fields__0)), (i__0)), f__0)) {
-    return true;
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return false;
-    }
-    if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_CALL__oc)) {
-    oc_string fn_name__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(out__0))->ptr_fns_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(out__0))->ptr_fns__0)), (i__0)), fn_name__0)) {
-    return true;
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return false;
+    return is_type_ptr__oc(cg_expr_type__oc(expr__0, out__0));
     }
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_IDENT__oc)) {
     oc_string id__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
@@ -22738,28 +22679,6 @@ bool is_float_type__oc(oc_string t__0) {
     return true;
     }
     return str_eq(t__0, (oc_string){ .ptr = (const uint8_t*)("f32"), .len = sizeof("f32") - 1 });
-}
-
-void cg_flt_add__oc(CodeBuffer__oc* out__0, oc_string name__0, oc_string t__0) {
-    if ((!is_float_type__oc(t__0))) {
-    return;
-    }
-    if (__OC_SEQ(((__oc_notnull(out__0))->flt_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(out__0))->flt_names__0)), (((__oc_notnull(out__0))->flt_count__0))) = name__0;
-    __OC_AT((((__oc_notnull(out__0))->flt_types__0)), (((__oc_notnull(out__0))->flt_count__0))) = t__0;
-    ((__oc_notnull(out__0))->flt_count__0) = __OC_ADD(((__oc_notnull(out__0))->flt_count__0), ((size_t)1));
-    }
-}
-
-oc_string cg_flt_lookup__oc(CodeBuffer__oc* out__0, oc_string name__0) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(out__0))->flt_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(out__0))->flt_names__0)), (i__0)), name__0)) {
-    return __OC_AT((((__oc_notnull(out__0))->flt_types__0)), (i__0));
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
 }
 
 oc_string cg_float_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
@@ -22792,7 +22711,7 @@ oc_string cg_float_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
-    return cg_flt_lookup__oc(out__0, ((((__oc_notnull(expr__0))->tok__0)).slice__0));
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_UNARY__oc)) {
     if (__OC_SEQ(((((__oc_notnull(expr__0))->tok__0)).tag__0), ==, TOK_MINUS__oc)) {
@@ -22836,7 +22755,7 @@ oc_string cg_float_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
     if (str_eq(((((__oc_notnull(expr__0))->tok__0)).slice__0), (oc_string){ .ptr = (const uint8_t*)("sqrt_f64"), .len = sizeof("sqrt_f64") - 1 })) {
     return (oc_string){ .ptr = (const uint8_t*)("f64"), .len = sizeof("f64") - 1 };
     }
-    return cg_flt_lookup__oc(out__0, ((((__oc_notnull(expr__0))->tok__0)).slice__0));
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_FIELD_ACCESS__oc)) {
     oc_string ft__0 = cg_expr_type__oc(expr__0, out__0);
@@ -22846,7 +22765,7 @@ oc_string cg_float_type__oc(AstNode__oc* expr__0, CodeBuffer__oc* out__0) {
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
-    return cg_flt_lookup__oc(out__0, ((((__oc_notnull(expr__0))->tok__0)).slice__0));
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     bool via_elem__0 = __OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_INDEX__oc);
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_DEREF__oc)) {
@@ -24709,49 +24628,6 @@ void codegen_program__oc(AstNode__oc* root__0, CodeBuffer__oc* out__0) {
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#define __OC_SUB(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_sub_overflow(_a, _b, &_r)) { __oc_panic(\042integer overflow\042); exit(1); } _r; })\012"), .len = sizeof("#define __OC_SUB(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_sub_overflow(_a, _b, &_r)) { __oc_panic(\042integer overflow\042); exit(1); } _r; })\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#define __OC_MUL(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_mul_overflow(_a, _b, &_r)) { __oc_panic(\042integer overflow\042); exit(1); } _r; })\012"), .len = sizeof("#define __OC_MUL(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_mul_overflow(_a, _b, &_r)) { __oc_panic(\042integer overflow\042); exit(1); } _r; })\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#define __OC_WRAP(op, a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __typeof__(__builtin_choose_expr(sizeof(_a) < 4, _a, __builtin_choose_expr(sizeof(_b) < 4, _b, _a + _b))) _r; (void)__builtin_##op##_overflow(_a, _b, &_r); _r; })\012\012"), .len = sizeof("#define __OC_WRAP(op, a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __typeof__(__builtin_choose_expr(sizeof(_a) < 4, _a, __builtin_choose_expr(sizeof(_b) < 4, _b, _a + _b))) _r; (void)__builtin_##op##_overflow(_a, _b, &_r); _r; })\012\012") - 1 });
-    __OC_AT((((__oc_notnull(out__0))->ptr_fields__0)), (0)) = (oc_string){ .ptr = (const uint8_t*)("ptr"), .len = sizeof("ptr") - 1 };
-    ((__oc_notnull(out__0))->ptr_fields_count__0) = ((size_t)1);
-    AstNode__oc* scan_decl__0 = ((__oc_notnull(root__0))->left__0);
-    while (__OC_SEQ(scan_decl__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(scan_decl__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
-    AstNode__oc* sf__0 = ((__oc_notnull(scan_decl__0))->left__0);
-    while (__OC_SEQ(sf__0, !=, ((AstNode__oc*)(0)))) {
-    cg_flt_add__oc(out__0, ((((__oc_notnull(sf__0))->tok__0)).slice__0), ((__oc_notnull(sf__0))->type_name__0));
-    if (is_type_ptr__oc(((__oc_notnull(sf__0))->type_name__0))) {
-    if (__OC_SEQ(((__oc_notnull(out__0))->ptr_fields_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(out__0))->ptr_fields__0)), (((__oc_notnull(out__0))->ptr_fields_count__0))) = ((((__oc_notnull(sf__0))->tok__0)).slice__0);
-    ((__oc_notnull(out__0))->ptr_fields_count__0) = __OC_ADD(((__oc_notnull(out__0))->ptr_fields_count__0), ((size_t)1));
-    }
-    }
-    else if (is_type_str__oc(((__oc_notnull(sf__0))->type_name__0))) {
-    if (__OC_SEQ(((__oc_notnull(out__0))->str_fields_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(out__0))->str_fields__0)), (((__oc_notnull(out__0))->str_fields_count__0))) = ((((__oc_notnull(sf__0))->tok__0)).slice__0);
-    ((__oc_notnull(out__0))->str_fields_count__0) = __OC_ADD(((__oc_notnull(out__0))->str_fields_count__0), ((size_t)1));
-    }
-    }
-    sf__0 = ((__oc_notnull(sf__0))->next__0);
-    }
-    }
-    else if (__OC_SEQ(((__oc_notnull(scan_decl__0))->tag__0), ==, NODE_LET__oc)) {
-    cg_flt_add__oc(out__0, ((((__oc_notnull(scan_decl__0))->tok__0)).slice__0), ((__oc_notnull(scan_decl__0))->type_name__0));
-    }
-    else if (__OC_SEQ(((__oc_notnull(scan_decl__0))->tag__0), ==, NODE_FN__oc)) {
-    cg_flt_add__oc(out__0, ((((__oc_notnull(scan_decl__0))->tok__0)).slice__0), ((__oc_notnull(scan_decl__0))->type_name__0));
-    if (is_type_ptr__oc(((__oc_notnull(scan_decl__0))->type_name__0))) {
-    if (__OC_SEQ(((__oc_notnull(out__0))->ptr_fns_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(out__0))->ptr_fns__0)), (((__oc_notnull(out__0))->ptr_fns_count__0))) = ((((__oc_notnull(scan_decl__0))->tok__0)).slice__0);
-    ((__oc_notnull(out__0))->ptr_fns_count__0) = __OC_ADD(((__oc_notnull(out__0))->ptr_fns_count__0), ((size_t)1));
-    }
-    }
-    else if (is_type_str__oc(((__oc_notnull(scan_decl__0))->type_name__0))) {
-    if (__OC_SEQ(((__oc_notnull(out__0))->str_fns_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(out__0))->str_fns__0)), (((__oc_notnull(out__0))->str_fns_count__0))) = ((((__oc_notnull(scan_decl__0))->tok__0)).slice__0);
-    ((__oc_notnull(out__0))->str_fns_count__0) = __OC_ADD(((__oc_notnull(out__0))->str_fns_count__0), ((size_t)1));
-    }
-    }
-    }
-    scan_decl__0 = ((__oc_notnull(scan_decl__0))->next__0);
-    }
     AstNode__oc* g_decl__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(g_decl__0, !=, ((AstNode__oc*)(0)))) {
     if (__OC_SEQ(((__oc_notnull(g_decl__0))->tag__0), ==, NODE_LET__oc)) {
@@ -27948,7 +27824,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_22012_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_21892_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -34088,7 +33964,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err76__0).code__0), !=, ((uint64_t)0))) {
     __err77__0 = ((size_t)0);
     }
-    size_t __oc_discard_27065_25 = __err77__0;
+    size_t __oc_discard_26945_25 = __err77__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34389,7 +34265,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err79__0 = ((size_t)0);
     }
     size_t n__0 = __err79__0;
-    bool __oc_discard_27320_9 = unlink_file(out_path__0);
+    bool __oc_discard_27200_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg312_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg312_1 = (shown__0); print_diags_json__oc(__oc_arg312_0, __oc_arg312_1); });
     arena_deinit((&(arena__0)));
@@ -34522,8 +34398,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27453_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27454_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27333_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27334_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34600,7 +34476,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27529_13 = unlink_file(vsix__0);
+    bool __oc_discard_27409_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
