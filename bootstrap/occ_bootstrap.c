@@ -2143,6 +2143,7 @@ void ng_emit_zero_fill__oc(CodeBuffer__oc* code__0, int32_t disp__0, int32_t byt
 void ng_emit_memcpy_from_rax__oc(CodeBuffer__oc* code__0, int32_t disp__0, int32_t size_bytes__0, bool at_rsp__0);
 int32_t ng_emit_push_words__oc(CodeBuffer__oc* code__0, int32_t words__0);
 void ng_emit_movsb__oc(CodeBuffer__oc* code__0, int32_t size__0);
+void ng_emit_memmove__oc(CodeBuffer__oc* code__0, int32_t size__0);
 void ng_emit_store_value__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, oc_string t__0, int32_t disp__0, bool at_rsp__0);
 bool is_unsigned_type_name__oc(oc_string t__0);
 oc_string ng_float_result_type__oc(oc_string lt__0, oc_string rt__0);
@@ -25187,6 +25188,39 @@ void ng_emit_movsb__oc(CodeBuffer__oc* code__0, int32_t size__0) {
     buf_append_u8__oc(code__0, ((uint8_t)164));
 }
 
+void ng_emit_memmove__oc(CodeBuffer__oc* code__0, int32_t size__0) {
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)137));
+    buf_append_u8__oc(code__0, ((uint8_t)248));
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)41));
+    buf_append_u8__oc(code__0, ((uint8_t)240));
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)61));
+    elf_append_u32__oc(code__0, ({ __auto_type _v = (size__0); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    buf_append_u8__oc(code__0, ((uint8_t)115));
+    buf_append_u8__oc(code__0, ((uint8_t)27));
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)141));
+    buf_append_u8__oc(code__0, ((uint8_t)182));
+    elf_append_i32__oc(code__0, __OC_SUB(size__0, ((int32_t)1)));
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)141));
+    buf_append_u8__oc(code__0, ((uint8_t)191));
+    elf_append_i32__oc(code__0, __OC_SUB(size__0, ((int32_t)1)));
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)199));
+    buf_append_u8__oc(code__0, ((uint8_t)193));
+    elf_append_u32__oc(code__0, ({ __auto_type _v = (size__0); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; }));
+    buf_append_u8__oc(code__0, ((uint8_t)253));
+    buf_append_u8__oc(code__0, ((uint8_t)243));
+    buf_append_u8__oc(code__0, ((uint8_t)164));
+    buf_append_u8__oc(code__0, ((uint8_t)252));
+    buf_append_u8__oc(code__0, ((uint8_t)235));
+    buf_append_u8__oc(code__0, ((uint8_t)10));
+    ng_emit_movsb__oc(code__0, size__0);
+}
+
 void ng_emit_store_value__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, oc_string t__0, int32_t disp__0, bool at_rsp__0) {
     int32_t size__0 = ng_type_size__oc(ng__0, t__0);
     bool multi__0 = str_eq(t__0, (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 });
@@ -27473,7 +27507,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_21686_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_21701_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -30362,7 +30396,12 @@ void ng_emit_stmt__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBuffer_
     buf_append_u8__oc(code__0, ((uint8_t)137));
     buf_append_u8__oc(code__0, ((uint8_t)199));
     buf_append_u8__oc(code__0, ((uint8_t)94));
+    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(stmt__0))->right__0)))->tag__0), ==, NODE_ARRAY_INIT__oc)) {
     ng_emit_movsb__oc(code__0, bytes__0);
+    }
+    else {
+    ng_emit_memmove__oc(code__0, bytes__0);
+    }
     return;
     }
     if (__OC_SEQ(((__oc_notnull(stmt__0))->left__0), !=, ((AstNode__oc*)(0)))) {
@@ -33666,7 +33705,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err74__0).code__0), !=, ((uint64_t)0))) {
     __err75__0 = ((size_t)0);
     }
-    size_t __oc_discard_26775_25 = __err75__0;
+    size_t __oc_discard_26790_25 = __err75__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -33967,7 +34006,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err77__0 = ((size_t)0);
     }
     size_t n__0 = __err77__0;
-    bool __oc_discard_27030_9 = unlink_file(out_path__0);
+    bool __oc_discard_27045_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg367_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg367_1 = (shown__0); print_diags_json__oc(__oc_arg367_0, __oc_arg367_1); });
     arena_deinit((&(arena__0)));
@@ -34100,8 +34139,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27163_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27164_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27178_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27179_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34178,7 +34217,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27239_13 = unlink_file(vsix__0);
+    bool __oc_discard_27254_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
