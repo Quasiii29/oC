@@ -1,0 +1,132 @@
+// A program may define a function with the name of any system call or runtime function. The native
+// backend rejected some of these, and for others (sys_write, sys_unlink, ...) it made the system
+// call with that number instead of calling the function. The loop keeps them from being inlined.
+fn digits(from: i32, x: i32) -> i32 {
+    let mut t: i32 = from;
+    let mut i: i32 = 0;
+    while i < x { t = t + i; i = i + 1; }
+    return t;
+}
+
+fn fmt_print_f64(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(0, i); }
+fn fmt_put_fixed6(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(1, i); }
+fn fmt_put_sci(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(2, i); }
+fn fmt_put_u64(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(3, i); }
+fn fmt_write_out(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(4, i); }
+fn getenv(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(5, i); }
+fn sys_accept(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(6, i); }
+fn sys_arena_poison(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(7, i); }
+fn sys_argc(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(8, i); }
+fn sys_argv(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(9, i); }
+fn sys_bind(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(10, i); }
+fn sys_bss(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(11, i); }
+fn sys_chmod(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(12, i); }
+fn sys_close(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(13, i); }
+fn sys_connect(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(14, i); }
+fn sys_exe_path(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(15, i); }
+fn sys_exit(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(16, i); }
+fn sys_f32_bits(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(17, i); }
+fn sys_f64_bits(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(18, i); }
+fn sys_file_id(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(19, i); }
+fn sys_getrandom(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(20, i); }
+fn sys_host_target(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(21, i); }
+fn sys_listen(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(22, i); }
+fn sys_memzero(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(23, i); }
+fn sys_mkdtemp(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(24, i); }
+fn sys_mmap(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(25, i); }
+fn sys_mprotect(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(26, i); }
+fn sys_munmap(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(27, i); }
+fn sys_net_close(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(28, i); }
+fn sys_net_read(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(29, i); }
+fn sys_net_write(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(30, i); }
+fn sys_open(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(31, i); }
+fn sys_read(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(32, i); }
+fn sys_rmdir(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(33, i); }
+fn sys_setsockopt_reuseaddr(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(34, i); }
+fn sys_setsockopt_timeo(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(35, i); }
+fn sys_socket(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(36, i); }
+fn sys_unlink(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(37, i); }
+fn sys_write(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(38, i); }
+fn system(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(39, i); }
+fn win32_CloseHandle(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(40, i); }
+fn win32_CreateFileA(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(41, i); }
+fn win32_DeleteFileA(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(42, i); }
+fn win32_GetCommandLineA(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(43, i); }
+fn win32_GetEnvironmentVariableA(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(44, i); }
+fn win32_GetProcAddress(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(45, i); }
+fn win32_GetStdHandle(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(46, i); }
+fn win32_LoadLibraryA(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(47, i); }
+fn win32_ReadFile(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(48, i); }
+fn win32_VirtualAlloc(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(49, i); }
+fn win32_VirtualFree(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(50, i); }
+fn win32_VirtualProtect(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(51, i); }
+fn win32_WriteFile(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(52, i); }
+fn win_call10_i32(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(53, i); }
+fn win_call5(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(54, i); }
+fn win_call5_i32(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(55, i); }
+fn win_fd_handle(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(56, i); }
+fn win_io_len(x: i32) -> i32 { let mut i: i32 = 0; while i < x { i = i + 2; } return digits(57, i); }
+
+fn main() {
+    let mut t: i32 = 0;
+    t = t * 3 % 1000003 + fmt_print_f64(3);
+    t = t * 3 % 1000003 + fmt_put_fixed6(3);
+    t = t * 3 % 1000003 + fmt_put_sci(3);
+    t = t * 3 % 1000003 + fmt_put_u64(3);
+    t = t * 3 % 1000003 + fmt_write_out(3);
+    t = t * 3 % 1000003 + getenv(3);
+    t = t * 3 % 1000003 + sys_accept(3);
+    t = t * 3 % 1000003 + sys_arena_poison(3);
+    t = t * 3 % 1000003 + sys_argc(3);
+    t = t * 3 % 1000003 + sys_argv(3);
+    t = t * 3 % 1000003 + sys_bind(3);
+    t = t * 3 % 1000003 + sys_bss(3);
+    t = t * 3 % 1000003 + sys_chmod(3);
+    t = t * 3 % 1000003 + sys_close(3);
+    t = t * 3 % 1000003 + sys_connect(3);
+    t = t * 3 % 1000003 + sys_exe_path(3);
+    t = t * 3 % 1000003 + sys_exit(3);
+    t = t * 3 % 1000003 + sys_f32_bits(3);
+    t = t * 3 % 1000003 + sys_f64_bits(3);
+    t = t * 3 % 1000003 + sys_file_id(3);
+    t = t * 3 % 1000003 + sys_getrandom(3);
+    t = t * 3 % 1000003 + sys_host_target(3);
+    t = t * 3 % 1000003 + sys_listen(3);
+    t = t * 3 % 1000003 + sys_memzero(3);
+    t = t * 3 % 1000003 + sys_mkdtemp(3);
+    t = t * 3 % 1000003 + sys_mmap(3);
+    t = t * 3 % 1000003 + sys_mprotect(3);
+    t = t * 3 % 1000003 + sys_munmap(3);
+    t = t * 3 % 1000003 + sys_net_close(3);
+    t = t * 3 % 1000003 + sys_net_read(3);
+    t = t * 3 % 1000003 + sys_net_write(3);
+    t = t * 3 % 1000003 + sys_open(3);
+    t = t * 3 % 1000003 + sys_read(3);
+    t = t * 3 % 1000003 + sys_rmdir(3);
+    t = t * 3 % 1000003 + sys_setsockopt_reuseaddr(3);
+    t = t * 3 % 1000003 + sys_setsockopt_timeo(3);
+    t = t * 3 % 1000003 + sys_socket(3);
+    t = t * 3 % 1000003 + sys_unlink(3);
+    t = t * 3 % 1000003 + sys_write(3);
+    t = t * 3 % 1000003 + system(3);
+    t = t * 3 % 1000003 + win32_CloseHandle(3);
+    t = t * 3 % 1000003 + win32_CreateFileA(3);
+    t = t * 3 % 1000003 + win32_DeleteFileA(3);
+    t = t * 3 % 1000003 + win32_GetCommandLineA(3);
+    t = t * 3 % 1000003 + win32_GetEnvironmentVariableA(3);
+    t = t * 3 % 1000003 + win32_GetProcAddress(3);
+    t = t * 3 % 1000003 + win32_GetStdHandle(3);
+    t = t * 3 % 1000003 + win32_LoadLibraryA(3);
+    t = t * 3 % 1000003 + win32_ReadFile(3);
+    t = t * 3 % 1000003 + win32_VirtualAlloc(3);
+    t = t * 3 % 1000003 + win32_VirtualFree(3);
+    t = t * 3 % 1000003 + win32_VirtualProtect(3);
+    t = t * 3 % 1000003 + win32_WriteFile(3);
+    t = t * 3 % 1000003 + win_call10_i32(3);
+    t = t * 3 % 1000003 + win_call5(3);
+    t = t * 3 % 1000003 + win_call5_i32(3);
+    t = t * 3 % 1000003 + win_fd_handle(3);
+    t = t * 3 % 1000003 + win_io_len(3);
+    print(t);
+    print(1.5); // the float formatter and print still reach the system
+}

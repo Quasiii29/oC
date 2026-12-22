@@ -856,6 +856,18 @@ main returns nothing or an integer, the exit status of the program|fn main() -> 
 MAINS
 rm -rf "$WORK"
 
+echo "=== std/sys: loaded with every native program, so it takes no name a program may use ==="
+TOTAL=$((TOTAL + 1))
+got="$(grep -HnE '^(extern |unsafe )*(fn|struct|enum|let) ' std/sys/*.oc | grep -vE ' (fn|struct|enum|let) __|:(fn|struct|enum|let) __' || true)"
+if [ -z "$got" ]; then
+  echo "  [PASS] every name in std/sys starts with __"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] names in std/sys without __:"
+  echo "$got"
+  exit 1
+fi
+
 echo "=== Native: a loop with more than 1,024 break statements ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
