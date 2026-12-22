@@ -399,8 +399,7 @@ fn same_signature(a: *mut AstNode, b: *mut AstNode) -> bool {
 // A function with a body, a struct and a constant may not share a name; each repeat is
 // reported against the first. The names seen so far are hashed (#160).
 // A forward declaration has the types of the definition: calls follow whichever comes first, and
-// native code would pass an i32 parameter a pointer. The native runtime (std/sys) is left out: on
-// the C backend its functions have no oC definition to compare with.
+// native code would pass an i32 parameter a pointer.
 fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -445,16 +444,13 @@ fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
         if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) {
             let def: *mut AstNode = find_decl(seen, root, d.tok.slice, NODE_FN);
             if def != (0).as(*mut AstNode) && !same_signature(d, def) {
-                let f: i32 = srcmap_file(m, def.tok.line);
-                if f < 0 || !contains(m.path[f.as(usize)], "std/sys/") {
-                    print_src_loc(m, d.tok);
-                    print_str_raw("error: '");
-                    print_str_raw(d.tok.slice);
-                    print_str_raw("' is declared here with other types than it is defined with at ");
-                    print_src_pos(m, def.tok);
-                    print_str_raw("\n");
-                    ok = false;
-                }
+                print_src_loc(m, d.tok);
+                print_str_raw("error: '");
+                print_str_raw(d.tok.slice);
+                print_str_raw("' is declared here with other types than it is defined with at ");
+                print_src_pos(m, def.tok);
+                print_str_raw("\n");
+                ok = false;
             }
         }
         d = d.next;

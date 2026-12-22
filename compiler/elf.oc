@@ -2273,6 +2273,18 @@ fn ng_emit_struct_init_at(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut 
     }
 }
 
+// The runtime's definition (std/sys) of the function programs call `name`: __oc_<name>, or null.
+fn ng_runtime_fn(ng: *mut NativeGen, name: string) -> *mut AstNode {
+    let mut full: [64]u8 = [0];
+    let prefix: string = "__oc_";
+    if name.len > 59 { return (0).as(*mut AstNode); }
+    let mut i: usize = 0;
+    while i < 5 { full[i] = prefix[i]; i = i + 1; }
+    i = 0;
+    while i < name.len { full[i + 5] = name[i]; i = i + 1; }
+    return find_fn_def(ng.decls, ng.root, full[0..name.len + 5]);
+}
+
 // Declared type of parameter `idx` of function `fn_name` ("" if unknown).
 fn ng_fn_param_type(ng: *mut NativeGen, fn_name: string, idx: usize) -> string {
     let decl: *mut AstNode = find_decl(ng.decls, ng.root, fn_name, NODE_FN);
@@ -4145,7 +4157,18 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             }
         }
 
-        let fn_name: string = expr.tok.slice;
+        // A function of the program comes first, whatever its name: a system call only runs for a
+        // name the program does not define. The runtime (std/sys) defines getenv as __oc_getenv
+        // and uses system calls as __oc_sys_exit, so that no program changes what it calls.
+        let mut callee: string = expr.tok.slice;
+        let mut fn_name: string = ""; // the system call or import, if the call is one
+        if find_fn_def(ng.decls, ng.root, callee) == (0).as(*mut AstNode) {
+            let mut plain: string = callee;
+            if starts_with(callee, "__oc_") { plain = callee[5..callee.len]; }
+            let runtime: *mut AstNode = ng_runtime_fn(ng, plain);
+            if runtime != (0).as(*mut AstNode) { callee = runtime.tok.slice; }
+            else { fn_name = plain; }
+        }
         let mut is_sys: bool = false;
         let mut sys_nr: u32 = 0;
         if str_eq(fn_name, "sys_read") { is_sys = true; sys_nr = 0; }
@@ -4314,7 +4337,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             elf_append_u32(code, 0);
             ng_emit_call(ng, code, "__win_call");
             // A 32-bit result (BOOL, DWORD) leaves the upper half of %rax undefined.
-            let ret_t: string = ng_find_fn_ret_type(ng, fn_name);
+            let ret_t: string = ng_find_fn_ret_type(ng, callee);
             if str_eq(ret_t, "i32") {
                 buf_append_u8(code, 72); buf_append_u8(code, 99); buf_append_u8(code, 192); // movslq %eax, %rax
             } else if str_eq(ret_t, "u32") {
@@ -4323,13 +4346,6 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
 
-        // The runtime's getenv and system are __oc_getenv and __oc_system: a program that never
-        // declared them may use the names for its own functions and structs (#195).
-        let mut callee: string = fn_name;
-        if find_fn_def(ng.decls, ng.root, fn_name) == (0).as(*mut AstNode) {
-            if str_eq(fn_name, "getenv") { callee = "__oc_getenv"; }
-            if str_eq(fn_name, "system") { callee = "__oc_system"; }
-        }
         ng_add_fixup(ng, code.len, callee, false);
         buf_append_u8(code, 232); // call rel32
         elf_append_u32(code, 0);
@@ -4906,7 +4922,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                     // The formatter is oC code (std/sys/float.oc), shared with the C backend.
                     ng_emit_expr_as(ng, code, data, arg, "f64");
                     buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 199); // mov %rax, %rdi
-                    ng_emit_call(ng, code, "fmt_print_f64");
+                    ng_emit_call(ng, code, "__oc_fmt_print_f64");
                     return;
                 }
                 if str_eq(arg_t, "bool") {
