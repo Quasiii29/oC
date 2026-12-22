@@ -1,0 +1,4 @@
+fn main() {
+    let p: *mut [2]i32 = &mut [1, 2];
+    print(p[0]);
+}

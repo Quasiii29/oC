@@ -1,0 +1,7 @@
+// A string of the bytes in a temporary points into it.
+struct T { b: [16]u8, n: i32 }
+
+fn mk() -> T { return T { b: [65, 66, 67, 68], n: 1 }; }
+fn dangling() -> string { return mk().b[0..4]; }
+
+fn main() { print(dangling()); }

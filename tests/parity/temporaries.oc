@@ -1,0 +1,36 @@
+// A temporary (the value of a call or a literal) has an address until its block ends.
+struct B { v: [8]i32, n: i32 }
+struct T { b: [16]u8, n: i32 }
+
+fn mk(n: i32) -> B { return B { v: [n, n, n], n: n }; }
+fn text(c: u8) -> T { return T { b: [c, c, c, c], n: 1 }; }
+fn total(b: *B) -> i32 { return b.v[0] + b.n; }
+fn bump(b: *mut B) -> *mut B { b.n = b.n + 1; return b; }
+fn num(n: i32) -> i32 { print(n); return n; }
+fn show(a: i32, b: *B) { print(a * 100 + total(b)); }
+
+fn main() {
+    print(total(&mk(4)));
+    print(total(&B { v: [5], n: 6 }));
+    let p: *mut B = &mut mk(7);
+    let q: *mut B = bump(&mut mk(1));
+    let e: *mut i32 = &mut mk(9).v[2];
+    let mut other: B = mk(3);
+    other = mk(other.n);
+    print(p.n);
+    print(q.n);
+    print(*e);
+    let s: string = text(65).b[0..4];
+    let t: string = text(66).b[0..2];
+    print(s);
+    print(t);
+    show(num(1), &B { v: [num(2)], n: num(3) }); // left to right
+    let same: bool = other.n == 3 && total(&B { v: [1], n: 2 }) == 3;
+    if same { print("literal"); }
+    let mut i: i32 = 0;
+    while i < 2 {
+        let r: *B = &mk(i);
+        print(r.n);
+        i = i + 1;
+    }
+}

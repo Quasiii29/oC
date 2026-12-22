@@ -1,0 +1,7 @@
+// So is the value of a call.
+struct B { v: [8]i32, n: i32 }
+
+fn mk() -> B { return B { v: [5], n: 5 }; }
+fn dangling() -> &mut i32 { return &mut mk().v[2]; }
+
+fn main() { print(*dangling()); }

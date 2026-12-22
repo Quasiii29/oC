@@ -168,6 +168,7 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     }
     if x.tag == NODE_STRUCT_INIT {
         if str_eq(x.tok.slice, "__Slice") { return str_concat(e.arena, "[]", x.type_name); }
+        if x.type_name.len == 0 { return x.tok.slice; }
     }
     return "";
 }
@@ -392,11 +393,21 @@ fn dz_operand_done(e: *mut Errs, before: *mut AstNode, first: *mut AstNode, last
     e.pre = dz_append(e.pre, hoisted);
 }
 
-// Evaluating x later gives the same value: a literal, a variable nothing has the address of, or
-// a field or an address of one.
+// Evaluating x later gives the same value, and nobody can tell: a literal, a variable nothing has
+// the address of, a field or an address of one, or a struct or array literal of these.
 fn dz_stable(e: *mut Errs, x: *mut AstNode) -> bool {
     if x == (0).as(*mut AstNode) { return true; }
     if x.tag == NODE_STRING || x.tag == NODE_BOOL || x.tag == NODE_FLOAT || is_untyped_int(x) { return true; }
+    if x.tag == NODE_STRUCT_INIT || x.tag == NODE_ARRAY_INIT {
+        let mut el: *mut AstNode = x.left;
+        while el != (0).as(*mut AstNode) {
+            let mut v: *mut AstNode = el;
+            if x.tag == NODE_STRUCT_INIT { v = el.left; }
+            if !dz_stable(e, v) { return false; }
+            el = el.next;
+        }
+        return true;
+    }
     let mut p: *mut AstNode = x;
     if x.tag == NODE_ADDRESS_OF { p = x.left; }
     while p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS {
@@ -441,10 +452,12 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
             let held: *mut AstNode = e.pre;
             e.pre = (0).as(*mut AstNode);
             dz_expr(e, x.right);
-            if e.pre != (0).as(*mut AstNode) { // hoisted statements would run before the left side decides
-                dz_err(e, x.tok, "try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call (they would run even when the left side decides the result): compute the value first", "", "");
+            let mut h: *mut AstNode = e.pre;
+            while h != (0).as(*mut AstNode) && h.tag == NODE_LET && dz_stable(e, h.left) { h = h.next; }
+            if h != (0).as(*mut AstNode) { // hoisted statements would run before the left side decides
+                dz_err(e, x.tok, "try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call, or taking its address (they would run even when the left side decides the result): compute the value first", "", "");
             }
-            e.pre = held;
+            e.pre = dz_append(held, e.pre);
             return;
         }
     }
@@ -588,6 +601,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
         return;
     }
     dz_expr(e, x.left);
+    if x.tag == NODE_ADDRESS_OF { dz_name_temp(e, x.left); } // a variable: the checkers follow it
     if x.right != (0).as(*mut AstNode) {
         let before: *mut AstNode = dz_operand(e);
         dz_expr(e, x.right);
@@ -1303,7 +1317,7 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     if s.tag == NODE_WHILE {
         dz_expr(e, s.left);
         if e.pre != (0).as(*mut AstNode) {
-            dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call (it is evaluated again on every iteration): compute the value in the loop body", "", "");
+            dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call, or taking the address of one or of a literal (it is evaluated again on every iteration): compute the value in the loop body", "", "");
         }
         if s.right != (0).as(*mut AstNode) { s.right.left = dz_stmts(e, s.right.left); }
         return s;
@@ -1614,6 +1628,10 @@ fn dz_name_temp(e: *mut Errs, place: *mut AstNode) {
     let mut p: *mut AstNode = place;
     while p != (0).as(*mut AstNode) && (p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX) { p = p.left; }
     if p == (0).as(*mut AstNode) || p.tag == NODE_IDENT || p.tag == NODE_DEREF || p.tag == NODE_ADDRESS_OF { return; }
+    if p.tag == NODE_ARRAY_INIT || is_untyped_int(p) { // the variable would need a type
+        dz_err(e, p.tok, "cannot take the address of a literal: store it in a variable first", "", "");
+        return;
+    }
     let t: string = dz_type_of(e, p);
     if !starts_with(t, "*") && !starts_with(t, "&") { dz_hoist(e, p); }
 }
@@ -1661,8 +1679,10 @@ fn dz_lower_index(e: *mut Errs, x: *mut AstNode) {
 fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     let bt: string = dz_type_of(e, x.left);
     let elem: string = dz_elem_type(bt);
-    if elem.len == 0 { return; }
-    if str_eq(elem, "u8") { return; } // a string: both backends slice it
+    if elem.len == 0 || str_eq(elem, "u8") { // a string or bytes: both backends slice it
+        if !str_eq(bt, "string") && x.left.tag != NODE_CALL { dz_name_temp(e, x.left); } // bytes in a temporary
+        return;
+    }
     let n: string = dz_array_len(bt);
     let is_slice: bool = dz_is_slice_type(bt);
     let mut is_ptr: bool = starts_with(bt, "*") || starts_with(bt, "&");
