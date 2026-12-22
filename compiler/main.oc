@@ -199,6 +199,40 @@ fn is_std_path(arena: *mut Arena, path: string) -> bool {
     return false;
 }
 
+// The path without "." and "dir/..", for a file that does not exist yet: only its name tells it.
+fn plain_path(arena: *mut Arena, path: string) -> string {
+    let key: MutBytes = arena_bytes(arena, path.len + 1);
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    if path.len > 0 {
+        if is_path_sep(path[0]) { bytes_set(key, 0, 47); n = 1; }
+    }
+    let root: usize = n;
+    let mut fixed: usize = n; // the root, or leading ".." parts, which a later ".." cannot remove
+    while i < path.len {
+        let start: usize = i;
+        while i < path.len && !is_path_sep(path[i]) { i = i + 1; }
+        let part: string = path[start..i];
+        i = i + 1;
+        if part.len == 0 || str_eq(part, ".") { continue; }
+        let up: bool = str_eq(part, "..");
+        if up && n > fixed {
+            while n > fixed && bytes_get(key, n - 1) != 47 { n = n - 1; }
+            if n > fixed { n = n - 1; } // the separator before it
+            continue;
+        }
+        if n > root { bytes_set(key, n, 47); n = n + 1; }
+        let mut j: usize = 0;
+        while j < part.len {
+            bytes_set(key, n, part[j]);
+            n = n + 1;
+            j = j + 1;
+        }
+        if up { fixed = n; }
+    }
+    return bytes_view(bytes_sub(key, 0, n));
+}
+
 fn load_module_recursive(
     path: string,
     base_dir: string,
@@ -226,7 +260,9 @@ fn load_module_recursive(
                 i = i + 1;
             }
             // that text again, imported by another module and not saved to its file yet
-            if !from_mem && !id.exists && str_eq(cand, loader.main_path) { return true; }
+            if !from_mem && !id.exists && loader.main_path.len > 0 {
+                if str_eq(plain_path(arena, cand), plain_path(arena, loader.main_path)) { return true; }
+            }
             if from_mem {
                 bytes = loader.main_src.len.as(i64);
             } else {
