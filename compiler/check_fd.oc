@@ -330,7 +330,7 @@ fn is_neg_one_node(n: *mut AstNode) -> bool {
 // 'name', or for a compiler temporary the expression it holds the value of.
 fn print_fd_name(name: string) {
     if starts_with(name, "__tmp") {
-        print_str_raw("(a value opened earlier in this statement)");
+        print_str_raw("(a temporary)");
         return;
     }
     if starts_with(name, "__") {
@@ -568,6 +568,9 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
     if expr.tag == NODE_BINARY || expr.tag == NODE_INDEX {
         if !fd_eval_expr(ctx, st, expr.left, check) { return false; }
         return fd_eval_expr(ctx, st, expr.right, check);
+    }
+    if expr.tag == NODE_ADDRESS_OF && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_IDENT && starts_with(expr.left.tok.slice, "__tmp") {
+        return true; // &open(): the descriptor stays in the temporary, a variable like any other
     }
     if expr.tag == NODE_UNARY || expr.tag == NODE_DEREF || expr.tag == NODE_CAST || expr.tag == NODE_ADDRESS_OF {
         return fd_eval_expr(ctx, st, expr.left, check);
