@@ -107,7 +107,7 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
 
         <h3>Identifiers</h3>
         <p>
-          Identifiers designate variable names, function names, parameter names, struct identifiers, and field names. An identifier begins with an ASCII letter (<code>a-z</code>, <code>A-Z</code>) or underscore (<code>_</code>), followed by zero or more ASCII letters, digits (<code>0-9</code>), or underscores. A variable name cannot start with <code>__</code>: those names are reserved for the compiler's own temporaries.
+          Identifiers designate variable names, function names, parameter names, struct identifiers, and field names. An identifier begins with an ASCII letter (<code>a-z</code>, <code>A-Z</code>) or underscore (<code>_</code>), followed by zero or more ASCII letters, digits (<code>0-9</code>), or underscores. The name of a variable, parameter, function, struct or enum cannot start with <code>__</code>: those names are reserved for the compiler and its runtime. An <code>extern fn</code> can have such a name, as some C functions do.
         </p>
 
         <h3>Integer Literals</h3>

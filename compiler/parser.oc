@@ -660,10 +660,19 @@ fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
 
 extern fn parse_stmt(p: *mut Parser) -> *mut AstNode;
 
+// Names starting with __ belong to the compiler, which makes such variables and types, and to the
+// runtime in std/sys: a program with its own __oc_sys_read would replace what std calls.
+fn parser_check_name(p: *mut Parser, name: Token) {
+    if !starts_with(name.slice, "__") || in_std_module(p.srcmap, name) { return; }
+    parser_error(p, name, "error: names starting with __ are reserved for the compiler:");
+    p.has_error = true;
+}
+
 // enum Name { A, B, C }
 fn parse_enum_decl(p: *mut Parser) -> *mut AstNode {
     parser_expect(p, TOK_ENUM);
     let name: Token = parser_expect(p, TOK_IDENT);
+    parser_check_name(p, name);
     let node: *mut AstNode = ast_alloc_node(p.arena, NODE_ENUM, name);
     parser_expect(p, TOK_LBRACE);
     let mut last: *mut AstNode = (0).as(*mut AstNode);
@@ -698,7 +707,9 @@ fn parse_match_stmt(p: *mut Parser) -> *mut AstNode {
         }
         if p.current.tag == TOK_LPAREN { // Ok(v) / Err(e)
             parser_advance(p);
-            arm.type_name = parser_expect(p, TOK_IDENT).slice;
+            let bound: Token = parser_expect(p, TOK_IDENT);
+            parser_check_name(p, bound);
+            arm.type_name = bound.slice;
             parser_expect(p, TOK_RPAREN);
         }
         parser_expect(p, TOK_FATARROW);
@@ -769,10 +780,7 @@ fn parse_let_stmt(p: *mut Parser) -> *mut AstNode {
         is_mut = true;
     }
     let mut name_tok: Token = parser_expect(p, TOK_IDENT);
-    if starts_with(name_tok.slice, "__") { // the compiler's own temporaries (try / catch) use them
-        parser_error(p, name_tok, "error: names starting with __ are reserved for the compiler:");
-        p.has_error = true;
-    }
+    parser_check_name(p, name_tok);
     if is_mut {
         name_tok.tag = TOK_MUT;
     }
@@ -869,7 +877,9 @@ fn parse_for_stmt(p: *mut Parser) -> *mut AstNode {
         parser_advance(p);
         v2 = parser_expect(p, TOK_IDENT);
         has_v2 = true;
+        parser_check_name(p, v2);
     }
+    parser_check_name(p, v1);
     parser_expect(p, TOK_IN);
     let prev_allow: bool = p.allow_struct_init;
     p.allow_struct_init = false;
@@ -986,6 +996,7 @@ fn parse_stmt(p: *mut Parser) -> *mut AstNode {
 
 fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
     let name_tok: Token = parser_expect(p, TOK_IDENT);
+    parser_check_name(p, name_tok);
     let mut gparams: *mut AstNode = (0).as(*mut AstNode);
     if p.current.tag == TOK_LT { gparams = parse_generic_params(p); }
     parser_expect(p, TOK_LBRACE);
@@ -1076,6 +1087,13 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
         fn_node.left = first_param;
         fn_node.right = (0).as(*mut AstNode);
         return fn_node;
+    }
+
+    parser_check_name(p, name_tok); // not for an extern fn: C libraries have such names
+    let mut prm: *mut AstNode = first_param;
+    while prm != (0).as(*mut AstNode) {
+        parser_check_name(p, prm.tok);
+        prm = prm.next;
     }
 
     let body: *mut AstNode = parse_block(p);
