@@ -63,6 +63,7 @@ struct SourceMap {
     count: usize,
     first_line: [1024]u32, // line of the combined source where file i starts
     path: [1024]string,
+    std: [1024]bool, // file i belongs to the standard library
 }
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.
@@ -253,10 +254,7 @@ fn print_src_loc(m: *SourceMap, tok: Token) {
 // found next to the compiler).
 fn in_std_module(m: *SourceMap, tok: Token) -> bool {
     let f: i32 = srcmap_file(m, tok.line);
-    if f < 0 { return false; }
-    let path: string = m.path[f.as(usize)];
-    if starts_with(path, "std/") { return true; }
-    return contains(path, "/std/");
+    return f >= 0 && m.std[f.as(usize)];
 }
 
 // Explicit modular arithmetic: wrapping_add / wrapping_sub / wrapping_mul(a, b) wrap at the

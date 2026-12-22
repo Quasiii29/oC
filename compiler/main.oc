@@ -60,7 +60,7 @@ fn is_safe_path(s: string, allow_backslash: bool) -> bool {
     return true;
 }
 
-struct FileId { dev: u64, num: u64 }
+struct FileId { exists: bool, dev: u64, num: u64 }
 
 struct ModuleLoader {
     visited: [1024]FileId, // every file loaded so far
@@ -172,18 +172,31 @@ fn module_candidate(arena: *mut Arena, k: usize, path: string, base_dir: string,
     return str_concat(arena, str_concat(arena, exe_dir, "../../"), path);
 }
 
-// The file a path leads to, 0 for num if there is none (or the file system does not number its
-// files). Names cannot tell: one file has an absolute and a relative path, and lnk/../a.oc is not
+// The file a path leads to; num is 0 if the file system does not number its files. Names cannot tell: one file has an absolute and a relative path, and lnk/../a.oc is not
 // a.oc if lnk is a symlink.
 fn file_id(path: string) -> FileId {
     let mut id: [2]u64 = [0];
+    let mut rc: i32 = -1;
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
     if cstr_path_buf(path, pb) {
         // pb holds a NUL-terminated path validated by cstr_path_buf; id is 2 writable u64
-        unsafe { let _ = sys_file_id(bytes_view(pb).ptr, (&mut id).as(*mut u64)); }
+        unsafe { rc = sys_file_id(bytes_view(pb).ptr, (&mut id).as(*mut u64)); }
     }
-    return FileId { dev: id[0], num: id[1] };
+    return FileId { exists: rc == 0, dev: id[0], num: id[1] };
+}
+
+// Whether `path` is a file of the standard library: below a directory std with sys/linux.oc in it.
+// The name of the directory is not enough, a program may be in /home/me/std/app.
+fn is_std_path(arena: *mut Arena, path: string) -> bool {
+    let mut i: usize = 0;
+    while i + 4 <= path.len {
+        if str_eq(path[i..i + 3], "std") && is_path_sep(path[i + 3]) && (i == 0 || is_path_sep(path[i - 1])) {
+            if file_id(str_concat(arena, path[0..i + 4], "sys/linux.oc")).exists { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
 }
 
 fn load_module_recursive(
@@ -198,7 +211,7 @@ fn load_module_recursive(
     let mut too_large: bool = false;
     let mut resolved_path: string = path;
     let mut shown_path: string = path; // name used in diagnostics
-    let mut id: FileId = FileId { dev: 0, num: 0 };
+    let mut id: FileId = FileId { exists: false, dev: 0, num: 0 };
     // The text of the file being checked comes from memory (an editor's unsaved buffer);
     // its imports resolve from P's directory, as for the file itself.
     let from_mem: bool = loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path);
@@ -303,6 +316,7 @@ fn load_module_recursive(
 
     loader.map.first_line[loader.map.count] = loader.lines + 1;
     loader.map.path[loader.map.count] = arena_dup_str(arena, shown_path);
+    loader.map.std[loader.map.count] = is_std_path(arena, resolved_path);
     loader.map.count = loader.map.count + 1;
     let mut nl: usize = 0;
     while nl < src.len {
@@ -1119,10 +1133,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
 
     let mut loader: ModuleLoader = ModuleLoader {
-        visited: [FileId { dev: 0, num: 0 }],
+        visited: [FileId { exists: false, dev: 0, num: 0 }],
         visited_count: 0,
         file_buf: arena_bytes(&mut arena, 2097151),
-        map: SourceMap { count: 0, first_line: [0], path: [""] },
+        map: SourceMap { count: 0, first_line: [0], path: [""], std: [false] },
         lines: 0,
         main_path: "",
         main_src: "",
