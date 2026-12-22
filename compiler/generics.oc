@@ -18,8 +18,7 @@ import "compiler/validate.oc";
 // -------------------------------------------------------------
 
 struct Generics {
-    tmpl: [256]*mut AstNode,  // NODE_GENERIC templates
-    tmpl_count: usize,
+    tmpl: *mut AstNode,       // NODE_GENERIC templates, linked by next
     inst_name: [1024]string,  // mangled name of each instantiation
     inst_tmpl: [1024]string,  // template it came from
     inst_args: [1024]string,  // its type arguments, canonical, comma-separated
@@ -132,13 +131,12 @@ fn gx_join(g: *mut Generics, args: GArgs) -> string {
 }
 
 fn gx_template(g: *mut Generics, name: string) -> *mut AstNode {
-    let mut i: usize = 0;
-    while i < g.tmpl_count {
-        let t: *mut AstNode = g.tmpl[i]; // (through a local: the C backend reads g.tmpl[i].tok as a value)
+    let mut t: *mut AstNode = g.tmpl;
+    while t != (0).as(*mut AstNode) {
         if str_eq(t.tok.slice, name) { return t; }
-        i = i + 1;
+        t = t.next;
     }
-    return (0).as(*mut AstNode);
+    return t;
 }
 
 fn gx_count(list: *mut AstNode) -> usize {
@@ -571,10 +569,13 @@ fn gx_infer(g: *mut Generics, v: *mut Validator, t: *mut AstNode, call: *mut Ast
     return r;
 }
 
-fn gx_add_var(v: *mut Validator, name: string, t: string) {
-    if v.vars_count >= 512 { return; }
+fn gx_add_var(g: *mut Generics, v: *mut Validator, tok: Token, t: string) {
+    if v.vars_count >= 512 {
+        if g.ok { gx_err(g, tok, "compiler limit: more than 512 parameters and variables in one function", ""); }
+        return;
+    }
     v.vars[v.vars_count] = VarInfo {
-        name: name,
+        name: tok.slice,
         type_name: t,
         scope_depth: 1,
         is_stack_local: true,
@@ -652,7 +653,7 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
         if cur.tag == NODE_LET {
             let mut var_t: string = cur.type_name; // (not `t`: the C backend keys local types by name per function)
             if var_t.len == 0 { var_t = validator_expr_type(v, cur.left); }
-            gx_add_var(v, cur.tok.slice, var_t);
+            gx_add_var(g, v, cur.tok, var_t);
         }
         cur = cur.next;
     }
@@ -666,6 +667,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
     g.root = root;
     g.ok = true;
     // Take the templates out of the program.
+    let mut first_tmpl: *mut AstNode = (0).as(*mut AstNode);
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
     let mut d: *mut AstNode = root.left;
     while d != (0).as(*mut AstNode) {
@@ -673,9 +675,10 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         if d.tag == NODE_GENERIC {
             if gx_template(g, d.tok.slice) != (0).as(*mut AstNode) {
                 gx_err(g, d.tok, "generic defined twice: ", d.tok.slice);
-            } else if g.tmpl_count < 256 {
-                g.tmpl[g.tmpl_count] = d;
-                g.tmpl_count = g.tmpl_count + 1;
+            } else {
+                d.next = first_tmpl;
+                first_tmpl = d;
+                g.tmpl = d;
             }
             if prev == (0).as(*mut AstNode) { root.left = nxt; } else { prev.next = nxt; }
         } else {
@@ -684,13 +687,12 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         d = nxt;
     }
     g.last = prev;
-    let mut i: usize = 0;
-    while i < g.tmpl_count {
-        let t: *mut AstNode = g.tmpl[i];
+    let mut t: *mut AstNode = g.tmpl;
+    while t != (0).as(*mut AstNode) {
         if program_find_fn(root, t.tok.slice) != (0).as(*mut AstNode) {
             gx_err(g, t.tok, "a generic and an ordinary function share the name ", t.tok.slice);
         }
-        i = i + 1;
+        t = t.next;
     }
     let mut v: Validator = Validator {
         fx: (0).as(*mut FnEffects),
@@ -735,7 +737,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
             let mut prm: *mut AstNode = d.left;
             while prm != (0).as(*mut AstNode) {
                 prm.type_name = gx_resolve(g, prm.type_name, prm.tok);
-                gx_add_var(&mut v, prm.tok.slice, prm.type_name);
+                gx_add_var(g, &mut v, prm.tok, prm.type_name);
                 prm = prm.next;
             }
             if d.right != (0).as(*mut AstNode) { gx_walk(g, &mut v, d.right.left); }

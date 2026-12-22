@@ -978,8 +978,7 @@ struct PlaceInfo__oc {
 };
 
 struct Generics__oc {
-    AstNode__oc* tmpl__0[256];
-    size_t tmpl_count__0;
+    AstNode__oc* tmpl__0;
     oc_string inst_name__0[1024];
     oc_string inst_tmpl__0[1024];
     oc_string inst_args__0[1024];
@@ -1006,8 +1005,7 @@ struct GBind__oc {
 };
 
 struct Errs__oc {
-    AstNode__oc* enums__0[64];
-    size_t enum_count__0;
+    AstNode__oc* enums__0;
     Arena* arena__0;
     SourceMap__oc* m__0;
     AstNode__oc* root__0;
@@ -1866,7 +1864,7 @@ bool gx_bind__oc(GBind__oc* b__0, oc_string name__0, oc_string val__0);
 bool gx_unify__oc(Generics__oc* g__0, AstNode__oc* params__0, oc_string pat__0, oc_string con__0, GBind__oc* b__0);
 oc_string gx_arg_type__oc(Generics__oc* g__0, Validator__oc* v__0, AstNode__oc* arg__0);
 GArgs__oc gx_infer__oc(Generics__oc* g__0, Validator__oc* v__0, AstNode__oc* t__0, AstNode__oc* call__0);
-void gx_add_var__oc(Validator__oc* v__0, oc_string name__0, oc_string t__0);
+void gx_add_var__oc(Generics__oc* g__0, Validator__oc* v__0, Token__oc tok__0, oc_string t__0);
 void gx_walk__oc(Generics__oc* g__0, Validator__oc* v__0, AstNode__oc* n__0);
 bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m__0, Generics__oc* g__0);
 void dz_err__oc(Errs__oc* e__0, Token__oc tok__0, oc_string msg__0, oc_string name__0, oc_string tail__0);
@@ -1875,7 +1873,7 @@ int32_t dz_variant__oc(AstNode__oc* en__0, oc_string name__0);
 int64_t dz_bang__oc(oc_string t__0);
 oc_string dz_ok_type__oc(oc_string t__0);
 oc_string dz_err_type__oc(oc_string t__0);
-void dz_sym_add__oc(Errs__oc* e__0, oc_string name__0, oc_string t__0);
+void dz_sym_add__oc(Errs__oc* e__0, Token__oc at__0, oc_string name__0, oc_string t__0);
 oc_string dz_sym__oc(Errs__oc* e__0, oc_string name__0);
 oc_string dz_type_of__oc(Errs__oc* e__0, AstNode__oc* x__0);
 Token__oc dz_tok__oc(Token__oc at__0, uint32_t tag__0, oc_string text__0);
@@ -17477,15 +17475,14 @@ oc_string gx_join__oc(Generics__oc* g__0, GArgs__oc args__0) {
 }
 
 AstNode__oc* gx_template__oc(Generics__oc* g__0, oc_string name__0) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(g__0))->tmpl_count__0))) {
-    AstNode__oc* t__0 = __OC_AT((((__oc_notnull(g__0))->tmpl__0)), (i__0));
+    AstNode__oc* t__0 = ((__oc_notnull(g__0))->tmpl__0);
+    while (__OC_SEQ(t__0, !=, ((AstNode__oc*)(0)))) {
     if (str_eq(((((__oc_notnull(t__0))->tok__0)).slice__0), name__0)) {
     return t__0;
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
+    t__0 = ((__oc_notnull(t__0))->next__0);
     }
-    return ((AstNode__oc*)(0));
+    return t__0;
 }
 
 size_t gx_count__oc(AstNode__oc* list__0) {
@@ -17970,11 +17967,14 @@ GArgs__oc gx_infer__oc(Generics__oc* g__0, Validator__oc* v__0, AstNode__oc* t__
     return r__0;
 }
 
-void gx_add_var__oc(Validator__oc* v__0, oc_string name__0, oc_string t__0) {
+void gx_add_var__oc(Generics__oc* g__0, Validator__oc* v__0, Token__oc tok__0, oc_string t__0) {
     if (__OC_SEQ(((__oc_notnull(v__0))->vars_count__0), >=, ((size_t)512))) {
+    if (((__oc_notnull(g__0))->ok__0)) {
+    gx_err__oc(g__0, tok__0, (oc_string){ .ptr = (const uint8_t*)("compiler limit: more than 512 parameters and variables in one function"), .len = sizeof("compiler limit: more than 512 parameters and variables in one function") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
     return;
     }
-    __OC_AT((((__oc_notnull(v__0))->vars__0)), (((__oc_notnull(v__0))->vars_count__0))) = (VarInfo__oc){ .name__0 = name__0, .type_name__0 = t__0, .scope_depth__0 = ((uint32_t)1), .is_stack_local__0 = true, .is_mut__0 = true };
+    __OC_AT((((__oc_notnull(v__0))->vars__0)), (((__oc_notnull(v__0))->vars_count__0))) = (VarInfo__oc){ .name__0 = ((tok__0).slice__0), .type_name__0 = t__0, .scope_depth__0 = ((uint32_t)1), .is_stack_local__0 = true, .is_mut__0 = true };
     ((__oc_notnull(v__0))->vars_count__0) = __OC_ADD(((__oc_notnull(v__0))->vars_count__0), ((size_t)1));
 }
 
@@ -18068,7 +18068,7 @@ void gx_walk__oc(Generics__oc* g__0, Validator__oc* v__0, AstNode__oc* n__0) {
     if (__OC_SEQ(((var_t__0).len), ==, ((size_t)0))) {
     var_t__0 = validator_expr_type__oc(v__0, ((__oc_notnull(cur__0))->left__0));
     }
-    gx_add_var__oc(v__0, ((((__oc_notnull(cur__0))->tok__0)).slice__0), var_t__0);
+    gx_add_var__oc(g__0, v__0, ((__oc_notnull(cur__0))->tok__0), var_t__0);
     }
     cur__0 = ((__oc_notnull(cur__0))->next__0);
     }
@@ -18080,6 +18080,7 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     ((__oc_notnull(g__0))->m__0) = m__0;
     ((__oc_notnull(g__0))->root__0) = root__0;
     ((__oc_notnull(g__0))->ok__0) = true;
+    AstNode__oc* first_tmpl__0 = ((AstNode__oc*)(0));
     AstNode__oc* prev__0 = ((AstNode__oc*)(0));
     AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
@@ -18088,9 +18089,10 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     if (__OC_SEQ(gx_template__oc(g__0, ((((__oc_notnull(d__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0)))) {
     gx_err__oc(g__0, ((__oc_notnull(d__0))->tok__0), (oc_string){ .ptr = (const uint8_t*)("generic defined twice: "), .len = sizeof("generic defined twice: ") - 1 }, ((((__oc_notnull(d__0))->tok__0)).slice__0));
     }
-    else if (__OC_SEQ(((__oc_notnull(g__0))->tmpl_count__0), <, ((size_t)256))) {
-    __OC_AT((((__oc_notnull(g__0))->tmpl__0)), (((__oc_notnull(g__0))->tmpl_count__0))) = d__0;
-    ((__oc_notnull(g__0))->tmpl_count__0) = __OC_ADD(((__oc_notnull(g__0))->tmpl_count__0), ((size_t)1));
+    else {
+    ((__oc_notnull(d__0))->next__0) = first_tmpl__0;
+    first_tmpl__0 = d__0;
+    ((__oc_notnull(g__0))->tmpl__0) = d__0;
     }
     if (__OC_SEQ(prev__0, ==, ((AstNode__oc*)(0)))) {
     ((__oc_notnull(root__0))->left__0) = nxt__0;
@@ -18105,13 +18107,12 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     d__0 = nxt__0;
     }
     ((__oc_notnull(g__0))->last__0) = prev__0;
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(g__0))->tmpl_count__0))) {
-    AstNode__oc* t__0 = __OC_AT((((__oc_notnull(g__0))->tmpl__0)), (i__0));
+    AstNode__oc* t__0 = ((__oc_notnull(g__0))->tmpl__0);
+    while (__OC_SEQ(t__0, !=, ((AstNode__oc*)(0)))) {
     if (__OC_SEQ(program_find_fn__oc(root__0, ((((__oc_notnull(t__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0)))) {
     gx_err__oc(g__0, ((__oc_notnull(t__0))->tok__0), (oc_string){ .ptr = (const uint8_t*)("a generic and an ordinary function share the name "), .len = sizeof("a generic and an ordinary function share the name ") - 1 }, ((((__oc_notnull(t__0))->tok__0)).slice__0));
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
+    t__0 = ((__oc_notnull(t__0))->next__0);
     }
     Validator__oc v__0 = (Validator__oc){ .fx__0 = ((FnEffects__oc*)(0)), .program__0 = root__0, .ret_type__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .vars__0 = { (VarInfo__oc){ .name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth__0 = ((uint32_t)0), .is_stack_local__0 = false, .is_mut__0 = false } }, .vars_count__0 = ((size_t)0), .scope_depth__0 = ((uint32_t)1), .has_error__0 = false, .initializing_var__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap__0 = m__0, .fn_name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .gen__0 = g__0, .arena__0 = ((__oc_notnull(g__0))->arena__0), .fn_slot__0 = ((int32_t)(-(int64_t)1)), .param_count__0 = ((size_t)0), .std_fn__0 = false, .stmt_expr__0 = ((AstNode__oc*)(0)), .unsafe_depth__0 = ((uint32_t)0) };
     d__0 = ((__oc_notnull(root__0))->left__0);
@@ -18133,7 +18134,7 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     AstNode__oc* prm__0 = ((__oc_notnull(d__0))->left__0);
     while (__OC_SEQ(prm__0, !=, ((AstNode__oc*)(0)))) {
     ((__oc_notnull(prm__0))->type_name__0) = gx_resolve__oc(g__0, ((__oc_notnull(prm__0))->type_name__0), ((__oc_notnull(prm__0))->tok__0));
-    gx_add_var__oc((&(v__0)), ((((__oc_notnull(prm__0))->tok__0)).slice__0), ((__oc_notnull(prm__0))->type_name__0));
+    gx_add_var__oc(g__0, (&(v__0)), ((__oc_notnull(prm__0))->tok__0), ((__oc_notnull(prm__0))->type_name__0));
     prm__0 = ((__oc_notnull(prm__0))->next__0);
     }
     if (__OC_SEQ(((__oc_notnull(d__0))->right__0), !=, ((AstNode__oc*)(0)))) {
@@ -18156,15 +18157,14 @@ void dz_err__oc(Errs__oc* e__0, Token__oc tok__0, oc_string msg__0, oc_string na
 }
 
 AstNode__oc* dz_enum__oc(Errs__oc* e__0, oc_string name__0) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(e__0))->enum_count__0))) {
-    AstNode__oc* en__0 = __OC_AT((((__oc_notnull(e__0))->enums__0)), (i__0));
+    AstNode__oc* en__0 = ((__oc_notnull(e__0))->enums__0);
+    while (__OC_SEQ(en__0, !=, ((AstNode__oc*)(0)))) {
     if (str_eq(((((__oc_notnull(en__0))->tok__0)).slice__0), name__0)) {
     return en__0;
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
+    en__0 = ((__oc_notnull(en__0))->next__0);
     }
-    return ((AstNode__oc*)(0));
+    return en__0;
 }
 
 int32_t dz_variant__oc(AstNode__oc* en__0, oc_string name__0) {
@@ -18208,8 +18208,11 @@ oc_string dz_err_type__oc(oc_string t__0) {
     return trim(__oc_slice_str(t__0, __OC_ADD(({ __auto_type _v = (dz_bang__oc(t__0)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1)), ((t__0).len)));
 }
 
-void dz_sym_add__oc(Errs__oc* e__0, oc_string name__0, oc_string t__0) {
+void dz_sym_add__oc(Errs__oc* e__0, Token__oc at__0, oc_string name__0, oc_string t__0) {
     if (__OC_SEQ(((__oc_notnull(e__0))->sym_count__0), >=, ((size_t)512))) {
+    if (((__oc_notnull(e__0))->ok__0)) {
+    dz_err__oc(e__0, at__0, (oc_string){ .ptr = (const uint8_t*)("compiler limit: more than 512 parameters and variables in one function"), .len = sizeof("compiler limit: more than 512 parameters and variables in one function") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
+    }
     return;
     }
     __OC_AT((((__oc_notnull(e__0))->syms__0)), (((__oc_notnull(e__0))->sym_count__0))) = name__0;
@@ -18369,7 +18372,7 @@ AstNode__oc* dz_let__oc(Errs__oc* e__0, oc_string name__0, oc_string t__0, AstNo
     AstNode__oc* l__0 = ({ __auto_type __oc_arg93_0 = (((__oc_notnull(e__0))->arena__0)); __auto_type __oc_arg93_1 = (NODE_LET__oc); __auto_type __oc_arg93_2 = (dz_tok__oc(at__0, tag__0, name__0)); ast_alloc_node__oc(__oc_arg93_0, __oc_arg93_1, __oc_arg93_2); });
     ((__oc_notnull(l__0))->type_name__0) = t__0;
     ((__oc_notnull(l__0))->left__0) = init__0;
-    dz_sym_add__oc(e__0, name__0, t__0);
+    dz_sym_add__oc(e__0, at__0, name__0, t__0);
     return l__0;
 }
 
@@ -19546,7 +19549,7 @@ AstNode__oc* dz_stmt_in__oc(Errs__oc* e__0, AstNode__oc* s__0) {
     if (__OC_SEQ(((t__0).len), ==, ((size_t)0))) {
     t__0 = dz_type_of__oc(e__0, ((__oc_notnull(s__0))->left__0));
     }
-    dz_sym_add__oc(e__0, ((((__oc_notnull(s__0))->tok__0)).slice__0), t__0);
+    dz_sym_add__oc(e__0, ((__oc_notnull(s__0))->tok__0), ((((__oc_notnull(s__0))->tok__0)).slice__0), t__0);
     return s__0;
     }
     if (__OC_SEQ(((__oc_notnull(s__0))->tag__0), ==, NODE_ASSIGN__oc)) {
@@ -20216,7 +20219,7 @@ void dz_fn__oc(Errs__oc* e__0, AstNode__oc* f__0) {
     ((__oc_notnull(e__0))->sym_count__0) = ((size_t)0);
     AstNode__oc* p__0 = ((__oc_notnull(f__0))->left__0);
     while (__OC_SEQ(p__0, !=, ((AstNode__oc*)(0)))) {
-    dz_sym_add__oc(e__0, ((((__oc_notnull(p__0))->tok__0)).slice__0), ((__oc_notnull(p__0))->type_name__0));
+    dz_sym_add__oc(e__0, ((__oc_notnull(p__0))->tok__0), ((((__oc_notnull(p__0))->tok__0)).slice__0), ((__oc_notnull(p__0))->type_name__0));
     p__0 = ((__oc_notnull(p__0))->next__0);
     }
     ((__oc_notnull(((__oc_notnull(f__0))->right__0)))->left__0) = dz_stmts__oc(e__0, ((__oc_notnull(((__oc_notnull(f__0))->right__0)))->left__0));
@@ -20224,7 +20227,8 @@ void dz_fn__oc(Errs__oc* e__0, AstNode__oc* f__0) {
 }
 
 bool desugar_errors__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m__0) {
-    Errs__oc e__0 = (Errs__oc){ .enums__0 = { ((AstNode__oc*)(0)) }, .enum_count__0 = ((size_t)0), .arena__0 = arena__0, .m__0 = m__0, .root__0 = root__0, .ok__0 = true, .tmp_n__0 = ((uint32_t)0), .fn_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .syms__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_count__0 = ((size_t)0), .pre__0 = ((AstNode__oc*)(0)), .fns__0 = decl_index_empty__oc() };
+    Errs__oc e__0 = (Errs__oc){ .enums__0 = ((AstNode__oc*)(0)), .arena__0 = arena__0, .m__0 = m__0, .root__0 = root__0, .ok__0 = true, .tmp_n__0 = ((uint32_t)0), .fn_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .syms__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_count__0 = ((size_t)0), .pre__0 = ((AstNode__oc*)(0)), .fns__0 = decl_index_empty__oc() };
+    AstNode__oc* first_enum__0 = ((AstNode__oc*)(0));
     AstNode__oc* prev__0 = ((AstNode__oc*)(0));
     AstNode__oc* last__0 = ((AstNode__oc*)(0));
     AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
@@ -20234,9 +20238,10 @@ bool desugar_errors__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m_
     if (__OC_SEQ(dz_enum__oc((&(e__0)), ((((__oc_notnull(d__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0)))) {
     dz_err__oc((&(e__0)), ((__oc_notnull(d__0))->tok__0), (oc_string){ .ptr = (const uint8_t*)("enum defined twice: "), .len = sizeof("enum defined twice: ") - 1 }, ((((__oc_notnull(d__0))->tok__0)).slice__0), (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 });
     }
-    else if (__OC_SEQ(((e__0).enum_count__0), <, ((size_t)64))) {
-    __OC_AT((((e__0).enums__0)), (((e__0).enum_count__0))) = d__0;
-    ((e__0).enum_count__0) = __OC_ADD(((e__0).enum_count__0), ((size_t)1));
+    else {
+    ((__oc_notnull(d__0))->next__0) = first_enum__0;
+    first_enum__0 = d__0;
+    ((e__0).enums__0) = d__0;
     }
     if (__OC_SEQ(prev__0, ==, ((AstNode__oc*)(0)))) {
     ((__oc_notnull(root__0))->left__0) = nxt__0;
@@ -26137,7 +26142,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_20648_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_20652_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -32301,7 +32306,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err74__0).code__0), !=, ((uint64_t)0))) {
     __err75__0 = ((size_t)0);
     }
-    size_t __oc_discard_25715_25 = __err75__0;
+    size_t __oc_discard_25719_25 = __err75__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -32602,7 +32607,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err77__0 = ((size_t)0);
     }
     size_t n__0 = __err77__0;
-    bool __oc_discard_25970_9 = unlink_file(out_path__0);
+    bool __oc_discard_25974_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg334_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg334_1 = (shown__0); print_diags_json__oc(__oc_arg334_0, __oc_arg334_1); });
     arena_deinit((&(arena__0)));
@@ -32735,8 +32740,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_26103_9 = stderr_write(s__0);
-    __auto_type __oc_discard_26104_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_26107_9 = stderr_write(s__0);
+    __auto_type __oc_discard_26108_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -32813,7 +32818,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_26179_13 = unlink_file(vsix__0);
+    bool __oc_discard_26183_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
@@ -33235,7 +33240,7 @@ int main(int argc, char** argv) {
     }
     return ((int32_t)0);
     }
-    Generics__oc gen__0 = (Generics__oc){ .tmpl__0 = { ((AstNode__oc*)(0)) }, .tmpl_count__0 = ((size_t)0), .inst_name__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_tmpl__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_args__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_site__0 = { (Token__oc){ .tag__0 = ((uint32_t)0), .slice__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .line__0 = ((uint32_t)0), .col__0 = ((uint32_t)0) } }, .inst_count__0 = ((size_t)0), .arena__0 = (&(arena__0)), .m__0 = (&(((loader__0).map__0))), .root__0 = prog__0, .last__0 = ((AstNode__oc*)(0)), .ok__0 = true, .decls__0 = decl_index_empty__oc() };
+    Generics__oc gen__0 = (Generics__oc){ .tmpl__0 = ((AstNode__oc*)(0)), .inst_name__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_tmpl__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_args__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_site__0 = { (Token__oc){ .tag__0 = ((uint32_t)0), .slice__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .line__0 = ((uint32_t)0), .col__0 = ((uint32_t)0) } }, .inst_count__0 = ((size_t)0), .arena__0 = (&(arena__0)), .m__0 = (&(((loader__0).map__0))), .root__0 = prog__0, .last__0 = ((AstNode__oc*)(0)), .ok__0 = true, .decls__0 = decl_index_empty__oc() };
     if ((!desugar_errors__oc(prog__0, (&(arena__0)), (&(((loader__0).map__0)))))) {
     buf_deinit__oc((&(combined_buf__0)));
     arena_deinit((&(arena__0)));
