@@ -1345,7 +1345,7 @@ fn main() {
 
         <h3>Automatic Module Deduplication</h3>
         <p>
-          The compiler maintains a visited table (<code>ModuleLoader</code>) tracking up to 128 module paths. If multiple files import the same module (for example, both <code>std/io.oc</code> and <code>std/fs.oc</code> import <code>std/mem.oc</code>), the module is parsed <strong>exactly once</strong>. This eliminates multiple symbol definition errors and prevents circular import deadlocks.
+          The compiler maintains a visited table (<code>ModuleLoader</code>) tracking up to 1024 source files. If multiple files import the same module (for example, both <code>std/io.oc</code> and <code>std/fs.oc</code> import <code>std/mem.oc</code>), the module is parsed <strong>exactly once</strong>. This eliminates multiple symbol definition errors and prevents circular import deadlocks.
         </p>
 
         <!-- Example Card 9 -->
