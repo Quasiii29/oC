@@ -1,0 +1,49 @@
+// The native backend uses the frame slots of a finished statement or block again: values that are
+// still in use stay as they are.
+struct B { v: [8]i32, n: i32 }
+struct S { r: []i32 }
+
+fn mk(n: i32) -> B { return B { v: [n, n, n, n, n, n, n, n], n: n }; }
+fn pick(a: B, b: B) -> B { if a.n > b.n { return a; } return b; }
+fn add(a: i32, b: i32) -> i32 { return a + b; }
+fn sum(a: []i32, b: []i32) -> i32 { return a[7] * 10 + b[7]; }
+fn hold(s: *mut S, r: []i32) -> i32 { s.r = r; return r[0]; }
+
+fn main() {
+    let first: B = mk(5);
+    let view: []i32 = mk(6).v[0..8]; // the value lives as long as the view
+    let mut s: S = S { r: view };
+    if hold(&mut s, mk(4).v[0..8]) == 4 {
+        let inner: B = mk(8);
+        print(inner.v[7]);
+    } else {
+        let other: B = mk(9);
+        print(other.v[0]);
+    }
+    let after: B = mk(1);
+    print(first.v[7] + after.v[7]);
+    print(view[7]);
+    print(s.r[7]);
+    print(sum(mk(1).v[0..8], mk(2).v[0..8]));
+    print(pick(mk(1), pick(mk(3), mk(2))).v[6]);
+    print(add(mk(2).n, add(mk(3).n, mk(4).n)));
+    let mut b: B = mk(3);
+    b = B { v: b.v, n: b.v[1] + mk(7).n };
+    b = pick(b, mk(2));
+    print(b.n);
+    let mut i: i32 = 0;
+    let mut t: i32 = 0;
+    while i < 4 {
+        let c: B = mk(i);
+        let d: []i32 = c.v[0..8];
+        if i == 2 { let e: B = mk(50); if e.n != 50 { break; } i = i + 1; continue; }
+        t = t + d[3] + mk(10).v[i.as(usize)];
+        i = i + 1;
+    }
+    print(t);
+    let mut a: [3]i32 = [1, 2, 3];
+    a = [a[2], add(a[1], mk(5).n), a[0]];
+    print(a[0] * 100 + a[1] * 10 + a[2]);
+    defer { let last: B = mk(9); print(last.n + first.n); }
+    if i == 4 { let m: B = mk(6); print(m.n); }
+}
