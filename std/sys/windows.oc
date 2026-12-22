@@ -10,32 +10,32 @@
 
 import "float_bits.oc";
 
-extern fn win32_GetStdHandle(id: i64) -> i64;
-extern fn win32_ReadFile(handle: i64, buf: *mut u8, count: usize, got: *mut u32, overlapped: usize) -> i32;
-extern fn win32_WriteFile(handle: i64, buf: *u8, count: usize, written: *mut u32, overlapped: usize) -> i32;
-extern fn win32_CreateFileA(path: *u8, access: u32, share: u32, security: usize, disposition: u32, attrs: u32) -> i64;
-extern fn win32_CloseHandle(handle: i64) -> i32;
-extern fn win32_DeleteFileA(path: *u8) -> i32;
-extern fn win32_VirtualAlloc(addr: usize, size: usize, kind: u32, protect: u32) -> *mut void;
-extern fn win32_VirtualFree(addr: *mut void, size: usize, kind: u32) -> i32;
-extern fn win32_VirtualProtect(addr: *mut void, size: usize, protect: u32, old: *mut u32) -> i32;
-extern fn win32_GetCommandLineA() -> *u8;
-extern fn win32_GetEnvironmentVariableA(name: *u8, buf: *mut u8, size: u32) -> u32;
-extern fn win32_LoadLibraryA(name: *u8) -> usize;
-extern fn win32_GetProcAddress(mod_handle: usize, proc_name: *u8) -> usize;
-extern fn sys_bss() -> *mut u8;
-extern fn win_call5(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i64;
-extern fn win_call5_i32(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i32;
-extern fn win_call10_i32(fn_ptr: usize, args: *usize) -> i32;
+extern fn __oc_win32_GetStdHandle(id: i64) -> i64;
+extern fn __oc_win32_ReadFile(handle: i64, buf: *mut u8, count: usize, got: *mut u32, overlapped: usize) -> i32;
+extern fn __oc_win32_WriteFile(handle: i64, buf: *u8, count: usize, written: *mut u32, overlapped: usize) -> i32;
+extern fn __oc_win32_CreateFileA(path: *u8, access: u32, share: u32, security: usize, disposition: u32, attrs: u32) -> i64;
+extern fn __oc_win32_CloseHandle(handle: i64) -> i32;
+extern fn __oc_win32_DeleteFileA(path: *u8) -> i32;
+extern fn __oc_win32_VirtualAlloc(addr: usize, size: usize, kind: u32, protect: u32) -> *mut void;
+extern fn __oc_win32_VirtualFree(addr: *mut void, size: usize, kind: u32) -> i32;
+extern fn __oc_win32_VirtualProtect(addr: *mut void, size: usize, protect: u32, old: *mut u32) -> i32;
+extern fn __oc_win32_GetCommandLineA() -> *u8;
+extern fn __oc_win32_GetEnvironmentVariableA(name: *u8, buf: *mut u8, size: u32) -> u32;
+extern fn __oc_win32_LoadLibraryA(name: *u8) -> usize;
+extern fn __oc_win32_GetProcAddress(mod_handle: usize, proc_name: *u8) -> usize;
+extern fn __oc_sys_bss() -> *mut u8;
+extern fn __oc_win_call5(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i64;
+extern fn __oc_win_call5_i32(fn_ptr: usize, a1: usize, a2: usize, a3: usize, a4: usize, a5: usize) -> i32;
+extern fn __oc_win_call10_i32(fn_ptr: usize, args: *usize) -> i32;
 
 // File descriptors 0, 1 and 2 are the standard streams (STD_INPUT/OUTPUT/ERROR_HANDLE are
 // -10, -11, -12). Any other descriptor is the Win32 HANDLE itself: handles are multiples of 4,
 // so they can never be mistaken for 0..2.
-fn win_fd_handle(fd: i32) -> i64 {
+fn __oc_win_fd_handle(fd: i32) -> i64 {
     if fd >= 0 {
         if fd <= 2 {
             let mut h: i64 = 0;
-            unsafe { h = win32_GetStdHandle(-10 - fd.as(i64)); } // KERNEL32 GetStdHandle FFI
+            unsafe { h = __oc_win32_GetStdHandle(-10 - fd.as(i64)); } // KERNEL32 GetStdHandle FFI
             return h;
         }
     }
@@ -43,17 +43,17 @@ fn win_fd_handle(fd: i32) -> i64 {
 }
 
 // ReadFile / WriteFile take a 32-bit length.
-fn win_io_len(count: usize) -> usize {
+fn __oc_win_io_len(count: usize) -> usize {
     if count > 2147483647 { return 2147483647; }
     return count;
 }
 
 // Returns bytes read, 0 at end of file, -1 on error (a closed pipe also reports -1).
 // Safety: buf must point to at least count writable bytes.
-unsafe fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
+unsafe fn __oc_sys_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
     let mut got: u32 = 0;
     let mut ok: i32 = 0;
-    unsafe { ok = win32_ReadFile(win_fd_handle(fd), buf, win_io_len(count), &mut got, 0); } // caller guarantees buf spans count bytes
+    unsafe { ok = __oc_win32_ReadFile(__oc_win_fd_handle(fd), buf, __oc_win_io_len(count), &mut got, 0); } // caller guarantees buf spans count bytes
     if ok == 0 {
         return -1;
     }
@@ -61,10 +61,10 @@ unsafe fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
 }
 
 // Safety: buf must point to at least count readable bytes.
-unsafe fn sys_write(fd: i32, buf: *u8, count: usize) -> i64 {
+unsafe fn __oc_sys_write(fd: i32, buf: *u8, count: usize) -> i64 {
     let mut written: u32 = 0;
     let mut ok: i32 = 0;
-    unsafe { ok = win32_WriteFile(win_fd_handle(fd), buf, win_io_len(count), &mut written, 0); } // caller guarantees buf spans count bytes
+    unsafe { ok = __oc_win32_WriteFile(__oc_win_fd_handle(fd), buf, __oc_win_io_len(count), &mut written, 0); } // caller guarantees buf spans count bytes
     if ok == 0 {
         return -1;
     }
@@ -74,7 +74,7 @@ unsafe fn sys_write(fd: i32, buf: *u8, count: usize) -> i64 {
 // `flags` uses the canonical oC values (see std/os.oc): access mode in the low two bits,
 // O_CREAT = 64, O_TRUNC = 512. O_APPEND is not supported. `mode` has no Windows equivalent.
 // Safety: path must point to a valid NUL-terminated C string.
-unsafe fn sys_open(path: *u8, flags: i32, mode: u32) -> i32 {
+unsafe fn __oc_sys_open(path: *u8, flags: i32, mode: u32) -> i32 {
     let acc: i32 = flags & 3;
     let mut access: u32 = 0x80000000;       // GENERIC_READ
     if acc == 1 { access = 0x40000000; }    // GENERIC_WRITE
@@ -90,7 +90,7 @@ unsafe fn sys_open(path: *u8, flags: i32, mode: u32) -> i32 {
     }
     // share = FILE_SHARE_READ | FILE_SHARE_WRITE, attrs = FILE_ATTRIBUTE_NORMAL
     let mut handle: i64 = -1;
-    unsafe { handle = win32_CreateFileA(path, access, 3, 0, disposition, 128); } // caller guarantees NUL-terminated path
+    unsafe { handle = __oc_win32_CreateFileA(path, access, 3, 0, disposition, 128); } // caller guarantees NUL-terminated path
     if handle == -1 {                       // INVALID_HANDLE_VALUE
         return -1;
     }
@@ -98,33 +98,33 @@ unsafe fn sys_open(path: *u8, flags: i32, mode: u32) -> i32 {
 }
 
 // Safety: fd must be a valid open Win32 handle.
-unsafe fn sys_close(fd: i32) -> i32 {
+unsafe fn __oc_sys_close(fd: i32) -> i32 {
     let mut ok: i32 = 0;
-    unsafe { ok = win32_CloseHandle(win_fd_handle(fd)); } // KERNEL32 CloseHandle FFI
+    unsafe { ok = __oc_win32_CloseHandle(__oc_win_fd_handle(fd)); } // KERNEL32 CloseHandle FFI
     if ok == 0 { return -1; }
     return 0;
 }
 
 // Safety: path must point to a valid NUL-terminated C string.
-unsafe fn sys_unlink(path: *u8) -> i32 {
+unsafe fn __oc_sys_unlink(path: *u8) -> i32 {
     let mut ok: i32 = 0;
-    unsafe { ok = win32_DeleteFileA(path); } // KERNEL32 DeleteFileA FFI
+    unsafe { ok = __oc_win32_DeleteFileA(path); } // KERNEL32 DeleteFileA FFI
     if ok == 0 { return -1; }
     return 0;
 }
 
 // Windows has no POSIX permission bits; whether a file can run is decided by its extension.
 // Safety: path must point to a valid NUL-terminated C string (POSIX parity).
-unsafe fn sys_chmod(path: *u8, mode: u32) -> i32 {
+unsafe fn __oc_sys_chmod(path: *u8, mode: u32) -> i32 {
     return 0;
 }
 
 // Anonymous private read-write memory, which is all std/mem.oc asks for:
 // MEM_COMMIT | MEM_RESERVE (0x3000), PAGE_READWRITE (4). Fails with (void*)-1 like the C backend.
 // Safety: returns raw unguarded virtual memory that caller must release with sys_munmap.
-unsafe fn sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off: usize) -> *mut void {
+unsafe fn __oc_sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off: usize) -> *mut void {
     unsafe { // KERNEL32 VirtualAlloc FFI and MAP_FAILED sentinel
-        let p: *mut void = win32_VirtualAlloc(0, len, 0x3000, 4);
+        let p: *mut void = __oc_win32_VirtualAlloc(0, len, 0x3000, 4);
         if p.as(usize) == 0 {
             return (0xffffffffffffffff).as(*mut void);
         }
@@ -135,21 +135,21 @@ unsafe fn sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off:
 
 // MEM_RELEASE (0x8000) frees the whole reservation, so the size passed must be 0.
 // Safety: addr must be a base pointer returned by sys_mmap and no longer used.
-unsafe fn sys_munmap(addr: *mut void, len: usize) -> i32 {
+unsafe fn __oc_sys_munmap(addr: *mut void, len: usize) -> i32 {
     let mut ok: i32 = 0;
-    unsafe { ok = win32_VirtualFree(addr, 0, 0x8000); } // KERNEL32 VirtualFree FFI
+    unsafe { ok = __oc_win32_VirtualFree(addr, 0, 0x8000); } // KERNEL32 VirtualFree FFI
     if ok == 0 { return -1; }
     return 0;
 }
 
 // prot 0 (no access) -> PAGE_NOACCESS, anything else -> PAGE_READWRITE.
 // Safety: addr must span len mapped bytes.
-unsafe fn sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32 {
+unsafe fn __oc_sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32 {
     let mut old: u32 = 0;
     let mut p: u32 = 4;
     if prot == 0 { p = 1; }
     let mut ok: i32 = 0;
-    unsafe { ok = win32_VirtualProtect(addr, len, p, &mut old); } // KERNEL32 VirtualProtect FFI
+    unsafe { ok = __oc_win32_VirtualProtect(addr, len, p, &mut old); } // KERNEL32 VirtualProtect FFI
     if ok == 0 { return -1; }
     return 0;
 }
@@ -165,24 +165,24 @@ unsafe fn sys_mprotect(addr: *mut void, len: usize, prot: i32) -> i32 {
 // Safety: off must be 8-byte aligned and < 4096 (within the PE .bss page).
 unsafe fn __win_bss_get(off: usize) -> usize {
     let mut v: usize = 0;
-    unsafe { v = *((sys_bss().as(usize) + off).as(*usize)); } // .bss is a 4 KiB page reserved by PE layout
+    unsafe { v = *((__oc_sys_bss().as(usize) + off).as(*usize)); } // .bss is a 4 KiB page reserved by PE layout
     return v;
 }
 
 // Safety: off must be 8-byte aligned and < 4096 (within the PE .bss page), and val must uphold slot invariants.
 unsafe fn __win_bss_set(off: usize, val: usize) {
     unsafe { // .bss is a 4 KiB page reserved by PE layout
-        let p: *mut usize = (sys_bss().as(usize) + off).as(*mut usize);
+        let p: *mut usize = (__oc_sys_bss().as(usize) + off).as(*mut usize);
         *p = val;
     }
 }
 
 fn __win_init_args() {
     unsafe { // parses GetCommandLineA() into fixed .bss offsets [0..2576] with explicit caps
-        let base: usize = sys_bss().as(usize);
+        let base: usize = __oc_sys_bss().as(usize);
         let argv_table: usize = base + 16;
         let out_buf: *mut u8 = (base + 528).as(*mut u8);
-        let cmd: *u8 = win32_GetCommandLineA();
+        let cmd: *u8 = __oc_win32_GetCommandLineA();
         let mut ci: usize = 0;
         let mut argc: usize = 0;
         let mut out_pos: usize = 0;
@@ -249,12 +249,12 @@ fn __win_init_args() {
 }
 
 // Safety: reads argc saved in .bss by __win_init_args.
-unsafe fn sys_argc() -> i32 {
+unsafe fn __oc_sys_argc() -> i32 {
     unsafe { return __win_bss_get(0).as(i32); } // slot 0 holds argc in .bss
 }
 
 // Safety: reads argv pointer from .bss saved by __win_init_args; returns null if out of range.
-unsafe fn sys_argv(idx: i32) -> *u8 {
+unsafe fn __oc_sys_argv(idx: i32) -> *u8 {
     if idx < 0 { return (0).as(*u8); }
     let mut argc: usize = 0;
     unsafe { argc = __win_bss_get(0); } // slot 0 holds argc in .bss
@@ -268,8 +268,8 @@ unsafe fn sys_argv(idx: i32) -> *u8 {
 unsafe fn __oc_getenv(name: *u8) -> *u8 {
     if name.as(usize) == 0 { return (0).as(*u8); }
     unsafe { // KERNEL32 GetEnvironmentVariableA into .bss scratch or VirtualAlloc buffer
-        let buf: *mut u8 = (sys_bss().as(usize) + 2576).as(*mut u8);
-        let n: u32 = win32_GetEnvironmentVariableA(name, buf, 1024);
+        let buf: *mut u8 = (__oc_sys_bss().as(usize) + 2576).as(*mut u8);
+        let n: u32 = __oc_win32_GetEnvironmentVariableA(name, buf, 1024);
         if n == 0 { return (0).as(*u8); }
         if n < 1024 {
             buf[n.as(usize)] = 0;
@@ -281,17 +281,17 @@ unsafe fn __oc_getenv(name: *u8) -> *u8 {
         if need > cur_cap {
             let mut alloc_sz: usize = 32768;
             if need > alloc_sz { alloc_sz = need; }
-            let raw: *mut void = win32_VirtualAlloc(0, alloc_sz, 0x3000, 4);
+            let raw: *mut void = __oc_win32_VirtualAlloc(0, alloc_sz, 0x3000, 4);
             if raw.as(usize) == 0 { return (0).as(*u8); }
             if big_ptr != 0 {
-                win32_VirtualFree(big_ptr.as(*mut void), 0, 0x8000);
+                __oc_win32_VirtualFree(big_ptr.as(*mut void), 0, 0x8000);
             }
             big_ptr = raw.as(usize);
             __win_bss_set(3688, big_ptr);
             __win_bss_set(3696, alloc_sz);
         }
         let big_buf: *mut u8 = big_ptr.as(*mut u8);
-        let n2: u32 = win32_GetEnvironmentVariableA(name, big_buf, __win_bss_get(3696).as(u32));
+        let n2: u32 = __oc_win32_GetEnvironmentVariableA(name, big_buf, __win_bss_get(3696).as(u32));
         if n2 == 0 { return (0).as(*u8); }
         if n2.as(usize) >= __win_bss_get(3696) { return (0).as(*u8); }
         big_buf[n2.as(usize)] = 0;
@@ -301,13 +301,13 @@ unsafe fn __oc_getenv(name: *u8) -> *u8 {
 }
 
 // Safety: buf must point to at least len writable bytes.
-unsafe fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64 {
+unsafe fn __oc_sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64 {
     unsafe { // dynamic advapi32!SystemFunction036 FFI; caller guarantees buf spans len bytes
         let mut fn_ptr: usize = __win_bss_get(3600);
         if fn_ptr == 0 {
-            let m: usize = win32_LoadLibraryA("advapi32.dll".ptr);
+            let m: usize = __oc_win32_LoadLibraryA("advapi32.dll".ptr);
             if m == 0 { return -1; }
-            fn_ptr = win32_GetProcAddress(m, "SystemFunction036".ptr);
+            fn_ptr = __oc_win32_GetProcAddress(m, "SystemFunction036".ptr);
             if fn_ptr == 0 { return -1; }
             __win_bss_set(3600, fn_ptr);
         }
@@ -315,7 +315,7 @@ unsafe fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64 {
         while done < len {
             let mut chunk: usize = len - done;
             if chunk > 2147483647 { chunk = 2147483647; }
-            let ok: i64 = win_call5(fn_ptr, buf.as(usize) + done, chunk, 0, 0, 0);
+            let ok: i64 = __oc_win_call5(fn_ptr, buf.as(usize) + done, chunk, 0, 0, 0);
             if (ok & 255) == 0 { return -1; }
             done = done + chunk;
         }
@@ -329,18 +329,18 @@ fn __win_ensure_wsa() -> bool {
     if st == 1 { return true; }
     if st == 2 { return false; }
     unsafe { // loads ws2_32.dll entry points and calls WSAStartup(2.2)
-        let m: usize = win32_LoadLibraryA("ws2_32.dll".ptr);
+        let m: usize = __oc_win32_LoadLibraryA("ws2_32.dll".ptr);
         if m == 0 { __win_bss_set(3608, 2); return false; }
-        let fn_wsa: usize = win32_GetProcAddress(m, "WSAStartup".ptr);
-        let f_socket: usize = win32_GetProcAddress(m, "socket".ptr);
-        let f_connect: usize = win32_GetProcAddress(m, "connect".ptr);
-        let f_bind: usize = win32_GetProcAddress(m, "bind".ptr);
-        let f_listen: usize = win32_GetProcAddress(m, "listen".ptr);
-        let f_accept: usize = win32_GetProcAddress(m, "accept".ptr);
-        let f_setsockopt: usize = win32_GetProcAddress(m, "setsockopt".ptr);
-        let f_recv: usize = win32_GetProcAddress(m, "recv".ptr);
-        let f_send: usize = win32_GetProcAddress(m, "send".ptr);
-        let f_close: usize = win32_GetProcAddress(m, "closesocket".ptr);
+        let fn_wsa: usize = __oc_win32_GetProcAddress(m, "WSAStartup".ptr);
+        let f_socket: usize = __oc_win32_GetProcAddress(m, "socket".ptr);
+        let f_connect: usize = __oc_win32_GetProcAddress(m, "connect".ptr);
+        let f_bind: usize = __oc_win32_GetProcAddress(m, "bind".ptr);
+        let f_listen: usize = __oc_win32_GetProcAddress(m, "listen".ptr);
+        let f_accept: usize = __oc_win32_GetProcAddress(m, "accept".ptr);
+        let f_setsockopt: usize = __oc_win32_GetProcAddress(m, "setsockopt".ptr);
+        let f_recv: usize = __oc_win32_GetProcAddress(m, "recv".ptr);
+        let f_send: usize = __oc_win32_GetProcAddress(m, "send".ptr);
+        let f_close: usize = __oc_win32_GetProcAddress(m, "closesocket".ptr);
         let mut missing: bool = fn_wsa == 0;
         if f_socket == 0 { missing = true; }
         if f_connect == 0 { missing = true; }
@@ -356,7 +356,7 @@ fn __win_ensure_wsa() -> bool {
             return false;
         }
         let mut wsa: [512]u8 = [0];
-        if win_call5_i32(fn_wsa, 514, (&mut wsa).as(usize), 0, 0, 0) != 0 {
+        if __oc_win_call5_i32(fn_wsa, 514, (&mut wsa).as(usize), 0, 0, 0) != 0 {
             __win_bss_set(3608, 2);
             return false;
         }
@@ -375,106 +375,106 @@ fn __win_ensure_wsa() -> bool {
 }
 
 // Safety: raw Winsock socket() wrapper.
-unsafe fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32 {
+unsafe fn __oc_sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32 {
     if !__win_ensure_wsa() { return -1; }
     let mut s: i64 = -1;
-    unsafe { s = win_call5(__win_bss_get(3616), domain.as(usize), sock_type.as(usize), protocol.as(usize), 0, 0); } // ws2_32!socket FFI
+    unsafe { s = __oc_win_call5(__win_bss_get(3616), domain.as(usize), sock_type.as(usize), protocol.as(usize), 0, 0); } // ws2_32!socket FFI
     if s < 0 { return -1; }
     if s > 2147483647 { return -1; }
     return s.as(i32);
 }
 
 // Safety: addr must point to at least len readable bytes of sockaddr.
-unsafe fn sys_connect(fd: i32, addr: *u8, len: u32) -> i32 {
+unsafe fn __oc_sys_connect(fd: i32, addr: *u8, len: u32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3624), fd.as(usize), addr.as(usize), len.as(usize), 0, 0); } // ws2_32!connect FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3624), fd.as(usize), addr.as(usize), len.as(usize), 0, 0); } // ws2_32!connect FFI
     if rc == 0 { return 0; }
     return -1;
 }
 
 // Safety: addr must point to at least len readable bytes of sockaddr.
-unsafe fn sys_bind(fd: i32, addr: *u8, len: u32) -> i32 {
+unsafe fn __oc_sys_bind(fd: i32, addr: *u8, len: u32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3632), fd.as(usize), addr.as(usize), len.as(usize), 0, 0); } // ws2_32!bind FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3632), fd.as(usize), addr.as(usize), len.as(usize), 0, 0); } // ws2_32!bind FFI
     if rc == 0 { return 0; }
     return -1;
 }
 
 // Safety: raw Winsock listen() wrapper.
-unsafe fn sys_listen(fd: i32, backlog: i32) -> i32 {
+unsafe fn __oc_sys_listen(fd: i32, backlog: i32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3640), fd.as(usize), backlog.as(usize), 0, 0, 0); } // ws2_32!listen FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3640), fd.as(usize), backlog.as(usize), 0, 0, 0); } // ws2_32!listen FFI
     if rc == 0 { return 0; }
     return -1;
 }
 
 // Safety: raw Winsock accept() wrapper.
-unsafe fn sys_accept(fd: i32) -> i32 {
+unsafe fn __oc_sys_accept(fd: i32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut c: i64 = -1;
-    unsafe { c = win_call5(__win_bss_get(3648), fd.as(usize), 0, 0, 0, 0); } // ws2_32!accept FFI
+    unsafe { c = __oc_win_call5(__win_bss_get(3648), fd.as(usize), 0, 0, 0, 0); } // ws2_32!accept FFI
     if c < 0 { return -1; }
     if c > 2147483647 { return -1; }
     return c.as(i32);
 }
 
 // Safety: raw Winsock setsockopt(SO_REUSEADDR) wrapper.
-unsafe fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
+unsafe fn __oc_sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut v: i32 = val;
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, 4, (&v).as(usize), 4); } // ws2_32!setsockopt FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, 4, (&v).as(usize), 4); } // ws2_32!setsockopt FFI
     if rc == 0 { return 0; }
     return -1;
 }
 
 // Safety: raw Winsock setsockopt(SO_RCVTIMEO/SO_SNDTIMEO) wrapper.
-unsafe fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
+unsafe fn __oc_sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut v: u32 = ms;
     let mut opt: usize = 4102; // SO_RCVTIMEO (0x1006)
     if is_send != 0 { opt = 4101; } // SO_SNDTIMEO (0x1005)
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, opt, (&v).as(usize), 4); } // ws2_32!setsockopt FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3656), fd.as(usize), 65535, opt, (&v).as(usize), 4); } // ws2_32!setsockopt FFI
     if rc == 0 { return 0; }
     return -1;
 }
 
 // Safety: buf must point to at least count writable bytes.
-unsafe fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
+unsafe fn __oc_sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut r: i32 = -1;
-    unsafe { r = win_call5_i32(__win_bss_get(3664), fd.as(usize), buf.as(usize), win_io_len(count), 0, 0); } // ws2_32!recv FFI
+    unsafe { r = __oc_win_call5_i32(__win_bss_get(3664), fd.as(usize), buf.as(usize), __oc_win_io_len(count), 0, 0); } // ws2_32!recv FFI
     if r < 0 { return -1; }
     return r.as(i64);
 }
 
 // Safety: buf must point to at least count readable bytes.
-unsafe fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
+unsafe fn __oc_sys_net_write(fd: i32, buf: *u8, count: usize) -> i64 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut r: i32 = -1;
-    unsafe { r = win_call5_i32(__win_bss_get(3672), fd.as(usize), buf.as(usize), win_io_len(count), 0, 0); } // ws2_32!send FFI
+    unsafe { r = __oc_win_call5_i32(__win_bss_get(3672), fd.as(usize), buf.as(usize), __oc_win_io_len(count), 0, 0); } // ws2_32!send FFI
     if r < 0 { return -1; }
     return r.as(i64);
 }
 
 // Safety: raw Winsock closesocket() wrapper.
-unsafe fn sys_net_close(fd: i32) -> i32 {
+unsafe fn __oc_sys_net_close(fd: i32) -> i32 {
     if fd < 0 { return -1; }
     if !__win_ensure_wsa() { return -1; }
     let mut rc: i32 = -1;
-    unsafe { rc = win_call5_i32(__win_bss_get(3680), fd.as(usize), 0, 0, 0, 0); } // ws2_32!closesocket FFI
+    unsafe { rc = __oc_win_call5_i32(__win_bss_get(3680), fd.as(usize), 0, 0, 0, 0); } // ws2_32!closesocket FFI
     if rc == 0 { return 0; }
     return -1;
 }
@@ -487,42 +487,42 @@ unsafe fn __win_k32_proc(slot_off: usize, name: *u8) -> usize {
         if fn_ptr != 0 { return fn_ptr; }
         let mut k32: usize = __win_bss_get(3704);
         if k32 == 0 {
-            k32 = win32_LoadLibraryA("kernel32.dll".ptr);
+            k32 = __oc_win32_LoadLibraryA("kernel32.dll".ptr);
             if k32 == 0 { return 0; }
             __win_bss_set(3704, k32);
         }
-        fn_ptr = win32_GetProcAddress(k32, name);
+        fn_ptr = __oc_win32_GetProcAddress(k32, name);
         if fn_ptr != 0 { __win_bss_set(slot_off, fn_ptr); }
     }
     return fn_ptr;
 }
 
 // Safety: buf must point to at least cap writable bytes.
-unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
+unsafe fn __oc_sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
     if cap == 0 { return -1; }
     let mut fn_ptr: usize = 0;
     unsafe { fn_ptr = __win_k32_proc(3712, "GetModuleFileNameA".ptr); } // kernel32 proc lookup in .bss slot 3712
     if fn_ptr == 0 { return -1; }
     let mut n: i32 = 0;
-    unsafe { n = win_call5_i32(fn_ptr, 0, buf.as(usize), cap, 0, 0); } // kernel32!GetModuleFileNameA FFI
+    unsafe { n = __oc_win_call5_i32(fn_ptr, 0, buf.as(usize), cap, 0, 0); } // kernel32!GetModuleFileNameA FFI
     if n <= 0 { return -1; }
     if n.as(usize) >= cap { return -1; }
     return n.as(i64);
 }
 
 // Safety: path must point to a valid NUL-terminated C string, id to 2 writable u64.
-unsafe fn sys_file_id(path: *u8, id: *mut u64) -> i32 {
+unsafe fn __oc_sys_file_id(path: *u8, id: *mut u64) -> i32 {
     let mut fn_ptr: usize = 0;
     unsafe { fn_ptr = __win_k32_proc(3760, "GetFileInformationByHandle".ptr); } // kernel32 proc lookup in .bss slot 3760
     if fn_ptr == 0 { return -1; }
     let mut handle: i64 = -1;
-    unsafe { handle = win32_CreateFileA(path, 0, 7, 0, 3, 128); } // attributes only, shared with every other use, OPEN_EXISTING
+    unsafe { handle = __oc_win32_CreateFileA(path, 0, 7, 0, 3, 128); } // attributes only, shared with every other use, OPEN_EXISTING
     if handle == -1 { return -1; }
     let mut info: [13]u32 = [0]; // BY_HANDLE_FILE_INFORMATION
     let mut ok: i32 = 0;
     unsafe { // info is as large as the struct GetFileInformationByHandle fills
-        ok = win_call5_i32(fn_ptr, handle.as(usize), (&mut info).as(usize), 0, 0, 0);
-        let _ = win32_CloseHandle(handle);
+        ok = __oc_win_call5_i32(fn_ptr, handle.as(usize), (&mut info).as(usize), 0, 0, 0);
+        let _ = __oc_win32_CloseHandle(handle);
     }
     if ok == 0 { return -1; }
     unsafe { // caller guarantees 2 writable u64
@@ -533,7 +533,7 @@ unsafe fn sys_file_id(path: *u8, id: *mut u64) -> i32 {
 }
 
 // Safety: tmpl must point to a writable NUL-terminated path buffer ending in 6 template bytes.
-unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
+unsafe fn __oc_sys_mkdtemp(tmpl: *mut u8) -> i32 {
     if tmpl.as(usize) == 0 { return -1; }
     let mut fn_ptr: usize = 0;
     unsafe { fn_ptr = __win_k32_proc(3720, "CreateDirectoryA".ptr); } // kernel32 proc lookup in .bss slot 3720
@@ -546,7 +546,7 @@ unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
     while attempt < 32 {
         let mut rnd: [6]u8 = [0];
         let mut got: i64 = 0;
-        unsafe { got = sys_getrandom((&mut rnd).as(*mut u8), 6, 0); } // rnd is 6 writable stack bytes
+        unsafe { got = __oc_sys_getrandom((&mut rnd).as(*mut u8), 6, 0); } // rnd is 6 writable stack bytes
         if got != 6 { return -1; }
         let mut k: usize = 0;
         while k < 6 {
@@ -554,7 +554,7 @@ unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
             k = k + 1;
         }
         let mut mk: i32 = 0;
-        unsafe { mk = win_call5_i32(fn_ptr, tmpl.as(usize), 0, 0, 0, 0); } // kernel32!CreateDirectoryA FFI
+        unsafe { mk = __oc_win_call5_i32(fn_ptr, tmpl.as(usize), 0, 0, 0, 0); } // kernel32!CreateDirectoryA FFI
         if mk != 0 { return 0; }
         attempt = attempt + 1;
     }
@@ -562,13 +562,13 @@ unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
 }
 
 // Safety: path must point to a valid NUL-terminated C string.
-unsafe fn sys_rmdir(path: *u8) -> i32 {
+unsafe fn __oc_sys_rmdir(path: *u8) -> i32 {
     if path.as(usize) == 0 { return -1; }
     let mut fn_ptr: usize = 0;
     unsafe { fn_ptr = __win_k32_proc(3728, "RemoveDirectoryA".ptr); } // kernel32 proc lookup in .bss slot 3728
     if fn_ptr == 0 { return -1; }
     let mut ok: i32 = 0;
-    unsafe { ok = win_call5_i32(fn_ptr, path.as(usize), 0, 0, 0, 0); } // kernel32!RemoveDirectoryA FFI
+    unsafe { ok = __oc_win_call5_i32(fn_ptr, path.as(usize), 0, 0, 0, 0); } // kernel32!RemoveDirectoryA FFI
     if ok != 0 { return 0; }
     return -1;
 }
@@ -593,7 +593,7 @@ unsafe fn __oc_system(cmd: *u8) -> i32 {
         let mut clen: usize = 0;
         while cmd[clen] != 0 { clen = clen + 1; }
         let need: usize = clen + 16;
-        let buf: *mut u8 = win32_VirtualAlloc(0, need, 0x3000, 4).as(*mut u8);
+        let buf: *mut u8 = __oc_win32_VirtualAlloc(0, need, 0x3000, 4).as(*mut u8);
         if buf.as(usize) == 0 { return -1; }
         let prefix: string = "cmd.exe /c ";
         let mut i: usize = 0;
@@ -623,16 +623,16 @@ unsafe fn __oc_system(cmd: *u8) -> i32 {
         args[8] = (&si).as(usize);
         args[9] = (&pi).as(usize);
 
-        let ok: i32 = win_call10_i32(fn_cp, (&args).as(*usize));
-        win32_VirtualFree(buf.as(*mut void), 0, 0x8000);
+        let ok: i32 = __oc_win_call10_i32(fn_cp, (&args).as(*usize));
+        __oc_win32_VirtualFree(buf.as(*mut void), 0, 0x8000);
         if ok == 0 { return -1; }
 
         let h_proc: i64 = pi[0].as(i64);
         let h_thread: i64 = pi[1].as(i64);
-        let _w: i32 = win_call5_i32(fn_wait, h_proc.as(usize), 4294967295, 0, 0, 0);
-        let _e: i32 = win_call5_i32(fn_exitc, h_proc.as(usize), (&exit_code).as(usize), 0, 0, 0);
-        win32_CloseHandle(h_thread);
-        win32_CloseHandle(h_proc);
+        let _w: i32 = __oc_win_call5_i32(fn_wait, h_proc.as(usize), 4294967295, 0, 0, 0);
+        let _e: i32 = __oc_win_call5_i32(fn_exitc, h_proc.as(usize), (&exit_code).as(usize), 0, 0, 0);
+        __oc_win32_CloseHandle(h_thread);
+        __oc_win32_CloseHandle(h_proc);
     }
     return exit_code.as(i32);
 }

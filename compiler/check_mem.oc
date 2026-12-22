@@ -475,7 +475,9 @@ fn mem_expr_arena_borrow(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out: *m
 }
 
 // The system calls, whose result never points to what an argument points to.
-fn mem_returns_no_ref(fn_name: string) -> bool {
+fn mem_returns_no_ref(called: string) -> bool {
+    let mut fn_name: string = called;
+    if starts_with(called, "__oc_") { fn_name = called[5..called.len]; } // as std/sys calls them
     if str_eq(fn_name, "sys_read") || str_eq(fn_name, "sys_write") || str_eq(fn_name, "sys_open") || str_eq(fn_name, "sys_close") { return true; }
     if str_eq(fn_name, "sys_chmod") || str_eq(fn_name, "sys_unlink") || str_eq(fn_name, "sys_connect") || str_eq(fn_name, "sys_bind") { return true; }
     if str_eq(fn_name, "sys_listen") || str_eq(fn_name, "sys_accept") || str_eq(fn_name, "sys_setsockopt_timeo") || str_eq(fn_name, "sys_setsockopt_reuseaddr") { return true; }

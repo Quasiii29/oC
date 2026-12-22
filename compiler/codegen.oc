@@ -1595,7 +1595,7 @@ fn codegen_print(node: *mut AstNode, out: *mut CodeBuffer) {
     let print_ft: string = cg_float_type(arg, out);
     if print_ft.len > 0 {
         // One formatter, written in oC (std/sys/float.oc), gives both backends the same text.
-        buf_append(out, "    fmt_print_f64((double)(");
+        buf_append(out, "    __oc_fmt_print_f64((double)(");
         codegen_expr(arg, out);
         buf_append(out, "));\n");
         return;
@@ -1874,7 +1874,7 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "sys_f32_bits") { return true; }
     if str_eq(fn_name, "exit") { return true; }
     if str_eq(fn_name, "sys_read") { return true; }
-    if str_eq(fn_name, "sys_write") { return true; }
+    if str_eq(fn_name, "sys_write") || str_eq(fn_name, "__oc_sys_write") { return true; }
     if str_eq(fn_name, "sys_open") { return true; }
     if str_eq(fn_name, "sys_close") { return true; }
     if str_eq(fn_name, "sys_mmap") { return true; }
@@ -2071,6 +2071,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static inline int64_t sys_net_write(int32_t fd, const char* buf, size_t count) { ssize_t r; do { r = send(fd, buf, count, MSG_NOSIGNAL); } while (r < 0 && errno == EINTR); return (int64_t)r; }\n");
     buf_append(out, "static inline int32_t sys_net_close(int32_t fd) { return (int32_t)close(fd); }\n");
     buf_append(out, "#endif\n");
+    buf_append(out, "#define __oc_sys_write sys_write\n"); // what std/sys/float.oc calls it
     // Private temporary directory (compiler driver): created atomically, never an existing path.
     buf_append(out, "#ifdef _WIN32\n");
     buf_append(out, "#include <direct.h>\n");

@@ -268,14 +268,14 @@ unsafe fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
 }
 
 // Safety: text must point to a valid NUL-terminated decimal float string.
-unsafe fn sys_f64_bits(text: *u8) -> u64 {
+unsafe fn __oc_sys_f64_bits(text: *u8) -> u64 {
     let mut r: u64 = 0;
     unsafe { r = __fb_parse_ieee(text, false); } // caller guarantees NUL-terminated text
     return r;
 }
 
 // Safety: text must point to a valid NUL-terminated decimal float string.
-unsafe fn sys_f32_bits(text: *u8) -> u64 {
+unsafe fn __oc_sys_f32_bits(text: *u8) -> u64 {
     let mut r: u64 = 0;
     unsafe { r = __fb_parse_ieee(text, true); } // caller guarantees NUL-terminated text
     return r;
