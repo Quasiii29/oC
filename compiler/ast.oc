@@ -80,7 +80,7 @@ fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
 fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
     let node: *mut AstNode = arena_try_new<AstNode>(arena) catch (0).as(*mut AstNode);
     if node == (0).as(*mut AstNode) { // never a silent exit (#158)
-        print("error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files");
+        print("error: compiler limit: the program's syntax tree does not fit the compiler's arena (64 MiB and 64 bytes per byte of source)");
         // Terminate immediately after AST arena exhaustion.
         unsafe { sys_exit(1); }
     }

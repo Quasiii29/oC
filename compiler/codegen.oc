@@ -42,7 +42,7 @@ struct CodeBuffer {
     arg_seq: u32, // numbers the temporaries of argument lists evaluated in order (cg_args_ordered)
 }
 
-fn buf_init(capacity: usize) -> CodeBuffer {
+fn buf_map(capacity: usize) -> MutBytes {
     let mut raw: *mut void = (0).as(*mut void);
     // Request an anonymous writable mapping of `capacity` bytes from the OS.
     unsafe { raw = sys_mmap(0, capacity, 3, 34, -1, 0); }
@@ -54,8 +54,13 @@ fn buf_init(capacity: usize) -> CodeBuffer {
     let mut mb: MutBytes = bytes_empty();
     // raw is a valid anonymous mapping of `capacity` bytes checked above.
     unsafe { mb = MutBytes { ptr: raw.as(*mut u8), len: capacity }; }
+    return mb;
+}
+
+// A buffer that starts with room for `capacity` bytes and doubles when it is full.
+fn buf_init(capacity: usize) -> CodeBuffer {
     return CodeBuffer {
-        buffer: mb,
+        buffer: buf_map(capacity),
         len: 0,
         capacity: capacity,
         ptr_vars: [""],
@@ -90,13 +95,28 @@ fn buf_init(capacity: usize) -> CodeBuffer {
     };
 }
 
+// Doubles a full buffer; false at 1 GiB, what 32-bit offsets in machine code reach. The bytes move,
+// so a view of the buffer is only good until the next append.
+fn buf_grow(buf: *mut CodeBuffer) -> bool {
+    if buf.capacity == 0 || buf.capacity >= 1073741824 { return false; }
+    let bigger: MutBytes = buf_map(buf.capacity * 2);
+    let _ = bytes_copy(bigger, bytes_view(buf.buffer)) catch 0;
+    // buf.buffer.ptr and buf.capacity came from buf_map, and nothing else refers to the mapping.
+    unsafe { sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity); }
+    buf.buffer = bigger;
+    buf.capacity = bigger.len;
+    return true;
+}
+
 fn buf_append_u8(buf: *mut CodeBuffer, byte: u8) {
-    if buf.len < buf.capacity {
-        bytes_set(buf.buffer, buf.len, byte);
-        buf.len = buf.len + 1;
-    } else {
-        buf.overflow = true;
+    if buf.len >= buf.capacity {
+        if !buf_grow(buf) {
+            buf.overflow = true;
+            return;
+        }
     }
+    bytes_set(buf.buffer, buf.len, byte);
+    buf.len = buf.len + 1;
 }
 
 fn buf_append(buf: *mut CodeBuffer, text: string) {

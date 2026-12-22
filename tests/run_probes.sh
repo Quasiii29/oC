@@ -976,19 +976,19 @@ rm -rf "$WORK"
 echo "=== A program too large for the syntax-tree arena is an error, never a silent exit ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
+# The arena is sized to the source; nothing but sums of one-letter names needs more than that.
 python3 -c '
 import sys
-with open(sys.argv[1], "w") as f:
-    f.write("fn id(a: i64) -> i64 { return a; }\nfn main() {\n    let mut t: i64 = 0;\n")
-    f.write("t=t+id(1);\n" * 130000)
-    f.write("    print(t);\n}\n")
-' "$WORK/big.oc"
+for k in (1, 2):
+    open(sys.argv[1] + "/m%d.oc" % k, "w").write("fn m%d() {\n    let mut t: i64 = 0;\n" % k + ("t=" + "+".join(["t"] * 250) + ";\n") * 4000 + "}\n")
+open(sys.argv[1] + "/big.oc", "w").write("import \"m1.oc\";\nimport \"m2.oc\";\nfn main() { m1(); m2(); }\n")
+' "$WORK"
 got="$({ "$OCC" check "$WORK/big.oc" --backend native 2>&1 || true; })"
-if [ "$got" = "error: compiler limit: the program's syntax tree does not fit the compiler's 64 MiB arena; split very large functions or files" ]; then
-  echo "  [PASS] 130,000 statements on the native backend: a compiler-limit error"
+if [ "$got" = "error: compiler limit: the program's syntax tree does not fit the compiler's arena (64 MiB and 64 bytes per byte of source)" ]; then
+  echo "  [PASS] 4 MB of t+t+t+...: a compiler-limit error"
   PASS=$((PASS + 1))
 else
-  echo "  [FAIL] 130,000 statements on the native backend printed: $got"
+  echo "  [FAIL] 4 MB of t+t+t+... printed: ${got:0:500}"
   exit 1
 fi
 rm -rf "$WORK"
@@ -996,7 +996,7 @@ rm -rf "$WORK"
 echo "=== A parse error in a struct's fields is one error, not a full arena ==="
 WORK="$(mktemp -d)"
 # The field loop did not advance past a token no field starts with: it allocated nodes until
-# the 64 MiB arena was full and then reported a compiler limit as well.
+# the arena was full and then reported a compiler limit as well.
 for src in 'struct P { in: i64 }' 'struct P { x: i64 3 }' 'struct S<T 3> { x: T }'; do
   TOTAL=$((TOTAL + 1))
   printf '%s\nfn main() { }\n' "$src" > "$WORK/p.oc"
