@@ -1,0 +1,19 @@
+// q points to a local of store_in or to what o points to: v may outlive the block either way.
+struct T { s: string, n: i32 }
+fn set(t: *mut T, v: string) { t.s = v; }
+
+fn store_in(o: *mut T, v: string, local: bool) {
+    let mut t: T = T { s: "", n: 1 };
+    let mut q: *mut T = &mut t;
+    if !local { q = o; }
+    set(q, v);
+}
+
+fn main() {
+    let mut o: T = T { s: "", n: 1 };
+    if true {
+        let b: [2]u8 = [67, 68];
+        store_in(&mut o, b[0..2], false);
+    }
+    print(o.s);
+}
