@@ -499,18 +499,16 @@ fn fx_view_of(fx: *mut FnEffects, expr: *mut AstNode, list: usize, count: usize)
             return r;
         }
         if expr.tag == NODE_SLICE {
-            // Only slicing an embedded array field (`s.arr[a..b]`) takes an address into `*s`;
+            // Only slicing an array (`s.arr[a..b]`, `(*id(s)).arr[a..b]`) takes an address into `*s`;
             // slicing a string/slice field (`s.name[a..b]`) or a call result (`bytes_view(b.buf)[..]`)
             // slices the pointee read from `*s`, not `*s` itself.
-            if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_FIELD_ACCESS {
-                let mut st: string = "";
-                let _k: u8 = fx_walk(fx, expr.left, &mut st);
-                if starts_with(st, "[") && !starts_with(st, "[]") {
-                    fx.addr = false;
-                    let r: bool = fx_view_of(fx, expr.left, list, count);
-                    fx.addr = true;
-                    return r;
-                }
+            let mut st: string = fx_load_type(fx, expr.left);
+            if st.len == 0 { let _k: u8 = fx_place_walk(fx, expr.left, "", &mut st); } // it starts with a call
+            if starts_with(st, "[") && !starts_with(st, "[]") {
+                fx.addr = false;
+                let r: bool = fx_view_of(fx, expr.left, list, count);
+                fx.addr = true;
+                return r;
             }
             return fx_view_of(fx, expr.left, list, count);
         }
@@ -1374,6 +1372,11 @@ fn fx_place_walk(fx: *mut FnEffects, e: *mut AstNode, root_t: string, t_out: *mu
         *t_out = root_t;
         if root_t.len == 0 { return 3; }
         return 0;
+    }
+    if e.tag == NODE_CALL {
+        *t_out = fx_ret_type(fx, e.tok.slice);
+        if (*t_out).len == 0 { return 3; }
+        return 2;
     }
     if e.tag == NODE_CAST {
         let ck: u8 = fx_place_walk(fx, e.left, root_t, t_out);

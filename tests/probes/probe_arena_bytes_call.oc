@@ -1,0 +1,14 @@
+// The bytes behind a call's pointer are the arena's: stale after a reset.
+import "std/mem.oc";
+struct C { b: [8]u8, n: i32 }
+
+fn id(p: *mut C) -> *mut C { return p; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut C = arena_new<C>(&mut a);
+    let s: string = id(p).b[0..4];
+    arena_reset(&mut a);
+    print(s);
+    arena_deinit(&mut a);
+}
