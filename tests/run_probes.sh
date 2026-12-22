@@ -382,6 +382,39 @@ for case in "close:error: file descriptor 'fd' leaked at end of scope without sy
 done
 rm -rf "$WORK"
 
+echo "=== Enums, generics and variables: no entry of a full table is dropped silently ==="
+WORK="$(mktemp -d)"
+# the 65th enum was an "unknown type", the 257th generic "not generic", and after 512 variables in
+# one function, in scope together or not, T could not be inferred
+python3 -c '
+import sys
+d = sys.argv[1]
+def w(name, text): open(d + "/" + name + ".oc", "w").write(text)
+E = "enum E { A, B }\nfn id<T>(x: T) -> T { return x; }\n"
+n = 300
+w("enums", "".join("enum E%d { A%d, B%d }\n" % (i, i, i) for i in range(n)) + "fn main() { let e: E299 = E299.B299; match e { E299.A299 => { print(1); } E299.B299 => { print(2); } } }\n")
+w("generics", "".join("fn g%d<T>(x: T) -> T { return x; }\nstruct S%d<T> { v: T }\n" % (i, i) for i in range(n)) + "fn main() { let s: S299<i32> = S299<i32> { v: 5 }; print(g0(g299(s.v))); }\n")
+w("blocks", E + "fn main() {\n" + "".join("    { let v%d: i32 = %d; }\n" % (i, i) for i in range(700)) + "    let z: i64 = 9;\n    print(id(z));\n}\n")
+many = "".join("    let v%d: i32 = %d;\n" % (i, i) for i in range(600))
+w("match", E + "fn main() {\n" + many + "    let e: E = E.B;\n    match e { E.A => { } E.B => { } }\n}\n")
+w("infer", E + "fn main() {\n" + many + "    print(id(v599));\n}\n")
+' "$WORK"
+limit="error: compiler limit: more than 512 parameters and variables in one function"
+for case in "enums:2" "generics:5" "blocks:9" "match:$limit" "infer:$limit"; do
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true; } | sed 's/^.*\.oc:[0-9]*:[0-9]*: //' | head -1)"
+    if [ "$got" = "${case#*:}" ]; then
+      echo "  [PASS] ${case%%:*} ($backend): $got"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] ${case%%:*} ($backend) printed: $(echo "$got" | head -3)"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Many functions: compile time grows linearly with them (#160) ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

@@ -21,8 +21,7 @@ import "compiler/validate.oc";
 // -------------------------------------------------------------
 
 struct Errs {
-    enums: [64]*mut AstNode,
-    enum_count: usize,
+    enums: *mut AstNode, // the program's enums, linked by next
     arena: *mut Arena,
     m: *SourceMap,
     root: *mut AstNode,
@@ -47,13 +46,12 @@ fn dz_err(e: *mut Errs, tok: Token, msg: string, name: string, tail: string) {
 }
 
 fn dz_enum(e: *mut Errs, name: string) -> *mut AstNode {
-    let mut i: usize = 0;
-    while i < e.enum_count {
-        let en: *mut AstNode = e.enums[i];
+    let mut en: *mut AstNode = e.enums;
+    while en != (0).as(*mut AstNode) {
         if str_eq(en.tok.slice, name) { return en; }
-        i = i + 1;
+        en = en.next;
     }
-    return (0).as(*mut AstNode);
+    return en;
 }
 
 fn dz_variant(en: *mut AstNode, name: string) -> i32 {
@@ -83,8 +81,11 @@ fn dz_bang(t: string) -> i64 {
 fn dz_ok_type(t: string) -> string { return trim(t[0..dz_bang(t).as(usize)]); }
 fn dz_err_type(t: string) -> string { return trim(t[dz_bang(t).as(usize) + 1..t.len]); }
 
-fn dz_sym_add(e: *mut Errs, name: string, t: string) {
-    if e.sym_count >= 512 { return; }
+fn dz_sym_add(e: *mut Errs, at: Token, name: string, t: string) {
+    if e.sym_count >= 512 { // without its type, a use of the variable would get a misleading error
+        if e.ok { dz_err(e, at, "compiler limit: more than 512 parameters and variables in one function", "", ""); }
+        return;
+    }
     e.syms[e.sym_count] = name;
     e.sym_types[e.sym_count] = t;
     e.sym_count = e.sym_count + 1;
@@ -208,7 +209,7 @@ fn dz_let(e: *mut Errs, name: string, t: string, init: *mut AstNode, mutable: bo
     let l: *mut AstNode = ast_alloc_node(e.arena, NODE_LET, dz_tok(at, tag, name));
     l.type_name = t;
     l.left = init;
-    dz_sym_add(e, name, t);
+    dz_sym_add(e, at, name, t);
     return l;
 }
 
@@ -1255,7 +1256,7 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         dz_expect(e, s.left, s.type_name);
         let mut t: string = s.type_name;
         if t.len == 0 { t = dz_type_of(e, s.left); }
-        dz_sym_add(e, s.tok.slice, t);
+        dz_sym_add(e, s.tok, s.tok.slice, t);
         return s;
     }
     if s.tag == NODE_ASSIGN {
@@ -1815,7 +1816,7 @@ fn dz_fn(e: *mut Errs, f: *mut AstNode) {
     e.sym_count = 0;
     let mut p: *mut AstNode = f.left;
     while p != (0).as(*mut AstNode) {
-        dz_sym_add(e, p.tok.slice, p.type_name);
+        dz_sym_add(e, p.tok, p.tok.slice, p.type_name);
         p = p.next;
     }
     f.right.left = dz_stmts(e, f.right.left);
@@ -1824,8 +1825,7 @@ fn dz_fn(e: *mut Errs, f: *mut AstNode) {
 
 fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
     let mut e: Errs = Errs {
-        enums: [(0).as(*mut AstNode)],
-        enum_count: 0,
+        enums: (0).as(*mut AstNode),
         arena: arena,
         m: m,
         root: root,
@@ -1839,6 +1839,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         fns: decl_index_empty(),
     };
     // Take the enums out of the program.
+    let mut first_enum: *mut AstNode = (0).as(*mut AstNode);
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
     let mut last: *mut AstNode = (0).as(*mut AstNode);
     let mut d: *mut AstNode = root.left;
@@ -1847,9 +1848,10 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         if d.tag == NODE_ENUM {
             if dz_enum(&mut e, d.tok.slice) != (0).as(*mut AstNode) {
                 dz_err(&mut e, d.tok, "enum defined twice: ", d.tok.slice, "");
-            } else if e.enum_count < 64 {
-                e.enums[e.enum_count] = d;
-                e.enum_count = e.enum_count + 1;
+            } else {
+                d.next = first_enum;
+                first_enum = d;
+                e.enums = d;
             }
             if prev == (0).as(*mut AstNode) { root.left = nxt; } else { prev.next = nxt; }
         } else {
