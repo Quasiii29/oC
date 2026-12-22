@@ -1,0 +1,15 @@
+// A wrapping_* call on literals alone is untyped, like 3 - 1: beside a typed operand it takes
+// that type, whatever is applied to the result. The C backend shifted these as i64.
+fn main() {
+    print(wrapping_mul(wrapping_sub(4, 1), (1).as(i32)) << 31);  // -2147483648
+    print((wrapping_sub(3, 2) + (2).as(i32)) << 31);             // -2147483648
+    print(((2).as(i32) + wrapping_sub(3, 2)) << 31);             // -2147483648
+    print((wrapping_sub(5, 1) | (12).as(u8)) << 7);              // 0
+    print((-wrapping_sub(3, 2) * (3).as(i16)) << 15);            // -32768
+    print(wrapping_sub(3, 1) << 40);                             // 2199023255552: no typed operand, i64
+    let a = wrapping_add(1, 2);
+    print(a << 40);                                              // 3298534883328
+    let b: u8 = wrapping_add(200, 5);
+    print(b);                                                    // 205
+    print(wrapping_add(9223372036854775807, 1));                 // -9223372036854775808
+}
