@@ -1255,6 +1255,14 @@ fn mem_invalidate_arena_slot(ctx: *MemCtx, st: *mut MemWork, arena_slot: usize) 
     }
 }
 
+// A number read out of a struct, an array or memory: no reference to what it was read from.
+fn mem_reads_number(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag != NODE_FIELD_ACCESS && e.tag != NODE_INDEX && e.tag != NODE_DEREF { return false; }
+    let t: string = mem_expr_type(ctx, st, e);
+    return is_scalar_value_type(t) || is_float_type_name(t);
+}
+
 fn mem_invalidate_var_slot(ctx: *MemCtx, st: *mut MemWork, var_slot: usize) {
     if var_slot >= ctx.v_cnt { return; }
     let vd: i32 = mem_decl_of(ctx, st, var_slot).as(i32);
@@ -1795,7 +1803,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                         mem_arr_set(&mut new_vars, vsu, ctx.words);
                     }
                 }
-            } else {
+            } else if !mem_reads_number(ctx, st, u) {
                 let id_s: i32 = mem_ident_slot(n.left);
                 if id_s >= 0 && id_s.as(usize) < ctx.v_cnt && mem_row_nonempty(st.vars, id_s.as(usize), ctx.words) {
                     mem_arr_or_row(&mut new_vars, st.vars, id_s.as(usize), ctx.words);

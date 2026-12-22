@@ -1,0 +1,14 @@
+// A number read through a pointer is no reference to what it was read from.
+struct N { b: [8]u8, k: i32 }
+
+fn same(p: *mut N) -> *mut N { return p; }
+
+fn main() {
+    let mut m: N = N { b: [1, 2, 3, 4], k: 5 };
+    let p: *mut N = same(&mut m);
+    let v: i32 = p.k;
+    let w: u8 = p.b[1];
+    let q: *mut N = same(&mut m);
+    q.k = 9;
+    print(v + w.as(i32));
+}
