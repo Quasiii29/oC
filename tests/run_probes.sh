@@ -340,6 +340,27 @@ for case in $cases; do
 done
 rm -rf "$WORK"
 
+echo "=== A program in a directory named std is not the standard library ==="
+WORK="$(mktemp -d)"
+mkdir -p "$WORK/std/app"
+cp tests/probes/probe_own_sys_close.oc "$WORK/std/app/close.oc"
+# the C backend renames a program's kill, but not one of std
+printf 'fn kill(x: i32) -> i32 { return x + 1; }\nfn main() { print(kill(1)); }\n' > "$WORK/std/app/kill.oc"
+for case in "close:error: file descriptor 'fd' leaked at end of scope without sys_close (CWE-775)" "kill:2"; do
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$({ "$OCC" run "$WORK/std/app/${case%%:*}.oc" --backend "$backend" 2>&1 || true; } | sed 's/.*security error/error/')"
+    if [ "$got" = "${case#*:}" ]; then
+      echo "  [PASS] std/app/${case%%:*}.oc ($backend): $got"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] std/app/${case%%:*}.oc ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Many functions: compile time grows linearly with them (#160) ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
