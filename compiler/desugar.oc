@@ -28,6 +28,7 @@ struct Errs {
     ok: bool,
     tmp_n: u32,
     fn_ret: string,
+    shared: *mut AstNode, // the variables the function takes the address of, linked by next
     syms: [512]string,
     sym_types: [512]string,
     sym_count: usize,
@@ -366,6 +367,72 @@ fn dz_expect(e: *mut Errs, x: *mut AstNode, expected: string) {
     dz_expr(e, x);
 }
 
+// Operands are evaluated left to right, also when lowering one of them hoists statements in front
+// of the whole expression: the operands before it are then hoisted first, into temporaries.
+// dz_operand before lowering an operand and dz_operand_done after it; `first` to `last` (not
+// included; null: only `first`) are the operands before it, or the fields that hold them.
+fn dz_operand(e: *mut Errs) -> *mut AstNode {
+    let before: *mut AstNode = e.pre;
+    e.pre = (0).as(*mut AstNode);
+    return before;
+}
+
+fn dz_operand_done(e: *mut Errs, before: *mut AstNode, first: *mut AstNode, last: *mut AstNode, fields: bool) {
+    let hoisted: *mut AstNode = e.pre;
+    e.pre = before;
+    if hoisted == (0).as(*mut AstNode) { return; }
+    let mut o: *mut AstNode = first;
+    while o != (0).as(*mut AstNode) && o != last {
+        let mut x: *mut AstNode = o;
+        if fields { x = o.left; }
+        if !dz_stable(e, x) { dz_hoist(e, x); }
+        if last == (0).as(*mut AstNode) { break; }
+        o = o.next;
+    }
+    e.pre = dz_append(e.pre, hoisted);
+}
+
+// Evaluating x later gives the same value: a literal, a variable nothing has the address of, or
+// a field or an address of one.
+fn dz_stable(e: *mut Errs, x: *mut AstNode) -> bool {
+    if x == (0).as(*mut AstNode) { return true; }
+    if x.tag == NODE_STRING || x.tag == NODE_BOOL || x.tag == NODE_FLOAT || is_untyped_int(x) { return true; }
+    let mut p: *mut AstNode = x;
+    if x.tag == NODE_ADDRESS_OF { p = x.left; }
+    while p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS {
+        let t: string = dz_type_of(e, p.left);
+        if t.len == 0 || starts_with(t, "*") || starts_with(t, "&") { return false; }
+        p = p.left;
+    }
+    if p == (0).as(*mut AstNode) || p.tag != NODE_IDENT { return false; }
+    if x.tag == NODE_ADDRESS_OF { return true; }
+    let mut v: *mut AstNode = e.shared;
+    while v != (0).as(*mut AstNode) {
+        if str_eq(v.tok.slice, p.tok.slice) { return false; }
+        v = v.next;
+    }
+    return true;
+}
+
+// Adds the variables whose address, or that of a part of them, is taken in n or after it.
+fn dz_find_shared(e: *mut Errs, n: *mut AstNode) {
+    let mut x: *mut AstNode = n;
+    while x != (0).as(*mut AstNode) {
+        if x.tag == NODE_ADDRESS_OF || x.tag == NODE_SLICE {
+            let mut p: *mut AstNode = x.left;
+            while p != (0).as(*mut AstNode) && (p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX) { p = p.left; }
+            if p != (0).as(*mut AstNode) && p.tag == NODE_IDENT {
+                let v: *mut AstNode = dz_ident(e, p.tok.slice, p.tok);
+                v.next = e.shared;
+                e.shared = v;
+            }
+        }
+        dz_find_shared(e, x.left);
+        dz_find_shared(e, x.right);
+        x = x.next;
+    }
+}
+
 fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x == (0).as(*mut AstNode) { return; }
     if x.tag == NODE_BINARY {
@@ -445,6 +512,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
         if f != (0).as(*mut AstNode) { prm = f.left; }
         let mut a: *mut AstNode = x.left;
         while a != (0).as(*mut AstNode) {
+            let before: *mut AstNode = dz_operand(e);
             if prm != (0).as(*mut AstNode) {
                 if starts_with(prm.tok.slice, "__arg_") {
                     dz_expr(e, a);
@@ -456,6 +524,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
             } else {
                 dz_expr(e, a);
             }
+            dz_operand_done(e, before, x.left, a, false);
             a = a.next;
         }
         return;
@@ -465,7 +534,9 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if is_list {
         let mut el: *mut AstNode = x.left;
         while el != (0).as(*mut AstNode) {
+            let before: *mut AstNode = dz_operand(e);
             if x.tag == NODE_STRUCT_INIT { dz_expr(e, el.left); } else { dz_expr(e, el); }
+            dz_operand_done(e, before, x.left, el, x.tag == NODE_STRUCT_INIT);
             el = el.next;
         }
         return;
@@ -508,15 +579,24 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x.tag == NODE_SLICE {
         dz_expr(e, x.left);
         if x.right != (0).as(*mut AstNode) {
+            let before: *mut AstNode = dz_operand(e);
             dz_expr(e, x.right.left);
             dz_expr(e, x.right.right);
+            dz_operand_done(e, before, x.left, (0).as(*mut AstNode), false);
         }
         dz_lower_slice(e, x);
         return;
     }
     dz_expr(e, x.left);
-    dz_expr(e, x.right);
-    if x.tag == NODE_INDEX { dz_lower_index(e, x); }
+    if x.right != (0).as(*mut AstNode) {
+        let before: *mut AstNode = dz_operand(e);
+        dz_expr(e, x.right);
+        dz_operand_done(e, before, x.left, (0).as(*mut AstNode), false);
+    }
+    if x.tag == NODE_INDEX {
+        dz_lower_index(e, x);
+        if !dz_stable(e, x.right) { dz_name_temp(e, x.left); } // C does not order `mk().v[f()]`
+    }
 }
 
 // The statements of a match arm body (a block or a single statement), lowered.
@@ -1516,13 +1596,38 @@ fn dz_copy(e: *mut Errs, x: *mut AstNode) -> *mut AstNode {
 // x itself if it can be evaluated twice, else a temporary of type t holding it.
 fn dz_reusable(e: *mut Errs, x: *mut AstNode, t: string) -> *mut AstNode {
     if dz_pure(x) { return x; }
+    return dz_ident(e, dz_to_tmp(e, x, t), x.tok);
+}
+
+// Hoists x itself: it becomes the variable.
+fn dz_hoist(e: *mut Errs, x: *mut AstNode) {
+    let tmp: string = dz_to_tmp(e, x, dz_type_of(e, x));
+    x.tag = NODE_IDENT;
+    x.tok = dz_tok(x.tok, TOK_IDENT, tmp);
+    x.type_name = "";
+    x.left = (0).as(*mut AstNode);
+    x.right = (0).as(*mut AstNode);
+}
+
+// Gives the value that `place` is a part of a name, if it has none: mk() in `mk().v[1]`.
+fn dz_name_temp(e: *mut Errs, place: *mut AstNode) {
+    let mut p: *mut AstNode = place;
+    while p != (0).as(*mut AstNode) && (p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX) { p = p.left; }
+    if p == (0).as(*mut AstNode) || p.tag == NODE_IDENT || p.tag == NODE_DEREF || p.tag == NODE_ADDRESS_OF { return; }
+    let t: string = dz_type_of(e, p);
+    if !starts_with(t, "*") && !starts_with(t, "&") { dz_hoist(e, p); }
+}
+
+// Hoists `let mut __errN: t = x;` and returns the name.
+fn dz_to_tmp(e: *mut Errs, x: *mut AstNode, t: string) -> string {
     let tmp: string = dz_tmp(e);
     let init: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
+    init.is_unsafe = x.is_unsafe;
     init.type_name = x.type_name;
     init.left = x.left;
     init.right = x.right;
-    e.pre = dz_append(e.pre, dz_let(e, tmp, t, init, false, x.tok));
-    return dz_ident(e, tmp, x.tok);
+    e.pre = dz_append(e.pre, dz_let(e, tmp, t, init, true, x.tok));
+    return tmp;
 }
 
 fn dz_call2(e: *mut Errs, name: string, a: *mut AstNode, b: *mut AstNode, at: Token) -> *mut AstNode {
@@ -1819,6 +1924,8 @@ fn dz_fn(e: *mut Errs, f: *mut AstNode) {
         dz_sym_add(e, p.tok, p.tok.slice, p.type_name);
         p = p.next;
     }
+    e.shared = (0).as(*mut AstNode);
+    dz_find_shared(e, f.right.left);
     f.right.left = dz_stmts(e, f.right.left);
     df_expand_fn(e, f);
 }
@@ -1836,6 +1943,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         sym_types: [""],
         sym_count: 0,
         pre: (0).as(*mut AstNode),
+        shared: (0).as(*mut AstNode),
         fns: decl_index_empty(),
     };
     // Take the enums out of the program.
