@@ -443,7 +443,16 @@ fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     while d != (0).as(*mut AstNode) {
         if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) {
             let def: *mut AstNode = find_decl(seen, root, d.tok.slice, NODE_FN);
-            if def != (0).as(*mut AstNode) && !same_signature(d, def) {
+            if def != (0).as(*mut AstNode) && in_std_module(m, d.tok) && !in_std_module(m, def.tok) {
+                // std relies on what sys_mmap or sys_argv really do
+                print_src_loc(m, def.tok);
+                print_str_raw("error: '");
+                print_str_raw(def.tok.slice);
+                print_str_raw("' is a function that std calls (declared at ");
+                print_src_pos(m, d.tok);
+                print_str_raw("); give this one another name\n");
+                ok = false;
+            } else if def != (0).as(*mut AstNode) && !same_signature(d, def) {
                 print_src_loc(m, d.tok);
                 print_str_raw("error: '");
                 print_str_raw(d.tok.slice);
