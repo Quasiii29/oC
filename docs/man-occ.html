@@ -134,7 +134,7 @@
             <strong>Module Ingestion &amp; Deduplication:</strong> Starting at the root compilation unit, <code>ModuleLoader</code> scans top-level <code>import</code> statements, resolves relative paths, and maintains a registry of loaded files to prevent circular imports or redundant parsing.
           </li>
           <li>
-            <strong>Lexical &amp; Syntactic Analysis:</strong> The Pratt parser creates a structured AST rooted at <code>NODE_PROGRAM</code>, holding function declarations, struct definitions, and typed expressions. All allocations occur inside a 64 MiB regional bump arena without heap fragmentation.
+            <strong>Lexical &amp; Syntactic Analysis:</strong> The Pratt parser creates a structured AST rooted at <code>NODE_PROGRAM</code>, holding function declarations, struct definitions, and typed expressions. All allocations occur inside a regional bump arena, sized to the source, without heap fragmentation.
           </li>
           <li>
             <strong>Active Safety Validation (<code>EscapeValidator</code>):</strong> Before any code emission, the AST is verified for memory safety. The validator analyzes variable lifetimes, detects pointers escaping stack frames, tracks arena lifetimes (flagging Use-After-Free if variables are used after <code>arena_reset</code> or <code>arena_deinit</code>), and catches cross-arena escapes. Violations halt the build immediately with exit code 1.
@@ -456,7 +456,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>Loops nested 64 deep in one function.</li>
           <li>1024 instantiations of generic functions and structs in a program.</li>
           <li>1024 source files in a program, imported standard-library modules included.</li>
-          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 130,000 short statements).</li>
+          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, 64 MiB of source in a program, and 64 MiB plus 64 bytes per byte of source for its syntax tree (real programs need 15 to 35 bytes per byte).</li>
         </ul>
       </section>
 
@@ -486,9 +486,9 @@ $ cmp build/occ_lin_s1 build/occ_lin_s2</code></pre>
 
         <h3>Regional Arena Memory Footprint</h3>
         <p>
-          The entire self-hosted compilation of all compiler and imported standard-library modules is completed inside a single <strong>64 MiB regional bump arena</strong> initialized at startup via:
+          The entire self-hosted compilation of all compiler and imported standard-library modules is completed inside a single <strong>regional bump arena</strong>, mapped once the size of the source is known:
         </p>
-        <pre><code>let mut arena: Arena = arena_init(67108864); // 64 MiB via sys_mmap</code></pre>
+        <pre><code>let mut tree: Arena = arena_init(67108864 + combined_src.len * 64); // via sys_mmap</code></pre>
         <p>
           The modular components parsed and compiled during self-hosting are:
         </p>

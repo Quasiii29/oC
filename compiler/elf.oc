@@ -59,7 +59,6 @@ fn elf_patch_i32(buf: *mut CodeBuffer, offset: usize, v: i32) {
     elf_patch_u32(buf, offset, uv.as(u32));
 }
 
-let NG_RELOC_CAP: usize = 262144; // --panic-loc adds two per statement
 let NG_IAT_CAP: usize = 4096;
 let NG_VAR_CAP: usize = 2048;
 let NG_RA_REGS: usize = 6;     // at most: %r10, %r11 in a leaf function, then %r12-%r15
@@ -125,12 +124,12 @@ struct NativeGen {
     fixup_is_6byte: []bool,
     fixup_count: usize,
     fixup_cap: usize,
-    fixup_max: usize,
 
     data_reloc_code: []usize,
     data_reloc_data: []usize,
     data_reloc_is_bss: []bool,
     data_reloc_count: usize,
+    data_reloc_cap: usize,
 
     var_names: []string,
     var_offsets: []i32,
@@ -230,27 +229,27 @@ fn ng_fail(ng: *mut NativeGen, msg: string) {
     ng.has_error = true;
 }
 
+// A full column of a table, copied to one twice as long.
+fn ng_doubled<T>(a: *mut Arena, full: []T) -> []T {
+    let out: []T = arena_slice<T>(a, full.len * 2);
+    let mut i: usize = 0;
+    while i < full.len {
+        out[i] = full[i];
+        i = i + 1;
+    }
+    return out;
+}
+
 fn ng_add_fixup(ng: *mut NativeGen, code_off: usize, fn_name: string, is_6byte: bool) {
     if ng.fixup_count >= ng.fixup_cap {
-        let mut next_cap: usize = ng.fixup_cap * 2;
-        if next_cap > ng.fixup_max { next_cap = ng.fixup_max; }
-        if next_cap <= ng.fixup_cap {
+        let next_cap: usize = ng.fixup_cap * 2;
+        if next_cap * 25 > arena_remaining(ng.fix_arena) {
             ng_fail(ng, "native codegen error: call fixup table full");
             return;
         }
-        let new_off: []usize = arena_slice<usize>(ng.fix_arena, next_cap);
-        let new_names: []string = arena_slice<string>(ng.fix_arena, next_cap);
-        let new_6: []bool = arena_slice<bool>(ng.fix_arena, next_cap);
-        let mut i: usize = 0;
-        while i < ng.fixup_count {
-            new_off[i] = ng.fixup_offsets[i];
-            new_names[i] = ng.fixup_names[i];
-            new_6[i] = ng.fixup_is_6byte[i];
-            i = i + 1;
-        }
-        ng.fixup_offsets = new_off;
-        ng.fixup_names = new_names;
-        ng.fixup_is_6byte = new_6;
+        ng.fixup_offsets = ng_doubled<usize>(ng.fix_arena, ng.fixup_offsets);
+        ng.fixup_names = ng_doubled<string>(ng.fix_arena, ng.fixup_names);
+        ng.fixup_is_6byte = ng_doubled<bool>(ng.fix_arena, ng.fixup_is_6byte);
         ng.fixup_cap = next_cap;
     }
     ng.fixup_offsets[ng.fixup_count] = code_off;
@@ -259,26 +258,30 @@ fn ng_add_fixup(ng: *mut NativeGen, code_off: usize, fn_name: string, is_6byte: 
     ng.fixup_count = ng.fixup_count + 1;
 }
 
-fn ng_add_data_reloc(ng: *mut NativeGen, code_off: usize, data_off: usize) {
-    if ng.data_reloc_count < NG_RELOC_CAP {
-        ng.data_reloc_code[ng.data_reloc_count] = code_off;
-        ng.data_reloc_data[ng.data_reloc_count] = data_off;
-        ng.data_reloc_is_bss[ng.data_reloc_count] = false;
-        ng.data_reloc_count = ng.data_reloc_count + 1;
-    } else {
-        ng_fail(ng, "native codegen error: data relocation table full (262144)");
+fn ng_add_reloc(ng: *mut NativeGen, code_off: usize, off: usize, is_bss: bool) {
+    if ng.data_reloc_count >= ng.data_reloc_cap {
+        let next_cap: usize = ng.data_reloc_cap * 2;
+        if next_cap * 17 > arena_remaining(ng.fix_arena) {
+            ng_fail(ng, "native codegen error: data relocation table full");
+            return;
+        }
+        ng.data_reloc_code = ng_doubled<usize>(ng.fix_arena, ng.data_reloc_code);
+        ng.data_reloc_data = ng_doubled<usize>(ng.fix_arena, ng.data_reloc_data);
+        ng.data_reloc_is_bss = ng_doubled<bool>(ng.fix_arena, ng.data_reloc_is_bss);
+        ng.data_reloc_cap = next_cap;
     }
+    ng.data_reloc_code[ng.data_reloc_count] = code_off;
+    ng.data_reloc_data[ng.data_reloc_count] = off;
+    ng.data_reloc_is_bss[ng.data_reloc_count] = is_bss;
+    ng.data_reloc_count = ng.data_reloc_count + 1;
+}
+
+fn ng_add_data_reloc(ng: *mut NativeGen, code_off: usize, data_off: usize) {
+    ng_add_reloc(ng, code_off, data_off, false);
 }
 
 fn ng_add_bss_reloc(ng: *mut NativeGen, code_off: usize, bss_off: usize) {
-    if ng.data_reloc_count < NG_RELOC_CAP {
-        ng.data_reloc_code[ng.data_reloc_count] = code_off;
-        ng.data_reloc_data[ng.data_reloc_count] = bss_off;
-        ng.data_reloc_is_bss[ng.data_reloc_count] = true;
-        ng.data_reloc_count = ng.data_reloc_count + 1;
-    } else {
-        ng_fail(ng, "native codegen error: data relocation table full (262144)");
-    }
+    ng_add_reloc(ng, code_off, bss_off, true);
 }
 
 fn ng_add_iat_fixup(ng: *mut NativeGen, code_off: usize, slot: usize) {
@@ -5495,19 +5498,17 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     return ok;
 }
 
-fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
+fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
     let mut code_buf: CodeBuffer = buf_init(8388608);
     let mut data_buf: CodeBuffer = buf_init(2097152);
     let code: *mut CodeBuffer = &mut code_buf;
     let data: *mut CodeBuffer = &mut data_buf;
-    // Each fixup patches the rel32 of a call or jump, 5 bytes of code at least: the table cannot
-    // fill before the code does. Start small and double inside fix_arena so arena_deinit only
-    // scrubs the part actually used.
-    let fix_max: usize = code_buf.capacity / 5;
-    let mut fix_cap: usize = 16384;
-    if fix_cap > fix_max { fix_cap = fix_max; }
-    let mut fix_arena: Arena = arena_init(fix_max * 60);
-    // The function tables are sized to the program (#155); 256 rows are for the runtime's helpers.
+    // Call fixups and data relocations: these tables start small and double inside fix_arena, so
+    // arena_deinit only scrubs the part actually used. A byte of source makes far fewer than the
+    // one of each that 60 bytes hold.
+    let fix_cap: usize = 16384;
+    let mut fix_arena: Arena = arena_init(100663296 + src_len * 60);
+    // The tables are sized to the program (#155); 256 functions are for the runtime's helpers.
     let mut fn_cap: usize = 256;
     let mut n_decls: usize = 0;
     let mut fn_scan: *mut AstNode = root.left;
@@ -5538,11 +5539,11 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         fixup_is_6byte: arena_slice<bool>(&mut fix_arena, fix_cap),
         fixup_count: 0,
         fixup_cap: fix_cap,
-        fixup_max: fix_max,
-        data_reloc_code: arena_slice<usize>(&mut ng_arena, NG_RELOC_CAP),
-        data_reloc_data: arena_slice<usize>(&mut ng_arena, NG_RELOC_CAP),
-        data_reloc_is_bss: arena_slice<bool>(&mut ng_arena, NG_RELOC_CAP),
+        data_reloc_code: arena_slice<usize>(&mut fix_arena, fix_cap),
+        data_reloc_data: arena_slice<usize>(&mut fix_arena, fix_cap),
+        data_reloc_is_bss: arena_slice<bool>(&mut fix_arena, fix_cap),
         data_reloc_count: 0,
+        data_reloc_cap: fix_cap,
         var_names: arena_slice<string>(&mut ng_arena, NG_VAR_CAP),
         var_offsets: arena_slice<i32>(&mut ng_arena, NG_VAR_CAP),
         var_is_slice: arena_slice<bool>(&mut ng_arena, NG_VAR_CAP),
@@ -6233,10 +6234,10 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         buf_deinit(data);
         return false;
     }
-    if code.len >= code.capacity {
+    if code.overflow {
         ng_fail(ng, "native codegen error: code buffer capacity exceeded");
     }
-    if data.len >= data.capacity {
+    if data.overflow {
         ng_fail(ng, "native codegen error: data buffer capacity exceeded");
     }
 
@@ -6261,12 +6262,12 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     return true;
 }
 
-fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
-    return emit_native_image(root, out_file_str, OC_TARGET_LINUX_X86_64, fp_trap, arena_poison, panic_loc, m);
+fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
+    return emit_native_image(root, out_file_str, OC_TARGET_LINUX_X86_64, fp_trap, arena_poison, panic_loc, m, src_len);
 }
 
-fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap) -> bool {
-    return emit_native_image(root, out_file_str, OC_TARGET_WINDOWS_X86_64, fp_trap, arena_poison, panic_loc, m);
+fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
+    return emit_native_image(root, out_file_str, OC_TARGET_WINDOWS_X86_64, fp_trap, arena_poison, panic_loc, m, src_len);
 }
 
 fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, out_file_str: string) -> bool {

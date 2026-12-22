@@ -1259,7 +1259,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
 
     let combined_src: string = buf_to_string(&mut combined_buf);
 
-    let mut parser: Parser = parser_init(combined_src, &mut arena);
+    // The syntax tree and what the checks add to it: real programs take 15 to 35 bytes of it per
+    // byte of source. In use until the compiler exits.
+    let mut tree: Arena = arena_init(67108864 + combined_src.len * 64);
+    let mut parser: Parser = parser_init(combined_src, &mut tree);
     parser.srcmap = &loader.map;
     if parser.current.tag == TOK_ERROR { parser_report_lex_error(&mut parser, parser.current); }
     let prog: *mut AstNode = parse_program(&mut parser);
@@ -1289,27 +1292,27 @@ fn main(argc: i32, argv: **u8) -> i32 {
         inst_args: [""],
         inst_site: [Token { tag: 0, slice: "", line: 0, col: 0 }],
         inst_count: 0,
-        arena: &mut arena,
+        arena: &mut tree,
         m: &loader.map,
         root: prog,
         last: (0).as(*mut AstNode),
         ok: true,
         decls: decl_index_empty(),
     };
-    if !desugar_errors(prog, &mut arena, &loader.map) {
+    if !desugar_errors(prog, &mut tree, &loader.map) {
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);
         return 1;
     }
-    if !expand_generics(prog, &mut arena, &loader.map, &mut gen) {
+    if !expand_generics(prog, &mut tree, &loader.map, &mut gen) {
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);
         return 1;
     }
-    order_structs(prog, &mut arena);
+    order_structs(prog, &mut tree);
 
-    gen.decls = decl_index_build(&mut arena, prog); // lookups by name in the checks (#160)
-    let valid: bool = validate_program(prog, &mut arena, &loader.map, &gen);
+    gen.decls = decl_index_build(&mut tree, prog); // lookups by name in the checks (#160)
+    let valid: bool = validate_program(prog, &mut tree, &loader.map, &gen);
     gen.decls.cap = 0; // later passes rename declarations
     if !valid {
         buf_deinit(&mut combined_buf);
@@ -1366,9 +1369,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if is_native {
         let mut ok_native: bool = false;
         if out_target == OC_TARGET_WINDOWS_X86_64 {
-            ok_native = emit_native_pe(prog, out_file_str, fp_trap, arena_poison, panic_loc, &loader.map);
+            ok_native = emit_native_pe(prog, out_file_str, fp_trap, arena_poison, panic_loc, &loader.map, combined_src.len);
         } else {
-            ok_native = emit_native_elf(prog, out_file_str, fp_trap, arena_poison, panic_loc, &loader.map);
+            ok_native = emit_native_elf(prog, out_file_str, fp_trap, arena_poison, panic_loc, &loader.map, combined_src.len);
         }
         buf_deinit(&mut combined_buf);
         if !ok_native {
@@ -1388,7 +1391,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         out.arena_poison = arena_poison;
         out.panic_loc = panic_loc;
         out.srcmap = &loader.map;
-        out.top = cg_top_index(prog, &loader.map, &mut arena);
+        out.top = cg_top_index(prog, &loader.map, &mut tree);
         codegen_program(prog, &mut out);
         buf_deinit(&mut combined_buf);
         if out.overflow {
