@@ -21336,11 +21336,11 @@ void codegen_binary__oc(AstNode__oc* expr, CodeBuffer__oc* out) {
     if (checked) {
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("__OC_FCHK("), .len = sizeof("__OC_FCHK(") - 1 });
     }
-    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("("), .len = sizeof("(") - 1 });
+    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)("__OC_SEQ("), .len = sizeof("__OC_SEQ(") - 1 });
     codegen_expr__oc(((__oc_notnull(expr))->left), out);
-    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
     buf_append__oc(out, ((((__oc_notnull(expr))->tok)).slice));
-    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
+    buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)(", "), .len = sizeof(", ") - 1 });
     codegen_expr__oc(((__oc_notnull(expr))->right), out);
     buf_append__oc(out, (oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
     if (checked) {
@@ -26033,7 +26033,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng, CodeBuffer__oc* code, CodeBuffer
     buf_append_u8__oc(code, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len, >, ((size_t)0))) {
-    __auto_type __oc_discard_20524_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
+    __auto_type __oc_discard_20525_17 = ng_emit_cmp_len__oc(code, ((uint8_t)0), arr_len);
     ng_add_fixup__oc(ng, ((__oc_notnull(code))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code, ((uint8_t)15));
     buf_append_u8__oc(code, ((uint8_t)131));
@@ -32147,7 +32147,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena, bool allow_backslash) {
     if (__OC_SEQ(((__err74).code), !=, ((uint64_t)0))) {
     __err75 = ((size_t)0);
     }
-    size_t __oc_discard_25545_25 = __err75;
+    size_t __oc_discard_25546_25 = __err75;
     bytes_set(buf, ((tmpl).len), ((uint8_t)0));
     int32_t mk = ((int32_t)(-(int64_t)1));
     {
@@ -32448,7 +32448,7 @@ int32_t check_as_json__oc(oc_string argv0, oc_string in_file, oc_string assume_p
     __err77 = ((size_t)0);
     }
     size_t n = __err77;
-    bool __oc_discard_25800_9 = unlink_file(out_path);
+    bool __oc_discard_25801_9 = unlink_file(out_path);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     ({ __auto_type __oc_arg329_0 = (bytes_view(bytes_sub(buf, ((size_t)0), n))); __auto_type __oc_arg329_1 = (shown); print_diags_json__oc(__oc_arg329_0, __oc_arg329_1); });
     arena_deinit((&(arena)));
@@ -32581,8 +32581,8 @@ int32_t handle_install__oc(int32_t host, oc_string exe, oc_string exe_dir) {
 }
 
 void print_stderr__oc(oc_string s) {
-    __auto_type __oc_discard_25933_9 = stderr_write(s);
-    __auto_type __oc_discard_25934_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25934_9 = stderr_write(s);
+    __auto_type __oc_discard_25935_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host, oc_string exe, oc_string exe_dir, Arena* arena) {
@@ -32659,7 +32659,7 @@ void install_vscode_extension__oc(int32_t host, oc_string repo) {
     buf_append__oc((&(cmd)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret = run_sys_cmd__oc(buf_to_string__oc((&(cmd))));
     buf_deinit__oc((&(cmd)));
-    bool __oc_discard_26009_13 = unlink_file(vsix);
+    bool __oc_discard_26010_13 = unlink_file(vsix);
     remove_private_tmp_dir__oc((&(arena)), tmp);
     }
     arena_deinit((&(arena)));
@@ -33314,8 +33314,8 @@ size_t fmt_put_u64(__typeof__(uint8_t[64])* buf, size_t n, uint64_t v) {
 
 size_t fmt_put_fixed6(__typeof__(uint8_t[64])* buf, size_t n, double v) {
     uint64_t whole = ({ double _f = (double)(v); if (!(_f > -1.0 && _f < 18446744073709551616.0)) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_f; });
-    double frac = (v - ((double)(whole)));
-    uint64_t millionths = ({ double _f = (double)(((frac * 1000000.0) + 0.5)); if (!(_f > -1.0 && _f < 18446744073709551616.0)) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_f; });
+    double frac = __OC_SEQ(v, -, ((double)(whole)));
+    uint64_t millionths = ({ double _f = (double)(__OC_SEQ(__OC_SEQ(frac, *, 1000000.0), +, 0.5)); if (!(_f > -1.0 && _f < 18446744073709551616.0)) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_f; });
     if (__OC_SEQ(millionths, >=, ((uint64_t)1000000))) {
     whole = __OC_ADD(whole, ((uint64_t)1));
     millionths = __OC_SUB(millionths, ((uint64_t)1000000));
@@ -33348,7 +33348,7 @@ void fmt_write_out(oc_string s) {
 }
 
 void fmt_print_f64(double x) {
-    if ((!(x <= x))) {
+    if ((!__OC_SEQ(x, <=, x))) {
     fmt_write_out((oc_string){ .ptr = (const uint8_t*)("NaN\012"), .len = sizeof("NaN\012") - 1 });
     return;
     }
@@ -33360,17 +33360,17 @@ void fmt_print_f64(double x) {
     n = ((size_t)1);
     v = (-v);
     }
-    if ((v > 1.7976931348623157e308)) {
+    if (__OC_SEQ(v, >, 1.7976931348623157e308)) {
     __OC_AT((buf), (n)) = ((uint8_t)105);
     __OC_AT((buf), (__OC_ADD(n, ((size_t)1)))) = ((uint8_t)110);
     __OC_AT((buf), (__OC_ADD(n, ((size_t)2)))) = ((uint8_t)102);
     n = __OC_ADD(n, ((size_t)3));
     }
-    else if ((v < 1.0e15)) {
-    if ((v >= 0.0001)) {
+    else if (__OC_SEQ(v, <, 1.0e15)) {
+    if (__OC_SEQ(v, >=, 0.0001)) {
     n = fmt_put_fixed6((&(buf)), n, v);
     }
-    else if ((v > 0.0)) {
+    else if (__OC_SEQ(v, >, 0.0)) {
     n = fmt_put_sci((&(buf)), n, v);
     }
     else {
@@ -33387,23 +33387,23 @@ void fmt_print_f64(double x) {
 size_t fmt_put_sci(__typeof__(uint8_t[64])* buf, size_t n, double v) {
     double m = v;
     int32_t e = ((int32_t)0);
-    while ((m >= 1.0e16)) {
-    m = (m / 1.0e16);
+    while (__OC_SEQ(m, >=, 1.0e16)) {
+    m = __OC_SEQ(m, /, 1.0e16);
     e = __OC_ADD(e, ((int32_t)16));
     }
-    while ((m < 1.0e-15)) {
-    m = (m * 1.0e16);
+    while (__OC_SEQ(m, <, 1.0e-15)) {
+    m = __OC_SEQ(m, *, 1.0e16);
     e = __OC_SUB(e, ((int32_t)16));
     }
-    while ((m >= 10.0)) {
-    m = (m / 10.0);
+    while (__OC_SEQ(m, >=, 10.0)) {
+    m = __OC_SEQ(m, /, 10.0);
     e = __OC_ADD(e, ((int32_t)1));
     }
-    while ((m < 1.0)) {
-    m = (m * 10.0);
+    while (__OC_SEQ(m, <, 1.0)) {
+    m = __OC_SEQ(m, *, 10.0);
     e = __OC_SUB(e, ((int32_t)1));
     }
-    if ((m >= 9.9999995)) {
+    if (__OC_SEQ(m, >=, 9.9999995)) {
     m = 1.0;
     e = __OC_ADD(e, ((int32_t)1));
     }
