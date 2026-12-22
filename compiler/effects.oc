@@ -67,7 +67,8 @@ struct FnEffects {
     // allocated from its arena (pnames[(48 + m) * 512 ..]).
     pnames: [32768]string,
     pcount: [64]usize,
-    // The locals that a pointer, or a pointer kept in it, may point to: al_ptr[i] to al_to[i].
+    // The locals that a pointer, or a pointer kept in it, may point to: al_ptr[i] to al_to[i]; "*" if
+    // it may point to memory that is not a local (a parameter's, an arena's).
     al_ptr: [2048]string,
     al_to: [2048]string,
     al_seen: [2048]u32, // the last search (al_gen) that took entry i
@@ -909,6 +910,11 @@ fn fx_alias_copy(fx: *mut FnEffects, ptr: string, from: string) {
 fn fx_alias_from(fx: *mut FnEffects, ptr: string, e: *mut AstNode) {
     if e == (0).as(*mut AstNode) || ptr.len == 0 { return; }
     let r: string = fx_root_name(e);
+    if r.len > 0 && e.tag != NODE_CAST && fx_param_index(fx.cur_fn.left, r) >= 0 {
+        // &p is the address of a local, the parameter; p, *p and &p.f are of the caller's memory (that
+        // of a string is of no interest: nothing can be stored there)
+        if (e.tag != NODE_ADDRESS_OF || e.left.tag != NODE_IDENT) && !str_eq(fx_load_type(fx, e), "string") { fx_alias_add(fx, ptr, "*"); }
+    }
     if e.tag == NODE_IDENT { fx_alias_copy(fx, ptr, r); return; }
     if e.tag == NODE_ADDRESS_OF || e.tag == NODE_SLICE {
         if e.left.tag == NODE_IDENT && !(e.tag == NODE_SLICE && fx_is_ptr_name(fx, r)) { fx_alias_add(fx, ptr, r); return; }
@@ -931,13 +937,31 @@ fn fx_alias_from(fx: *mut FnEffects, ptr: string, e: *mut AstNode) {
         fx_alias_from(fx, ptr, e.right);
         return;
     }
-    if e.tag != NODE_STRUCT_INIT && e.tag != NODE_ARRAY_INIT && e.tag != NODE_CALL { return; }
+    if e.tag == NODE_INT || e.tag == NODE_FLOAT || e.tag == NODE_BOOL || e.tag == NODE_STRING { return; }
+    if e.tag != NODE_STRUCT_INIT && e.tag != NODE_ARRAY_INIT && (e.tag != NODE_CALL || fx_lookup(fx, e.tok.slice) < 0) {
+        fx_alias_add(fx, ptr, "*"); // not known
+        if e.tag != NODE_CALL { return; }
+    }
     let mut a: *mut AstNode = e.left; // fields, elements or arguments
     let mut i: usize = 0;
     while a != (0).as(*mut AstNode) {
         if e.tag == NODE_STRUCT_INIT { fx_alias_from(fx, ptr, a.left); }
         else if e.tag == NODE_ARRAY_INIT || fx_param_views(fx, e.tok.slice, i) { fx_alias_from(fx, ptr, a); }
+        if e.tag == NODE_CALL && fx_param_borrows(fx, e.tok.slice, i) { fx_alias_add(fx, ptr, "*"); }
         a = a.next;
+        i = i + 1;
+    }
+}
+
+// ptr and every name it leads to may point to memory that is not a local.
+fn fx_alias_out(fx: *mut FnEffects, ptr: string) {
+    fx_alias_add(fx, ptr, "*");
+    let mut i: usize = 0;
+    while i < fx.al_count {
+        if fx.al_seen[i] != fx.al_gen && str_eq(fx.al_ptr[i], ptr) && !str_eq(fx.al_to[i], "*") {
+            fx.al_seen[i] = fx.al_gen;
+            fx_alias_out(fx, fx.al_to[i]);
+        }
         i = i + 1;
     }
 }
@@ -957,6 +981,7 @@ fn fx_alias_store(fx: *mut FnEffects, ptr: string, e: *mut AstNode) {
 
 // Adds every name that ptr leads to to list `list`.
 fn fx_add_behind(fx: *mut FnEffects, ptr: string, list: usize, count: *mut usize) {
+    if str_eq(ptr, "*") { return; }
     let mut i: usize = 0;
     while i < fx.al_count {
         if fx.al_seen[i] != fx.al_gen && str_eq(fx.al_ptr[i], ptr) {
@@ -983,6 +1008,37 @@ fn fx_target_name(fx: *mut FnEffects, e: *mut AstNode) -> string {
     return c.tok.slice;
 }
 
+// Whether everything that local `ptr` points to, or with `deep` leads to, is known to be a local.
+fn fx_leads_to_locals(fx: *mut FnEffects, ptr: string, deep: bool) -> bool {
+    fx.al_gen = fx.al_gen + 1;
+    let mut i: usize = 0;
+    let mut any: bool = false;
+    while i < fx.al_count {
+        if str_eq(fx.al_ptr[i], ptr) {
+            any = true;
+            if str_eq(fx.al_to[i], "*") { return false; }
+            if deep && fx.al_seen[i] != fx.al_gen {
+                fx.al_seen[i] = fx.al_gen;
+                if fx_leads_out(fx, fx.al_to[i]) { return false; }
+            }
+        }
+        i = i + 1;
+    }
+    return any;
+}
+
+fn fx_leads_out(fx: *mut FnEffects, ptr: string) -> bool {
+    let mut i: usize = 0;
+    while i < fx.al_count {
+        if fx.al_seen[i] != fx.al_gen && str_eq(fx.al_ptr[i], ptr) {
+            fx.al_seen[i] = fx.al_gen;
+            if str_eq(fx.al_to[i], "*") || fx_leads_out(fx, fx.al_to[i]) { return true; }
+        }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Whether a store to place e goes through a pointer (what is not known counts).
 fn fx_place_behind(fx: *mut FnEffects, e: *mut AstNode) -> bool {
     let mut t: string = "";
@@ -994,10 +1050,10 @@ fn fx_taint_store(fx: *mut FnEffects, to: string, behind: bool, e: *mut AstNode,
     if to.len == 0 { return; }
     fx.al_gen = fx.al_gen + 1;
     if fx.al_build {
-        fx_alias_from(fx, to, e);
-        if behind { fx_alias_store(fx, to, e); }
+        if behind { fx_alias_store(fx, to, e); } else { fx_alias_from(fx, to, e); }
         return;
     }
+    if str_eq(to, "*") { return; }
     fx_add_name(fx, to, list, count);
     if behind { fx_add_behind(fx, to, list, count); }
     let d: usize = 32 + (list >> 1);
@@ -1035,6 +1091,10 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
             let mut ta: *mut AstNode = cur.left;
             let mut ti: usize = 0;
             while cf >= 0 && ti < 16 && ta != (0).as(*mut AstNode) {
+                if fx.al_build && (fx.out_allocs[cf.as(usize) * 16 + ti] | fx.deep_allocs[cf.as(usize) * 16 + ti]) != 0 {
+                    fx.al_gen = fx.al_gen + 1;
+                    fx_alias_out(fx, fx_target_name(fx, fx_slice_base(ta))); // it leads to an arena's memory now
+                }
                 if fx.outs[cf.as(usize) * 16 + ti] != 0 || (fx.mem && (fx.out_allocs[cf.as(usize) * 16 + ti] | fx.deep_allocs[cf.as(usize) * 16 + ti]) != 0) {
                     let base: *mut AstNode = fx_slice_base(ta);
                     let to: string = fx_target_name(fx, base);
@@ -1210,6 +1270,7 @@ fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, s
         if fx_is_plain(fx, t) { return; } // storing into a scalar/float cannot escape a pointer
     }
     if k == 0 { return; } // the name's own storage: a local, or a parameter's copy
+    if pi < 0 && fx_leads_to_locals(fx, r, k != 1) { return; } // locals: they hold it (fx_taint_store)
     if k == 1 {
         let mut marked: bool = false;
         let mut m: usize = 0;

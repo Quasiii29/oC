@@ -628,6 +628,17 @@ fn mem_pointee_holds_stack(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> bool 
         }
     }
     if e.tag == NODE_BINARY { return mem_pointee_holds_stack(ctx, st, e.left); }
+    if e.tag == NODE_CALL && st.points.on && fx_lookup(ctx.fx, e.tok.slice) >= 0 {
+        // A pointer found through the arguments: what do they lead to?
+        let mut a: *mut AstNode = e.left;
+        let mut ai: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if fx_param_views(ctx.fx, e.tok.slice, ai) && mem_contains_stack_ref(ctx, st, a) >= 0 && mem_held_kinds(ctx, st, a) != 0 { return true; }
+            a = a.next;
+            ai = ai + 1;
+        }
+        return false;
+    }
     return mem_contains_stack_ref(ctx, st, e) >= 0;
 }
 
