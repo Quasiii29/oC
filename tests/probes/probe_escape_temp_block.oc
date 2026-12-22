@@ -1,0 +1,9 @@
+// A temporary of an inner block does not reach the outer one.
+struct B { v: [8]i32, n: i32 }
+
+fn main() {
+    let mut b: B = B { v: [1], n: 1 };
+    let mut p: *mut B = &mut b;
+    if b.n == 1 { p = &mut B { v: [5], n: 5 }; }
+    print(p.n);
+}

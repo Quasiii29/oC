@@ -163,9 +163,7 @@ fn mem_decl_of(ctx: *MemCtx, st: *MemWork, slot: usize) -> u32 {
 }
 
 fn mem_slot_name(ctx: *MemCtx, st: *MemWork, slot: usize) -> string {
-    let d: u32 = mem_decl_of(ctx, st, slot);
-    if d == 0 || d.as(usize) >= ctx.decl_count { return ""; }
-    return ctx.decl_meta[d.as(usize)].name;
+    return mem_decl_name(ctx, mem_decl_of(ctx, st, slot).as(i32));
 }
 
 fn mem_slot_type(ctx: *MemCtx, st: *MemWork, slot: usize) -> string {
@@ -188,7 +186,9 @@ fn mem_slot_local(ctx: *MemCtx, st: *MemWork, slot: usize) -> bool {
 
 fn mem_decl_name(ctx: *MemCtx, decl_id: i32) -> string {
     if decl_id <= 0 || decl_id.as(usize) >= ctx.decl_count { return ""; }
-    return ctx.decl_meta[decl_id.as(usize)].name;
+    let name: string = ctx.decl_meta[decl_id.as(usize)].name;
+    if starts_with(name, "__err") { return "a temporary"; } // for an error message
+    return name;
 }
 
 fn mem_ident_node(expr: *mut AstNode) -> *mut AstNode {
