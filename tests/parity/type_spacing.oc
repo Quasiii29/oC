@@ -1,0 +1,29 @@
+// A type means the same however it is spaced. The C backend did not translate "* i32" or
+// "[2] i32", "*mut*i32" was an unknown type, and so was *mut *i32 as a type argument.
+struct Box<T> { v: T }
+struct Q { p: * i32, a: [ 2 ] i32 }
+
+fn first(p: * i32) -> i32 { unsafe { return p[0]; } }
+fn through(p: *mut*i32) -> i32 { unsafe { return (*p)[1]; } }
+fn sum(a: [2] i32) -> i32 { return a[0] + a[1]; }
+fn set(p: & mut i32) { *p = 9; }
+fn text(s: [] u8) -> usize { return s.len; }
+
+fn main(argc: i32, argv: * *u8) {
+    let mut a: [2] i32 = [3, 4];
+    unsafe { // every pointer points into a
+        let mut p: *i32 = (&a).as(*  i32);
+        print(first(p));                                      // 3
+        print(through(&mut p));                               // 4
+        print(sum(a));                                        // 7
+        let q: Q = Q { p: p, a: a };
+        print(first(q.p) + q.a[1]);                           // 7
+        let b: Box<*mut *i32> = Box<*mut *i32> { v: &mut p };
+        print(through(b.v));                                  // 4
+        let c: Box< *mut  i32 > = Box<*mut i32> { v: (&mut a).as(*mut i32) };
+        set(&mut a[0]);
+        print(c.v[0]);                                        // 9
+    }
+    print(text("abc"));                                       // 3
+    print(argc);                                              // 1
+}
