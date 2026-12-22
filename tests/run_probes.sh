@@ -512,6 +512,59 @@ else
 fi
 rm -rf "$WORK"
 
+if [ "$(uname -s | cut -c1-5)" != "MINGW" ] && [ "$(uname -s | cut -c1-4)" != "MSYS" ]; then
+echo "=== C backend: a large program is compiled in four parts at once, an optimized one in one ==="
+WORK="$(mktemp -d)"
+# The parts share the arguments of main and the location that --panic-loc reports. The cc in
+# front of the real one notes what it is asked for, and fails for part 2 when told to.
+python3 -c '
+import sys
+with open(sys.argv[1], "w") as f:
+    f.write("fn f0(a: i32) -> i32 { return a; }\n")
+    f.write("".join("fn f%d(a: i32) -> i32 { return f%d(a) + %d; }\n" % (i, i - 1, i % 7) for i in range(1, 3000)))
+    f.write("fn third(a: []i32, i: usize) -> i32 {\n    return a[i];\n}\n")
+    f.write("fn main(argc: i32, argv: **u8) {\n    let a: [3]i32 = [1, 2, 3];\n    print(f2999(argc));\n    print(third(a[0..3], argc.as(usize)));\n}\n")
+' "$WORK/large.oc"
+mkdir "$WORK/bin"
+printf '#!/bin/sh\necho "$*" | grep -o "__OC_PART=." >> "%s/log"\ncase "$BREAK_PART,$*" in 2,*__OC_PART=2*) exit 1;; esac\nPATH="${PATH#*:}" exec cc "$@"\n' "$WORK" > "$WORK/bin/cc"
+chmod +x "$WORK/bin/cc"
+in_parts() { : > "$WORK/log"; PATH="$WORK/bin:$PATH" "$OCC" "$@" 2>&1 || true; }
+sum="$(python3 -c 'print(1 + sum(i % 7 for i in range(1, 3000)))')"
+loc="$WORK/large.oc:3002:5"
+for case in "four parts|-|$sum 2 |4" "one file with -O1|-O1|$sum 2 |0"; do
+  IFS='|' read -r name opt want parts <<<"$case"
+  TOTAL=$((TOTAL + 1))
+  [ "$opt" = "-" ] && opt=""
+  got="$(in_parts run "$WORK/large.oc" $opt | tr '\n' ' ')"
+  used="$(sort -u "$WORK/log" | wc -l | tr -d ' ')"
+  if [ "$got" = "$want" ] && [ "$used" = "$parts" ]; then
+    echo "  [PASS] $name: $got"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $name: $used parts (want $parts), printed: ${got:0:500} (want $want)"
+    exit 1
+  fi
+done
+TOTAL=$((TOTAL + 2))
+got="$(in_parts run "$WORK/large.oc" --panic-loc -- x y | tr '\n' ' ')"
+if [ "$got" = "$((sum + 2)) panic: slice index out of bounds at $loc " ]; then
+  echo "  [PASS] arguments and panic locations across parts: $got"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] arguments and panic locations across parts printed: ${got:0:500}"
+  exit 1
+fi
+got="$(BREAK_PART=2 in_parts build "$WORK/large.oc" -o "$WORK/out" | tr '\n' ' ')"
+if [ "$got" = "error: C compiler failed: cc " ] && [ ! -e "$WORK/out" ]; then
+  echo "  [PASS] a part that does not compile is an error"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] a part that does not compile printed: ${got:0:500}"
+  exit 1
+fi
+rm -rf "$WORK"
+fi
+
 echo "=== Native: more than 65,536 calls and overflow checks in a program ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

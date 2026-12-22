@@ -274,7 +274,7 @@ Not all of this comes from code generation:
 
 - **The allocation row:** in v1.0.10, arenas were zeroed 8 bytes at a time instead of one. In v1.1.4, `arena_scrub` calls the `sys_memzero` runtime builtin: `memset` on the C backend, `rep stosb` on the native one. Both changes are in the standard library and the runtime.
 - **Compile time:** a natively built `occ` checks the v1.0.8 compiler's source in 1223 ms (v1.0.8) and 325 ms (v1.0.10), partly because compile time became linear in the program's size in v1.0.9 (measured 2026-12-17; v1.1 rejects that source, written before `unsafe` blocks). On the v1.1.3 compiler's source it takes 433 ms with v1.1.3 and 427 ms with v1.1.4: the compiler's own code has little constant division or slicing.
-- **Large programs:** a natively built v1.1.9 checks generated programs of 150,000 lines (100 files, 19,000 functions, or as many structs and generics) in about 2 s and builds them in under 3 s (measured 2026-12-22). v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone.
+- **Large programs:** a natively built v1.1.9 checks generated programs of 150,000 lines (100 files, 19,000 functions, or as many structs and generics) in about 2 s and builds them in under 3 s (measured 2026-12-22). v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone. The C backend compiles more than 64 KB of source in four parts at once unless it optimizes: 50,000 lines take 5 s instead of 27 s on four processors.
 
 Timings depend on the machine and the compiler version: run `./benchmarks/run_benchmarks.sh` to reproduce them. The script prints this table.
 

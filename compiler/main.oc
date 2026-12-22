@@ -429,11 +429,22 @@ fn make_private_tmp_dir(arena: *mut Arena, allow_backslash: bool) -> string {
     return "";
 }
 
+// The object file of part k of a large program (cg_part).
+fn part_path(arena: *mut Arena, dir: string, k: u32) -> string {
+    let digit: [1]u8 = [48 + (k % 10).as(u8)];
+    return str_concat(arena, str_concat(arena, str_concat(arena, dir, "/part"), digit[0..1]), ".o");
+}
+
 fn remove_private_tmp_dir(arena: *mut Arena, dir: string) {
     if dir.len == 0 { return; }
     unlink_file(str_concat(arena, dir, "/stage.c"));
     unlink_file(str_concat(arena, dir, "/run"));
     unlink_file(str_concat(arena, dir, "/run.exe"));
+    let mut k: u32 = 0;
+    while k < CG_PARTS {
+        unlink_file(part_path(arena, dir, k));
+        k = k + 1;
+    }
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
     if cstr_path_buf(dir, pb) {
@@ -922,6 +933,29 @@ fn handle_self_cmd(what: string, argv0: string) -> i32 {
     return ret;
 }
 
+// The C compiler with the flags every generated program needs.
+fn cc_with_flags(cmd: *mut CodeBuffer, cc_cmd: string, opt_flag: string, host: i32, out_target: i32) {
+    buf_append(cmd, cc_cmd);
+    buf_append(cmd, opt_flag);
+    // No fused multiply-add: a*b+c must round twice, as on the native backend, so float
+    // results are bit-identical everywhere (matters on targets with FMA, e.g. arm64).
+    // -fno-math-errno lets __builtin_sqrt become the square-root instruction alone, so
+    // generated programs never need libm.
+    buf_append(cmd, " -ffp-contract=off -fno-math-errno");
+    // Each nested checked operation is a few brackets in C, and clang stops at 256 by
+    // default: allow what oC accepts (1000 levels). cc is Apple clang on macOS.
+    if is_macos_target(host) { buf_append(cmd, " -fbracket-depth=4096"); }
+    // Large frames touch each stack page on the way down, so they cannot skip past the guard
+    // gap into another mapping (#143). Windows and macOS compilers probe by default; on Linux
+    // it depends on how the distribution built gcc or clang.
+    if out_target == OC_TARGET_LINUX_X86_64 { buf_append(cmd, " -fstack-clash-protection"); }
+    if out_target == OC_TARGET_WINDOWS_X86_64 {
+        // MinGW ld stamps the link time into the PE header; without it identical input
+        // gives a byte-identical .exe (reproducible builds, stage2 == stage3 by plain hash).
+        buf_append(cmd, " -Wl,--no-insert-timestamp");
+    }
+}
+
 fn main(argc: i32, argv: **u8) -> i32 {
     if argc < 2 {
         print_usage();
@@ -1402,6 +1436,9 @@ fn main(argc: i32, argv: **u8) -> i32 {
         out.fp_trap = fp_trap;
         out.arena_poison = arena_poison;
         out.panic_loc = panic_loc;
+        // A large program gets parts for several C compilers, but not when it is optimized: they
+        // could not inline across parts. The text does not depend on the machine it is made on.
+        out.in_parts = opt_flag.len == 0 && combined_src.len > 65536;
         out.srcmap = &loader.map;
         out.top = cg_top_index(prog, &loader.map, &mut tree);
         codegen_program(prog, &mut out);
@@ -1431,27 +1468,47 @@ fn main(argc: i32, argv: **u8) -> i32 {
         }
 
         let mut cmd_buf: CodeBuffer = buf_init(8192);
-        buf_append(&mut cmd_buf, cc_cmd);
-        buf_append(&mut cmd_buf, opt_flag);
-        // No fused multiply-add: a*b+c must round twice, as on the native backend, so float
-        // results are bit-identical everywhere (matters on targets with FMA, e.g. arm64).
-        // -fno-math-errno lets __builtin_sqrt become the square-root instruction alone, so
-        // generated programs never need libm.
-        buf_append(&mut cmd_buf, " -ffp-contract=off -fno-math-errno");
-        // Each nested checked operation is a few brackets in C, and clang stops at 256 by
-        // default: allow what oC accepts (1000 levels). cc is Apple clang on macOS.
-        if is_macos_target(host) { buf_append(&mut cmd_buf, " -fbracket-depth=4096"); }
-        // Large frames touch each stack page on the way down, so they cannot skip past the guard
-        // gap into another mapping (#143). Windows and macOS compilers probe by default; on Linux
-        // it depends on how the distribution built gcc or clang.
-        if out_target == OC_TARGET_LINUX_X86_64 { buf_append(&mut cmd_buf, " -fstack-clash-protection"); }
-        if out_target == OC_TARGET_WINDOWS_X86_64 {
-            // MinGW ld stamps the link time into the PE header; without it identical input
-            // gives a byte-identical .exe (reproducible builds, stage2 == stage3 by plain hash).
-            buf_append(&mut cmd_buf, " -Wl,--no-insert-timestamp");
+        // The command needs sh, and weak symbols shared by the parts.
+        let at_once: bool = out.in_parts && !host_is_windows && out_target != OC_TARGET_WINDOWS_X86_64;
+        if at_once {
+            // All parts at once, then the link if none failed. sh waits for each: the directory
+            // they write to is removed when this returns.
+            let mut k: u32 = 0;
+            while k < CG_PARTS {
+                cc_with_flags(&mut cmd_buf, cc_cmd, opt_flag, host, out_target);
+                buf_append(&mut cmd_buf, " -D__OC_PART=");
+                buf_append_u32(&mut cmd_buf, k);
+                buf_append(&mut cmd_buf, " -c ");
+                buf_append(&mut cmd_buf, stage_c_path);
+                buf_append(&mut cmd_buf, " -o ");
+                buf_append(&mut cmd_buf, part_path(&mut arena, tmp_dir, k));
+                buf_append(&mut cmd_buf, " & p");
+                buf_append_u32(&mut cmd_buf, k);
+                buf_append(&mut cmd_buf, "=$!; ");
+                k = k + 1;
+            }
+            buf_append(&mut cmd_buf, "failed=0; ");
+            k = 0;
+            while k < CG_PARTS {
+                buf_append(&mut cmd_buf, "wait $p");
+                buf_append_u32(&mut cmd_buf, k);
+                buf_append(&mut cmd_buf, " || failed=1; ");
+                k = k + 1;
+            }
+            buf_append(&mut cmd_buf, "[ $failed = 0 ] && ");
         }
+        cc_with_flags(&mut cmd_buf, cc_cmd, opt_flag, host, out_target);
         buf_append(&mut cmd_buf, " ");
-        buf_append(&mut cmd_buf, stage_c_path);
+        if at_once {
+            let mut k: u32 = 0;
+            while k < CG_PARTS {
+                buf_append(&mut cmd_buf, part_path(&mut arena, tmp_dir, k));
+                buf_append(&mut cmd_buf, " ");
+                k = k + 1;
+            }
+        } else {
+            buf_append(&mut cmd_buf, stage_c_path);
+        }
         buf_append(&mut cmd_buf, " -o ");
         buf_append(&mut cmd_buf, out_file_str);
         buf_append_u8(&mut cmd_buf, 0);
