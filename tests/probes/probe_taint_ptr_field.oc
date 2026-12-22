@@ -1,0 +1,12 @@
+// Input stored in a field through a pointer reaches the variable behind it.
+import "std/os.oc";
+
+extern fn system(cmd: *u8) -> i32;
+struct Job { cmd: string, n: i32 }
+
+fn main() {
+    let mut job: Job = Job { cmd: "true", n: 1 };
+    let q: *mut Job = &mut job;
+    q.cmd = arg_at(1);
+    unsafe { let _ = system(job.cmd.ptr); }
+}
