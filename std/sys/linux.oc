@@ -21,6 +21,7 @@ extern fn __lin_wait4(pid: i32, status: *mut i32, opts: i32, rusage: usize) -> i
 extern fn __lin_mkdir(path: *u8, mode: u32) -> i32;
 extern fn __lin_rmdir(path: *u8) -> i32;
 extern fn __lin_readlink(path: *u8, buf: *mut u8, cap: usize) -> i64;
+extern fn __lin_stat(path: *u8, st: *mut u8) -> i32;
 
 struct __lin_timeval {
     tv_sec: i64,
@@ -143,6 +144,16 @@ unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
         return n;
     }
     return -1;
+}
+
+// Safety: path must point to a valid NUL-terminated C string, id to 2 writable u64.
+unsafe fn sys_file_id(path: *u8, id: *mut u64) -> i32 {
+    let mut st: [18]u64 = [0]; // struct stat: 144 bytes, starting with st_dev and st_ino
+    let mut rc: i32 = -1;
+    unsafe { rc = __lin_stat(path, (&mut st).as(*mut u8)); } // st is as large as struct stat
+    if rc != 0 { return -1; }
+    unsafe { id[0] = st[0]; id[1] = st[1]; } // caller guarantees 2 writable u64
+    return 0;
 }
 
 // Safety: tmpl must point to a writable NUL-terminated path buffer ending in 6 template bytes.

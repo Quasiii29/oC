@@ -510,6 +510,28 @@ unsafe fn sys_exe_path(buf: *mut u8, cap: usize) -> i64 {
     return n.as(i64);
 }
 
+// Safety: path must point to a valid NUL-terminated C string, id to 2 writable u64.
+unsafe fn sys_file_id(path: *u8, id: *mut u64) -> i32 {
+    let mut fn_ptr: usize = 0;
+    unsafe { fn_ptr = __win_k32_proc(3760, "GetFileInformationByHandle".ptr); } // kernel32 proc lookup in .bss slot 3760
+    if fn_ptr == 0 { return -1; }
+    let mut handle: i64 = -1;
+    unsafe { handle = win32_CreateFileA(path, 0, 7, 0, 3, 128); } // attributes only, shared with every other use, OPEN_EXISTING
+    if handle == -1 { return -1; }
+    let mut info: [13]u32 = [0]; // BY_HANDLE_FILE_INFORMATION
+    let mut ok: i32 = 0;
+    unsafe { // info is as large as the struct GetFileInformationByHandle fills
+        ok = win_call5_i32(fn_ptr, handle.as(usize), (&mut info).as(usize), 0, 0, 0);
+        let _ = win32_CloseHandle(handle);
+    }
+    if ok == 0 { return -1; }
+    unsafe { // caller guarantees 2 writable u64
+        id[0] = info[7].as(u64);                                // volume serial number
+        id[1] = (info[11].as(u64) << 32) | info[12].as(u64);    // file index, high and low
+    }
+    return 0;
+}
+
 // Safety: tmpl must point to a writable NUL-terminated path buffer ending in 6 template bytes.
 unsafe fn sys_mkdtemp(tmpl: *mut u8) -> i32 {
     if tmpl.as(usize) == 0 { return -1; }

@@ -287,6 +287,10 @@ printf 'import "a/x.oc";\nimport "b/y.oc";\nfn main() { print(ax() * 10 + by());
 # one file under four spellings was loaded four times
 printf 'import "../a/util.oc";\nfn s() -> i32 { return a_util() + 3; }\n' > "$WORK/sub/s.oc"
 printf 'import "a/util.oc";\nimport "./a//util.oc";\nimport "sub/../b/../a/util";\nimport "sub/s.oc";\nfn main() { print(a_util() * 10 + s()); }\n' > "$WORK/spelling.oc"
+# an absolute path to the program made its imports absolute too, except those found from the
+# current directory: a/util.oc was loaded under both names
+printf 'import "a/util.oc";\nfn n() -> i32 { return a_util() + 1; }\n' > "$WORK/a/n.oc"
+printf 'import "a/util.oc";\nimport "a/n.oc";\nfn main() { print(a_util() * 10 + n()); }\n' > "$WORK/absolute.oc"
 printf 'import "cycle2.oc";\nfn one() -> i32 { return 1; }\nfn main() { print(two() + 10); }\n' > "$WORK/cycle.oc"
 printf 'import "./cycle.oc";\nfn two() -> i32 { return one() + 1; }\n' > "$WORK/cycle2.oc"
 # each level of an import chain took 50 KB of stack: about 150 files deep overflowed it
@@ -310,10 +314,21 @@ else
   echo "  [FAIL] imports: a diagnostic in lib/broken.oc printed: $got"
   exit 1
 fi
-for case in "names:12" "spelling:14" "cycle:12" "chain:299"; do
+printf 'import "a/util.oc";\nimport "missing/../a/util.oc";\nfn main() { print(a_util()); }\n' > "$WORK/missing.oc"
+cases="names:12 spelling:14 absolute:12 cycle:12 chain:299"
+if [ "$(uname -s | cut -c1-5)" != "MINGW" ] && [ "$(uname -s | cut -c1-4)" != "MSYS" ]; then
+  cases="$cases missing:ERROR symlink:12" # Windows removes "missing/.." itself, and needs a privilege for symlinks
+  # link/../util.oc is b/util.oc, not the util.oc next to the program
+  mkdir -p "$WORK/b/deep"
+  ln -s b/deep "$WORK/link"
+  printf 'fn a_util() -> i32 { return 1; }\n' > "$WORK/util.oc"
+  printf 'import "util.oc";\nimport "link/../util.oc";\nfn main() { print(a_util() * 10 + b_util()); }\n' > "$WORK/symlink.oc"
+fi
+for case in $cases; do
   for backend in c native; do
     TOTAL=$((TOTAL + 1))
-    got="$("$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true)"
+    got="$(cd "$WORK" && "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true)"
+    [ "$got" = "error: failed to read file 'missing/../a/util.oc'" ] && got=ERROR
     if [ "$got" = "${case#*:}" ]; then
       echo "  [PASS] imports, ${case%%:*} ($backend): $got"
       PASS=$((PASS + 1))
