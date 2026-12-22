@@ -13,7 +13,7 @@ A program is a tree of statements (the classes below). The same tree is
 "Use" means any mention of the variable, a copy included: that is the validator's rule.
 Conditions are bool variables with constant values and loops have constant trip counts, so
 the actual path is known; for the static label, every if goes both ways and every loop runs
-0, 1 or 2 times (two iterations expose a use in one iteration after a reset in the previous).
+until no new state turns up. break and continue end the iteration on the path that takes them.
 """
 
 import random
@@ -118,6 +118,44 @@ class LetStr(Stmt):
 class LetHolder(Stmt):
     def __init__(self, h, p, s): self.h, self.p, self.s = h, p, s
     def render(self, ind): return [ind + "let mut %s: FzHolder = FzHolder { p: %s, s: %s };" % (self.h, self.p, self.s)]
+
+
+def norm(cell):
+    """The cell itself: h0q is a pointer to holder h0, so h0q.p is h0.p."""
+    return cell.replace("q.", ".") if cell.startswith("h") else cell
+
+
+class LetHolderPtr(Stmt):
+    """let h0q: *mut FzHolder = &mut h0;  or through a function that returns its argument"""
+    def __init__(self, h, via=None): self.h, self.via = h, via
+
+    def render(self, ind):
+        ref = "fz_same(&mut %s)" % self.h if self.via else "&mut %s" % self.h
+        return [ind + "let %sq: *mut FzHolder = %s;" % (self.h, ref)]
+
+
+class Keep(Stmt):
+    """fz_keep_p(h, v) / fz_keep_s(h, s): h.p = v or h.s = s in a callee; h: &mut h0 or h0q"""
+    def __init__(self, h, field, src, ref): self.h, self.field, self.src, self.ref, self.via = h, field, src, ref, "fz_keep_" + field
+    def render(self, ind): return [ind + "%s(%s, %s);" % (self.via, self.ref, self.src)]
+
+
+class Fill(Stmt):
+    """h.s = a string that the callee allocates from arena a, one way or another"""
+    def __init__(self, h, a, ref, via): self.h, self.a, self.ref, self.via = h, a, ref, via
+    def render(self, ind): return [ind + "%s(%s, &mut %s);" % (self.via, self.ref, self.a)]
+
+
+class LetCtx(Stmt):
+    def __init__(self, k, a): self.k, self.a = k, a
+    def render(self, ind): return [ind + "let mut %s: FzCtx = FzCtx { a: &mut %s, n: 1 };" % (self.k, self.a)]
+
+
+class Say(Stmt):
+    """v = fz_say(&mut k);  a string from the arena behind k"""
+    via = "fz_say"
+    def __init__(self, v, k, a): self.v, self.k, self.a = v, k, a
+    def render(self, ind): return [ind + "%s = fz_say(&mut %s);" % (self.v, self.k)]
 
 
 class LetArr(Stmt):
@@ -237,6 +275,15 @@ class ForRange(Stmt):
         return out
 
 
+class Exit(Stmt):
+    """break or continue; i: the counter of the enclosing while, which a continue would skip."""
+    def __init__(self, kind, i=None): self.kind, self.i = kind, i
+
+    def render(self, ind):
+        inc = [ind + "%s = %s + 1;" % (self.i, self.i)] if self.i and self.kind == "continue" else []
+        return inc + [ind + self.kind + ";"]
+
+
 class DeferBlock(Stmt):
     def __init__(self, a, body): self.a, self.body = a, body
     def children(self): return [self.body]
@@ -266,7 +313,16 @@ HELPERS = {
     "fz_pick": "fn fz_pick(a: *mut Arena, b: *mut Arena, c: bool) -> MutBytes {\n    if c {\n        return arena_bytes(a, 16);\n    }\n    return arena_bytes(b, 16);\n}",
     "fz_bump": "fn fz_bump(p: &mut i32) {\n    *p = *p + 1;\n}",
 }
-HELPER_DEPS = {"fz_alloc2": ["fz_alloc"], "fz_alloc3": ["fz_alloc2", "fz_alloc"]}
+HELPERS.update({
+    "fz_same": "fn fz_same(h: *mut FzHolder) -> *mut FzHolder {\n    return h;\n}",
+    "fz_keep_p": "fn fz_keep_p(h: *mut FzHolder, v: MutBytes) {\n    h.p = v;\n}",
+    "fz_keep_s": "fn fz_keep_s(h: *mut FzHolder, v: string) {\n    h.s = v;\n}",
+    "fz_fill": 'fn fz_fill(h: *mut FzHolder, a: *mut Arena) {\n    h.s = str_concat(a, "f", "l");\n}',
+    "fz_fill_lit": 'fn fz_fill_lit(h: *mut FzHolder, a: *mut Arena) {\n    let t: string = str_concat(a, "f", "l");\n    *h = FzHolder { p: h.p, s: t };\n}',
+    "fz_fill_keep": 'fn fz_fill_keep(h: *mut FzHolder, a: *mut Arena) {\n    let q: *mut FzHolder = h;\n    fz_keep_s(q, str_concat(a, "f", "l"));\n}',
+    "fz_say": 'fn fz_say(k: *mut FzCtx) -> string {\n    return str_concat(k.a, "s", "y");\n}',
+})
+HELPER_DEPS = {"fz_fill_keep": ["fz_keep_s"], "fz_alloc2": ["fz_alloc"], "fz_alloc3": ["fz_alloc2", "fz_alloc"]}
 
 
 def walk(stmts):
@@ -297,6 +353,8 @@ def render(body):
         if isinstance(s, LetHolder):
             holder = True
     out = ['import "std/str.oc";', ""]
+    if "fz_say" in used or any(isinstance(s, LetCtx) for s in walk(body)):
+        out += ["struct FzCtx {", "    a: *mut Arena,", "    n: i32,", "}", ""]
     if holder or "fz_first" in used:
         out += ["struct FzHolder {", "    p: MutBytes,", "    s: string,", "}", ""]
     for name in HELPERS:                       # fixed order: dependencies come first
@@ -320,12 +378,14 @@ def render(body):
 class State:
     def __init__(self):
         self.arenas, self.locals, self.cells, self.conds, self.unsafe, self.out = {}, {}, {}, {}, False, []
+        self.exit = None           # "break" or "continue" on the way to the end of its loop
 
     def copy(self):
         s = State()
         s.arenas = {k: list(v) for k, v in self.arenas.items()}
         s.locals = {k: list(v) for k, v in self.locals.items()}
         s.cells, s.conds, s.unsafe, s.out = dict(self.cells), self.conds, self.unsafe, list(self.out)
+        s.exit = self.exit
         return s
 
     def key(self):
@@ -334,6 +394,7 @@ class State:
             tuple(sorted((k, tuple(v)) for k, v in self.locals.items())),
             tuple(sorted(self.cells.items())),
             self.unsafe,
+            self.exit,
         )
 
     def static_key(self):
@@ -348,10 +409,11 @@ class State:
             tuple(sorted((k, v[1]) for k, v in self.arenas.items())),
             tuple(cell_states),
             self.unsafe,
+            self.exit,
         )
 
     def use(self, cell):
-        a, epoch, content = self.cells[cell]
+        a, epoch, content = self.cells[norm(cell)]
         if a.startswith("@"):
             lepoch, lval = self.locals[a[1:]]
             if lepoch != epoch:
@@ -442,12 +504,28 @@ def step(s, st, static, trace):
         st.arenas[s.a][1] = True
     elif isinstance(s, Use):
         if trace is not None and not static:
-            trace[id(s)] = st.cells[s.cell][0]
+            trace[id(s)] = st.cells[norm(s.cell)][0]
         content = st.use(s.cell)
         st.emit(str(len(content)) if s.via == "fz_len" else str(content))
     elif isinstance(s, Store):
         st.use(s.src)
-        st.cells[s.dst] = st.cells[s.src]
+        st.cells[norm(s.dst)] = st.cells[s.src]
+    elif isinstance(s, LetHolderPtr):
+        st.cells[s.h + ".p"]               # (a removed holder: the minimizer)
+    elif isinstance(s, Keep):
+        st.use(s.src)
+        st.cells[s.h + ".p"]
+        st.cells[s.h + "." + s.field] = st.cells[s.src]
+    elif isinstance(s, Fill):
+        if s.via == "fz_fill_lit":
+            st.use(s.h + ".p")
+        st.cells[s.h + ".p"]
+        st.fresh(s.h + ".s", s.a, "fl")
+    elif isinstance(s, LetCtx):
+        st.arenas[s.a]
+    elif isinstance(s, Say):
+        st.cells[s.v]
+        st.fresh(s.v, s.a, "sy")
     elif isinstance(s, CopyVar):
         st.use(s.src)
         st.cells[s.dst] = st.cells[s.src]
@@ -483,6 +561,11 @@ def step(s, st, static, trace):
                 nxt = run(s.body, frontier, static, trace)
                 new_frontier = []
                 for c in nxt:
+                    if c.exit == "break":      # leaves the loop; run() merges equal states
+                        c.exit = None
+                        out.append(c)
+                        continue
+                    c.exit = None
                     k = c.static_key()
                     if k not in seen:
                         seen.add(k)
@@ -493,7 +576,12 @@ def step(s, st, static, trace):
         cur = [st]
         for _ in range(s.n):
             cur = run(s.body, cur, static, trace)
+            left, cur[0].exit = cur[0].exit == "break", None
+            if left:
+                break
         return cur
+    elif isinstance(s, Exit):
+        st.exit = s.kind
     elif isinstance(s, DeferBlock):
         after = run(s.body, [st], static, trace)
         for c in after:
@@ -506,7 +594,7 @@ def run(stmts, states, static, trace=None):
     for s in stmts:
         nxt, seen = [], set()
         for st in states:
-            for r in step(s, st, static, trace):
+            for r in [st] if st.exit else step(s, st, static, trace):
                 k = r.static_key() if static else r.key()
                 if not static or k not in seen:
                     seen.add(k)
@@ -518,6 +606,8 @@ def run(stmts, states, static, trace=None):
 def label(body, trace=None):
     """(label, expected stdout lines of the real run)."""
     dyn = run(body, [State()], False, trace)[0]
+    if dyn.exit:
+        raise KeyError("an exit outside a loop")   # only the minimizer makes one
     if dyn.unsafe:
         return UNSAFE, dyn.out
     if any(st.unsafe for st in run(body, [State()], True)):
@@ -543,6 +633,9 @@ class Gen:
         self.str_arrays = []
         self.local_vars, self.ref_vars = [], []
         self.ref_target = {}      # ref var -> local var name
+        self.pointed = set()      # holders with a pointer to them, h0 -> h0q
+        self.ctxs = []            # (context variable, its arena)
+        self.loops = []           # enclosing loops: (counter of a while or None, self.valid at each exit)
 
     def name(self, prefix):
         k = self.n.get(prefix, 0)
@@ -573,6 +666,11 @@ class Gen:
                 body.append(LetRef(rf, x))
         for _ in range(r.randint(3, 6)):
             body.append(self.new_ptr())
+        if self.phase != "A" and r.random() < 0.6:   # a holder, mostly with a pointer to it, and a context
+            body.append(self.new_str())
+            made = [self.gen_holder(0)]
+            made += [self.gen_holderptr(0) if r.random() < 0.7 else None, self.gen_ctx(0) if r.random() < 0.5 else None]
+            body += [s for s in made if s is not None]
         body += self.block(r.randint(4, 12), top=True)
         for cell, kind in sorted(self.valid.items()):
             if r.random() < 0.5:
@@ -652,18 +750,74 @@ class Gen:
             if top:
                 choices += ["ptr", "str"]
                 if self.phase != "A":
-                    choices += ["holder", "array", "strarray", "strarray", "str", "view", "view", "split"]
+                    choices += ["holder", "holder", "array", "strarray", "strarray", "str", "view", "view", "split",
+                                "holderptr", "ctx"]
                     if self.phase == "C" and len(self.arenas) >= 2 and self.conds:
                         choices += ["pick"]
             if self.phase != "A":
                 choices += ["store", "copyvar", "rebindref", "mutlocal", "useref"]
+                choices += ["keep", "keep", "fill", "fill", "store", "use"] if self.holders else []
+                choices += ["say"] if self.ctxs else []
             if self.phase == "C" and depth < 2:
                 choices += ["if", "while", "forrange", "deferblock"]
+            if self.loops:
+                choices += ["exit"]
             what = r.choice(choices)
             s = getattr(self, "gen_" + what)(depth)
             if s is not None:
                 out.append(s)
         return out
+
+    def spell(self, cell):
+        """cell, through the pointer to its holder now and then."""
+        h = cell.split(".")[0]
+        return cell.replace(".", "q.") if h in self.pointed and self.rng.random() < 0.6 else cell
+
+    def holder_ref(self, h):
+        return h + "q" if h in self.pointed else "&mut " + h     # &mut would end h0q's borrow
+
+    def gen_holderptr(self, depth):
+        free = [h for h in self.holders if h not in self.pointed]
+        if not free:
+            return None
+        h = self.rng.choice(free)
+        self.pointed.add(h)
+        return LetHolderPtr(h, "fz_same" if self.rng.random() < 0.3 else None)
+
+    def gen_keep(self, depth):
+        field = self.rng.choice("ps")
+        src = self.pick_cell("ptr" if field == "p" else "str")
+        if not self.holders or src is None or "." in src or "[" in src:
+            return None
+        h = self.rng.choice(self.holders)
+        cell = h + "." + field
+        self.arena_of[cell] = self.arena_of[src]
+        if src in self.valid:
+            self.valid[cell] = self.kind_of(cell)
+        else:
+            self.valid.pop(cell, None)
+        return Keep(h, field, src, self.holder_ref(h))
+
+    def gen_fill(self, depth):
+        if not self.holders:
+            return None
+        h, a = self.rng.choice(self.holders), self.rng.choice(self.arenas)
+        via = self.rng.choice(["fz_fill", "fz_fill_lit", "fz_fill_keep"])
+        if via == "fz_fill_lit" and h + ".p" not in self.valid:
+            via = "fz_fill"
+        self.arena_of[h + ".s"], self.valid[h + ".s"] = a, "str"
+        return Fill(h, a, self.holder_ref(h), via)
+
+    def gen_ctx(self, depth):
+        self.ctxs.append((self.name("k"), self.rng.choice(self.arenas)))
+        return LetCtx(*self.ctxs[-1])
+
+    def gen_say(self, depth):
+        if not self.ctxs or not self.str_vars:
+            return None
+        (k, a), v = self.rng.choice(self.ctxs), self.rng.choice(self.str_vars)
+        self.arena_of[v], self.valid[v] = a, "str"
+        return Say(v, k, a)
 
     def gen_ptr(self, depth): return self.new_ptr()
     def gen_str(self, depth): return self.new_str()
@@ -768,8 +922,8 @@ class Gen:
             if kind == "str" and self.rng.random() < 0.3:
                 via = "fz_len"
             elif cell.endswith(".p") and self.rng.random() < 0.4:
-                via = "fz_first"
-        return Use(cell, kind, via)
+                return Use(cell, kind, "fz_first")
+        return Use(self.spell(cell), kind, via)
 
     def gen_reset(self, depth):
         a = self.rng.choice(self.arenas)
@@ -822,7 +976,7 @@ class Gen:
             self.valid[dst] = self.kind_of(dst)
         else:
             self.valid.pop(dst, None)
-        return Store(dst, src)
+        return Store(self.spell(dst), src)
 
     def gen_if(self, depth):
         if not self.conds:
@@ -836,16 +990,33 @@ class Gen:
         return If(self.rng.choice(self.conds), then, els)
 
     def gen_while(self, depth):
-        before = dict(self.valid)
-        body = self.block(self.rng.randint(1, 4), depth=depth + 1)
-        self.valid = {c: k for c, k in self.valid.items() if c in before}
-        return While(self.name("i"), self.rng.randint(1, 5), body)
+        i = self.name("i")
+        return While(i, self.rng.randint(1, 5), self.loop_body(i, self.rng.randint(1, 4), depth))
 
     def gen_forrange(self, depth):
+        return ForRange(self.name("fi"), self.rng.randint(1, 4), self.loop_body(None, self.rng.randint(1, 3), depth))
+
+    def loop_body(self, counter, steps, depth):
+        exits = [dict(self.valid)]
+        self.loops.append((counter, exits))
+        body = self.block(steps, depth=depth + 1)
+        self.loops.pop()
+        self.valid = {c: k for c, k in self.valid.items() if all(c in e for e in exits)}
+        return body
+
+    def gen_exit(self, depth):
+        """if c { [one statement;] break; } or continue"""
+        if not self.conds:
+            return None
+        counter, exits = self.loops[-1]
         before = dict(self.valid)
-        body = self.block(self.rng.randint(1, 3), depth=depth + 1)
-        self.valid = {c: k for c, k in self.valid.items() if c in before}
-        return ForRange(self.name("fi"), self.rng.randint(1, 4), body)
+        then = self.block(self.rng.randint(0, 1), depth=2)
+        if self.rng.random() < 0.3:
+            then.append(self.gen_reset(depth))
+        if self.rng.random() < 0.7:          # else what follows the loop may use what this exit left stale
+            exits.append(self.valid)
+        self.valid = before
+        return If(self.rng.choice(self.conds), then + [Exit(self.rng.choice(["break", "continue"]), counter)], [])
 
     def gen_deferblock(self, depth):
         a = self.rng.choice(self.arenas)
@@ -878,7 +1049,8 @@ def generate(seed, phase):
     if lab == SAFE and rng.random() < 0.5:
         uses = find_uses(body, trace)
         if uses:
-            block, i = rng.choice(uses)
+            held = [(b, j) for b, j in uses if isinstance(b[j], Use) and b[j].cell.startswith("h")]
+            block, i = rng.choice(held if held and rng.random() < 0.7 else uses)
             a = trace[id(block[i])]
             if a.startswith("@"):
                 block.insert(i, MutLocal(a[1:]))
