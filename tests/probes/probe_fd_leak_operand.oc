@@ -1,0 +1,16 @@
+// The descriptor is opened first; when g fails, the function returns without closing it.
+import "std/net.oc";
+enum E { Bad }
+
+fn g(n: i32) -> i32!E {
+    if n < 0 { return Err(E.Bad); }
+    return Ok(n);
+}
+fn serve(fd: i32, n: i32) -> i32 {
+    if fd >= 0 { net_close(fd); }
+    return n;
+}
+fn open() -> i32 { return tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1; }
+fn start(n: i32) -> i32!E { return Ok(serve(open(), try g(n))); }
+
+fn main() { print(start(1) catch 0); }
