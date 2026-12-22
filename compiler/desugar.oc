@@ -1316,10 +1316,10 @@ fn dz_type(e: *mut Errs, t: string) -> string {
     let mut sb: StrBuf = strbuf_init(e.arena, t.len + 24);
     let mut i: usize = 0;
     while i < t.len {
-        if gx_is_ident_char(t[i]) {
+        if is_ident_char(t[i]) {
             let mut j: usize = i;
             while j < t.len {
-                if !gx_is_ident_char(t[j]) { break; }
+                if !is_ident_char(t[j]) { break; }
                 j = j + 1;
             }
             if dz_enum(e, t[i..j]) != (0).as(*mut AstNode) {

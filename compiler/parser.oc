@@ -1,5 +1,6 @@
 import "std/mem.oc";
 import "std/io.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";
@@ -132,7 +133,7 @@ fn get_precedence(tag: u32) -> u32 {
     return 0;
 }
 
-fn parse_type(p: *mut Parser) -> string {
+fn parse_type_text(p: *mut Parser) -> string {
     if p.current.tag == TOK_EOF {
         parser_error(p, p.current, "parse error: expected a type, found");
         p.has_error = true;
@@ -201,12 +202,40 @@ fn parse_type(p: *mut Parser) -> string {
 
     if p.current.tag == TOK_BANG { // an error union: i64!ParseError
         parser_advance(p);
-        let err_t: string = parse_type(p);
+        let err_t: string = parse_type_text(p);
         if err_t.len == 0 { return ""; }
         end_off = err_t.ptr.as(usize) - base + err_t.len;
     }
 
     return p.lex.source[start_off..end_off];
+}
+
+// Type text without incidental spaces ("Pair< i32 ,u8 >" -> "Pair<i32,u8>", "* i32" -> "*i32"),
+// so equal types have equal text. "mut" is always followed by one space: "*mut u8", "*mut *u8".
+fn canon_type(arena: *mut Arena, t: string) -> string {
+    let mut sb: StrBuf = strbuf_init(arena, t.len * 2 + 1);
+    let mut i: usize = 0;
+    while i < t.len {
+        let start: usize = i;
+        while i < t.len && is_ident_char(t[i]) { i = i + 1; }
+        if i > start {
+            strbuf_push_str(&mut sb, t[start..i]);
+            if str_eq(t[start..i], "mut") { strbuf_push(&mut sb, 32); }
+        } else {
+            if !is_space(t[i]) { strbuf_push(&mut sb, t[i]); }
+            i = i + 1;
+        }
+    }
+    return strbuf_to_string(&sb);
+}
+
+// The checkers and both backends compare the text of a type and take it apart.
+fn parse_type(p: *mut Parser) -> string {
+    let t: string = parse_type_text(p);
+    let mut i: usize = 0;
+    while i < t.len && !is_space(t[i]) && !starts_with(t[i..t.len], "mut") { i = i + 1; }
+    if i == t.len { return t; }
+    return canon_type(p.arena, t);
 }
 
 extern fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode;

@@ -845,6 +845,7 @@ while IFS='|' read -r want src; do
 done <<'MAINS'
 1|fn main(n: i32) { print(n); }
 1|fn main(n: i32, words: *mut *u8) { print(n); }
+1|fn main(n: i32, words: * * u8) { print(n); }
 7|fn main() -> i64 { print(7); return 0; }
 main takes no parameters, or (argc: i32, argv: **u8)|fn main(s: string) { print(s.len); print(s[100]); }
 main takes no parameters, or (argc: i32, argv: **u8)|fn main(n: i32, v: **u8, s: string) { print(s.len); }
