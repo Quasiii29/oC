@@ -2217,6 +2217,7 @@ int64_t try_read_module__oc(oc_string path__0, MutBytes dst__0, bool* too_large_
 oc_string module_candidate__oc(Arena* arena__0, size_t k__0, oc_string path__0, oc_string base_dir__0, oc_string exe_dir__0);
 FileId__oc file_id__oc(oc_string path__0);
 bool is_std_path__oc(Arena* arena__0, oc_string path__0);
+oc_string plain_path__oc(Arena* arena__0, oc_string path__0);
 bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_string exe_dir__0, CodeBuffer__oc* out__0, ModuleLoader__oc* loader__0, Arena* arena__0);
 oc_string env_str__oc(oc_string name__0);
 oc_string main_arg__oc(int32_t argc__0, uint8_t** argv__0, int32_t i__0);
@@ -32067,6 +32068,55 @@ bool is_std_path__oc(Arena* arena__0, oc_string path__0) {
     return false;
 }
 
+oc_string plain_path__oc(Arena* arena__0, oc_string path__0) {
+    MutBytes key__0 = arena_bytes(arena__0, __OC_ADD(((path__0).len), ((size_t)1)));
+    size_t n__0 = ((size_t)0);
+    size_t i__0 = ((size_t)0);
+    if (__OC_SEQ(((path__0).len), >, ((size_t)0))) {
+    if (is_path_sep__oc(__oc_index_str(path__0, 0))) {
+    bytes_set(key__0, ((size_t)0), ((uint8_t)47));
+    n__0 = ((size_t)1);
+    }
+    }
+    size_t root__0 = n__0;
+    size_t fixed__0 = n__0;
+    while (__OC_SEQ(i__0, <, ((path__0).len))) {
+    size_t start__0 = i__0;
+    while ((__OC_SEQ(i__0, <, ((path__0).len)) && (!is_path_sep__oc(__oc_index_str(path__0, i__0))))) {
+    i__0 = __OC_ADD(i__0, ((size_t)1));
+    }
+    oc_string part__0 = __oc_slice_str(path__0, start__0, i__0);
+    i__0 = __OC_ADD(i__0, ((size_t)1));
+    if ((__OC_SEQ(((part__0).len), ==, ((size_t)0)) || str_eq(part__0, (oc_string){ .ptr = (const uint8_t*)("."), .len = sizeof(".") - 1 }))) {
+    continue;
+    }
+    bool up__0 = str_eq(part__0, (oc_string){ .ptr = (const uint8_t*)(".."), .len = sizeof("..") - 1 });
+    if ((up__0 && __OC_SEQ(n__0, >, fixed__0))) {
+    while ((__OC_SEQ(n__0, >, fixed__0) && __OC_SEQ(bytes_get(key__0, __OC_SUB(n__0, ((size_t)1))), !=, ((uint8_t)47)))) {
+    n__0 = __OC_SUB(n__0, ((size_t)1));
+    }
+    if (__OC_SEQ(n__0, >, fixed__0)) {
+    n__0 = __OC_SUB(n__0, ((size_t)1));
+    }
+    continue;
+    }
+    if (__OC_SEQ(n__0, >, root__0)) {
+    bytes_set(key__0, n__0, ((uint8_t)47));
+    n__0 = __OC_ADD(n__0, ((size_t)1));
+    }
+    size_t j__0 = ((size_t)0);
+    while (__OC_SEQ(j__0, <, ((part__0).len))) {
+    bytes_set(key__0, n__0, __oc_index_str(part__0, j__0));
+    n__0 = __OC_ADD(n__0, ((size_t)1));
+    j__0 = __OC_ADD(j__0, ((size_t)1));
+    }
+    if (up__0) {
+    fixed__0 = n__0;
+    }
+    }
+    return bytes_view(bytes_sub(key__0, ((size_t)0), n__0));
+}
+
 bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_string exe_dir__0, CodeBuffer__oc* out__0, ModuleLoader__oc* loader__0, Arena* arena__0) {
     int64_t bytes__0 = ((int64_t)(-(int64_t)1));
     bool too_large__0 = false;
@@ -32086,8 +32136,10 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     }
     i__0 = __OC_ADD(i__0, ((size_t)1));
     }
-    if ((((!from_mem__0) && (!((id__0).exists__0))) && str_eq(cand__0, ((__oc_notnull(loader__0))->main_path__0)))) {
+    if ((((!from_mem__0) && (!((id__0).exists__0))) && __OC_SEQ(((((__oc_notnull(loader__0))->main_path__0)).len), >, ((size_t)0)))) {
+    if (({ __auto_type __oc_arg332_0 = (plain_path__oc(arena__0, cand__0)); __auto_type __oc_arg332_1 = (plain_path__oc(arena__0, ((__oc_notnull(loader__0))->main_path__0))); str_eq(__oc_arg332_0, __oc_arg332_1); })) {
     return true;
+    }
     }
     if (from_mem__0) {
     bytes__0 = ({ __auto_type _v = (((((__oc_notnull(loader__0))->main_src__0)).len)); if (!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL) { __oc_panic("invalid signed cast"); exit(1); } (int64_t)_v; });
@@ -32123,7 +32175,7 @@ bool load_module_recursive__oc(oc_string path__0, oc_string base_dir__0, oc_stri
     oc_string cur_dir__0 = dir_of_path__oc(arena__0, resolved_path__0);
     oc_string src__0 = ((__oc_notnull(loader__0))->main_src__0);
     if ((!from_mem__0)) {
-    __ErrorUnion__string__u32 __err72__0 = ({ __auto_type __oc_arg332_0 = (arena__0); __auto_type __oc_arg332_1 = (bytes_view(bytes_sub(((__oc_notnull(loader__0))->file_buf__0), ((size_t)0), ({ __auto_type _v = (bytes__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))); arena_try_copy(__oc_arg332_0, __oc_arg332_1); });
+    __ErrorUnion__string__u32 __err72__0 = ({ __auto_type __oc_arg333_0 = (arena__0); __auto_type __oc_arg333_1 = (bytes_view(bytes_sub(((__oc_notnull(loader__0))->file_buf__0), ((size_t)0), ({ __auto_type _v = (bytes__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; })))); arena_try_copy(__oc_arg333_0, __oc_arg333_1); });
     if (__OC_SEQ(((__err72__0).code__0), ==, ((uint64_t)0))) {
     oc_string t__0 = ((__err72__0).value__0);
     src__0 = t__0;
@@ -32242,7 +32294,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err74__0).code__0), !=, ((uint64_t)0))) {
     __err75__0 = ((size_t)0);
     }
-    size_t __oc_discard_25672_25 = __err75__0;
+    size_t __oc_discard_25708_25 = __err75__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -32543,9 +32595,9 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err77__0 = ((size_t)0);
     }
     size_t n__0 = __err77__0;
-    bool __oc_discard_25927_9 = unlink_file(out_path__0);
+    bool __oc_discard_25963_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
-    ({ __auto_type __oc_arg333_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg333_1 = (shown__0); print_diags_json__oc(__oc_arg333_0, __oc_arg333_1); });
+    ({ __auto_type __oc_arg334_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg334_1 = (shown__0); print_diags_json__oc(__oc_arg334_0, __oc_arg334_1); });
     arena_deinit((&(arena__0)));
     if (__OC_SEQ(rc__0, ==, ((int32_t)0))) {
     return ((int32_t)0);
@@ -32676,8 +32728,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_26060_9 = stderr_write(s__0);
-    __auto_type __oc_discard_26061_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_26096_9 = stderr_write(s__0);
+    __auto_type __oc_discard_26097_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -32691,7 +32743,7 @@ int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, 
     oc_string script__0 = str_concat(arena__0, exe_dir__0, rel__0);
     uint8_t probe__0[16] = {0};
     bool script_ok__0 = false;
-    __ErrorUnion__usize__u32 __err79__0 = ({ __auto_type __oc_arg334_0 = (script__0); __auto_type __oc_arg334_1 = (bytes_from_array__16((&(probe__0)))); file_read_bytes(__oc_arg334_0, __oc_arg334_1); });
+    __ErrorUnion__usize__u32 __err79__0 = ({ __auto_type __oc_arg335_0 = (script__0); __auto_type __oc_arg335_1 = (bytes_from_array__16((&(probe__0)))); file_read_bytes(__oc_arg335_0, __oc_arg335_1); });
     if (__OC_SEQ(((__err79__0).code__0), ==, ((uint64_t)0))) {
     size_t n__0 = ((__err79__0).value__0);
     script_ok__0 = __OC_SEQ(n__0, >, ((size_t)0));
@@ -32754,7 +32806,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_26136_13 = unlink_file(vsix__0);
+    bool __oc_discard_26172_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
@@ -32855,7 +32907,7 @@ int main(int argc, char** argv) {
     return ((int32_t)0);
     }
     else if (((str_eq(first__0, (oc_string){ .ptr = (const uint8_t*)("update"), .len = sizeof("update") - 1 }) || str_eq(first__0, (oc_string){ .ptr = (const uint8_t*)("install"), .len = sizeof("install") - 1 })) || str_eq(first__0, (oc_string){ .ptr = (const uint8_t*)("lsp"), .len = sizeof("lsp") - 1 }))) {
-    return ({ __auto_type __oc_arg335_0 = (first__0); __auto_type __oc_arg335_1 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); handle_self_cmd__oc(__oc_arg335_0, __oc_arg335_1); });
+    return ({ __auto_type __oc_arg336_0 = (first__0); __auto_type __oc_arg336_1 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); handle_self_cmd__oc(__oc_arg336_0, __oc_arg336_1); });
     }
     else if (str_eq(first__0, (oc_string){ .ptr = (const uint8_t*)("run"), .len = sizeof("run") - 1 })) {
     is_run__0 = true;
@@ -32976,7 +33028,7 @@ int main(int argc, char** argv) {
     }
     bool host_is_windows__0 = __OC_SEQ(host__0, ==, OC_TARGET_WINDOWS_X86_64);
     if (((is_check__0 && diag_json__0) && (!want_symbols__0))) {
-    return ({ __auto_type __oc_arg336_0 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); __auto_type __oc_arg336_1 = (in_file_str__0); __auto_type __oc_arg336_2 = (assume_path__0); __auto_type __oc_arg336_3 = (is_native__0); __auto_type __oc_arg336_4 = (target_name__0); __auto_type __oc_arg336_5 = (host_is_windows__0); check_as_json__oc(__oc_arg336_0, __oc_arg336_1, __oc_arg336_2, __oc_arg336_3, __oc_arg336_4, __oc_arg336_5); });
+    return ({ __auto_type __oc_arg337_0 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); __auto_type __oc_arg337_1 = (in_file_str__0); __auto_type __oc_arg337_2 = (assume_path__0); __auto_type __oc_arg337_3 = (is_native__0); __auto_type __oc_arg337_4 = (target_name__0); __auto_type __oc_arg337_5 = (host_is_windows__0); check_as_json__oc(__oc_arg337_0, __oc_arg337_1, __oc_arg337_2, __oc_arg337_3, __oc_arg337_4, __oc_arg337_5); });
     }
     int32_t target__0 = host__0;
     if (target_explicit__0) {
@@ -33075,7 +33127,7 @@ int main(int argc, char** argv) {
     }
     }
     }
-    oc_string std_root__0 = ({ __auto_type __oc_arg337_0 = ((&(arena__0))); __auto_type __oc_arg337_1 = (({ __auto_type __oc_arg338_0 = ((&(arena__0))); __auto_type __oc_arg338_1 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); exe_path__oc(__oc_arg338_0, __oc_arg338_1); })); dir_of_path__oc(__oc_arg337_0, __oc_arg337_1); });
+    oc_string std_root__0 = ({ __auto_type __oc_arg338_0 = ((&(arena__0))); __auto_type __oc_arg338_1 = (({ __auto_type __oc_arg339_0 = ((&(arena__0))); __auto_type __oc_arg339_1 = (main_arg__oc(argc__0, argv__0, ((int32_t)0))); exe_path__oc(__oc_arg339_0, __oc_arg339_1); })); dir_of_path__oc(__oc_arg338_0, __oc_arg338_1); });
     oc_string oc_home__0 = env_str__oc((oc_string){ .ptr = (const uint8_t*)("OC_HOME"), .len = sizeof("OC_HOME") - 1 });
     if (__OC_SEQ(((oc_home__0).len), >, ((size_t)0))) {
     std_root__0 = str_concat((&(arena__0)), oc_home__0, (oc_string){ .ptr = (const uint8_t*)("/"), .len = sizeof("/") - 1 });
@@ -33098,7 +33150,7 @@ int main(int argc, char** argv) {
     __ErrorUnion__usize__u32 __err81__0 = file_read_bytes(in_file_str__0, ((loader__0).file_buf__0));
     if (__OC_SEQ(((__err81__0).code__0), ==, ((uint64_t)0))) {
     size_t n__0 = ((__err81__0).value__0);
-    ((loader__0).main_src__0) = ({ __auto_type __oc_arg339_0 = ((&(arena__0))); __auto_type __oc_arg339_1 = (bytes_view(bytes_sub(((loader__0).file_buf__0), ((size_t)0), n__0))); arena_copy(__oc_arg339_0, __oc_arg339_1); });
+    ((loader__0).main_src__0) = ({ __auto_type __oc_arg340_0 = ((&(arena__0))); __auto_type __oc_arg340_1 = (bytes_view(bytes_sub(((loader__0).file_buf__0), ((size_t)0), n__0))); arena_copy(__oc_arg340_0, __oc_arg340_1); });
     }
     else {
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("error: failed to read file '"), .len = sizeof("error: failed to read file '") - 1 });
