@@ -1,0 +1,11 @@
+// The program's own sys_close closes nothing, so fd is still open at the end.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+
+fn sys_close(fd: i32) -> i32 { return fd; }
+
+fn main() {
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_open("/etc/passwd\0".ptr, 0, 0); } // NUL-terminated literal
+    if fd < 0 { return; }
+    let _ = sys_close(fd);
+}

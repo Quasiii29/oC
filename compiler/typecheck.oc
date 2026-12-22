@@ -414,7 +414,16 @@ fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     d = root.left;
     while d != (0).as(*mut AstNode) {
         let mut named: bool = d.tag == NODE_STRUCT_DECL || d.tag == NODE_LET;
-        if d.tag == NODE_FN { named = d.right != (0).as(*mut AstNode); } // not extern / forward
+        if d.tag == NODE_FN {
+            named = d.right != (0).as(*mut AstNode); // not extern / forward
+            if is_builtin_fn(d.tok.slice) { // no call would reach it
+                print_src_loc(m, d.tok);
+                print_str_raw("error: '");
+                print_str_raw(d.tok.slice);
+                print_str_raw("' is a built-in function; give this one another name\n");
+                ok = false;
+            }
+        }
         if named {
             let e: *mut AstNode = find_decl(seen, root, d.tok.slice, 0);
             if e != (0).as(*mut AstNode) {
