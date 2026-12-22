@@ -5,6 +5,44 @@ struct O { h: H, k: i32 }
 
 fn set(p: *mut [3]i32, v: i32) { *p = [v, v + 1]; }
 
+fn set_all(p: *mut [3]i32) -> i32 { *p = [40, 50, 60]; return p[1]; }
+
+// the stack does not grow with the number of assignments
+fn many_literals() {
+    let mut huge: [300000]u8 = [0];
+    huge = [1];
+    huge = [2];
+    huge = [3];
+    huge = [4];
+    huge = [5];
+    huge = [6];
+    huge = [7];
+    huge = [8];
+    huge = [9];
+    huge = [10];
+    huge = [11];
+    huge = [12];
+    huge = [13];
+    huge = [14];
+    huge = [15];
+    huge = [16];
+    huge = [17];
+    huge = [18];
+    huge = [19];
+    huge = [20];
+    huge = [21];
+    huge = [22];
+    huge = [23];
+    huge = [24];
+    huge = [25];
+    huge = [26];
+    huge = [27];
+    huge = [28];
+    huge = [29];
+    huge = [30];
+    print(huge[0]);
+}
+
 fn main() {
     let mut names: [2]string = ["x", "y"];
     names = ["q", "rs"];
@@ -76,4 +114,13 @@ fn main() {
     print(o1[5]);
     print(o2[0]);
     print(o2[3]);
+
+    // an assignment inside another one's value has a place of its own
+    let mut outer: [3]i32 = [1, 2, 3];
+    let mut inner: [3]i32 = [0];
+    outer = [7, set_all(&mut inner), 9];
+    print(outer[0] + outer[2]);
+    print(outer[1]);
+    print(inner[2]);
+    many_literals();
 }
