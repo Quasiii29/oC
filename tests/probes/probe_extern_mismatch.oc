@@ -1,0 +1,10 @@
+// A declaration that comes first decides how calls are compiled: the native backend passed this
+// pointer to a function that takes an i32, and the C backend stopped with an error from the C
+// compiler.
+extern fn twice(text: *u8) -> i32;
+
+fn twice(x: i32) -> i32 { return x + x; }
+
+fn main() {
+    unsafe { print(twice("text".ptr)); }
+}
