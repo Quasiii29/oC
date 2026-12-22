@@ -536,7 +536,7 @@ fn main() {
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
           <li><code>is_safe_path</code> is your own predicate, trusted by name inside an <code>if</code> condition: the compiler does not check what it accepts.</li>
-          <li>A write through a pointer alias of another variable (<code>let q = &amp;mut p; *q = input;</code>) does not taint <code>p</code>.</li>
+          <li>After <code>let q = &amp;mut p;</code>, the write <code>*q = input;</code> taints <code>p</code>, but these do not taint the variable behind the pointer: a write to a field through it (<code>q.name = input;</code>), a write to an element of a slice of an array (<code>s[0] = input;</code>), and passing <code>q</code> to a function that stores input through it (passing <code>&amp;mut p</code> does).</li>
           <li>Input that arrives through C functions (<code>extern fn</code>) that are not in the source list.</li>
         </ul>
       </section>

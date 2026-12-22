@@ -35,7 +35,7 @@ stack: chains of functions with frames up to more than the stack, recursing to a
     fits (<= 2 MiB)         -> must exit 0 and print the model's checksum, else wrong-output
     overflow (>= 32 MiB)    -> must exit 1 with "panic: stack overflow", else no-panic
   Linux x86_64 only.
-    accepted + tainted      -> hole (hole-alias, through a pointer alias, is known: out of scope)
+    accepted + tainted      -> hole
     rejected + safe         -> false-positive (false-positive-struct-field, a clean field of a
                                struct that also holds input, is known: conservative)
 
@@ -77,8 +77,8 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # anywhere (docs/checkers.html, escape checker, conservative).
 # A helper that closes its descriptor in every branch of an if does not take ownership (F3).
 KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches",
-         # docs/checkers.html, taint: a struct is tainted as a whole; aliases are not followed.
-         "false-positive-struct-field", "hole-alias"}
+         # docs/checkers.html, taint: a struct is tainted as a whole.
+         "false-positive-struct-field"}
 FD_WORDS = ("file descriptor", "double close")
 ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through")
 
@@ -352,7 +352,7 @@ def taint_verdict(eps, work):
             return ("false-positive-struct-field" if expect_reject else "false-positive"), first_error(msg), lab, ok
         return None, "", lab, ok
     if lab == taint.TAINTED:
-        return ("hole-alias" if not expect_reject else "hole"), "accepted input reaching a sink", lab, ok
+        return "hole", "accepted input reaching a sink", lab, ok
     return None, "", lab, ok
 
 
