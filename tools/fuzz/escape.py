@@ -5,7 +5,8 @@ and s (struct FzS { s: string }). Each action stores the address of a local (or 
 local array) into one of them, along one of several paths: an assignment, a field store, a
 helper that stores through its parameter, through a local alias of it, through a pointer it
 returns, a generic helper, a store inside a loop, or a producer function whose own local dies
-when it returns. Other actions keep the reference in something that dies with the local, or
+when it returns; possibly by way of a local struct, filled by a helper, through a pointer to it or
+by copying another. Other actions keep the reference in something that dies with the local, or
 read a target after a call that overwrites the stack (fz_smash).
 
 Ground truth comes from the model, not from running the program:
@@ -29,6 +30,10 @@ HELPERS = {
     "fz_keep_g": "fn fz_keep_g<T>(h: *mut FzB, v: *u8, x: T) { h.v = v; }",
     "fz_set": "fn fz_set(o: *mut *u8, v: *u8) { *o = v; }",
     "fz_keep_s": "fn fz_keep_s(h: *mut FzS, v: string) { h.s = v; }",
+    "fz_copy": "fn fz_copy(o: *mut FzB, v: *FzB) { *o = *v; }",
+    "fz_copy_s": "fn fz_copy_s(o: *mut FzS, v: *FzS) { o.s = v.s; }",
+    "fz_get": "fn fz_get(h: *FzB) -> *u8 { return h.v; }",
+    "fz_get_s": "fn fz_get_s(h: *FzS) -> string { return h.s; }",
     "fz_put_nested": "fn fz_put_nested(n: *mut FzN, v: *u8) { n.b.v = v; }",
     "fz_smash": "fn fz_smash() -> u64 {\n    let mut junk: [512]u8 = [0];\n    let mut i: usize = 0;\n    let mut sum: u64 = 0;\n    while i < 512 {\n        junk[i] = 238;\n        sum = sum + junk[i].as(u64);\n        i = i + 1;\n    }\n    return sum;\n}",
 }
@@ -110,6 +115,25 @@ class Gen:
             return "let a%d: [2]u8 = [%d, %d];" % (k, v, v), "a%d[0..2]" % k
         return "let x%d: u8 = %d;" % (k, v), "&x%d" % k
 
+    def through(self, tgt, ref):
+        """(lines, reference): ref, or the same reference read back from a local struct that a
+        helper, a pointer or a copy put it into."""
+        if self.rng.random() < 0.6:
+            return [], ref
+        k = self.fresh()
+        t, f, keep, copy, get, none = ("FzS", "s", "fz_keep_s", "fz_copy_s", "fz_get_s", '""') if tgt == "s" else \
+                                      ("FzB", "v", "fz_keep", "fz_copy", "fz_get", "(0).as(*u8)")
+        h, q, x = "lh%d" % k, "lq%d" % k, "lx%d" % k
+        lines = ["let mut %s: %s = %s { %s: %s };" % (h, t, t, f, none)]
+        lines += self.rng.choice([
+            ["%s.%s = %s;" % (h, f, ref)],
+            ["%s(&mut %s, %s);" % (keep, h, ref)],
+            ["let %s: *mut %s = &mut %s;" % (q, t, h), "%s.%s = %s;" % (q, f, ref)],
+            ["let %s: *mut %s = &mut %s;" % (q, t, h), "%s(%s, %s);" % (keep, q, ref)],
+            ["let %s: %s = %s { %s: %s };" % (x, t, t, f, ref), "%s(&mut %s, &%s);" % (copy, h, x)],
+        ])
+        return lines, self.rng.choice(["%s.%s" % (h, f), "%s(&%s)" % (get, h)])
+
     def set_target(self, tgt, shown):
         def run(st, out):
             st[tgt] = shown
@@ -123,7 +147,8 @@ class Gen:
         v, shown = self.value(tgt)
         decl, ref = self.local(k, tgt, v)
         cond = self.rng.choice(["true", "false"])
-        lines = ["if %s {" % cond, "    " + decl, "    " + store_line(tgt, path, ref, False, k), "}"]
+        way, ref = self.through(tgt, ref)
+        lines = ["if %s {" % cond, "    " + decl] + ["    " + l for l in way] + ["    " + store_line(tgt, path, ref, False, k), "}"]
         return Action(lines, escape=True)
 
     def escape_loop(self):
@@ -133,9 +158,49 @@ class Gen:
         v, _ = self.value(tgt)
         decl, ref = self.local(k, tgt, v)
         n = self.rng.choice([0, 1, 2])
-        lines = ["let mut i%d: i32 = 0;" % k, "while i%d < %d {" % (k, n), "    " + decl,
-                 "    " + store_line(tgt, path, ref, False, k), "    i%d = i%d + 1;" % (k, k), "}"]
-        return Action(lines, escape=True)
+        way, ref = self.through(tgt, ref)
+        body = [decl] + way + [store_line(tgt, path, ref, False, k)]
+        if self.rng.random() < 0.5:
+            body.insert(self.rng.randrange(len(body) + 1), self.loop_exit()[0])
+        return Action(self.loop(k, n, body), escape=True)
+
+    def loop(self, k, n, body):
+        return ["let mut i%d: i32 = 0;" % k, "while i%d < %d {" % (k, n), "    i%d = i%d + 1;" % (k, k)] + \
+               ["    " + l for l in body] + ["}"]
+
+    def loop_exit(self):
+        """(line, it is taken, it is a break)"""
+        cond, kind = self.rng.choice(["true", "false"]), self.rng.choice(["break", "continue"])
+        return "if %s { %s; }" % (cond, kind), cond == "true", kind == "break"
+
+    def loop_same_scope(self):
+        """A local of main stored in a loop that may be left before the store, or after it."""
+        k = self.fresh()
+        tgt = self.rng.choice(TARGETS)
+        path = self.rng.choice(PATHS[tgt])
+        v, shown = self.value(tgt)
+        decl, ref = self.local(k, tgt, v)
+        n = self.rng.choice([0, 1, 2])
+        line, taken, _ = self.loop_exit()
+        store = store_line(tgt, path, ref, False, k)
+        first = self.rng.random() < 0.5
+        stored = n > 0 and not (first and taken)
+        return Action([decl] + self.loop(k, n, [line, store] if first else [store, line]),
+                      run=self.set_target(tgt, shown) if stored else None)
+
+    def loop_inner_holder(self):
+        """A holder made anew in each iteration, which break and continue end early."""
+        inner = self.inner_holder()
+        n = self.rng.choice([0, 1, 2])
+        line, taken, leaves = self.loop_exit()
+        first = self.rng.random() < 0.5
+        k = self.fresh()
+
+        def run(st, out):
+            times = 0 if first and taken else min(n, 1) if taken and leaves else n
+            for _ in range(times):
+                inner.run(st, out)
+        return Action(self.loop(k, n, [line] + inner.lines if first else inner.lines + [line]), run=run)
 
     def same_scope(self):
         """A local of main itself: it lives as long as the targets."""
@@ -144,7 +209,8 @@ class Gen:
         path = self.rng.choice(PATHS[tgt])
         v, shown = self.value(tgt)
         decl, ref = self.local(k, tgt, v)
-        return Action([decl, store_line(tgt, path, ref, False, k)], run=self.set_target(tgt, shown))
+        way, ref = self.through(tgt, ref)
+        return Action([decl] + way + [store_line(tgt, path, ref, False, k)], run=self.set_target(tgt, shown))
 
     def producer(self, escape):
         """fz_prodN(&mut b, &mut t, &mut s, &g1): stores its own local (escape) or p (safe)."""
@@ -162,7 +228,8 @@ class Gen:
             ref, shown = "\"pq\"", "pq"
         else:
             ref, shown = "p", "2"
-        body.append(store_line(tgt, path, ref, True, k))
+        way, ref = self.through(tgt, ref)
+        body += way + [store_line(tgt, path, ref, True, k)]
         func = "fn %s(b: *mut FzB, t: *mut *u8, s: *mut FzS, p: *u8) {\n%s}" % (
             name, "".join("    %s\n" % l for l in body))
         call = "%s(&mut b, &mut t, &mut s, &g1);" % name
@@ -203,8 +270,10 @@ class Gen:
         unsafe = self.rng.random() < 0.5
         for _ in range(self.rng.randrange(2, 7)):
             r = self.rng.random()
-            if r < 0.35:
+            if r < 0.2:
                 acts.append(self.same_scope())
+            elif r < 0.35:
+                acts.append(self.rng.choice([self.loop_same_scope, self.loop_inner_holder])())
             elif r < 0.55:
                 acts.append(self.producer(escape=False))
             elif r < 0.75:

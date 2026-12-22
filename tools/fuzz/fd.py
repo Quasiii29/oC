@@ -5,7 +5,8 @@ with it: opened directly, through a helper that returns it, through `catch -1`, 
 `try` in a helper, or a socket from tcp_listen; then maybe copied or stored in a struct field,
 maybe returned from early, and closed directly, through a copy or field, by a helper that
 always closes (directly, chained, in a defer), by one that closes only sometimes, in a defer,
-twice, or not at all, maybe used after the close; some episodes run in a loop.
+twice, or not at all, maybe used after the close; some episodes run in a loop, and may leave it
+early with break or continue, with the descriptor closed or not.
 
 Ground truth is the model's, over every path (conditions are not evaluated, as in the
 checker; loops run 0, 1 or 2 times):
@@ -64,7 +65,7 @@ fn fz_close_both(fd: i32, c: bool) {
 '''
 
 OPENS = ["direct", "opener", "catch", "match", "try", "socket"]
-CLOSES = ["direct", "helper", "chain", "defer_helper", "maybe", "both", "none", "twice", "defer"]
+CLOSES = ["direct", "helper", "chain", "defer_helper", "maybe", "both", "none", "twice", "defer", "exit", "exit_twice", "exit_return"]
 
 
 class Episode:
@@ -82,13 +83,16 @@ class Gen:
         self.n += 1
         k = self.n
         opening = rng.choice(OPENS)
-        closing = rng.choices(CLOSES, weights=[4, 3, 2, 2, 1, 1, 1, 1, 3])[0]
+        closing = rng.choices(CLOSES, weights=[4, 3, 2, 2, 1, 1, 1, 1, 3, 1, 1, 2])[0]
         alias = rng.choice(["none", "none", "copy", "field"])
-        early = rng.random() < 0.25
+        early = rng.random() < 0.3
+        early_close = rng.random() < 0.5
         use_after = rng.random() < 0.15
-        in_loop = rng.random() < 0.2
+        in_loop = rng.random() < 0.3
         cond = rng.choice(["true", "false"])
         ret = "return Ok(0);" if opening == "try" else "return;"
+        if in_loop and opening != "try":       # a try episode is a function called in the loop
+            ret = rng.choice([ret, "break;", "continue;"])
 
         d = "d%d" % k
         body = []
@@ -102,7 +106,8 @@ class Gen:
         if closing == "defer":
             body.append("defer { unsafe { let _ = sys_close(%s); } }" % h)
         if early:
-            body.append("if %s { %s }" % (cond, ret))
+            close = "unsafe { let _ = sys_close(%s); } " % h if early_close else ""
+            body.append("if %s { %s%s }" % (cond, close, ret))
         explicit = {
             "direct": ["unsafe { let _ = sys_close(%s); }" % h],
             "helper": ["fz_closer(%s);" % h],
@@ -113,17 +118,21 @@ class Gen:
             "none": [],
             "twice": ["unsafe { let _ = sys_close(%s); }" % h, "unsafe { let _ = sys_close(%s); }" % h],
             "defer": [],
+            # closed on the way out of a loop of its own; only a return keeps that apart from the end
+            "exit": self.exit_loop(k, h, cond, "break;"),
+            "exit_twice": self.exit_loop(k, h, cond, rng.choice(["break;", "continue;"])) + ["unsafe { let _ = sys_close(%s); }" % h],
+            "exit_return": self.exit_loop(k, h, cond, "return Ok(0);" if opening == "try" else "return;") + ["unsafe { let _ = sys_close(%s); }" % h],
         }[closing]
         body += explicit
         if use_after:
             body.append("print(%s >= 0);" % h)
 
         # The label, over every path.
-        closes_always = closing in ("direct", "helper", "chain", "defer_helper", "both", "twice", "defer")
-        leak = (not closes_always) or (early and closing != "defer")
-        double = closing == "twice"
+        closes_always = closing in ("direct", "helper", "chain", "defer_helper", "both", "twice", "defer", "exit_twice", "exit_return")
+        leak = (not closes_always) or (early and not early_close and closing != "defer")
+        double = closing in ("twice", "exit_twice") or (early and early_close and closing == "defer")
         uac = use_after and closing not in ("none", "defer", "maybe")
-        if use_after and closing == "maybe":
+        if use_after and closing in ("maybe", "exit"):
             uac = True                     # the path where it did close
         label = SAFE
         if leak:
@@ -160,9 +169,15 @@ class Gen:
             lines = ["let _ = %s() catch 0;" % name]
         if in_loop:
             n = rng.choice([0, 1, 2])
-            lines = ["let mut i%d: i32 = 0;" % k, "while i%d < %d {" % (k, n)] + ["    " + l for l in lines] + \
-                    ["    i%d = i%d + 1;" % (k, k), "}"]
+            lines = ["let mut i%d: i32 = 0;" % k, "while i%d < %d {" % (k, n), "    i%d = i%d + 1;" % (k, k)] + \
+                    ["    " + l for l in lines] + ["}"]
         return Episode(lines, funcs, label, conservative)
+
+    def exit_loop(self, k, h, cond, leave):
+        """Closes h in a loop, and leaves the iteration at once."""
+        n = self.rng.choice([0, 1, 2])
+        return ["let mut j%d: i32 = 0;" % k, "while j%d < %d {" % (k, n), "    j%d = j%d + 1;" % (k, k),
+                "    if %s { unsafe { let _ = sys_close(%s); } %s }" % (cond, h, leave), "}"]
 
     def program(self):
         return [self.episode() for _ in range(self.rng.randrange(1, 5))]

@@ -106,7 +106,7 @@ class Gen:
 
     def make_episode(self, helper_names, allow_bad):
         rng = self.rng
-        kind = rng.choice(["bare", "unsafe_block", "nested_after", "if_wrap", "call_helper"])
+        kind = rng.choice(["bare", "unsafe_block", "nested_after", "if_wrap", "loop_exit", "call_helper"])
         if kind == "call_helper" and not helper_names:
             kind = "bare"
 
@@ -147,6 +147,15 @@ class Gen:
                 return Episode(["unsafe {", "    if %s {" % cond, "        " + stmt, "    }", "}"], False)
             stmt, is_gated = self.op(SAFE_MAIN, GATED_MAIN, allow_bad)
             return Episode(["if %s {" % cond, "    " + stmt, "}"], is_gated)
+
+        if kind == "loop_exit":     # the block ends at its brace, not where a path leaves it
+            s1, _ = self.op(SAFE_MAIN, GATED_MAIN, True)
+            s2, _ = self.op(SAFE_MAIN, GATED_MAIN, True)
+            rest, rest_gated = self.op(SAFE_MAIN, GATED_MAIN, allow_bad)
+            post, post_gated = self.op(SAFE_MAIN, GATED_MAIN, allow_bad)
+            leave = "if %s { %s; }" % (rng.choice(["true", "false"]), rng.choice(["break", "continue"]))
+            return Episode(["for _k in 0..2 {", "    unsafe {", "        " + s1, "        " + leave, "        " + s2,
+                            "    }", "    " + rest, "}", post], rest_gated or post_gated)
 
         # call_helper
         h = rng.choice(helper_names)
