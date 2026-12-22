@@ -351,14 +351,8 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         // So does the variable being declared, in its own initializer: `let h = h();` (in C
         // the new name is in scope there). A generic call is named by its instance: h__i32.
         let mut called: string = expr.tok.slice;
-        let mut gi: usize = 0;
-        while gi < v.gen.inst_count {
-            if str_eq(v.gen.inst_name[gi], called) {
-                called = v.gen.inst_tmpl[gi];
-                break;
-            }
-            gi = gi + 1;
-        }
+        let inst: i32 = gx_find_inst(v.gen, called);
+        if inst >= 0 { called = v.gen.inst_tmpl[inst.as(usize)]; }
         let mut hidden: bool = validator_find_var(v, called) >= 0;
         if str_eq(called, v.initializing_var) { hidden = true; }
         if hidden {
@@ -541,7 +535,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
             if !check_place_writable(v, expr.left, expr.tok) { return false; }
         }
         let root: string = fx_root_name(expr.left);
-        if root.len > 0 && validator_find_var(v, root) < 0 && program_find_global(v.program, root) != (0).as(*mut AstNode) {
+        if root.len > 0 && validator_find_var(v, root) < 0 && validator_find_decl(v, root, NODE_LET) != (0).as(*mut AstNode) {
             print_src_loc(v.srcmap, expr.tok); // native keeps a constant as an immediate (#130)
             print_str_raw("error: a top-level constant has no address; copy '");
             print_str_raw(root);
@@ -757,7 +751,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
             if !check_place_writable(v, stmt.left, stmt.tok) { return false; }
         } else {
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
-            if lhs_idx < 0 && program_find_global(v.program, stmt.left.tok.slice) != (0).as(*mut AstNode) {
+            if lhs_idx < 0 && validator_find_decl(v, stmt.left.tok.slice, NODE_LET) != (0).as(*mut AstNode) {
                 print_src_loc(v.srcmap, stmt.tok); // native ignored it, C did not compile it (#130)
                 print_str_raw("error: cannot assign to top-level constant '");
                 print_str_raw(stmt.left.tok.slice);
@@ -1032,15 +1026,11 @@ fn check_main_signature(m: *SourceMap, f: *mut AstNode) -> bool {
 // A top-level constant is a number, bool, string or enum value written as a literal (or a cast
 // of one), of a type that is not an array or a struct (#119): both backends emit exactly these,
 // and nothing else is checked or computed at the top level.
-fn check_const_decl(root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool {
+fn check_const_decl(ix: DeclIndex, root: *mut AstNode, m: *SourceMap, k: *mut AstNode) -> bool {
     let t: string = k.type_name;
     let mut what: string = "";
     if starts_with(t, "[") { what = "an array"; }
-    let mut d: *mut AstNode = root.left;
-    while d != (0).as(*mut AstNode) {
-        if d.tag == NODE_STRUCT_DECL && str_eq(d.tok.slice, t) { what = "a struct"; }
-        d = d.next;
-    }
+    if find_decl(ix, root, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode) { what = "a struct"; }
     if what.len == 0 && !is_const_literal(k.left) { what = "a computed value"; }
     if what.len == 0 && k.left.tag == NODE_CAST && is_ptr_type_name(k.left.type_name) {
         // The unsafe rule for integer-to-pointer casts holds here too, and a constant cannot
@@ -1193,7 +1183,7 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
             if !check_main_signature(m, top) { return false; }
         }
         if top.tag == NODE_LET {
-            if !check_const_decl(root, m, top) { return false; }
+            if !check_const_decl(g.decls, root, m, top) { return false; }
             // `let K = 9` is an i64, as a local would be; both backends declare it with this type.
             if top.type_name.len == 0 { top.type_name = const_literal_type(top.left); }
             if !fold_const_cast(m, top) { return false; }

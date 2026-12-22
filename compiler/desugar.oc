@@ -33,7 +33,7 @@ struct Errs {
     sym_types: [512]string,
     sym_count: usize,
     pre: *mut AstNode, // statements hoisted out of the statement being lowered (try, catch)
-    fns: DeclIndex,    // functions by name, generic ones included (#160)
+    decls: DeclIndex,  // the program's declarations by name, and a generic one's own under it (#160)
 }
 
 fn dz_err(e: *mut Errs, tok: Token, msg: string, name: string, tail: string) {
@@ -47,6 +47,7 @@ fn dz_err(e: *mut Errs, tok: Token, msg: string, name: string, tail: string) {
 }
 
 fn dz_enum(e: *mut Errs, name: string) -> *mut AstNode {
+    if e.decls.cap > 0 { return find_decl(e.decls, e.root, name, NODE_ENUM); }
     let mut en: *mut AstNode = e.enums;
     while en != (0).as(*mut AstNode) {
         if str_eq(en.tok.slice, name) { return en; }
@@ -107,24 +108,12 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     if x == (0).as(*mut AstNode) { return ""; }
     if x.tag == NODE_IDENT { return dz_sym(e, x.tok.slice); }
     if x.tag == NODE_CALL {
-        let f: *mut AstNode = program_find_fn(e.root, x.tok.slice);
-        if f != (0).as(*mut AstNode) { return f.type_name; }
-        if x.type_name.len > 0 {
-            let mut d: *mut AstNode = e.root.left;
-            while d != (0).as(*mut AstNode) {
-                if d.tag == NODE_GENERIC {
-                    if d.right != (0).as(*mut AstNode) {
-                        if d.right.tag == NODE_FN {
-                            if str_eq(d.tok.slice, x.tok.slice) {
-                                return gx_subst_arena(e.arena, d.right.type_name, d.left, gx_split_arena(e.arena, x.type_name));
-                            }
-                        }
-                    }
-                }
-                d = d.next;
-            }
-        }
-        return "";
+        let f: *mut AstNode = dz_find_fn(e, x.tok.slice);
+        if f == (0).as(*mut AstNode) { return ""; }
+        let g: *mut AstNode = find_decl(e.decls, e.root, x.tok.slice, NODE_GENERIC);
+        if g == (0).as(*mut AstNode) { return f.type_name; }
+        if x.type_name.len == 0 { return ""; }
+        return gx_subst_arena(e.arena, f.type_name, g.left, gx_split_arena(e.arena, x.type_name));
     }
     if x.tag == NODE_FIELD_ACCESS {
         if x.left != (0).as(*mut AstNode) {
@@ -142,18 +131,13 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
                 if str_eq(x.tok.slice, "len") { return "usize"; }
                 if str_eq(x.tok.slice, "ptr") { return str_concat(e.arena, "*mut ", trim(st[2..st.len])); }
             }
-            let mut d: *mut AstNode = e.root.left;
-            while d != (0).as(*mut AstNode) {
-                if d.tag == NODE_STRUCT_DECL {
-                    if str_eq(d.tok.slice, st) {
-                        let mut f: *mut AstNode = d.left;
-                        while f != (0).as(*mut AstNode) {
-                            if str_eq(f.tok.slice, x.tok.slice) { return f.type_name; }
-                            f = f.next;
-                        }
-                    }
+            let d: *mut AstNode = find_decl(e.decls, e.root, st, NODE_STRUCT_DECL);
+            if d != (0).as(*mut AstNode) {
+                let mut f: *mut AstNode = d.left;
+                while f != (0).as(*mut AstNode) {
+                    if str_eq(f.tok.slice, x.tok.slice) { return f.type_name; }
+                    f = f.next;
                 }
-                d = d.next;
             }
         }
     }
@@ -1527,6 +1511,8 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
     let structs: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
     let sorted: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
     let state: []i8 = arena_slice<i8>(arena, n);
+    let names: []string = arena_slice<string>(arena, n);
+    let mut by_name: RowIndex = row_index_init(arena, n);
     let mut i: usize = 0;
     let mut k: usize = 0;
     d = root.left;
@@ -1534,7 +1520,8 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
         all[i] = d;
         if d.tag == NODE_STRUCT_DECL {
             structs[k] = d;
-            state[k] = 0;
+            names[k] = d.tok.slice;
+            row_index_add(&mut by_name, names[k], k);
             k = k + 1;
         }
         i = i + 1;
@@ -1543,7 +1530,7 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
     let mut done: usize = 0;
     k = 0;
     while k < n {
-        order_struct_visit(structs, state, n, k, sorted, &mut done);
+        order_struct_visit(structs, names, &by_name, state, k, sorted, &mut done);
         k = k + 1;
     }
     k = 0;
@@ -1564,7 +1551,7 @@ fn order_structs(root: *mut AstNode, arena: *mut Arena) {
     all[total - 1].next = (0).as(*mut AstNode);
 }
 
-fn order_struct_visit(structs: []*mut AstNode, state: []i8, n: usize, at: usize, sorted: []*mut AstNode, done: *mut usize) {
+fn order_struct_visit(structs: []*mut AstNode, names: []string, by_name: *RowIndex, state: []i8, at: usize, sorted: []*mut AstNode, done: *mut usize) {
     if state[at] != 0 { return; } // placed, or being placed (a struct cannot hold itself by value)
     state[at] = 1;
     let mut f: *mut AstNode = structs[at].left;
@@ -1575,11 +1562,8 @@ fn order_struct_visit(structs: []*mut AstNode, state: []i8, n: usize, at: usize,
             if el.len == 0 { break; }
             t = el;
         }
-        let mut j: usize = 0;
-        while j < n {
-            if str_eq(structs[j].tok.slice, t) { order_struct_visit(structs, state, n, j, sorted, done); }
-            j = j + 1;
-        }
+        let held: i32 = row_index_find(by_name, names, t);
+        if held >= 0 { order_struct_visit(structs, names, by_name, state, held.as(usize), sorted, done); }
         f = f.next;
     }
     state[at] = 2;
@@ -1880,7 +1864,7 @@ fn dz_types(e: *mut Errs, n: *mut AstNode) {
 
 // A function, ordinary or generic, named `name`; null if none.
 fn dz_find_fn(e: *mut Errs, name: string) -> *mut AstNode {
-    return find_decl(e.fns, e.root, name, NODE_FN);
+    return find_decl(e.decls, e.root, name, NODE_FN);
 }
 
 // A fixed-size array type "[N]T" (not a slice "[]T").
@@ -2043,13 +2027,20 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         sym_count: 0,
         pre: (0).as(*mut AstNode),
         shared: (0).as(*mut AstNode),
-        fns: decl_index_empty(),
+        decls: decl_index_empty(),
     };
+    let mut n_decls: usize = 2; // the two templates added below
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        n_decls = n_decls + 1;
+        d = d.next;
+    }
+    e.decls = decl_index_init(arena, n_decls * 2); // a generic function is entered twice
     // Take the enums out of the program.
     let mut first_enum: *mut AstNode = (0).as(*mut AstNode);
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
     let mut last: *mut AstNode = (0).as(*mut AstNode);
-    let mut d: *mut AstNode = root.left;
+    d = root.left;
     while d != (0).as(*mut AstNode) {
         let nxt: *mut AstNode = d.next;
         if d.tag == NODE_ENUM {
@@ -2059,6 +2050,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
                 d.next = first_enum;
                 first_enum = d;
                 e.enums = d;
+                decl_index_add(&mut e.decls, d);
             }
             if prev == (0).as(*mut AstNode) { root.left = nxt; } else { prev.next = nxt; }
         } else {
@@ -2096,19 +2088,12 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
     sd.left = fcode;
     tmpl.right = sd;
     if last == (0).as(*mut AstNode) { root.left = tmpl; } else { last.next = tmpl; }
-    // The functions by name, for dz_find_fn: a generic one under its template's function.
-    let mut n_fns: usize = 0;
+    // The other declarations by name; for dz_find_fn, a generic function under its own node too.
     d = root.left;
     while d != (0).as(*mut AstNode) {
-        n_fns = n_fns + 1;
-        d = d.next;
-    }
-    e.fns = decl_index_init(arena, n_fns);
-    d = root.left;
-    while d != (0).as(*mut AstNode) {
-        if d.tag == NODE_FN { decl_index_add(&mut e.fns, d); }
+        decl_index_add(&mut e.decls, d);
         if d.tag == NODE_GENERIC {
-            if d.right.tag == NODE_FN { decl_index_add(&mut e.fns, d.right); }
+            if d.right.tag == NODE_FN { decl_index_add(&mut e.decls, d.right); }
         }
         d = d.next;
     }

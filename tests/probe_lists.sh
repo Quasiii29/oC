@@ -59,6 +59,8 @@ COMPILE_REJECT=(
   "probe_dup_struct.oc|probe_dup_struct.oc:3:8: error: 'P' is already defined at"
   "probe_dup_const.oc|probe_dup_const.oc:4:5: error: 'limit' is already defined at"
   "probe_generic_arity.oc|probe_generic_arity.oc:8:11: error: 'min' takes 1 type argument(s), not 2"
+  "probe_generic_grows.oc|probe_generic_grows.oc:6:26: error: too many generic instantiations; is a generic instantiating itself with ever larger types? Box"
+  "probe_generic_doubles.oc|error: too many generic instantiations; is a generic instantiating itself with ever larger types? Pair"
   "probe_generic_operator.oc|error: '<' is not defined for Arena (in min<Arena>, instantiated at"
   "probe_generic_infer.oc|probe_generic_infer.oc:7:11: error: cannot infer T for 'zero'"
   "probe_generic_conflict.oc|error: argument of type i64 does not fit parameter type T of 'min' (T would have two types)"

@@ -19,18 +19,21 @@ import "compiler/validate.oc";
 
 struct Generics {
     tmpl: *mut AstNode,       // NODE_GENERIC templates, linked by next
-    inst_name: [1024]string,  // mangled name of each instantiation
-    inst_tmpl: [1024]string,  // template it came from
-    inst_args: [1024]string,  // its type arguments, canonical, comma-separated
-    inst_site: [1024]Token,   // first use
+    inst_name: []string,      // mangled name of each instantiation
+    inst_tmpl: []string,      // template it came from
+    inst_args: []string,      // its type arguments, canonical, comma-separated
+    inst_site: []Token,       // first use
+    inst_depth: []u32,        // 1 + the depth of the instantiation that uses it first
     inst_count: usize,
+    inst_index: RowIndex,     // by mangled name
+    depth: u32,               // depth of the instantiation being expanded, 0 in ordinary code
     arena: *mut Arena,
     m: *SourceMap,
     root: *mut AstNode,
     last: *mut AstNode,       // tail of the declaration list, where instances are appended
     ok: bool,
-    // The program's declarations by name, for the checks once the generics are expanded
-    // (validate_program adds or removes none); cap 0 before (#160).
+    // The program's declarations by name (#160): while the generics are expanded, the templates
+    // and the instances so far too; then rebuilt for the checks, which add or remove none.
     decls: DeclIndex,
 }
 
@@ -52,6 +55,11 @@ fn gx_err(g: *mut Generics, tok: Token, msg: string, name: string) {
     print_str_raw(name);
     print_str_raw("\n");
     g.ok = false;
+}
+
+// The row of the instantiation with mangled name `name`, -1 if it is not one.
+fn gx_find_inst(g: *Generics, name: string) -> i32 {
+    return row_index_find(&g.inst_index, g.inst_name, name);
 }
 
 fn gx_canon(g: *mut Generics, t: string) -> string {
@@ -131,6 +139,7 @@ fn gx_join(g: *mut Generics, args: GArgs) -> string {
 }
 
 fn gx_template(g: *mut Generics, name: string) -> *mut AstNode {
+    if g.decls.cap > 0 { return find_decl(g.decls, g.root, name, NODE_GENERIC); }
     let mut t: *mut AstNode = g.tmpl;
     while t != (0).as(*mut AstNode) {
         if str_eq(t.tok.slice, name) { return t; }
@@ -240,6 +249,7 @@ fn gx_append(g: *mut Generics, d: *mut AstNode) {
         g.last.next = d;
     }
     g.last = d;
+    decl_index_add(&mut g.decls, d);
 }
 
 // The instantiation of template `t` with `args`, created on first use. Returns its name, or
@@ -269,13 +279,11 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
         }
     }
     let name: string = gx_mangled(g, t.tok.slice, args);
-    let mut i: usize = 0;
-    while i < g.inst_count {
-        if str_eq(g.inst_name[i], name) { return name; }
-        i = i + 1;
-    }
-    if g.inst_count >= 1024 {
-        gx_err(g, site, "too many generic instantiations (1024); is a generic instantiating itself with ever larger types? ", t.tok.slice);
+    if gx_find_inst(g, name) >= 0 { return name; }
+    // The table has more rows than the source has room to write types, so only templates that use
+    // each other fill it.
+    if g.depth >= 64 || name.len > 65536 || g.inst_count >= g.inst_name.len {
+        gx_err(g, site, "too many generic instantiations; is a generic instantiating itself with ever larger types? ", t.tok.slice);
         return "";
     }
     // A const parameter takes an integer, a type parameter a type.
@@ -305,6 +313,8 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
     g.inst_tmpl[g.inst_count] = t.tok.slice;
     g.inst_args[g.inst_count] = gx_join(g, args);
     g.inst_site[g.inst_count] = site;
+    g.inst_depth[g.inst_count] = g.depth + 1;
+    row_index_add(&mut g.inst_index, name, g.inst_count);
     g.inst_count = g.inst_count + 1;
     let copy: *mut AstNode = gx_clone(g, t.right);
     copy.next = (0).as(*mut AstNode);
@@ -449,23 +459,19 @@ fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b:
     }
     let lt: i64 = find(pat, "<");
     if lt > 0 { // Pair<T,U> against an instantiation name: compare template and arguments
-        let mut i: usize = 0;
-        while i < g.inst_count {
-            if str_eq(g.inst_name[i], con) {
-                if !str_eq(g.inst_tmpl[i], pat[0..lt.as(usize)]) { return false; }
-                let pa: GArgs = gx_split(g, pat[lt.as(usize) + 1..pat.len - 1]);
-                let ca: GArgs = gx_split(g, g.inst_args[i]);
-                if pa.n != ca.n { return false; }
-                let mut j: usize = 0;
-                while j < pa.n {
-                    if !gx_unify(g, params, pa.items[j], ca.items[j], b) { return false; }
-                    j = j + 1;
-                }
-                return true;
-            }
-            i = i + 1;
+        let row: i32 = gx_find_inst(g, con);
+        if row < 0 { return false; }
+        let i: usize = row.as(usize);
+        if !str_eq(g.inst_tmpl[i], pat[0..lt.as(usize)]) { return false; }
+        let pa: GArgs = gx_split(g, pat[lt.as(usize) + 1..pat.len - 1]);
+        let ca: GArgs = gx_split(g, g.inst_args[i]);
+        if pa.n != ca.n { return false; }
+        let mut j: usize = 0;
+        while j < pa.n {
+            if !gx_unify(g, params, pa.items[j], ca.items[j], b) { return false; }
+            j = j + 1;
         }
-        return false;
+        return true;
     }
     return str_eq(pat, con);
 }
@@ -666,14 +672,23 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
     g.m = m;
     g.root = root;
     g.ok = true;
+    let mut n: usize = g.inst_name.len;
+    let mut d: *mut AstNode = root.left;
+    while d != (0).as(*mut AstNode) {
+        n = n + 1;
+        d = d.next;
+    }
+    g.decls = decl_index_init(arena, n);
     // Take the templates out of the program.
     let mut first_tmpl: *mut AstNode = (0).as(*mut AstNode);
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
-    let mut d: *mut AstNode = root.left;
+    d = root.left;
     while d != (0).as(*mut AstNode) {
         let nxt: *mut AstNode = d.next;
+        let twice: bool = d.tag == NODE_GENERIC && gx_template(g, d.tok.slice) != (0).as(*mut AstNode);
+        decl_index_add(&mut g.decls, d);
         if d.tag == NODE_GENERIC {
-            if gx_template(g, d.tok.slice) != (0).as(*mut AstNode) {
+            if twice {
                 gx_err(g, d.tok, "generic defined twice: ", d.tok.slice);
             } else {
                 d.next = first_tmpl;
@@ -689,7 +704,7 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
     g.last = prev;
     let mut t: *mut AstNode = g.tmpl;
     while t != (0).as(*mut AstNode) {
-        if program_find_fn(root, t.tok.slice) != (0).as(*mut AstNode) {
+        if find_decl(g.decls, root, t.tok.slice, NODE_FN) != (0).as(*mut AstNode) {
             gx_err(g, t.tok, "a generic and an ordinary function share the name ", t.tok.slice);
         }
         t = t.next;
@@ -722,6 +737,9 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;
     while d != (0).as(*mut AstNode) {
+        g.depth = 0;
+        let inst: i32 = gx_find_inst(g, d.tok.slice);
+        if inst >= 0 { g.depth = g.inst_depth[inst.as(usize)]; }
         if d.tag == NODE_STRUCT_DECL {
             let mut f: *mut AstNode = d.left;
             while f != (0).as(*mut AstNode) {

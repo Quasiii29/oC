@@ -1285,13 +1285,17 @@ fn main(argc: i32, argv: **u8) -> i32 {
 
     // Active defense: compile-time escape & borrow safety validation
     // Generic functions and structs become ordinary code before anything checks it.
+    let inst_cap: usize = 1024 + combined_src.len / 16;
     let mut gen: Generics = Generics {
         tmpl: (0).as(*mut AstNode),
-        inst_name: [""],
-        inst_tmpl: [""],
-        inst_args: [""],
-        inst_site: [Token { tag: 0, slice: "", line: 0, col: 0 }],
+        inst_name: arena_slice<string>(&mut tree, inst_cap),
+        inst_tmpl: arena_slice<string>(&mut tree, inst_cap),
+        inst_args: arena_slice<string>(&mut tree, inst_cap),
+        inst_site: arena_slice<Token>(&mut tree, inst_cap),
+        inst_depth: arena_slice<u32>(&mut tree, inst_cap),
         inst_count: 0,
+        inst_index: row_index_init(&mut tree, inst_cap),
+        depth: 0,
         arena: &mut tree,
         m: &loader.map,
         root: prog,
