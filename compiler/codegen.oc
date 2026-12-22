@@ -1218,6 +1218,15 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
 
     if expr.tag == NODE_INDEX {
         if is_expr_string(expr.left, out) {
+            if cg_has_call(expr.left) && cg_has_call(expr.right) { // the string first; C does not order them
+                let seq: u32 = cg_open_ordered(expr.left, out);
+                buf_append(out, "__oc_index_str(__oc_arg");
+                buf_append_u32(out, seq);
+                buf_append(out, ", ");
+                codegen_expr(expr.right, out);
+                buf_append(out, "); })");
+                return;
+            }
             buf_append(out, "__oc_index_str(");
             codegen_expr(expr.left, out);
             buf_append(out, ", ");
@@ -1232,7 +1241,18 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         if !via_array_ptr && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
             via_array_ptr = starts_with(cg_expr_type(expr.left.left, out), "[");
         }
-        buf_append(out, "__OC_AT((");
+        // C does not order the array and the index: with a call in both, the array goes first.
+        let ordered: bool = cg_has_call(expr.left) && cg_has_call(expr.right);
+        let by_address: bool = via_array_ptr || starts_with(base_t, "[");
+        let seq: u32 = out.arg_seq;
+        if ordered {
+            out.arg_seq = out.arg_seq + 1;
+            buf_append(out, "(*({ __auto_type __oc_arg");
+            buf_append_u32(out, seq);
+            if by_address { buf_append(out, " = &("); } else { buf_append(out, " = ("); }
+        } else {
+            buf_append(out, "__OC_AT((");
+        }
         if via_array_ptr {
             buf_append(out, "*(__oc_notnull(");
             codegen_expr(expr.left, out);
@@ -1240,9 +1260,14 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         } else {
             codegen_expr(expr.left, out);
         }
+        if ordered {
+            if by_address { buf_append(out, "); &__OC_AT((*__oc_arg"); } else { buf_append(out, "); &__OC_AT((__oc_arg"); }
+            buf_append_u32(out, seq);
+        }
         buf_append(out, "), (");
         codegen_expr(expr.right, out);
         buf_append(out, "))");
+        if ordered { buf_append(out, "; }))"); }
         return;
     }
 
@@ -1255,19 +1280,47 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             if expr.right.left != (0).as(*mut AstNode) { has_start = true; }
             if expr.right.right != (0).as(*mut AstNode) { has_end = true; }
         }
-        buf_append(out, "__oc_slice_str(");
+        // What is sliced is evaluated once, then the bounds in order; C orders nothing here.
+        let mut ordered: bool = cg_has_call(expr.left);
+        if has_start && has_end && cg_has_call(expr.right.left) && cg_has_call(expr.right.right) { ordered = true; }
+        let seq: u32 = out.arg_seq;
+        if ordered {
+            out.arg_seq = out.arg_seq + 1;
+            buf_append(out, "({ __auto_type __oc_arg");
+            buf_append_u32(out, seq);
+            buf_append(out, "_0 = (");
+        } else {
+            buf_append(out, "__oc_slice_str(");
+        }
         if !is_str { buf_append(out, "__OC_ARR("); }
         codegen_expr(expr.left, out);
         if !is_str { buf_append(out, ")"); }
-        buf_append(out, ", ");
+        if ordered {
+            buf_append(out, "); size_t __oc_arg");
+            buf_append_u32(out, seq);
+            buf_append(out, "_1 = ");
+        } else {
+            buf_append(out, ", ");
+        }
         if has_start {
             codegen_expr(expr.right.left, out);
         } else {
             buf_append(out, "0");
         }
+        if ordered {
+            buf_append(out, "; __oc_slice_str(__oc_arg");
+            buf_append_u32(out, seq);
+            buf_append(out, "_0, __oc_arg");
+            buf_append_u32(out, seq);
+            buf_append(out, "_1");
+        }
         buf_append(out, ", ");
         if has_end {
             codegen_expr(expr.right.right, out);
+        } else if ordered {
+            buf_append(out, "__oc_arg");
+            buf_append_u32(out, seq);
+            buf_append(out, "_0.len");
         } else {
             buf_append(out, "((");
             if !is_str { buf_append(out, "__OC_ARR("); }
@@ -1276,6 +1329,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, ").len)");
         }
         buf_append(out, ")");
+        if ordered { buf_append(out, "; })"); }
         return;
     }
 
@@ -1497,8 +1551,20 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
 // with side effects in oC.
 fn cg_has_call(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) { return false; }
-    if e.tag == NODE_CALL { return true; }
+    if e.tag == NODE_CALL && !starts_with(e.tok.slice, "__oc_") { return true; } // not a check of an index or a cast
     return cg_has_call(e.left) || cg_has_call(e.right) || cg_has_call(e.next);
+}
+
+// Emits `({ __auto_type __oc_argN = (e); ` and returns N: e is evaluated once, before what follows.
+fn cg_open_ordered(e: *mut AstNode, out: *mut CodeBuffer) -> u32 {
+    let seq: u32 = out.arg_seq;
+    out.arg_seq = out.arg_seq + 1;
+    buf_append(out, "({ __auto_type __oc_arg");
+    buf_append_u32(out, seq);
+    buf_append(out, " = (");
+    codegen_expr(e, out);
+    buf_append(out, "); ");
+    return seq;
 }
 
 // Whether the arguments from `first` on must be evaluated through temporaries to keep their
@@ -1785,6 +1851,14 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             return;
         }
         buf_append(out, "    ");
+        if cg_has_call(stmt.left) { // the value first; C does not order them
+            buf_append(out, "{ __auto_type _oc_v = (");
+            codegen_expr(stmt.right, out);
+            buf_append(out, "); ");
+            codegen_expr(stmt.left, out);
+            buf_append(out, " = _oc_v; }\n");
+            return;
+        }
         codegen_expr(stmt.left, out);
         buf_append(out, " = ");
         codegen_expr(stmt.right, out);
