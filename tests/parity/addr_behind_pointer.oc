@@ -1,0 +1,35 @@
+// The address of something behind a pointer expression (a call, `&x`, a dereference) may go where
+// that pointer may go.
+import "std/mem.oc";
+
+struct B { v: [8]i32, n: i32 }
+struct R { r: *mut i32 }
+
+fn id(p: *mut B) -> *mut B { return p; }
+fn field(p: *mut B) -> *mut i32 { return &mut id(p).n; }
+fn elem(p: *mut B) -> *mut i32 { return &mut (*id(p)).v[2]; }
+fn store(p: *mut B, o: *mut R) {
+    let q: *mut B = p;
+    o.r = &mut q.n;
+}
+
+fn main() {
+    let mut b: B = B { v: [1, 2, 3], n: 5 };
+    *field(&mut b) = 6;
+    *elem(&mut b) = 7;
+    print(b.n);
+    print(b.v[2]);
+    let r: *mut i32 = &mut (&mut b).n;
+    *r = 8;
+    print(b.n);
+    let mut o: R = R { r: r };
+    store(&mut b, &mut o);
+    *o.r = 9;
+    print(b.n);
+    let mut a: Arena = arena_init(4096);
+    let p: *mut B = arena_new<B>(&mut a);
+    let m: *mut i32 = &mut id(p).n;
+    *m = 10;
+    print(p.n);
+    arena_deinit(&mut a);
+}

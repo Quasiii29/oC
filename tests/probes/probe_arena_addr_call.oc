@@ -1,0 +1,14 @@
+// The address of a number in arena memory, reached through a call, is stale after a reset.
+import "std/mem.oc";
+struct B { v: [8]i32, n: i32 }
+
+fn id(p: *mut B) -> *mut B { return p; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut B = arena_new<B>(&mut a);
+    let r: *mut i32 = &mut id(p).n;
+    arena_reset(&mut a);
+    print(*r);
+    arena_deinit(&mut a);
+}
