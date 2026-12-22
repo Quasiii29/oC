@@ -1869,6 +1869,7 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "sys_mkdtemp") { return true; }
     if str_eq(fn_name, "sys_rmdir") { return true; }
     if str_eq(fn_name, "sys_exe_path") { return true; }
+    if str_eq(fn_name, "sys_file_id") { return true; }
     if str_eq(fn_name, "sys_f64_bits") { return true; }
     if str_eq(fn_name, "sys_f32_bits") { return true; }
     if str_eq(fn_name, "exit") { return true; }
@@ -2076,6 +2077,13 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#else\n");
     buf_append(out, "static inline int32_t sys_mkdtemp(char* tmpl) { return mkdtemp(tmpl) ? 0 : -1; }\n");
     buf_append(out, "static inline int32_t sys_rmdir(const char* path) { return (int32_t)rmdir(path); }\n");
+    buf_append(out, "#endif\n");
+    // Which file a path leads to: device and file number, or -1 (compiler driver: imports).
+    buf_append(out, "#ifdef _WIN32\n");
+    buf_append(out, "__declspec(dllimport) int __stdcall GetFileInformationByHandle(void*, void*);\n");
+    buf_append(out, "static inline int32_t sys_file_id(const char* path, uint64_t* id) { uint32_t info[13]; int fd = _open(path, _O_RDONLY | _O_BINARY | _O_NOINHERIT); if (fd < 0) return -1; int ok = GetFileInformationByHandle((void*)_get_osfhandle(fd), info); _close(fd); if (!ok) return -1; id[0] = info[7]; id[1] = ((uint64_t)info[11] << 32) | info[12]; return 0; }\n");
+    buf_append(out, "#else\n");
+    buf_append(out, "static inline int32_t sys_file_id(const char* path, uint64_t* id) { struct stat st; if (stat(path, &st) != 0) return -1; id[0] = (uint64_t)st.st_dev; id[1] = (uint64_t)st.st_ino; return 0; }\n");
     buf_append(out, "#endif\n");
     // Absolute path of the running executable with symlinks resolved (compiler driver: locating
     // std/ next to the install). Returns its length, or -1 where the host offers no way to ask.

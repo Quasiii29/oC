@@ -1,0 +1,17 @@
+// sys_file_id, which the compiler uses to load each imported file once: two paths to one file
+// have the same identity, and other files another one.
+extern fn sys_file_id(path: *u8, id: *mut u64) -> i32;
+
+fn main() {
+    let mut a: [2]u64 = [0];
+    let mut b: [2]u64 = [0];
+    let mut c: [2]u64 = [0];
+    unsafe { // NUL-terminated paths, 2 writable u64 each
+        print(sys_file_id("std/mem.oc\0".ptr, (&mut a).as(*mut u64)));          // 0
+        print(sys_file_id("std/../std/mem.oc\0".ptr, (&mut b).as(*mut u64)));   // 0
+        print(sys_file_id("std/fs.oc\0".ptr, (&mut c).as(*mut u64)));           // 0
+        print(sys_file_id("std/no_such_file.oc\0".ptr, (&mut c).as(*mut u64))); // -1
+    }
+    print(a[0] == b[0] && a[1] == b[1] && a[1] != 0); // true
+    print(a[0] == c[0] && a[1] != c[1]);              // true
+}
