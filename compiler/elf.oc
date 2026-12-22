@@ -143,8 +143,8 @@ struct NativeGen {
     param_in_reg: []bool, // a parameter moved from its argument register into var_reg directly
     var_count: usize,
     curr_off: i32,
-    arr_tmp: i32,      // the slot array assignments build their literal in, and its size (0: none free)
-    arr_tmp_size: i32,
+    low_off: i32,  // the lowest curr_off was: the size of the frame
+    stmt_off: i32, // curr_off goes back to this after the statement (see ng_emit_stmt)
     scope_depth: i32,
     sret_off: i32,
 
@@ -4401,11 +4401,28 @@ fn ng_emit_print_lit(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     ng_emit_write_fd(ng, code);
 }
 
+// The frame slots taken since stmt_off was set are free again.
+fn ng_free_slots(ng: *mut NativeGen) {
+    if ng.curr_off < ng.low_off { ng.low_off = ng.curr_off; }
+    ng.curr_off = ng.stmt_off;
+}
+
+// Emits a statement; its slots are free after it: those of its temporaries (nothing points at
+// them: dz_name_temp makes a variable of one whose address is taken), and all of a block. A `let`
+// sets stmt_off to keep its variable.
 fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
-    if stmt != (0).as(*mut AstNode) && stmt.tag != NODE_BLOCK && stmt.tag != NODE_WHILE {
+    if stmt == (0).as(*mut AstNode) { return; }
+    let outer: i32 = ng.stmt_off;
+    ng.stmt_off = ng.curr_off;
+    ng_emit_stmt_node(ng, code, data, stmt);
+    ng_free_slots(ng);
+    ng.stmt_off = outer;
+}
+
+fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
+    if stmt.tag != NODE_BLOCK && stmt.tag != NODE_WHILE {
         ng_emit_set_loc(ng, code, data, stmt.tok); // a while sets it before each test instead
     }
-    if stmt == (0).as(*mut AstNode) { return; }
     ng.cur_stmt = stmt;
 
     if stmt.left == (0).as(*mut AstNode) {
@@ -4465,6 +4482,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
                 let aligned_bytes: i32 = qwords * 8;
                 ng.curr_off = ng.curr_off - aligned_bytes;
                 let base_off: i32 = ng.curr_off;
+                ng.stmt_off = base_off;
 
                 if ng.var_count < NG_VAR_CAP {
                     ng.var_names[ng.var_count] = stmt.tok.slice;
@@ -4520,6 +4538,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         if struct_sz > 0 {
             ng.curr_off = ng.curr_off - struct_sz;
             let base_off: i32 = ng.curr_off;
+            ng.stmt_off = base_off;
             if ng.var_count < NG_VAR_CAP {
                 ng.var_names[ng.var_count] = stmt.tok.slice;
                 ng.var_offsets[ng.var_count] = base_off;
@@ -4557,11 +4576,13 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
         ng_emit_expr_as(ng, code, data, stmt.left, t_name);
         ng_emit_store_check(ng, code, stmt.left, t_name);
 
+        ng_free_slots(ng);
         ng.curr_off = ng.curr_off - 8;
         if is_slice {
             ng.curr_off = ng.curr_off - 8; // { ptr, len }: ptr at the lower address
         }
         let off: i32 = ng.curr_off;
+        ng.stmt_off = off;
         let mut reg: u8 = 0;
         if !is_slice && ng.inline_depth == 0 { reg = ng_ra_reg(ng, stmt.tok.slice, t_name); }
         if ng.var_count < NG_VAR_CAP {
@@ -4597,18 +4618,10 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             // An array: the address of the value (it may read the target), then a copy.
             let bytes: i32 = ng_parse_array_len(at).as(i32) * ng_stride(ng, ng_parse_array_elem(at));
             if stmt.right.tag == NODE_ARRAY_INIT {
-                let mut tmp: i32 = ng.arr_tmp;
-                let mut tmp_size: i32 = ng.arr_tmp_size;
-                if tmp_size < bytes {
-                    tmp_size = ((bytes + 7) / 8) * 8;
-                    ng.curr_off = ng.curr_off - tmp_size;
-                    tmp = ng.curr_off;
-                }
-                ng.arr_tmp_size = 0; // taken: a function inlined into the literal may assign an array too
+                ng.curr_off = ng.curr_off - ((bytes + 7) / 8) * 8;
+                let tmp: i32 = ng.curr_off;
                 ng_emit_array_init_at(ng, code, data, tmp, at, stmt.right, false);
                 ng_emit_disp_lea_rax(code, tmp);
-                ng.arr_tmp = tmp;
-                ng.arr_tmp_size = tmp_size;
             } else if stmt.right.tag == NODE_DEREF {
                 ng_emit_ptr_checked(ng, code, data, stmt.right.left);
             } else {
@@ -5025,55 +5038,6 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
 
     ng_emit_expr(ng, code, data, stmt);
-}
-
-fn calc_locals_bytes_stmt(ng: *mut NativeGen, stmt: *mut AstNode) -> i32 {
-    if stmt == (0).as(*mut AstNode) { return 0; }
-    if stmt.tag == NODE_LET {
-        let t_name: string = stmt.type_name;
-        if str_eq(t_name, "string") { return 16; }
-        if stmt.left != (0).as(*mut AstNode) {
-            if stmt.left.tag == NODE_STRING { return 16; }
-            if stmt.left.tag == NODE_SLICE { return 16; }
-        }
-        if t_name.len > 0 {
-            if t_name[0] == 91 {
-                let arr_len: usize = ng_parse_array_len(t_name);
-                let elem_t: string = ng_parse_array_elem(t_name);
-                let stride: i32 = ng_stride(ng, elem_t);
-                let raw_bytes: i32 = (arr_len.as(i32)) * stride;
-                return ((raw_bytes + 7) / 8) * 8;
-            }
-        }
-        let s_sz: i32 = ng_find_struct_size(ng, t_name);
-        if s_sz > 0 { return s_sz; }
-        return 8;
-    }
-    if stmt.tag == NODE_BLOCK {
-        let mut total: i32 = 0;
-        let mut s: *mut AstNode = stmt.left;
-        while s != (0).as(*mut AstNode) {
-            total = total + calc_locals_bytes_stmt(ng, s);
-            s = s.next;
-        }
-        return total;
-    }
-    if stmt.tag == NODE_IF {
-        let mut total: i32 = 0;
-        let mut ic: *mut AstNode = stmt;
-        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
-            total = total + calc_locals_bytes_stmt(ng, ic.right);
-            if ic.right != (0).as(*mut AstNode) { ic = ic.right.next; } else { ic = (0).as(*mut AstNode); }
-        }
-        if ic != (0).as(*mut AstNode) {
-            total = total + calc_locals_bytes_stmt(ng, ic);
-        }
-        return total;
-    }
-    if stmt.tag == NODE_WHILE {
-        return calc_locals_bytes_stmt(ng, stmt.right);
-    }
-    return 0;
 }
 
 fn ng_emit_store_param_reg(code: *mut CodeBuffer, reg_idx: usize, off: i32) {
@@ -5614,8 +5578,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         bc_str: "",
         var_count: 0,
         curr_off: 0,
-        arr_tmp: 0,
-        arr_tmp_size: 0,
+        low_off: 0,
+        stmt_off: 0,
         scope_depth: 0,
         sret_off: 0,
         struct_names: arena_slice<string>(&mut ng_arena, NG_STRUCT_CAP),
@@ -5814,7 +5778,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
                 ng.var_count = 0;
                 ng.curr_off = 0;
-                ng.arr_tmp_size = 0;
+                ng.low_off = 0;
+                ng.stmt_off = 0;
                 ng.scope_depth = 0;
                 ng.sret_off = 0;
                 ng.break_count = 0;
@@ -5825,17 +5790,14 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 let ret_sz_fn: i32 = ng_find_struct_size(ng, decl.type_name);
 
                 let mut p: *mut AstNode = decl.left;
-                let mut param_bytes: i32 = 0;
                 if ret_sz_fn > 32 {
                     ng.curr_off = ng.curr_off - 8;
                     ng.sret_off = ng.curr_off;
-                    param_bytes = param_bytes + 8;
                 }
                 while p != (0).as(*mut AstNode) {
                     let is_slice: bool = str_eq(p.type_name, "string");
                     if ng.var_count < NG_VAR_CAP {
                         ng.curr_off = ng.curr_off - 8;
-                        param_bytes = param_bytes + 8;
                         ng.var_names[ng.var_count] = p.tok.slice;
                         ng.var_offsets[ng.var_count] = ng.curr_off;
                         ng.var_is_slice[ng.var_count] = is_slice;
@@ -5847,14 +5809,12 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         ng.var_count = ng.var_count + 1;
                         if is_slice { // { ptr, len }: its base is the lower address
                             ng.curr_off = ng.curr_off - 8;
-                            param_bytes = param_bytes + 8;
                             ng.var_offsets[ng.var_count - 1] = ng.curr_off;
                         }
                         // A struct parameter owns its full size; its base is the lowest address.
                         let p_sz: i32 = ng_find_struct_size(ng, p.type_name);
                         if p_sz > 8 {
                             ng.curr_off = ng.curr_off - (p_sz - 8);
-                            param_bytes = param_bytes + (p_sz - 8);
                             ng.var_offsets[ng.var_count - 1] = ng.curr_off;
                         }
                     } else {
@@ -5864,18 +5824,6 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 }
 
                 let body_block: *mut AstNode = decl.right;
-                let mut body_bytes: i32 = 0;
-                if body_block != (0).as(*mut AstNode) {
-                    let mut s: *mut AstNode = body_block.left;
-                    while s != (0).as(*mut AstNode) {
-                        body_bytes = body_bytes + calc_locals_bytes_stmt(ng, s);
-                        s = s.next;
-                    }
-                }
-
-                let raw_sz: i32 = param_bytes + body_bytes;
-                let stack_sz: u32 = (((raw_sz + 15) / 16) * 16).as(u32);
-
                 buf_append_u8(code, 85); // push %rbp
                 buf_append_u8(code, 72);
                 buf_append_u8(code, 137);
@@ -5993,10 +5941,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                 ng_emit_loc_restore(ng, code);
                 ng.loc_fn = false;
 
-                // The pre-pass cannot infer every unannotated `let` (e.g. struct literals); grow the
-                // frame to what emission actually used so no local lives below %rsp.
-                let mut frame_sz: u32 = ((((-ng.curr_off) + 15) / 16) * 16).as(u32);
-                if frame_sz < stack_sz { frame_sz = stack_sz; }
+                ng_free_slots(ng);
+                let frame_sz: u32 = ((((-ng.low_off) + 15) / 16) * 16).as(u32);
                 ng_frame_alloc(ng, code, frame_slot, frame_sz);
 
                 buf_append_u8(code, 72);
