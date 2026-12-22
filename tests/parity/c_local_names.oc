@@ -1,0 +1,37 @@
+// Locals, parameters and fields may have any name (#195): macros of the C headers, functions the
+// C runtime calls, and the temporaries its macros declare. x + _a used to print 2 on the C
+// backend, because __OC_ADD declares its own _a.
+struct S { SEEK_SET: i32, EOF: i32, _r: i32, ptr: i32, len: i32 }
+
+fn add(ENOENT: i32, stdin: i32, _b: i32) -> i32 { return ENOENT + stdin * _b; }
+
+fn main(count: i32, words: **u8) {
+    print(count);                       // 1
+    let EOF: i32 = 5;
+    print(EOF + 1);                     // 6
+    let exit: i32 = 7;
+    print(exit + 1);                    // 8
+    let s: S = S { SEEK_SET: 5, EOF: 6, _r: 7, ptr: 8, len: 9 };
+    print(s.SEEK_SET + s.EOF);          // 11
+    print(s._r + s.ptr * s.len);        // 79
+    print(add(1, 2, 3));                // 7
+
+    let x: i32 = 1;
+    let _a: i32 = 10;
+    let _b: i32 = 20;
+    let _i: usize = 1;
+    let _v: i32 = 5;
+    let _f: f64 = 2.5;
+    let arr: [3]i32 = [7, 8, 9];
+    print(x + _a);                      // 11
+    print(_b - x);                      // 19
+    print(_a + _b);                     // 30
+    print(x << _a);                     // 1024
+    print(x < _a);                      // true
+    print(wrapping_add(x, _a));         // 11
+    print(arr[_i]);                     // 8
+    print(arr[_i + 1]);                 // 9
+    print(_v.as(u8));                   // 5
+    print(_f.as(i32));                  // 2
+    print(1.5 - _f);                    // -1.000000
+}

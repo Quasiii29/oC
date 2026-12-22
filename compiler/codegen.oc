@@ -154,38 +154,6 @@ fn cg_fchk_close(out: *mut CodeBuffer, tok: Token) {
     buf_append(out, "\")");
 }
 
-// Words C reserves (keywords, and the typedefs the generated code relies on). An oC name
-// that is one of them gets a suffix in the generated C: `let long: i32` would not compile.
-fn is_c_reserved(name: string) -> bool {
-    let mut words: [56]string = [""];
-    words[0] = "auto"; words[1] = "break"; words[2] = "case"; words[3] = "char";
-    words[4] = "const"; words[5] = "continue"; words[6] = "default"; words[7] = "do";
-    words[8] = "double"; words[9] = "else"; words[10] = "enum"; words[11] = "extern";
-    words[12] = "float"; words[13] = "for"; words[14] = "goto"; words[15] = "if";
-    words[16] = "inline"; words[17] = "int"; words[18] = "long"; words[19] = "register";
-    words[20] = "restrict"; words[21] = "return"; words[22] = "short"; words[23] = "signed";
-    words[24] = "sizeof"; words[25] = "static"; words[26] = "struct"; words[27] = "switch";
-    words[28] = "typedef"; words[29] = "union"; words[30] = "unsigned"; words[31] = "void";
-    words[32] = "volatile"; words[33] = "while"; words[34] = "bool"; words[35] = "alignas";
-    words[36] = "alignof"; words[37] = "constexpr"; words[38] = "nullptr"; words[39] = "static_assert";
-    words[40] = "thread_local"; words[41] = "typeof"; words[42] = "typeof_unqual"; words[43] = "asm";
-    words[44] = "int8_t"; words[45] = "int16_t"; words[46] = "int32_t"; words[47] = "int64_t";
-    words[48] = "uint8_t"; words[49] = "uint16_t"; words[50] = "uint32_t"; words[51] = "uint64_t";
-    words[52] = "size_t"; words[53] = "oc_string"; words[54] = "NULL"; words[55] = "errno";
-    let mut i: usize = 0;
-    while i < 56 {
-        if str_eq(words[i], name) { return true; }
-        i = i + 1;
-    }
-    return false;
-}
-
-// Appends an oC identifier to generated C, renamed if C reserves it.
-fn buf_append_ident(buf: *mut CodeBuffer, name: string) {
-    buf_append(buf, name);
-    if is_c_reserved(name) { buf_append(buf, "__oc"); }
-}
-
 // C sees every declaration of the headers it includes, and they differ by platform, so no
 // function, struct or constant the program defines keeps its oC name in C (#132, #190): `kill`,
 // `stat` or `index` would clash. Each becomes name__oc, wherever the generated C names it. main
@@ -231,12 +199,22 @@ fn cg_is_user_top(out: *CodeBuffer, name: string, tag: u32) -> bool {
 
 // Appends the C name of a top-level declaration of kind `tag`.
 fn buf_append_top(out: *mut CodeBuffer, name: string, tag: u32) {
-    if cg_is_user_top(out, name, tag) {
-        buf_append(out, name);
-        buf_append(out, "__oc");
-    } else {
-        buf_append_ident(out, name);
-    }
+    buf_append(out, name);
+    if cg_is_user_top(out, name, tag) { buf_append(out, "__oc"); }
+}
+
+// A local, parameter or field: always name__oc in C (#195). Under its own name it could be a C
+// keyword or a macro of some header (EOF), hide a function the runtime calls (exit), or be
+// taken for a temporary of the macros below: __OC_ADD(x, _a) declares its own _a.
+fn buf_append_local(out: *mut CodeBuffer, name: string) {
+    buf_append(out, name);
+    buf_append(out, "__oc");
+}
+
+// ptr and len keep their names: the C runtime's oc_string has them.
+fn buf_append_field(out: *mut CodeBuffer, name: string) {
+    if str_eq(name, "ptr") || str_eq(name, "len") { buf_append(out, name); }
+    else { buf_append_local(out, name); }
 }
 
 // One byte of a string literal's text (the part between the quotes) starting at raw[k], with
@@ -1067,7 +1045,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
     if expr.tag == NODE_IDENT {
         // var_id 0: not a local or parameter, so the name is a top-level constant.
         if expr.var_id == 0 { buf_append_top(out, expr.tok.slice, NODE_LET); }
-        else { buf_append_ident(out, expr.tok.slice); }
+        else { buf_append_local(out, expr.tok.slice); }
         return;
     }
 
@@ -1310,7 +1288,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             codegen_expr(expr.left, out);
             buf_append(out, ").");
         }
-        buf_append_ident(out, expr.tok.slice);
+        buf_append_field(out, expr.tok.slice);
         buf_append(out, ")");
         return;
     }
@@ -1362,7 +1340,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
                 if !is_arr_copy {
                     if has_init { buf_append(out, ", "); } else { buf_append(out, " "); }
                     buf_append(out, ".");
-                    buf_append_ident(out, f.tok.slice);
+                    buf_append_field(out, f.tok.slice);
                     buf_append(out, " = ");
                     codegen_expr(f.left, out);
                     has_init = true;
@@ -1386,7 +1364,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
                 }
                 if is_arr_copy {
                     buf_append(out, "memcpy(_oc_s.");
-                    buf_append_ident(out, f.tok.slice);
+                    buf_append_field(out, f.tok.slice);
                     buf_append(out, ", ");
                     if f.left.tag == NODE_DEREF {
                         buf_append(out, "__oc_notnull(");
@@ -1396,7 +1374,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
                         codegen_expr(f.left, out);
                     }
                     buf_append(out, ", sizeof(_oc_s.");
-                    buf_append_ident(out, f.tok.slice);
+                    buf_append_field(out, f.tok.slice);
                     buf_append(out, ")); ");
                 }
                 f = f.next;
@@ -1410,7 +1388,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
             buf_append(out, ".");
-            buf_append_ident(out, f.tok.slice);
+            buf_append_field(out, f.tok.slice);
             buf_append(out, " = ");
             codegen_expr(f.left, out);
             if f.next != (0).as(*mut AstNode) {
@@ -1482,7 +1460,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             }
             if cg_is_user_top(out, expr.tok.slice, NODE_FN) { buf_append_top(out, expr.tok.slice, NODE_FN); }
             else if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); }
-            else { buf_append_ident(out, expr.tok.slice); }
+            else { buf_append(out, expr.tok.slice); }
             buf_append(out, "(");
             let mut tj: u32 = 0;
             while tj < tk {
@@ -1498,7 +1476,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         }
         if cg_is_user_top(out, expr.tok.slice, NODE_FN) { buf_append_top(out, expr.tok.slice, NODE_FN); }
         else if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); } // a decoded status (#140)
-        else { buf_append_ident(out, expr.tok.slice); }
+        else { buf_append(out, expr.tok.slice); }
         buf_append(out, "(");
         let mut arg: *mut AstNode = expr.left;
         while arg != (0).as(*mut AstNode) {
@@ -1586,7 +1564,7 @@ fn cg_let_name(out: *mut CodeBuffer, tok: Token) {
         buf_append_u32(out, tok.col);
         return;
     }
-    buf_append_ident(out, tok.slice);
+    buf_append_local(out, tok.slice);
 }
 
 fn codegen_print(node: *mut AstNode, out: *mut CodeBuffer) {
@@ -1605,9 +1583,9 @@ fn codegen_print(node: *mut AstNode, out: *mut CodeBuffer) {
             if is_u8_array_type(cg_var_type(out, arg.tok.slice)) {
                 // A [N]u8 prints as text up to the first NUL, and never past its N bytes.
                 buf_append(out, "    __oc_print_cbuf(");
-                buf_append_ident(out, arg.tok.slice);
+                buf_append_local(out, arg.tok.slice);
                 buf_append(out, ", sizeof(");
-                buf_append_ident(out, arg.tok.slice);
+                buf_append_local(out, arg.tok.slice);
                 buf_append(out, "));\n");
                 return;
             }
@@ -2352,14 +2330,14 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     let elem_str: string = f.type_name[close_idx + 1..f.type_name.len];
                     emit_c_type(elem_str, out);
                     buf_append(out, " ");
-                    buf_append_ident(out, f.tok.slice);
+                    buf_append_field(out, f.tok.slice);
                     buf_append(out, "[");
                     buf_append(out, sz_str);
                     buf_append(out, "];\n");
                 } else {
                     emit_c_type(f.type_name, out);
                     buf_append(out, " ");
-                    buf_append_ident(out, f.tok.slice);
+                    buf_append_field(out, f.tok.slice);
                     buf_append(out, ";\n");
                 }
                 f = f.next;
@@ -2390,7 +2368,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     while param != (0).as(*mut AstNode) {
                         emit_c_type(param.type_name, out);
                         buf_append(out, " ");
-                        buf_append_ident(out, param.tok.slice);
+                        buf_append_local(out, param.tok.slice);
                         if param.next != (0).as(*mut AstNode) {
                             buf_append(out, ", ");
                         }
@@ -2437,7 +2415,17 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 buf_append(out, "int main(int argc, char** argv) {\n");
                 buf_append(out, "    __oc_argc = argc;\n");
                 buf_append(out, "    __oc_argv = argv;\n");
-                buf_append(out, "    (void)argc; (void)argv;\n");
+                let mut mp: *mut AstNode = decl.left; // argc and argv, whatever main calls them
+                while mp != (0).as(*mut AstNode) {
+                    buf_append(out, "    ");
+                    emit_c_type(mp.type_name, out);
+                    buf_append(out, " ");
+                    buf_append_local(out, mp.tok.slice);
+                    buf_append(out, " = (");
+                    emit_c_type(mp.type_name, out);
+                    if mp == decl.left { buf_append(out, ")argc;\n"); } else { buf_append(out, ")argv;\n"); }
+                    mp = mp.next;
+                }
                 // C code called through extern may still print through stdio, while print, sys_write
                 // and child processes do not: flush stdout per line so output keeps program order.
                 buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");
@@ -2468,7 +2456,7 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     while param != (0).as(*mut AstNode) {
                         emit_c_type(param.type_name, out);
                         buf_append(out, " ");
-                        buf_append_ident(out, param.tok.slice);
+                        buf_append_local(out, param.tok.slice);
                         if param.next != (0).as(*mut AstNode) {
                             buf_append(out, ", ");
                         }
