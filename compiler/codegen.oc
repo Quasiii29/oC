@@ -203,12 +203,13 @@ fn buf_append_top(out: *mut CodeBuffer, name: string, tag: u32) {
     if cg_is_user_top(out, name, tag) { buf_append(out, "__oc"); }
 }
 
-// A local, parameter or field: always name__oc in C (#195). Under its own name it could be a C
+// A local, parameter or field: always name__0 in C (#195). Under its own name it could be a C
 // keyword or a macro of some header (EOF), hide a function the runtime calls (exit), or be
-// taken for a temporary of the macros below: __OC_ADD(x, _a) declares its own _a.
+// taken for a temporary of the macros below: __OC_ADD(x, _a) declares its own _a. The suffix is
+// not __oc, or in `let P: P = P { ... }` the local would hide the struct.
 fn buf_append_local(out: *mut CodeBuffer, name: string) {
     buf_append(out, name);
-    buf_append(out, "__oc");
+    buf_append(out, "__0");
 }
 
 // ptr and len keep their names: the C runtime's oc_string has them.
