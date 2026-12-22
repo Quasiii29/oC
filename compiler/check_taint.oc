@@ -64,8 +64,6 @@ fn taint_is_combinator(fn_name: string) -> bool {
     if str_eq(fn_name, "str_join") { return true; }
     if str_eq(fn_name, "str_join_slice") { return true; }
     if str_eq(fn_name, "trim") { return true; }
-    if str_eq(fn_name, "trim_left") { return true; }
-    if str_eq(fn_name, "trim_right") { return true; }
     if str_eq(fn_name, "pad_left") { return true; }
     if str_eq(fn_name, "pad_right") { return true; }
     if str_eq(fn_name, "str_split") { return true; }
@@ -75,8 +73,6 @@ fn taint_is_combinator(fn_name: string) -> bool {
     if str_eq(fn_name, "str_to_upper") { return true; }
     if str_eq(fn_name, "str_to_lower") { return true; }
     if str_eq(fn_name, "substr") { return true; }
-    if str_eq(fn_name, "buf_to_string") { return true; }
-    if str_eq(fn_name, "gx_done") { return true; }
     if str_eq(fn_name, "bytes_view") { return true; }
     if str_eq(fn_name, "bytes_sub") { return true; }
     if str_eq(fn_name, "arena_try_copy") { return true; }
@@ -96,7 +92,6 @@ fn taint_is_mark_call(fn_name: string) -> bool {
     if str_eq(fn_name, "net_recv") { return true; }
     if str_eq(fn_name, "net_recv_exact") { return true; }
     if str_eq(fn_name, "file_read_bytes") { return true; }
-    if str_eq(fn_name, "buf_append") { return true; }
     if str_eq(fn_name, "strbuf_push_str") { return true; }
     if str_eq(fn_name, "strbuf_push") { return true; }
     if str_eq(fn_name, "bytes_copy") { return true; }
@@ -439,13 +434,14 @@ fn taint_expr_val(ctx: *TaintCtx, st: *TaintWork, expr: *mut AstNode, for_cmd: b
         return t;
     }
     if expr.tag == NODE_CALL {
-        if str_eq(expr.tok.slice, "sanitize_path") {
+        let known: string = fx_builtin(ctx.fx, expr.tok.slice);
+        if str_eq(known, "sanitize_path") {
             if !for_cmd { return 0; }
             return taint_call_args_val(ctx, st, expr.left, for_cmd, 4294967295);
         }
         if str_eq(expr.tok.slice, "is_safe_path") { return 0; }
-        if is_taint_source(expr.tok.slice) { return 1; }
-        if taint_is_combinator(expr.tok.slice) {
+        if is_taint_source(known) { return 1; }
+        if taint_is_combinator(known) {
             return taint_call_args_val(ctx, st, expr.left, for_cmd, 4294967295);
         }
         let f: i32 = taint_summary_slot(ctx.fx, expr.tok.slice);
@@ -523,16 +519,17 @@ fn taint_check_expr(ctx: *mut TaintCtx, st: *mut TaintWork, expr: *mut AstNode) 
         return true;
     }
     if expr.tag == NODE_CALL {
+        let known: string = fx_builtin(ctx.fx, expr.tok.slice);
         // Sinks checked in Phase 2 (or record pass).
         if ctx.record {
             let mut sink_cmd: u32 = 0;
             let mut sink_path: u32 = 0;
             let mut wrapper: bool = false;
-            if str_eq(expr.tok.slice, "system") { sink_cmd = 1; }
-            if str_eq(expr.tok.slice, "sys_open") { sink_path = 1; }
-            if str_eq(expr.tok.slice, "sys_unlink") { sink_path = 1; }
-            if str_eq(expr.tok.slice, "sys_chmod") { sink_path = 1; }
-            if str_eq(expr.tok.slice, "sys_rmdir") { sink_path = 1; }
+            if str_eq(known, "system") { sink_cmd = 1; }
+            if str_eq(known, "sys_open") { sink_path = 1; }
+            if str_eq(known, "sys_unlink") { sink_path = 1; }
+            if str_eq(known, "sys_chmod") { sink_path = 1; }
+            if str_eq(known, "sys_rmdir") { sink_path = 1; }
             let sink_f: i32 = taint_summary_slot(ctx.fx, expr.tok.slice);
             if sink_f >= 0 && sink_cmd == 0 && sink_path == 0 {
                 sink_cmd = ctx.fx.sink_cmd[sink_f.as(usize)] >> 1;
@@ -598,7 +595,7 @@ fn taint_check_expr(ctx: *mut TaintCtx, st: *mut TaintWork, expr: *mut AstNode) 
         }
 
         // Taint side effects: external reads, buffer appends, and checked-callee out params.
-        if str_eq(expr.tok.slice, "sys_read") || str_eq(expr.tok.slice, "sys_net_read") {
+        if str_eq(known, "sys_read") || str_eq(known, "sys_net_read") {
             if expr.left != (0).as(*mut AstNode) && expr.left.next != (0).as(*mut AstNode) {
                 let mut b_slot: i32 = taint_addr_of_slot(expr.left.next);
                 if b_slot < 0 { b_slot = taint_ident_slot(expr.left.next); }
@@ -610,15 +607,15 @@ fn taint_check_expr(ctx: *mut TaintCtx, st: *mut TaintWork, expr: *mut AstNode) 
             }
         }
         let mut buf_arg: *mut AstNode = (0).as(*mut AstNode);
-        if str_eq(expr.tok.slice, "stdin_bytes") {
+        if str_eq(known, "stdin_bytes") {
             buf_arg = expr.left;
-        } else if str_eq(expr.tok.slice, "net_recv") || str_eq(expr.tok.slice, "net_recv_exact") || str_eq(expr.tok.slice, "file_read_bytes") {
+        } else if str_eq(known, "net_recv") || str_eq(known, "net_recv_exact") || str_eq(known, "file_read_bytes") {
             if expr.left != (0).as(*mut AstNode) { buf_arg = expr.left.next; }
         }
         if buf_arg != (0).as(*mut AstNode) {
             taint_mark_slot(st, taint_buf_arg_slot(buf_arg), 1, 1);
         }
-        if str_eq(expr.tok.slice, "buf_append") || str_eq(expr.tok.slice, "strbuf_push_str") || str_eq(expr.tok.slice, "strbuf_push") || str_eq(expr.tok.slice, "bytes_copy") || str_eq(expr.tok.slice, "bytes_copy_bytes") {
+        if str_eq(known, "strbuf_push_str") || str_eq(known, "strbuf_push") || str_eq(known, "bytes_copy") || str_eq(known, "bytes_copy_bytes") {
             if expr.left != (0).as(*mut AstNode) && expr.left.next != (0).as(*mut AstNode) {
                 let dst_slot: i32 = taint_buf_arg_slot(expr.left);
                 let ct: u32 = taint_expr_val(ctx, st, expr.left.next, true);

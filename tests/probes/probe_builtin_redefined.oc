@@ -1,0 +1,4 @@
+// Calls went to the built-in, whatever this function does.
+fn sqrt_f64(x: f64) -> f64 { return x + 1.0; }
+
+fn main() { print(sqrt_f64(4.0)); }

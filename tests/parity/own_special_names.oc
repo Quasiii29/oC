@@ -1,0 +1,20 @@
+// The checkers know built-ins and std functions by name: tcp_connect opens a descriptor, env_get
+// returns outside input, system runs a command. That is not true of a program's own function
+// with such a name, which is checked like any other.
+import "std/os.oc";
+import "std/mem.oc";
+
+fn tcp_connect(x: i32) -> i32 { return x + 1; }
+fn stdin_line(n: i32) -> string { if n == 0 { return "none"; } return "some"; }
+fn system(command: string) -> usize { return command.len; }
+fn trim(a: string, b: string) -> string { if a.len > 0 { return b; } return a; }
+
+fn main() {
+    let n: i32 = tcp_connect(1);
+    print(n);                                                 // 2
+    print(stdin_line(n));                                     // some
+    let mut arena: Arena = arena_init(65536);
+    print(system(env_get(&mut arena, "OC_NO_SUCH_NAME")));    // 0
+    print(trim("a", "b"));                                    // b
+    arena_deinit(&mut arena);
+}

@@ -60,6 +60,7 @@ struct FnEffects {
     // may hold; sink_*: parameters that reach a command / path sink; out_*[f * 16 + m]: what f
     // may store into the memory its parameter m points to.
     checked: []bool,
+    own: []bool, // defined by the program itself, not by std
     ret_cmd: []u32,
     ret_path: []u32,
     sink_cmd: []u32,
@@ -78,10 +79,20 @@ struct FnEffects {
     count: usize,
 }
 
+// `name`, or "" if the program defines this function itself: what the checkers know about a
+// built-in or a std function (it opens a file, it returns no reference) is not true of that one.
+fn fx_builtin(fx: *mut FnEffects, name: string) -> string {
+    if fx == (0).as(*mut FnEffects) { return name; }
+    let f: i32 = fx_lookup(fx, name);
+    if f >= 0 && fx.own[f.as(usize)] { return ""; }
+    return name;
+}
+
 fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
     if idx == 0 {
-        if str_eq(fn_name, "arena_deinit") { return 2; }
-        if str_eq(fn_name, "arena_reset") { return 1; }
+        let known: string = fx_builtin(fx, fn_name);
+        if str_eq(known, "arena_deinit") { return 2; }
+        if str_eq(known, "arena_reset") { return 1; }
     }
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
@@ -92,7 +103,7 @@ fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
 // True if the value returned by `fn_name` may point into the arena passed as argument `idx`.
 fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx == 0 {
-        if str_eq(fn_name, "arena_alloc") { return true; }
+        if str_eq(fx_builtin(fx, fn_name), "arena_alloc") { return true; }
     }
     if idx >= 16 { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
@@ -160,12 +171,13 @@ fn fx_param_out_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
 }
 
 fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
-    if str_eq(fn_name, "sys_open") { return true; }
-    if str_eq(fn_name, "sys_socket") { return true; }
-    if str_eq(fn_name, "sys_accept") { return true; }
-    if str_eq(fn_name, "tcp_connect") { return true; }
-    if str_eq(fn_name, "tcp_listen") { return true; }
-    if str_eq(fn_name, "tcp_accept") { return true; }
+    let known: string = fx_builtin(fx, fn_name);
+    if str_eq(known, "sys_open") { return true; }
+    if str_eq(known, "sys_socket") { return true; }
+    if str_eq(known, "sys_accept") { return true; }
+    if str_eq(known, "tcp_connect") { return true; }
+    if str_eq(known, "tcp_listen") { return true; }
+    if str_eq(known, "tcp_accept") { return true; }
     if fx == (0).as(*mut FnEffects) { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return false; }
@@ -174,9 +186,10 @@ fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
 
 fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx == 0 {
-        if str_eq(fn_name, "sys_close") { return true; }
-        if str_eq(fn_name, "sys_net_close") { return true; }
-        if str_eq(fn_name, "net_close") { return true; }
+        let known: string = fx_builtin(fx, fn_name);
+        if str_eq(known, "sys_close") { return true; }
+        if str_eq(known, "sys_net_close") { return true; }
+        if str_eq(known, "net_close") { return true; }
     }
     if idx >= 16 { return false; }
     if fx == (0).as(*mut FnEffects) { return false; }
@@ -256,7 +269,7 @@ fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
 }
 
 fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
-    if is_taint_source(fn_name) { return true; }
+    if is_taint_source(fx_builtin(fx, fn_name)) { return true; }
     if fx == (0).as(*mut FnEffects) { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return false; }

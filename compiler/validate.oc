@@ -656,11 +656,6 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
         let mut inferred_type: string = stmt.type_name;
         if inferred_type.len == 0 {
             if stmt.left != (0).as(*mut AstNode) {
-                if stmt.left.tag == NODE_CALL {
-                    if str_eq(stmt.left.tok.slice, "arena_init") {
-                        inferred_type = "Arena";
-                    }
-                }
                 if stmt.left.tag == NODE_STRUCT_INIT {
                     inferred_type = stmt.left.tok.slice; // `let m = Msg { ... }` has type Msg
                 }
@@ -1235,6 +1230,7 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
     fx.fd_returns = arena_slice<bool>(fa, n_fns);
     fx.ret_tainted = arena_slice<bool>(fa, n_fns);
     fx.checked = arena_slice<bool>(fa, n_fns);
+    fx.own = arena_slice<bool>(fa, n_fns);
     let mut decl: *mut AstNode = root.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
@@ -1259,6 +1255,7 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
                     fx.fd_returns[fx.count] = false;
                     fx.ret_tainted[fx.count] = false;
                     fx.checked[fx.count] = false;
+                    fx.own[fx.count] = !in_std_module(m, decl.tok);
                     fx.ret_cmd[fx.count] = 0;
                     fx.ret_path[fx.count] = 0;
                     fx.sink_cmd[fx.count] = 0;
@@ -1297,7 +1294,7 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
                         let mut allow_ret_taint: bool = ret_ptr;
                         if allow_ret_taint {
                             if fn_has_call_named(decl.right, "is_safe_path") { allow_ret_taint = false; }
-                            if fn_has_call_named(decl.right, "sanitize_path") { allow_ret_taint = false; }
+                            if fn_has_call_named(decl.right, fx_builtin(fx, "sanitize_path")) { allow_ret_taint = false; }
                         }
                         fx.cur_fn = decl;
                         if fx_scan(fx, slot, decl.left, ret_ptr, allow_ret_taint, decl.right) { changed = true; }
