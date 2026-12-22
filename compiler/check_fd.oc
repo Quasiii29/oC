@@ -329,6 +329,10 @@ fn is_neg_one_node(n: *mut AstNode) -> bool {
 
 // 'name', or for a compiler temporary the expression it holds the value of.
 fn print_fd_name(name: string) {
+    if starts_with(name, "__tmp") {
+        print_str_raw("(a value opened earlier in this statement)");
+        return;
+    }
     if starts_with(name, "__") {
         print_str_raw("(the value of a try or catch expression)");
         return;
@@ -466,6 +470,15 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
                     ctx.has_error = true;
                     return false;
                 }
+            }
+        }
+        if starts_with(expr.tok.slice, "__tmp") {
+            // f(open(), try g()): open() has a variable until f gets the descriptor (it leaks if g
+            // fails); from here on it is as in f(open()), which is not followed
+            let t: i32 = fd_ident_slot(expr);
+            if t >= 0 {
+                fd_bit_clr(&mut st.open_bits, t.as(usize));
+                fd_bit_clr(&mut st.source_bits, t.as(usize));
             }
         }
         return true;
@@ -639,10 +652,7 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                 let slot: usize = op.lo.as(usize);
                 if slot < 512 {
                     ctx.names[slot] = stmt.tok.slice;
-                    // f(open(), try g()): open() was hoisted, but is still passed straight on, which
-                    // is not followed
-                    let passed_on: bool = starts_with(stmt.tok.slice, "__tmp");
-                    let mut is_open: bool = !passed_on && expr_is_fd_acq(ctx.fx, stmt.left);
+                    let mut is_open: bool = expr_is_fd_acq(ctx.fx, stmt.left);
                     let mut is_src: bool = is_open;
                     if fd_take_slot(st, stmt.left, starts_with(stmt.tok.slice, "__err")) {
                         is_open = true;
