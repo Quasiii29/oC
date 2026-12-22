@@ -55,43 +55,8 @@ fn gx_err(g: *mut Generics, tok: Token, msg: string, name: string) {
     g.ok = false;
 }
 
-fn gx_is_ident_char(c: u8) -> bool {
-    if is_alpha(c) { return true; }
-    if is_digit(c) { return true; }
-    return c == 95;
-}
-
-// Type text without incidental spaces ("Pair< i32 ,u8 >" -> "Pair<i32,u8>"), so equal types
-// have equal text. The space in "*mut u8" stays.
-fn gx_canon_arena(arena: *mut Arena, t: string) -> string {
-    let mut sb: StrBuf = strbuf_init(arena, t.len + 1);
-    let mut i: usize = 0;
-    while i < t.len {
-        let c: u8 = t[i];
-        if is_space(c) {
-            let mut keep: bool = sb.len > 0;
-            if keep {
-                let prev: u8 = bytes_get(sb.buf, sb.len - 1);
-                if !gx_is_ident_char(prev) { keep = false; }
-            }
-            let mut j: usize = i;
-            while j < t.len {
-                if !is_space(t[j]) { break; }
-                j = j + 1;
-            }
-            if j >= t.len { keep = false; } else if !gx_is_ident_char(t[j]) { keep = false; }
-            if keep { strbuf_push(&mut sb, 32); }
-            i = j;
-        } else {
-            strbuf_push(&mut sb, c);
-            i = i + 1;
-        }
-    }
-    return gx_done(sb);
-}
-
 fn gx_canon(g: *mut Generics, t: string) -> string {
-    return gx_canon_arena(g.arena, t);
+    return canon_type(g.arena, t);
 }
 
 // Splits "A, Pair<B,C>, 4" at its top-level commas.
@@ -112,7 +77,7 @@ fn gx_split_arena(arena: *mut Arena, text: string) -> GArgs {
         }
         if cut {
             if r.n < 8 {
-                r.items[r.n] = gx_canon_arena(arena, trim(text[start..i]));
+                r.items[r.n] = canon_type(arena, trim(text[start..i]));
                 r.n = r.n + 1;
             }
             start = i + 1;
@@ -131,7 +96,7 @@ fn gx_mangle_into(sb: *mut StrBuf, t: string) {
     let mut i: usize = 0;
     while i < t.len {
         let c: u8 = t[i];
-        if gx_is_ident_char(c) { strbuf_push(sb, c); }
+        if is_ident_char(c) { strbuf_push(sb, c); }
         else if c == 42 { strbuf_push_str(sb, "P"); }   // *
         else if c == 38 { strbuf_push_str(sb, "R"); }   // &
         else if c == 91 { strbuf_push_str(sb, "A"); }   // [
@@ -192,10 +157,10 @@ fn gx_subst_arena(arena: *mut Arena, t: string, params: *mut AstNode, args: GArg
     let mut sb: StrBuf = strbuf_init(arena, t.len + 16);
     let mut i: usize = 0;
     while i < t.len {
-        if gx_is_ident_char(t[i]) {
+        if is_ident_char(t[i]) {
             let mut j: usize = i;
             while j < t.len {
-                if !gx_is_ident_char(t[j]) { break; }
+                if !is_ident_char(t[j]) { break; }
                 j = j + 1;
             }
             let word: string = t[i..j];
@@ -367,10 +332,10 @@ fn gx_resolve(g: *mut Generics, t: string, site: Token) -> string {
     let mut sb: StrBuf = strbuf_init(g.arena, ct.len + 16);
     i = 0;
     while i < ct.len {
-        if gx_is_ident_char(ct[i]) {
+        if is_ident_char(ct[i]) {
             let mut j: usize = i;
             while j < ct.len {
-                if !gx_is_ident_char(ct[j]) { break; }
+                if !is_ident_char(ct[j]) { break; }
                 j = j + 1;
             }
             let word: string = ct[i..j];
