@@ -1,0 +1,34 @@
+// Operands are evaluated left to right, also when one of them has to run before the statement
+// (try, catch, a slice or an element of a call's result).
+struct B { v: [4]i32, n: i32 }
+struct Pt { a: i32, b: i32, c: i32 }
+enum Fail { Bad }
+fn mk(n: i32) -> B { print(n); return B { v: [n], n: n }; }
+fn num(n: i32) -> i32 { print(n); return n; }
+fn may(n: i32) -> i32!Fail { print(n); if n < 0 { return Err(Fail.Bad); } return Ok(n); }
+fn bump(p: *mut i32) -> i32!Fail { *p = *p + 100; return Ok(1); }
+fn three(a: i32, b: i32, c: i32) { print(a * 100 + b * 10 + c); }
+fn two(a: i32, r: []i32) { print(a * 10 + r[0]); }
+fn text(a: string, n: i32, b: string) { print(a); print(n); print(b); }
+fn all() -> i32!Fail {
+    three(num(1), try may(2), num(3));
+    three(num(1), num(2), try may(3));
+    three(try may(1), num(2), may(-3) catch num(4));
+    two(num(1), mk(2).v[0..2]);
+    print(num(1) + (may(2) catch 0));
+    print(num(9) - num(3) * try may(2));
+    let p: Pt = Pt { a: num(1), b: try may(2), c: num(3) };
+    print(p.a * 100 + p.b * 10 + p.c);
+    let arr: [3]i32 = [num(4), try may(5), num(6)];
+    print(arr[0] * 100 + arr[1] * 10 + arr[2]);
+    let mut x: i32 = 5;
+    three(x, try bump(&mut x), x - 105); // x is read before bump changes it
+    print(x + try bump(&mut x));
+    print(x);
+    let y: i32 = 7;
+    three(y, try may(1), y);
+    text("a", num(1), "b");
+    print(mk(3).v[num(2).as(usize)] + (may(1) catch 0));
+    return Ok(0);
+}
+fn main() { let r: i32 = all() catch 1; print(r); }
