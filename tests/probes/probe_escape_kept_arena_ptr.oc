@@ -1,0 +1,14 @@
+// The struct would leave with a pointer to the arena variable, which dies here.
+import "std/mem.oc";
+
+struct Ctx { a: *mut Arena, n: i32 }
+fn init(c: *mut Ctx, a: *mut Arena) { c.a = a; }
+
+fn f() -> Ctx {
+    let mut a: Arena = arena_init(64);
+    let mut c: Ctx = Ctx { a: (0).as(*mut Arena), n: 1 };
+    init(&mut c, &mut a);
+    return c;
+}
+
+fn main() { print(f().n); }

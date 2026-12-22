@@ -509,6 +509,7 @@ $ cmp build/occ_lin_s1 build/occ_lin_s2</code></pre>
           <li><code>compiler/typecheck.oc</code> — Type resolution, literal binding, conversions, and <code>Arena</code> linearity</li>
           <li><code>compiler/cfg.oc</code> — Per-function flat control-flow graph builder and invariant verifier</li>
           <li><code>compiler/check_fd.oc</code> — CFG dataflow linear file descriptor and socket checker</li>
+          <li><code>compiler/points.oc</code> — which variables a pointer may point to, for the memory and the taint checker</li>
           <li><code>compiler/check_taint.oc</code> — CFG dataflow static taint checker and interprocedural sink/out-param summaries</li>
           <li><code>compiler/check_mem.oc</code> — CFG dataflow arena lifetime, borrow invalidation, and stack-escape checker</li>
           <li><code>compiler/validate.oc</code> — Single-pass scope, writability, <code>unsafe</code>, and validation driver</li>

@@ -1160,6 +1160,28 @@ fn is_const_literal(e: *mut AstNode) -> bool {
     return false;
 }
 
+// One step of the summary of function f (slot), from those of its callees; true if it grew.
+fn summarize_function(fx: *mut FnEffects, slot: usize, f: *mut AstNode) -> bool {
+    let ret_ptr: bool = f.type_name.len > 0 && !is_scalar_value_type(f.type_name) && !is_float_type_name(f.type_name);
+    let checks: bool = fn_has_call_named(f.right, "is_safe_path") || fn_has_call_named(f.right, fx_builtin(fx, "sanitize_path"));
+    fx.cur_fn = f;
+    let mut changed: bool = fx_scan(fx, slot, f.left, ret_ptr, ret_ptr && !checks, f.right);
+    // fd_closes: a helper that closes its descriptor parameter on every path takes ownership of it
+    // from the caller.
+    let mut cp: *mut AstNode = f.left;
+    let mut cpi: usize = 0;
+    while cp != (0).as(*mut AstNode) && cpi < 16 {
+        if !fx.fd_closes[slot * 16 + cpi] && fx_block_closes(fx, f.right.left, cp.tok.slice) {
+            fx.fd_closes[slot * 16 + cpi] = true;
+            changed = true;
+        }
+        cp = cp.next;
+        cpi = cpi + 1;
+    }
+    if fx_views(fx, slot, f, ret_ptr) { changed = true; }
+    return changed;
+}
+
 fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
     if !check_program_types(root, m, g) { return false; }
@@ -1187,9 +1209,9 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
         n_decls = n_decls + 1;
         cd = cd.next;
     }
-    // summaries (about 510 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
+    // summaries (about 1200 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
     // rewound scratch region for per-function CFGs and dense dataflow bitsets (replaces 56 MiB VSnap).
-    let mut fx_arena: Arena = arena_init(16777216 + 1048576 + n_fns * 1024 + n_decls * 16);
+    let mut fx_arena: Arena = arena_init(16777216 + 2097152 + n_fns * 1536 + n_decls * 16);
     let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
     let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
     match fx_r {
@@ -1217,12 +1239,16 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
     fx.outs = arena_slice<u32>(fa, n_fns * 16);
     fx.outs_addr = arena_slice<u32>(fa, n_fns * 16);
     fx.out_allocs = arena_slice<u32>(fa, n_fns * 16);
+    fx.deep_allocs = arena_slice<u32>(fa, n_fns * 16);
     fx.out_cmd = arena_slice<u32>(fa, n_fns * 16);
     fx.out_path = arena_slice<u32>(fa, n_fns * 16);
-    fx.esc = arena_slice<u32>(fa, n_fns);
-    fx.esc_str = arena_slice<u32>(fa, n_fns);
-    fx.esc_arena = arena_slice<u32>(fa, n_fns);
     fx.esc_addr = arena_slice<u32>(fa, n_fns);
+    fx.recasts = arena_slice<u32>(fa, n_fns);
+    fx.kept = arena_slice<u32>(fa, n_fns * 48);
+    fx.kept_to = arena_slice<u32>(fa, n_fns * 16);
+    fx.et_name = arena_slice<string>(fa, n_fns * 16 + 64);
+    fx.et_next = arena_slice<u32>(fa, n_fns * 16 + 64);
+    fx.et_count = 0;
     fx.ret_cmd = arena_slice<u32>(fa, n_fns);
     fx.ret_path = arena_slice<u32>(fa, n_fns);
     fx.sink_cmd = arena_slice<u32>(fa, n_fns);
@@ -1272,76 +1298,15 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
         }
         decl = decl.next;
     }
-    // Iterate to a fixed point so effects propagate through chains of calls.
-    let mut changed: bool = true;
-    let mut fx_iters: u32 = 0;
-    while changed {
-        fx_iters = fx_iters + 1;
-        if fx_iters > 1024 + fx.count.as(u32) { // each pass that changes something sets a bit
-            fx.overflow = true;
-            break;
-        }
-        changed = false;
-        let mut slot: usize = 0;
-        decl = root.left;
-        while decl != (0).as(*mut AstNode) {
-            if decl.tag == NODE_FN {
-                if decl.right != (0).as(*mut AstNode) {
-                    if slot < fx.count {
-                        let mut ret_ptr: bool = decl.type_name.len > 0;
-                        if is_scalar_value_type(decl.type_name) { ret_ptr = false; }
-                        if is_float_type_name(decl.type_name) { ret_ptr = false; }
-                        let mut allow_ret_taint: bool = ret_ptr;
-                        if allow_ret_taint {
-                            if fn_has_call_named(decl.right, "is_safe_path") { allow_ret_taint = false; }
-                            if fn_has_call_named(decl.right, fx_builtin(fx, "sanitize_path")) { allow_ret_taint = false; }
-                        }
-                        fx.cur_fn = decl;
-                        if fx_scan(fx, slot, decl.left, ret_ptr, allow_ret_taint, decl.right) { changed = true; }
-                        // fd_closes: a helper that closes its descriptor parameter on every path
-                        // takes ownership of it from the caller.
-                        let mut cp: *mut AstNode = decl.left;
-                        let mut cpi: usize = 0;
-                        while cp != (0).as(*mut AstNode) && cpi < 16 {
-                            if !fx.fd_closes[slot * 16 + cpi] {
-                                if fx_block_closes(fx, decl.right.left, cp.tok.slice) {
-                                    fx.fd_closes[slot * 16 + cpi] = true;
-                                    changed = true;
-                                }
-                            }
-                            cp = cp.next;
-                            cpi = cpi + 1;
-                        }
-                        if fx_views(fx, slot, decl, ret_ptr) { changed = true; }
-                    }
-                    slot = slot + 1;
-                }
-            }
-            decl = decl.next;
-        }
-    }
-    if fx.overflow {
-        print("error: compiler limit: the alias analysis did not fit its tables (very long call chains or many pointer names in one function)");
-        arena_deinit(&mut fx_arena);
-        return false;
-    }
-
-    // Callees are checked before their callers, so each call sees the taint summary of the
-    // function it calls (a call back into a function still being checked does not).
+    // Callees come before their callers: their summaries are ready, and each call sees the taint summary
+    // of the function it calls (a call back into a function still being checked does not).
     let by_slot: []*mut AstNode = arena_slice<*mut AstNode>(&mut fx_arena, fx.cap);
     let mut slot_n: usize = 0;
     decl = root.left;
     while decl != (0).as(*mut AstNode) {
-        if decl.tag == NODE_FN {
-            if decl.right == (0).as(*mut AstNode) {
-                if !validate_function(decl, fx, root, arena, m, g, &mut fx_arena) { // a prototype: nothing to check
-                    arena_deinit(&mut fx_arena);
-                    return false;
-                }
-            } else {
-                if slot_n < fx.cap { by_slot[slot_n] = decl; }
-                slot_n = slot_n + 1;
-            }
+        if decl.tag == NODE_FN && decl.right != (0).as(*mut AstNode) { // in a prototype there is nothing to check
+            if slot_n < fx.cap { by_slot[slot_n] = decl; }
+            slot_n = slot_n + 1;
         }
         decl = decl.next;
     }
@@ -1353,6 +1318,41 @@ fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Ge
         callee_first_order(fx, by_slot, si, seen, order, &mut order_n);
         si = si + 1;
     }
+    // Iterate to a fixed point: with recursion, a function comes before one of its callees. It is
+    // summarized again only if one of them has changed since.
+    let grown: []u32 = arena_slice<u32>(&mut fx_arena, fx.cap); // the step that last changed its summary
+    let done: []u32 = arena_slice<u32>(&mut fx_arena, fx.cap);  // the step that last computed it
+    let mut step: u32 = 0;
+    let mut changed: bool = true;
+    let mut fx_iters: u32 = 0;
+    while changed {
+        fx_iters = fx_iters + 1;
+        if fx_iters > 1024 + fx.count.as(u32) { // each pass that changes something sets a bit
+            fx.overflow = true;
+            break;
+        }
+        changed = false;
+        let mut k: usize = 0;
+        while k < order_n {
+            let slot: usize = order[k];
+            let f: *mut AstNode = by_slot[slot];
+            if done[slot] == 0 || callee_grown(fx, f.right, grown, done[slot]) {
+                step = step + 1;
+                done[slot] = step;
+                if summarize_function(fx, slot, f) {
+                    grown[slot] = step;
+                    changed = true;
+                }
+            }
+            k = k + 1;
+        }
+    }
+    if fx.overflow {
+        print("error: compiler limit: the alias analysis did not fit its tables (very long call chains or many pointer names in one function)");
+        arena_deinit(&mut fx_arena);
+        return false;
+    }
+
     let mut oi: usize = 0;
     while oi < order_n {
         if !validate_function(by_slot[order[oi]], fx, root, arena, m, g, &mut fx_arena) {

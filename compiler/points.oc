@@ -1,0 +1,317 @@
+import "std/mem.oc";
+import "compiler/token.oc";
+import "compiler/ast.oc";
+import "compiler/effects.oc";
+import "compiler/cfg.oc";
+
+// What a pointer may point to, tracked by the taint and the memory checker along the CFG. Row x of
+// `rows`: the variables whose memory x, or a pointer kept anywhere in x, may point into. A parameter
+// that may hold a pointer starts with itself: what the caller passed stands for what it points to.
+// A pointer from an extern fn points to nothing known.
+struct Points {
+    fx: *mut FnEffects,
+    rows: []u64,  // v_cnt * words
+    entry: []u64, // the rows on entry to each block, rows.len for each
+    types: []string, // of the memory each variable stands for; "?" if not known
+    v_cnt: usize,
+    words: usize, // at most 8: a function has at most 512 variables
+    on: bool,     // off, and `rows` empty, in a function without anything to point with
+}
+
+fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -> Points {
+    let v_cnt: usize = cfg.max_vars;
+    let on: bool = pt_needed(f) && v_cnt > 0;
+    let words: usize = (v_cnt + 63) >> 6;
+    let mut n: usize = 0;
+    let mut n_types: usize = 0;
+    if on { n = v_cnt * words; n_types = v_cnt; }
+    let p: Points = Points { fx: fx, rows: arena_slice<u64>(ws, n), entry: arena_slice<u64>(ws, n * cfg.block_count), types: arena_slice<string>(ws, n_types), v_cnt: v_cnt, words: words, on: on };
+    let mut i: usize = 0;
+    while i < n_types { p.types[i] = ""; i = i + 1; }
+    let mut oi: usize = 0;
+    while on && oi < cfg.op_count {
+        let op: CfgOp = cfg.ops[oi];
+        if op.kind == CFG_OP_STMT && op.node != (0).as(*mut AstNode) && op.node.tag == NODE_LET && op.lo.as(usize) < v_cnt {
+            let at: usize = op.lo.as(usize);
+            if p.types[at].len == 0 { p.types[at] = op.node.resolved_type; }
+            else if !str_eq(p.types[at], op.node.resolved_type) { p.types[at] = "?"; }
+        }
+        oi = oi + 1;
+    }
+    i = 0;
+    while i < p.entry.len { p.entry[i] = 0; i = i + 1; }
+    let mut prm: *mut AstNode = f.left;
+    i = 0;
+    while on && prm != (0).as(*mut AstNode) && i < v_cnt {
+        if pt_may_point(prm.type_name) { p.entry[i * words + (i >> 6)] = (1).as(u64) << (i & 63).as(u64); }
+        p.types[i] = "?"; // whatever the caller's memory leads to
+        prm = prm.next;
+        i = i + 1;
+    }
+    return p;
+}
+
+// The state on entry to block b becomes the current one.
+fn pt_load(p: *mut Points, b: usize) {
+    let mut k: usize = 0;
+    while k < p.rows.len {
+        p.rows[k] = p.entry[b * p.rows.len + k];
+        k = k + 1;
+    }
+}
+
+// Merges the current state into the entry of block b; true if that grew. (A first visit adds to zeros.)
+fn pt_join(p: *Points, b: usize) -> bool {
+    let mut grew: bool = false;
+    let mut k: usize = 0;
+    while k < p.rows.len {
+        let at: usize = b * p.rows.len + k;
+        let n: u64 = p.entry[at] | p.rows[k];
+        if n != p.entry[at] { p.entry[at] = n; grew = true; }
+        k = k + 1;
+    }
+    return grew;
+}
+
+// Without an address or slice, and without a pointer parameter, there is nothing to follow.
+fn pt_needed(f: *mut AstNode) -> bool {
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        if pt_may_point(p.type_name) && !str_eq(p.type_name, "string") { return true; }
+        p = p.next;
+    }
+    return pt_takes_address(f.right);
+}
+
+fn pt_takes_address(n: *mut AstNode) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_ADDRESS_OF || cur.tag == NODE_SLICE { return true; }
+        if pt_takes_address(cur.left) || pt_takes_address(cur.right) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+fn pt_has(set: *[8]u64, i: usize) -> bool { return ((set[i >> 6] >> (i & 63).as(u64)) & 1) != 0; }
+
+fn pt_add(set: *mut [8]u64, slot: i32) {
+    if slot < 0 || slot >= 512 { return; }
+    let i: usize = slot.as(usize);
+    set[i >> 6] = set[i >> 6] | ((1).as(u64) << (i & 63).as(u64));
+}
+
+fn pt_add_row(p: *Points, set: *mut [8]u64, slot: usize) {
+    if !p.on || slot >= p.v_cnt { return; }
+    let mut w: usize = 0;
+    while w < p.words {
+        set[w] = set[w] | p.rows[slot * p.words + w];
+        w = w + 1;
+    }
+}
+
+// Adds the rows of every variable in `from`.
+fn pt_add_rows(p: *Points, set: *mut [8]u64, from: *[8]u64) {
+    let mut i: usize = 0;
+    while i < p.v_cnt {
+        if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+        if pt_has(from, i) { pt_add_row(p, set, i); }
+        i = i + 1;
+    }
+}
+
+// Adds what is reachable from `set` through further pointers.
+fn pt_close(p: *Points, set: *mut [8]u64) {
+    let mut grew: bool = p.on;
+    while grew {
+        grew = false;
+        let before: [8]u64 = *set;
+        pt_add_rows(p, set, &before);
+        let mut w: usize = 0;
+        while w < 8 {
+            if set[w] != before[w] { grew = true; }
+            w = w + 1;
+        }
+    }
+}
+
+fn pt_may_point(t: string) -> bool { return !is_scalar_value_type(t) && !is_float_type_name(t); }
+
+// Whether selecting a field or element of a value of type t follows a pointer. (The .ptr of a string
+// or slice is part of the value; its elements are behind it.)
+fn pt_follows(t: string, is_field: bool) -> bool {
+    if starts_with(t, "*") || starts_with(t, "&") { return true; }
+    return !is_field && (starts_with(t, "[]") || starts_with(t, "__Slice__") || str_eq(t, "string"));
+}
+
+// The variable behind a buffer argument: buf, &mut buf, bytes_sub(b, ...), bytes_from_array(&mut buf).
+fn pt_buf_slot(arg: *mut AstNode) -> i32 {
+    let mut e: *mut AstNode = arg;
+    while e != (0).as(*mut AstNode) {
+        let mut step: bool = e.tag == NODE_CAST || e.tag == NODE_ADDRESS_OF || e.tag == NODE_INDEX || e.tag == NODE_FIELD_ACCESS || e.tag == NODE_DEREF;
+        if e.tag == NODE_CALL {
+            step = str_eq(e.tok.slice, "bytes_sub") || str_eq(e.tok.slice, "bytes_from_array") || starts_with(e.tok.slice, "bytes_from_array__") || str_eq(e.tok.slice, "bytes_view");
+        }
+        if !step { break; }
+        e = e.left;
+    }
+    if e == (0).as(*mut AstNode) || e.tag != NODE_IDENT { return -1; }
+    return e.var_id.as(i32) - 1;
+}
+
+extern fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64);
+
+// Adds the variables in whose memory `place` is.
+fn pt_storage(p: *Points, place: *mut AstNode, set: *mut [8]u64) {
+    let mut e: *mut AstNode = place;
+    while e != (0).as(*mut AstNode) {
+        if e.tag == NODE_IDENT {
+            pt_add(set, e.var_id.as(i32) - 1);
+            return;
+        }
+        if e.tag == NODE_DEREF {
+            pt_of(p, e.left, set);
+            return;
+        }
+        if e.tag != NODE_FIELD_ACCESS && e.tag != NODE_INDEX && e.tag != NODE_CAST { return; }
+        if e.tag != NODE_CAST && e.left != (0).as(*mut AstNode) && pt_follows(e.left.resolved_type, e.tag == NODE_FIELD_ACCESS) {
+            pt_of(p, e.left, set);
+            return;
+        }
+        e = e.left;
+    }
+}
+
+// Adds the variables that the value of `expr`, or a pointer in it, may point into.
+fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
+    if expr == (0).as(*mut AstNode) || !p.on { return; }
+    if expr.tag == NODE_IDENT {
+        if expr.var_id > 0 { pt_add_row(p, set, expr.var_id.as(usize) - 1); }
+        return;
+    }
+    if expr.tag == NODE_ADDRESS_OF {
+        pt_storage(p, expr.left, set);
+        return;
+    }
+    if expr.tag == NODE_CAST {
+        pt_of(p, expr.left, set);
+        return;
+    }
+    if expr.tag == NODE_SLICE {
+        if expr.left != (0).as(*mut AstNode) && pt_follows(expr.left.resolved_type, false) { pt_of(p, expr.left, set); }
+        else { pt_storage(p, expr.left, set); }
+        return;
+    }
+    if expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF {
+        // A string next to a pointer in a struct does not point where the pointer does.
+        if str_eq(expr.resolved_type, "string") { return; }
+        let mut from: [8]u64 = [0];
+        pt_storage(p, expr, &mut from);
+        pt_add_rows(p, set, &from);
+        return;
+    }
+    if expr.tag == NODE_BINARY {
+        pt_of(p, expr.left, set);
+        pt_of(p, expr.right, set);
+        return;
+    }
+    let is_call: bool = expr.tag == NODE_CALL;
+    if !is_call && expr.tag != NODE_STRUCT_INIT && expr.tag != NODE_ARRAY_INIT { return; }
+    let known: string = fx_builtin(p.fx, expr.tok.slice);
+    let bytes: bool = is_call && (str_eq(known, "bytes_sub") || str_eq(known, "bytes_view") || starts_with(known, "bytes_from_array"));
+    let mut a: *mut AstNode = expr.left; // arguments, fields or elements
+    let mut k: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        if !is_call { if expr.tag == NODE_STRUCT_INIT { pt_of(p, a.left, set); } else { pt_of(p, a, set); } }
+        else if (bytes && k == 0) || fx_param_views(p.fx, expr.tok.slice, k) {
+            let mut from: [8]u64 = [0]; // the argument, or a pointer found through it
+            pt_of(p, a, &mut from);
+            pt_close(p, &mut from);
+            let any: bool = expr.resolved_type.len == 0 || fx_recasts(p.fx, expr.tok.slice, k);
+            let mut i: usize = 0;
+            while i < p.v_cnt {
+                if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+                if pt_has(&from, i) && (any || str_eq(p.types[i], "?") || p.types[i].len == 0 || fx_leads(p.fx, expr.resolved_type, p.types[i])) { pt_add(set, i.as(i32)); }
+                i = i + 1;
+            }
+        }
+        // a MutBytes made from b is b's memory: a write through one is seen through the other
+        if bytes && k == 0 { pt_add(set, pt_buf_slot(a)); }
+        a = a.next;
+        k = k + 1;
+    }
+}
+
+// slot = rhs, for a variable of type t.
+fn pt_assign(p: *mut Points, slot: usize, t: string, rhs: *mut AstNode) {
+    if !p.on || slot >= p.v_cnt { return; }
+    let mut set: [8]u64 = [0]; // first, in case rhs uses the variable: p = bytes_sub(p, ...)
+    if pt_may_point(t) { pt_of(p, rhs, &mut set); }
+    let mut w: usize = 0;
+    while w < p.words {
+        p.rows[slot * p.words + w] = set[w];
+        w = w + 1;
+    }
+}
+
+// Pointers stored somewhere in the variables of `to` stay possible until these are overwritten.
+fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
+    let mut i: usize = 0;
+    while p.on && i < p.v_cnt {
+        if pt_has(to, i) {
+            let mut w: usize = 0;
+            while w < p.words {
+                p.rows[i * p.words + w] = p.rows[i * p.words + w] | ptrs[w];
+                w = w + 1;
+            }
+        }
+        i = i + 1;
+    }
+}
+
+// The pointers that call `c` stores: argument n into what argument m points to, for each pair in the
+// callee's summary.
+fn pt_call(p: *mut Points, c: *mut AstNode) {
+    let mut to_arg: *mut AstNode = c.left;
+    let mut m: usize = 0;
+    while p.on && to_arg != (0).as(*mut AstNode) && m < 16 {
+        let mut links: u32 = fx_param_outs(p.fx, c.tok.slice, m);
+        if links != 0 {
+            let mut to: [8]u64 = [0];
+            let mut stored: [8]u64 = [0];
+            pt_of(p, to_arg, &mut to);
+            let mut a: *mut AstNode = c.left;
+            while a != (0).as(*mut AstNode) && links != 0 {
+                if (links & 1) != 0 { pt_of(p, a, &mut stored); }
+                a = a.next;
+                links = links >> 1;
+            }
+            pt_store(p, &to, &stored);
+        }
+        to_arg = to_arg.next;
+        m = m + 1;
+    }
+}
+
+fn pt_clear(p: *mut Points, slot: usize) {
+    let mut w: usize = 0;
+    while p.on && slot < p.v_cnt && w < p.words {
+        p.rows[slot * p.words + w] = 0;
+        w = w + 1;
+    }
+}
+
+// The variables lo..hi go out of scope.
+fn pt_scope_exit(p: *mut Points, lo: usize, hi: usize) {
+    let mut s: usize = lo;
+    while p.on && s < hi && s < p.v_cnt {
+        pt_clear(p, s);
+        let mut r: usize = 0;
+        while r < p.v_cnt {
+            let at: usize = r * p.words + (s >> 6);
+            p.rows[at] = p.rows[at] & ~((1).as(u64) << (s & 63).as(u64));
+            r = r + 1;
+        }
+        s = s + 1;
+    }
+}

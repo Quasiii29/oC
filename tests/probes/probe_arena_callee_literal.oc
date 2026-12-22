@@ -1,0 +1,19 @@
+// fill stores memory of its arena in *n, not as `n.s = <allocation>` but in a struct literal.
+import "std/str.oc";
+import "std/mem.oc";
+
+struct N { s: string, next: *mut N }
+fn none() -> N { return N { s: "", next: (0).as(*mut N) }; }
+
+fn fill(a: *mut Arena, n: *mut N) {
+    let text: string = str_concat(a, "x", "y");
+    *n = N { s: text, next: (0).as(*mut N) };
+}
+
+fn main() {
+    let mut a: Arena = arena_init(256);
+    let mut n: N = none();
+    fill(&mut a, &mut n);
+    arena_reset(&mut a);
+    print(n.s);
+}
