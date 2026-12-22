@@ -1,0 +1,62 @@
+// Assigning a whole array: to a variable, a field, an element or through a pointer, from a literal
+// (elements it leaves out are 0) or another array. The value is computed before anything is written.
+struct H { a: [2]string, n: i32 }
+struct O { h: H, k: i32 }
+
+fn set(p: *mut [3]i32, v: i32) { *p = [v, v + 1]; }
+
+fn main() {
+    let mut names: [2]string = ["x", "y"];
+    names = ["q", "rs"];
+    print(names[0]);
+    print(names[1].len);
+    let p: *mut [2]string = &mut names;
+    *p = ["t", "u"];
+    print(names[1]);
+    let other: [2]string = ["v", "w"];
+    *p = other;
+    print(names[0]);
+    names = [names[1], names[0]];
+    print(names[0]);
+
+    let mut nums: [3]i32 = [1, 2, 3];
+    nums = [nums[2], nums[1], nums[0]];
+    print(nums[0]);
+    nums = nums;
+    print(nums[2]);
+    set(&mut nums, 7);
+    print(nums[1]);
+    print(nums[2]);
+    for i in 0..3 { nums = [nums[1], nums[2], i]; }
+    print(nums[1]);
+
+    let mut h: H = H { a: ["", ""], n: 5 };
+    h.a = ["f", "g"];
+    print(h.a[1]);
+    let q: *mut H = &mut h;
+    q.a = [q.a[1], "h"];
+    print(h.a[0]);
+    print(h.n);
+    let mut o: O = O { h: h, k: 6 };
+    o.h.a = names;
+    print(o.h.a[1]);
+    print(o.k);
+    let mut hs: [2]H = [h, o.h];
+    hs[1].a = ["i", "j"];
+    hs = [hs[1], hs[0]];
+    print(hs[0].a[1]);
+    print(hs[1].a[1]);
+
+    let mut b: [5]u8 = [1, 2, 3, 4, 5]; // not a multiple of 8 bytes
+    let k: u8 = 9;
+    b = [7, 8];
+    print(b[1]);
+    print(b[4]);
+    print(k);
+    let mut big: [3000]i64 = [1];
+    let c: [3000]i64 = [2, 3];
+    big = c;
+    print(big[1]);
+    big = [4];
+    print(big[0] + big[1]);
+}
