@@ -271,7 +271,7 @@ All 4 suites completed successfully.</code></pre>
               <td><code>native</code> | <code>c</code></td>
               <td><code>c</code></td>
               <td>
-                Selects the code generation backend. <code>native</code> emits direct <code>x86_64</code> machine code as an ELF64 or PE32+ image; <code>c</code> transpiles to C11 and invokes the C compiler for the target (see <a href="#targets">TARGETS</a>).
+                Selects the code generation backend. <code>native</code> emits direct <code>x86_64</code> machine code as an ELF64 or PE32+ image; <code>c</code> transpiles to C11 and invokes the C compiler for the target (see <a href="#targets">TARGETS</a>). Without <code>-O</code>, more than 64 KB of source are compiled in four parts at once (not on Windows); with it, in one piece, so that functions can be inlined everywhere.
               </td>
             </tr>
             <tr>
@@ -456,7 +456,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>Loops nested 64 deep in one function.</li>
           <li>Instantiations of generic functions and structs that lead to one another 64 deep, and 1024 of them in a program plus one for every 16 bytes of its source.</li>
           <li>8192 source files in a program, imported standard-library modules included, and a chain of 1024 files that import one another.</li>
-          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, 64 MiB of source in a program, and 64 MiB plus 64 bytes per byte of source for its syntax tree (real programs need 15 to 35 bytes per byte).</li>
+          <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, about 60 MiB of source in a program, and 64 MiB plus 64 bytes per byte of source for its syntax tree (real programs need 15 to 35 bytes per byte).</li>
         </ul>
       </section>
 
