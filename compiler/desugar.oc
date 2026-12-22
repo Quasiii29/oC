@@ -1675,7 +1675,18 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
         dz_err(e, at, "cannot take a mutable slice of a read-only pointer (", bt, "); use *mut or &mut");
         return;
     }
-    let base: *mut AstNode = dz_reusable(e, x.left, bt);
+    let mut base: *mut AstNode = x.left;
+    if is_slice || is_ptr {
+        base = dz_reusable(e, base, bt);
+    } else {
+        dz_name_temp(e, base);
+        if !dz_pure(base) { // an array behind a[i] or a call's pointer: slice it, not a copy
+            let addr: *mut AstNode = ast_alloc_node(e.arena, NODE_ADDRESS_OF, dz_tok(at, TOK_AMP, "&"));
+            addr.left = base;
+            base = dz_reusable(e, addr, str_concat(e.arena, "*", bt));
+            is_ptr = true;
+        }
+    }
     let mut lo: *mut AstNode = (0).as(*mut AstNode);
     let mut hi: *mut AstNode = (0).as(*mut AstNode);
     if x.right != (0).as(*mut AstNode) {

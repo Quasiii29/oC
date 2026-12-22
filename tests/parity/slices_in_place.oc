@@ -1,0 +1,18 @@
+// A slice of an array behind an index or a call's pointer is a view of it, not of a copy.
+struct B { v: [8]i32, n: i32 }
+struct G { rows: [2]B }
+fn id(p: *mut B) -> *mut B { return p; }
+fn one() -> usize { return 1; }
+fn main() {
+    let mut b: B = B { v: [1, 2, 3, 4], n: 0 };
+    let s: []i32 = id(&mut b).v[0..4];
+    s[0] = 9;
+    print(b.v[0]);
+    let mut g: G = G { rows: [b, b] };
+    let t: []i32 = g.rows[one()].v[0..4];
+    t[1] = 8;
+    print(g.rows[1].v[1]);
+    let u: []i32 = g.rows[1].v[0..4];
+    u[2] = 7;
+    print(g.rows[1].v[2]);
+}
