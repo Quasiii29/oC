@@ -103,12 +103,16 @@ class UseRef(Stmt):
 
 
 class LetStr(Stmt):
-    """let mut v: string = str_concat(&mut a, "lit", <src or "lit2">);  or through fz_str."""
+    """let mut v: string = str_concat(&mut a, "lit", <src or "lit2">);  or through fz_str, or the
+    bytes of a struct in the arena, behind a call's pointer (fz_box)."""
     def __init__(self, v, a, lit, src=None, via=None):
         self.v, self.a, self.lit, self.src, self.via = v, a, lit, src, via
 
     def render(self, ind):
         second = self.src if self.src else '"%s"' % self.lit[::-1]
+        if self.via == "fz_box":
+            return [ind + "let %sb: *mut FzBox = fz_box(&mut %s, %d);" % (self.v, self.a, ord(self.lit[0])),
+                    ind + "let mut %s: string = fz_boxed(%sb).b[0..2];" % (self.v, self.v)]
         if self.via == "fz_str":
             first = self.src if self.src else '"%s"' % self.lit
             return [ind + "let mut %s: string = fz_str(&mut %s, %s);" % (self.v, self.a, first)]
@@ -303,6 +307,8 @@ HELPERS = {
     "fz_fresh": "fn fz_fresh(a: *mut Arena, c: bool) -> MutBytes {\n    if c {\n        arena_reset(a);\n    }\n    return arena_bytes(a, 16);\n}",
     "fz_reset_if": "fn fz_reset_if(a: *mut Arena, c: bool) {\n    if c {\n        arena_reset(a);\n    }\n}",
     "fz_str": 'fn fz_str(a: *mut Arena, x: string) -> string {\n    return str_concat(a, x, "+");\n}',
+    "fz_boxed": "fn fz_boxed(p: *mut FzBox) -> *mut FzBox {\n    return p;\n}",
+    "fz_box": "fn fz_box(a: *mut Arena, c: u8) -> *mut FzBox {\n    let p: *mut FzBox = arena_new<FzBox>(a);\n    p.b[0] = c;\n    p.b[1] = c;\n    return p;\n}",
     "fz_first": "fn fz_first(h: *FzHolder) -> u8 {\n    return bytes_get(h.p, 0);\n}",
     "fz_len": "fn fz_len(s: string) -> usize {\n    return s.len;\n}",
     "fz_view": "fn fz_view(s: string) -> string {\n    return s[0..1];\n}",
@@ -322,7 +328,7 @@ HELPERS.update({
     "fz_fill_keep": 'fn fz_fill_keep(h: *mut FzHolder, a: *mut Arena) {\n    let q: *mut FzHolder = h;\n    fz_keep_s(q, str_concat(a, "f", "l"));\n}',
     "fz_say": 'fn fz_say(k: *mut FzCtx) -> string {\n    return str_concat(k.a, "s", "y");\n}',
 })
-HELPER_DEPS = {"fz_fill_keep": ["fz_keep_s"], "fz_alloc2": ["fz_alloc"], "fz_alloc3": ["fz_alloc2", "fz_alloc"]}
+HELPER_DEPS = {"fz_box": ["fz_boxed"], "fz_fill_keep": ["fz_keep_s"], "fz_alloc2": ["fz_alloc"], "fz_alloc3": ["fz_alloc2", "fz_alloc"]}
 
 
 def walk(stmts):
@@ -355,6 +361,8 @@ def render(body):
     out = ['import "std/str.oc";', ""]
     if "fz_say" in used or any(isinstance(s, LetCtx) for s in walk(body)):
         out += ["struct FzCtx {", "    a: *mut Arena,", "    n: i32,", "}", ""]
+    if "fz_box" in used:
+        out += ["struct FzBox {", "    b: [8]u8,", "}", ""]
     if holder or "fz_first" in used:
         out += ["struct FzHolder {", "    p: MutBytes,", "    s: string,", "}", ""]
     for name in HELPERS:                       # fixed order: dependencies come first
@@ -454,7 +462,9 @@ def step(s, st, static, trace):
         st.fresh(s.v, s.a, s.k)
     elif isinstance(s, LetStr):
         text = s.lit
-        if s.via == "fz_str":
+        if s.via == "fz_box":
+            text = s.lit[0] * 2
+        elif s.via == "fz_str":
             text = (st.use(s.src) if s.src else s.lit) + "+"
         else:
             text += st.use(s.src) if s.src else s.lit[::-1]
@@ -700,7 +710,7 @@ class Gen:
         v, a = self.name("s"), r.choice(self.arenas)
         strs = [c for c, k in self.valid.items() if k == "str" and "." not in c]
         src = r.choice(strs) if strs and r.random() < 0.5 else None
-        via = "fz_str" if self.phase != "A" and r.random() < 0.3 else None
+        via = r.choice(["fz_str", "fz_box"]) if self.phase != "A" and r.random() < 0.4 else None
         self.arena_of[v] = a
         self.str_vars.append(v)
         self.valid[v] = "str"
