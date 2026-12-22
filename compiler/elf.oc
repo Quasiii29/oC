@@ -143,6 +143,8 @@ struct NativeGen {
     param_in_reg: []bool, // a parameter moved from its argument register into var_reg directly
     var_count: usize,
     curr_off: i32,
+    arr_tmp: i32,      // the slot array assignments build their literal in, and its size (0: none free)
+    arr_tmp_size: i32,
     scope_depth: i32,
     sret_off: i32,
 
@@ -4595,10 +4597,18 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             // An array: the address of the value (it may read the target), then a copy.
             let bytes: i32 = ng_parse_array_len(at).as(i32) * ng_stride(ng, ng_parse_array_elem(at));
             if stmt.right.tag == NODE_ARRAY_INIT {
-                ng.curr_off = ng.curr_off - ((bytes + 7) / 8) * 8;
-                let tmp: i32 = ng.curr_off;
+                let mut tmp: i32 = ng.arr_tmp;
+                let mut tmp_size: i32 = ng.arr_tmp_size;
+                if tmp_size < bytes {
+                    tmp_size = ((bytes + 7) / 8) * 8;
+                    ng.curr_off = ng.curr_off - tmp_size;
+                    tmp = ng.curr_off;
+                }
+                ng.arr_tmp_size = 0; // taken: a function inlined into the literal may assign an array too
                 ng_emit_array_init_at(ng, code, data, tmp, at, stmt.right, false);
                 ng_emit_disp_lea_rax(code, tmp);
+                ng.arr_tmp = tmp;
+                ng.arr_tmp_size = tmp_size;
             } else if stmt.right.tag == NODE_DEREF {
                 ng_emit_ptr_checked(ng, code, data, stmt.right.left);
             } else {
@@ -5604,6 +5614,8 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         bc_str: "",
         var_count: 0,
         curr_off: 0,
+        arr_tmp: 0,
+        arr_tmp_size: 0,
         scope_depth: 0,
         sret_off: 0,
         struct_names: arena_slice<string>(&mut ng_arena, NG_STRUCT_CAP),
@@ -5802,6 +5814,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
 
                 ng.var_count = 0;
                 ng.curr_off = 0;
+                ng.arr_tmp_size = 0;
                 ng.scope_depth = 0;
                 ng.sret_off = 0;
                 ng.break_count = 0;
