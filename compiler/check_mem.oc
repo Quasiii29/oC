@@ -187,7 +187,7 @@ fn mem_slot_local(ctx: *MemCtx, st: *MemWork, slot: usize) -> bool {
 fn mem_decl_name(ctx: *MemCtx, decl_id: i32) -> string {
     if decl_id <= 0 || decl_id.as(usize) >= ctx.decl_count { return ""; }
     let name: string = ctx.decl_meta[decl_id.as(usize)].name;
-    if starts_with(name, "__err") { return "a temporary"; } // for an error message
+    if starts_with(name, "__") { return "a temporary"; } // for an error message
     return name;
 }
 

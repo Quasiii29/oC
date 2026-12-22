@@ -1068,7 +1068,7 @@ fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut Ast
     while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
     if e == (0).as(*mut AstNode) { return true; }
     if e.tag == NODE_CALL || e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT { return true; }
-    if e.tag == NODE_IDENT && starts_with(e.tok.slice, "__err") { return true; }
+    if e.tag == NODE_IDENT && (starts_with(e.tok.slice, "__err") || starts_with(e.tok.slice, "__tmp")) { return true; }
     if e.tag == NODE_FIELD_ACCESS && str_eq(e.tok.slice, "value") {
         if e.left != (0).as(*mut AstNode) && e.left.tag == NODE_IDENT && starts_with(e.left.tok.slice, "__err") {
             return true;

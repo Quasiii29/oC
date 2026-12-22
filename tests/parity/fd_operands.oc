@@ -1,0 +1,25 @@
+// A descriptor among the operands of an expression that also has a try or catch: evaluating it
+// first, in a variable of its own, does not make that variable its owner.
+import "std/net.oc";
+
+struct Conn { fd: i32, n: i32 }
+enum Fail { Bad }
+
+fn may(n: i32) -> i32!Fail {
+    if n < 0 { return Err(Fail.Bad); }
+    return Ok(n);
+}
+fn listener() -> i32 { return tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1; }
+fn second(fd: i32, n: i32) -> i32 { return n; }
+fn wrap(fd: i32, n: i32) -> Conn { return Conn { fd: fd, n: n }; }
+
+fn main() {
+    let mut fd: i32 = listener();
+    let p: *mut i32 = &mut fd;
+    print(second(fd, may(3) catch 0));
+    print(*p == fd);
+    if fd >= 0 { net_close(fd); }
+    let c: Conn = wrap(listener(), may(4) catch 0);
+    print(c.n);
+    if c.fd >= 0 { net_close(c.fd); }
+}
