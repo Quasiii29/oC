@@ -236,10 +236,12 @@ fn dz_if(e: *mut Errs, cond: *mut AstNode, then_stmts: *mut AstNode, else_node: 
     return i;
 }
 
-fn dz_tmp(e: *mut Errs) -> string {
+fn dz_tmp(e: *mut Errs) -> string { return dz_tmp_name(e, "__err"); }
+
+fn dz_tmp_name(e: *mut Errs, prefix: string) -> string {
     e.tmp_n = e.tmp_n + 1;
     let mut sb: StrBuf = strbuf_init(e.arena, 16);
-    strbuf_push_str(&mut sb, "__err");
+    strbuf_push_str(&mut sb, prefix);
     let mut digits: [10]u8 = [0];
     let mut k: usize = 10;
     let mut v: u32 = e.tmp_n;
@@ -1610,12 +1612,12 @@ fn dz_copy(e: *mut Errs, x: *mut AstNode) -> *mut AstNode {
 // x itself if it can be evaluated twice, else a temporary of type t holding it.
 fn dz_reusable(e: *mut Errs, x: *mut AstNode, t: string) -> *mut AstNode {
     if dz_pure(x) { return x; }
-    return dz_ident(e, dz_to_tmp(e, x, t), x.tok);
+    return dz_ident(e, dz_to_tmp(e, x, t, dz_tmp(e)), x.tok);
 }
 
-// Hoists x itself: it becomes the variable.
+// Hoists x itself: it becomes the variable. Not an __errN, which takes over a descriptor put in it.
 fn dz_hoist(e: *mut Errs, x: *mut AstNode) {
-    let tmp: string = dz_to_tmp(e, x, dz_type_of(e, x));
+    let tmp: string = dz_to_tmp(e, x, dz_type_of(e, x), dz_tmp_name(e, "__tmp"));
     x.tag = NODE_IDENT;
     x.tok = dz_tok(x.tok, TOK_IDENT, tmp);
     x.type_name = "";
@@ -1636,9 +1638,8 @@ fn dz_name_temp(e: *mut Errs, place: *mut AstNode) {
     if !starts_with(t, "*") && !starts_with(t, "&") { dz_hoist(e, p); }
 }
 
-// Hoists `let mut __errN: t = x;` and returns the name.
-fn dz_to_tmp(e: *mut Errs, x: *mut AstNode, t: string) -> string {
-    let tmp: string = dz_tmp(e);
+// Hoists `let mut tmp: t = x;` and returns tmp.
+fn dz_to_tmp(e: *mut Errs, x: *mut AstNode, t: string, tmp: string) -> string {
     let init: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
     init.is_unsafe = x.is_unsafe;
     init.type_name = x.type_name;

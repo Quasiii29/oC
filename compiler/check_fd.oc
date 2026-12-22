@@ -639,7 +639,10 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                 let slot: usize = op.lo.as(usize);
                 if slot < 512 {
                     ctx.names[slot] = stmt.tok.slice;
-                    let mut is_open: bool = expr_is_fd_acq(ctx.fx, stmt.left);
+                    // f(open(), try g()): open() was hoisted, but is still passed straight on, which
+                    // is not followed
+                    let passed_on: bool = starts_with(stmt.tok.slice, "__tmp");
+                    let mut is_open: bool = !passed_on && expr_is_fd_acq(ctx.fx, stmt.left);
                     let mut is_src: bool = is_open;
                     if fd_take_slot(st, stmt.left, starts_with(stmt.tok.slice, "__err")) {
                         is_open = true;
