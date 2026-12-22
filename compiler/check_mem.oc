@@ -408,7 +408,7 @@ fn mem_expr_arena_borrow_or(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out:
             cur = cur.left;
             continue;
         }
-        if cur.tag == NODE_CAST || cur.tag == NODE_SLICE {
+        if cur.tag == NODE_CAST || (cur.tag == NODE_SLICE && !starts_with(mem_expr_type(ctx, st, cur.left), "[")) {
             if mem_arena_source_or(ctx, st, cur, out) { return; }
             cur = cur.left;
             continue;
@@ -472,7 +472,7 @@ fn mem_expr_arena_borrow_or(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out:
             }
             return;
         }
-        if cur.tag == NODE_ADDRESS_OF {
+        if cur.tag == NODE_ADDRESS_OF || cur.tag == NODE_SLICE { // an address in the place, or in the array there
             let rs: i32 = mem_ident_slot(cur.left);
             if rs >= 0 && rs.as(usize) < ctx.v_cnt {
                 mem_arr_or_row(out, st.arenas, rs.as(usize), ctx.words);
@@ -691,12 +691,13 @@ fn mem_is_stack_address(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> bool {
 
 fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32 {
     if expr == (0).as(*mut AstNode) { return -1; }
-    if expr.tag == NODE_SLICE {
+    let bytes: bool = expr.tag == NODE_SLICE && starts_with(mem_expr_type(ctx, st, expr.left), "["); // of an array: an address in it
+    if expr.tag == NODE_SLICE && !bytes {
         let arr: i32 = mem_local_array_slice_slot(ctx, st, expr);
         if arr >= 0 { return arr; }
         return mem_contains_stack_ref(ctx, st, expr.left);
     }
-    if expr.tag == NODE_ADDRESS_OF {
+    if expr.tag == NODE_ADDRESS_OF || bytes {
         let pl: MemPlace = mem_analyze_place(ctx, st, expr.left);
         if pl.via_ptr != (0).as(*mut AstNode) { return mem_contains_stack_ref(ctx, st, pl.via_ptr); } // &p.f points where p does
         let id: i32 = mem_ident_slot(expr.left);

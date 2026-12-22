@@ -1,0 +1,12 @@
+// A string of the bytes behind a call's pointer points where that pointer does: into c.
+struct C { b: [8]u8, n: i32 }
+
+fn id(p: *mut C) -> *mut C { return p; }
+fn text(p: *mut C) -> string { return (*id(p)).b[0..4]; }
+
+fn dangling() -> string {
+    let mut c: C = C { b: [65, 66, 67, 68], n: 1 };
+    return text(&mut c);
+}
+
+fn main() { print(dangling()); }

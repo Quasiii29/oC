@@ -76,7 +76,7 @@
           <div class="example-header"><span class="example-title">E1. A reference to a local is not returned</span></div>
           <p>A function cannot return the address of one of its locals, or a slice of a local array: the frame is gone when the caller uses it. Returning the value itself is fine.</p>
           <p>A temporary counts as a local of the block it is in: the value of a call or a struct literal whose address is taken (<code>&amp;mut make()</code>, <code>&amp;Point { x: 1, y: 2 }</code>), or whose bytes or elements are sliced (<code>make().name[0..4]</code>).</p>
-          <p>The address of something behind a pointer (<code>&amp;mut id(&amp;mut b).n</code>, <code>&amp;mut (*p).n</code>) counts as that pointer: it may go where the pointer may go.</p>
+          <p>The address of something behind a pointer (<code>&amp;mut id(&amp;mut b).n</code>, <code>&amp;mut (*p).n</code>), or a slice of an array there (<code>id(&amp;mut b).name[0..4]</code>), counts as that pointer: it may go where the pointer may go.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>fn get() -&gt; u8 {
     let x: u8 = 7;
@@ -95,7 +95,7 @@ fn main() {
     print(get()[0]);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_param_escape</code>, <code>probe_slice_escape</code>, <code>probe_array_slice_escape</code>, <code>probe_field_slice_escape</code>, <code>probe_escape_addr_call</code>, <code>probe_escape_addr_paren</code>, <code>probe_escape_temp_literal</code>, <code>probe_escape_temp_call</code>, <code>probe_escape_temp_bytes</code>; parity <code>addr_behind_pointer</code>, <code>temporaries</code></p>
+          <p class="tests">Tests: <code>probe_param_escape</code>, <code>probe_slice_escape</code>, <code>probe_array_slice_escape</code>, <code>probe_field_slice_escape</code>, <code>probe_escape_addr_call</code>, <code>probe_escape_addr_paren</code>, <code>probe_escape_bytes_call</code>, <code>probe_escape_temp_literal</code>, <code>probe_escape_temp_call</code>, <code>probe_escape_temp_bytes</code>; parity <code>addr_behind_pointer</code>, <code>temporaries</code></p>
         </div>
         <div class="example-card" id="e2">
           <div class="example-header"><span class="example-title">E2. A reference is not stored where it outlives the local</span></div>

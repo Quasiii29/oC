@@ -1,0 +1,9 @@
+// ... and so does one of an array behind a pointer to it.
+fn text(p: *mut [8]u8) -> string { return (*p)[0..4]; }
+
+fn dangling() -> string {
+    let mut b: [8]u8 = [65, 66, 67, 68];
+    return text(&mut b);
+}
+
+fn main() { print(dangling()); }
