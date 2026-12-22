@@ -1471,10 +1471,13 @@ fn main(argc: i32, argv: **u8) -> i32 {
         // The command needs sh, and weak symbols shared by the parts.
         let at_once: bool = out.in_parts && !host_is_windows && out_target != OC_TARGET_WINDOWS_X86_64;
         if at_once {
-            // All parts at once, then the link if none failed. sh waits for each: the directory
-            // they write to is removed when this returns.
+            // All parts at once, as a pipeline: Ctrl-C stops its commands, but not those that sh
+            // runs with &. Each reads to the end of the one before, so sh goes on after all of
+            // them. A compiler that fails leaves no object file; the link needs all four.
             let mut k: u32 = 0;
             while k < CG_PARTS {
+                if k > 0 { buf_append(&mut cmd_buf, " | "); }
+                buf_append(&mut cmd_buf, "{ ");
                 cc_with_flags(&mut cmd_buf, cc_cmd, opt_flag, host, out_target);
                 buf_append(&mut cmd_buf, " -D__OC_PART=");
                 buf_append_u32(&mut cmd_buf, k);
@@ -1482,20 +1485,18 @@ fn main(argc: i32, argv: **u8) -> i32 {
                 buf_append(&mut cmd_buf, stage_c_path);
                 buf_append(&mut cmd_buf, " -o ");
                 buf_append(&mut cmd_buf, part_path(&mut arena, tmp_dir, k));
-                buf_append(&mut cmd_buf, " & p");
-                buf_append_u32(&mut cmd_buf, k);
-                buf_append(&mut cmd_buf, "=$!; ");
+                if k > 0 { buf_append(&mut cmd_buf, "; cat > /dev/null"); }
+                buf_append(&mut cmd_buf, "; }");
                 k = k + 1;
             }
-            buf_append(&mut cmd_buf, "failed=0; ");
+            buf_append(&mut cmd_buf, "; ");
             k = 0;
             while k < CG_PARTS {
-                buf_append(&mut cmd_buf, "wait $p");
-                buf_append_u32(&mut cmd_buf, k);
-                buf_append(&mut cmd_buf, " || failed=1; ");
+                buf_append(&mut cmd_buf, "[ -f ");
+                buf_append(&mut cmd_buf, part_path(&mut arena, tmp_dir, k));
+                buf_append(&mut cmd_buf, " ] && ");
                 k = k + 1;
             }
-            buf_append(&mut cmd_buf, "[ $failed = 0 ] && ");
         }
         cc_with_flags(&mut cmd_buf, cc_cmd, opt_flag, host, out_target);
         buf_append(&mut cmd_buf, " ");
