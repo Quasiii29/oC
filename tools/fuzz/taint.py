@@ -8,11 +8,9 @@ wrapper function around one), optionally inside `if is_safe_path(...)`.
 Ground truth, from the model (docs/checkers.html, taint):
   TAINTED  some episode passes external input to a sink without the is_safe_path guard;
   SAFE     none does.
-Two steps are the documented edges of the checker, reported as known classes, not failures:
+One step is a documented edge of the checker, reported as a known class, not a failure:
   clean_field   a clean field read from a struct that also holds input: safe, but the checker
-                taints a struct as a whole (conservative) -> false-positive-struct-field;
-  alias         input written through a pointer alias of another variable: unsafe, but aliases
-                are out of scope -> hole-alias.
+                taints a struct as a whole (conservative) -> false-positive-struct-field.
 Nothing is run: the programs would call system() with whatever the environment holds.
 """
 
@@ -49,7 +47,7 @@ SINKS = ["system", "unlink", "open", "run", "rm"]
 
 class Episode:
     """model: the value reaching the sink is input; expect: what the documented rules let the
-    checker see (they differ only after a clean_field or alias step)."""
+    checker see (they differ only after a clean_field step)."""
     def __init__(self, lines, model, expect, guarded):
         self.lines, self.model, self.expect, self.guarded = lines, model, expect, guarded
 
@@ -97,7 +95,6 @@ class Gen:
             else:  # alias
                 q = self.name("q")
                 lines += ['let mut %s: string = "fz-file";' % w, "let %s: *mut string = &mut %s;" % (q, w), "*%s = %s;" % (q, cur)]
-                expect = False             # model: unchanged, w now holds the input
             cur = w
         sink = rng.choice(SINKS)
         call = {
