@@ -264,7 +264,7 @@ fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
 }
 
 fn is_taint_source(fn_name: string) -> bool {
-    if str_eq(fn_name, "getenv") { return true; }
+    if str_eq(fn_name, "getenv") || str_eq(fn_name, "__oc_getenv") { return true; }
     if str_eq(fn_name, "sys_argv") { return true; }
     if str_eq(fn_name, "stdin_line") { return true; }
     if str_eq(fn_name, "stdin_all") { return true; }

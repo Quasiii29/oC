@@ -4323,7 +4323,14 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
 
-        ng_add_fixup(ng, code.len, expr.tok.slice, false);
+        // The runtime's getenv and system are __oc_getenv and __oc_system: a program that never
+        // declared them may use the names for its own functions and structs (#195).
+        let mut callee: string = fn_name;
+        if find_fn_def(ng.decls, ng.root, fn_name) == (0).as(*mut AstNode) {
+            if str_eq(fn_name, "getenv") { callee = "__oc_getenv"; }
+            if str_eq(fn_name, "system") { callee = "__oc_system"; }
+        }
+        ng_add_fixup(ng, code.len, callee, false);
         buf_append_u8(code, 232); // call rel32
         elf_append_u32(code, 0);
         if stack_args {

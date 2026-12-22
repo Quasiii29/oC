@@ -56,6 +56,7 @@ __declspec(dllimport) void* __stdcall GetProcAddress(void*, const char*);
 #undef ntohl
 #endif
 
+static inline uint8_t* __oc_getenv(const uint8_t* name) { return (uint8_t*)getenv((const char*)name); }
 #ifdef _WIN32
 static inline int32_t __oc_system(const void* c) { return system((const char*)c); }
 #else
@@ -2333,7 +2334,7 @@ oc_string env_get(Arena* arena__0, oc_string key__0) {
     uint8_t* val__0 = ((uint8_t*)(0));
     size_t vlen__0 = ((size_t)0);
     {
-    val__0 = getenv(((__oc_slice_str(__OC_ARR(kbuf__0), 0, ((__OC_ARR(kbuf__0)).len))).ptr));
+    val__0 = __oc_getenv(((__oc_slice_str(__OC_ARR(kbuf__0), 0, ((__OC_ARR(kbuf__0)).len))).ptr));
     if (__OC_SEQ(((size_t)(val__0)), ==, ((size_t)0))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
@@ -6904,7 +6905,7 @@ bool fx_ret_tainted__oc(FnEffects__oc* fx__0, oc_string fn_name__0) {
 }
 
 bool is_taint_source__oc(oc_string fn_name__0) {
-    if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("getenv"), .len = sizeof("getenv") - 1 })) {
+    if ((str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("getenv"), .len = sizeof("getenv") - 1 }) || str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("__oc_getenv"), .len = sizeof("__oc_getenv") - 1 }))) {
     return true;
     }
     if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("sys_argv"), .len = sizeof("sys_argv") - 1 })) {
@@ -22425,7 +22426,7 @@ bool is_builtin_c_fn__oc(oc_string fn_name__0) {
     if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("system"), .len = sizeof("system") - 1 })) {
     return true;
     }
-    if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("getenv"), .len = sizeof("getenv") - 1 })) {
+    if ((str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("getenv"), .len = sizeof("getenv") - 1 }) || str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("__oc_getenv"), .len = sizeof("__oc_getenv") - 1 }))) {
     return true;
     }
     if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("sys_mkdtemp"), .len = sizeof("sys_mkdtemp") - 1 })) {
@@ -22571,6 +22572,7 @@ void codegen_program__oc(AstNode__oc* root__0, CodeBuffer__oc* out__0) {
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#ifdef ntohs\012#undef ntohs\012#endif\012"), .len = sizeof("#ifdef ntohs\012#undef ntohs\012#endif\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#ifdef htonl\012#undef htonl\012#endif\012"), .len = sizeof("#ifdef htonl\012#undef htonl\012#endif\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#ifdef ntohl\012#undef ntohl\012#endif\012\012"), .len = sizeof("#ifdef ntohl\012#undef ntohl\012#endif\012\012") - 1 });
+    buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("static inline uint8_t* __oc_getenv(const uint8_t* name) { return (uint8_t*)getenv((const char*)name); }\012"), .len = sizeof("static inline uint8_t* __oc_getenv(const uint8_t* name) { return (uint8_t*)getenv((const char*)name); }\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#ifdef _WIN32\012"), .len = sizeof("#ifdef _WIN32\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("static inline int32_t __oc_system(const void* c) { return system((const char*)c); }\012"), .len = sizeof("static inline int32_t __oc_system(const void* c) { return system((const char*)c); }\012") - 1 });
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("#else\012"), .len = sizeof("#else\012") - 1 });
@@ -26041,7 +26043,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_20551_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_20553_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -28647,7 +28649,16 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     }
     return;
     }
-    ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), ((((__oc_notnull(expr__0))->tok__0)).slice__0), false);
+    oc_string callee__0 = fn_name__0;
+    if (__OC_SEQ(find_fn_def__oc(((__oc_notnull(ng__0))->decls__0), ((__oc_notnull(ng__0))->root__0), fn_name__0), ==, ((AstNode__oc*)(0)))) {
+    if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("getenv"), .len = sizeof("getenv") - 1 })) {
+    callee__0 = (oc_string){ .ptr = (const uint8_t*)("__oc_getenv"), .len = sizeof("__oc_getenv") - 1 };
+    }
+    if (str_eq(fn_name__0, (oc_string){ .ptr = (const uint8_t*)("system"), .len = sizeof("system") - 1 })) {
+    callee__0 = (oc_string){ .ptr = (const uint8_t*)("__oc_system"), .len = sizeof("__oc_system") - 1 };
+    }
+    }
+    ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), callee__0, false);
     buf_append_u8__oc(code__0, ((uint8_t)232));
     elf_append_u32__oc(code__0, ((uint32_t)0));
     if (stack_args__0) {
@@ -31945,7 +31956,7 @@ FileId__oc file_id__oc(oc_string path__0) {
     MutBytes pb__0 = bytes_from_array__4096((&(pbuf__0)));
     if (cstr_path_buf(path__0, pb__0)) {
     {
-    __auto_type __oc_discard_25383_22 = ({ __auto_type __oc_arg329_0 = (((bytes_view(pb__0)).ptr)); __auto_type __oc_arg329_1 = (((uint64_t*)((&(id__0))))); sys_file_id(__oc_arg329_0, __oc_arg329_1); });
+    __auto_type __oc_discard_25392_22 = ({ __auto_type __oc_arg329_0 = (((bytes_view(pb__0)).ptr)); __auto_type __oc_arg329_1 = (((uint64_t*)((&(id__0))))); sys_file_id(__oc_arg329_0, __oc_arg329_1); });
     }
     }
     return (FileId__oc){ .dev__0 = __OC_AT((id__0), (0)), .num__0 = __OC_AT((id__0), (1)) };
@@ -32122,7 +32133,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err74__0).code__0), !=, ((uint64_t)0))) {
     __err75__0 = ((size_t)0);
     }
-    size_t __oc_discard_25555_25 = __err75__0;
+    size_t __oc_discard_25564_25 = __err75__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -32423,7 +32434,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err77__0 = ((size_t)0);
     }
     size_t n__0 = __err77__0;
-    bool __oc_discard_25810_9 = unlink_file(out_path__0);
+    bool __oc_discard_25819_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg331_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg331_1 = (shown__0); print_diags_json__oc(__oc_arg331_0, __oc_arg331_1); });
     arena_deinit((&(arena__0)));
@@ -32556,8 +32567,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_25943_9 = stderr_write(s__0);
-    __auto_type __oc_discard_25944_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_25952_9 = stderr_write(s__0);
+    __auto_type __oc_discard_25953_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -32634,7 +32645,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_26019_13 = unlink_file(vsix__0);
+    bool __oc_discard_26028_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
