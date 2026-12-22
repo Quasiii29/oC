@@ -878,8 +878,8 @@ fn df_check(e: *mut Errs, n: *mut AstNode, loop_depth: i32) {
 }
 
 struct DfRename {
-    old_names: [64]string,
-    new_names: [64]string,
+    old_names: [512]string, // as many as a function may have in scope (see gx_add_var)
+    new_names: [512]string,
     count: usize,
     tag: string,
 }
@@ -910,7 +910,7 @@ fn df_clone_node(arena: *mut Arena, n: *mut AstNode, r: *mut DfRename) -> *mut A
         c.left = df_clone_node(arena, n.left, r);
         if n.tok.slice.len > 0 {
             let renamed: string = str_concat(arena, n.tok.slice, r.tag);
-            if r.count < 64 {
+            if r.count < 512 {
                 r.old_names[r.count] = n.tok.slice;
                 r.new_names[r.count] = renamed;
                 r.count = r.count + 1;

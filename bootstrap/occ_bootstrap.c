@@ -1027,8 +1027,8 @@ struct StmtList__oc {
 };
 
 struct DfRename__oc {
-    oc_string old_names__0[64];
-    oc_string new_names__0[64];
+    oc_string old_names__0[512];
+    oc_string new_names__0[512];
     size_t count__0;
     oc_string tag__0;
 };
@@ -19156,7 +19156,7 @@ AstNode__oc* df_clone_node__oc(Arena* arena__0, AstNode__oc* n__0, DfRename__oc*
     ((__oc_notnull(c__0))->left__0) = df_clone_node__oc(arena__0, ((__oc_notnull(n__0))->left__0), r__0);
     if (__OC_SEQ(((((((__oc_notnull(n__0))->tok__0)).slice__0)).len), >, ((size_t)0))) {
     oc_string renamed__0 = str_concat(arena__0, ((((__oc_notnull(n__0))->tok__0)).slice__0), ((__oc_notnull(r__0))->tag__0));
-    if (__OC_SEQ(((__oc_notnull(r__0))->count__0), <, ((size_t)64))) {
+    if (__OC_SEQ(((__oc_notnull(r__0))->count__0), <, ((size_t)512))) {
     __OC_AT((((__oc_notnull(r__0))->old_names__0)), (((__oc_notnull(r__0))->count__0))) = ((((__oc_notnull(n__0))->tok__0)).slice__0);
     __OC_AT((((__oc_notnull(r__0))->new_names__0)), (((__oc_notnull(r__0))->count__0))) = renamed__0;
     ((__oc_notnull(r__0))->count__0) = __OC_ADD(((__oc_notnull(r__0))->count__0), ((size_t)1));
