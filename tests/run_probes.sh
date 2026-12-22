@@ -398,9 +398,16 @@ w("blocks", E + "fn main() {\n" + "".join("    { let v%d: i32 = %d; }\n" % (i, i
 many = "".join("    let v%d: i32 = %d;\n" % (i, i) for i in range(600))
 w("match", E + "fn main() {\n" + many + "    let e: E = E.B;\n    match e { E.A => { } E.B => { } }\n}\n")
 w("infer", E + "fn main() {\n" + many + "    print(id(v599));\n}\n")
+# pointers in one function: 150 structs linked to a chain by a callee, and 60 pointers that may each
+# point to any of 60 structs, more than the alias table holds: a store through one reaches the last
+T = "struct T { s: string, n: *mut T }\nfn link(a: *mut T, b: *mut T) { a.n = b; }\nfn set(t: *mut T, v: string) { t.s = v; }\n"
+def structs(n): return "".join("    let mut t%d: T = T { s: \"a\", n: (0).as(*mut T) };\n    let mut q%d: *mut T = &mut t%d;\n" % (i, i, i) for i in range(n))
+w("linked", T + "fn main() {\n" + structs(150) + "".join("    link(q%d, q%d);\n" % (i, i + 1) for i in range(149)) + "    t0.n.n.s = \"third\";\n    print(t2.s);\n}\n")
+w("dense", T + "fn f(v: string) -> string {\n" + structs(60) + "    for i in 0..3 {\n" + "".join("        q%d = q%d;\n" % (i, (i + 1) % 60) for i in range(60)) + "    }\n    set(q0, v);\n    return t59.s;\n}\nfn g() -> string {\n    let b: [2]u8 = [65, 66];\n    return f(b[0..2]);\n}\nfn main() { print(g()); }\n")
 ' "$WORK"
 limit="error: compiler limit: more than 512 parameters and variables in one function"
-for case in "enums:2" "generics:5" "blocks:9" "match:$limit" "infer:$limit"; do
+for case in "enums:2" "generics:5" "blocks:9" "match:$limit" "infer:$limit" \
+  "linked:third" "dense:error: borrowed argument 'b' does not live long enough ('f' may store it through a pointer that outlives it)"; do
   for backend in c native; do
     TOTAL=$((TOTAL + 1))
     got="$({ "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true; } | sed 's/^.*\.oc:[0-9]*:[0-9]*: //' | head -1)"
