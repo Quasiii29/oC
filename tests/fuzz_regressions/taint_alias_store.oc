@@ -1,0 +1,16 @@
+// expect: reject tainted external input passed to command sink 'system'
+// The shape of the fuzzer's old hole-alias findings (accepted before 1.1.1): input stored through
+// a pointer alias taints the variable behind it, also through a copy of a pointer set in a branch.
+import "std/os.oc";
+extern fn system(cmd: *u8) -> i32;
+
+fn main() {
+    let v: string = arg_at(1);
+    let mut cmd: string = "true";
+    let mut other: string = "";
+    let mut q: *mut string = &mut other;
+    if v.len > 3 { q = &mut cmd; }
+    let r: *mut string = q;
+    *r = v;
+    unsafe { let _ = system(cmd.ptr); }
+}
