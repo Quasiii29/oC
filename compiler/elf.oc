@@ -684,6 +684,21 @@ fn ng_emit_movsb(code: *mut CodeBuffer, size: i32) {
     buf_append_u8(code, 252); buf_append_u8(code, 243); buf_append_u8(code, 164); // cld; rep movsb
 }
 
+// The same for memory that may overlap (two pointers into one array, by an unsafe cast): backwards if
+// (%rdi) starts inside the source. Clobbers %rax too.
+fn ng_emit_memmove(code: *mut CodeBuffer, size: i32) {
+    buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 248); // mov %rdi, %rax
+    buf_append_u8(code, 72); buf_append_u8(code, 41); buf_append_u8(code, 240); // sub %rsi, %rax
+    buf_append_u8(code, 72); buf_append_u8(code, 61); elf_append_u32(code, size.as(u32)); // cmp $size, %rax
+    buf_append_u8(code, 115); buf_append_u8(code, 27); // jae forward: over the backward copy (27 bytes)
+    buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 182); elf_append_i32(code, size - 1); // lea size-1(%rsi), %rsi
+    buf_append_u8(code, 72); buf_append_u8(code, 141); buf_append_u8(code, 191); elf_append_i32(code, size - 1); // lea size-1(%rdi), %rdi
+    buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 193); elf_append_u32(code, size.as(u32)); // mov $size, %rcx
+    buf_append_u8(code, 253); buf_append_u8(code, 243); buf_append_u8(code, 164); buf_append_u8(code, 252); // std; rep movsb; cld
+    buf_append_u8(code, 235); buf_append_u8(code, 10); // jmp over the forward copy (10 bytes)
+    ng_emit_movsb(code, size);
+}
+
 // Stores the value of type t that is in %rax (and %rdx, %rcx, %r8 for a string or small struct,
 // or a pointer to it in %rax when it is larger than 32 bytes) at disp(%rbp), or disp(%rsp) with
 // at_rsp. Exactly its size is written: the memory after it may be the next element or field.
@@ -4594,7 +4609,7 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
             else { ng_emit_lvalue_addr(ng, code, data, stmt.left); }
             buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 199); // mov %rax, %rdi
             buf_append_u8(code, 94); // pop %rsi
-            ng_emit_movsb(code, bytes);
+            if stmt.right.tag == NODE_ARRAY_INIT { ng_emit_movsb(code, bytes); } else { ng_emit_memmove(code, bytes); }
             return;
         }
         if stmt.left != (0).as(*mut AstNode) {
