@@ -1,0 +1,10 @@
+// std/os.oc declares sys_argv and trusts the C string it returns. A program may define the name,
+// but not together with a std module that calls it.
+import "std/os.oc";
+
+fn sys_argv(idx: i32) -> *u8 {
+    let s: string = "not an argument";
+    return s.ptr;
+}
+
+fn main() { print(arg_at(0)); }
