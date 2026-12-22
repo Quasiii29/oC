@@ -1,0 +1,16 @@
+// Type arguments are inferred from the variable that is in scope. Inference kept the variables of
+// blocks that had ended, so id(v) below was id<i32> and the program was rejected.
+fn id<T>(x: T) -> T { return x; }
+
+fn main() {
+    let v: i64 = 5000000000;
+    { let v: i32 = 2; print(id(v)); }     // 2
+    print(id(v));                         // 5000000000
+    let s: string = "text";
+    if v > 1 { let s: i32 = 7; print(id(s)); } else { let s: bool = true; print(id(s)); } // 7
+    print(id(s));                         // text
+    for s in 0..1 { print(id(s)); }       // 0
+    let mut n: i32 = 0;
+    while n < 1 { let s: f64 = 1.5; print(id(s)); n = n + 1; } // 1.500000
+    print(id(s).len);                     // 4
+}

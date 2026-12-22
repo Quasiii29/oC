@@ -586,6 +586,7 @@ fn gx_add_var(v: *mut Validator, name: string, t: string) {
 // Walks a function body in order: resolves generic types, rewrites calls and struct literals
 // that use templates, and records local variable types so later arguments can be typed.
 fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
+    let scope: usize = v.vars_count; // names declared in this block end with it
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_IF {
@@ -655,6 +656,7 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
         }
         cur = cur.next;
     }
+    v.vars_count = scope;
 }
 
 // Runs before validation. Returns false after reporting errors.
