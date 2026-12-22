@@ -1094,9 +1094,9 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, " && _f < ");
             buf_append(out, float_cast_hi(expr.type_name));
             if str_eq(float_cast_lo(expr.type_name), "-1.0") {
-                buf_append(out, ")) { __oc_panic(\"invalid unsigned cast\"); exit(1); } (");
+                buf_append(out, ")) __oc_die(\"invalid unsigned cast\"); (");
             } else {
-                buf_append(out, ")) { __oc_panic(\"invalid signed cast\"); exit(1); } (");
+                buf_append(out, ")) __oc_die(\"invalid signed cast\"); (");
             }
             emit_c_type(expr.type_name, out);
             buf_append(out, ")_f; })");
@@ -1126,7 +1126,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             } else if str_eq(expr.type_name, "u32") {
                 buf_append(out, " || (uint64_t)_v > 4294967295ULL");
             }
-            buf_append(out, ") { __oc_panic(\"invalid unsigned cast\"); exit(1); } (");
+            buf_append(out, ") __oc_die(\"invalid unsigned cast\"); (");
             emit_c_type(expr.type_name, out);
             buf_append(out, ")_v; })");
             return;
@@ -1144,7 +1144,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             } else {
                 buf_append(out, "!(_v < 0) && (uint64_t)_v > 9223372036854775807ULL");
             }
-            buf_append(out, ") { __oc_panic(\"invalid signed cast\"); exit(1); } (");
+            buf_append(out, ") __oc_die(\"invalid signed cast\"); (");
             emit_c_type(expr.type_name, out);
             buf_append(out, ")_v; })");
             return;
@@ -2194,7 +2194,10 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     // --panic-loc sets __oc_loc to the running user statement; a panic then says where it was.
     buf_append(out, "static const char *__oc_loc = 0;\n");
     buf_append(out, "static inline void __oc_loc_back(const char **saved) { __oc_loc = *saved; }\n");
-    buf_append(out, "#define __oc_panic(m) do { if (__oc_loc) fprintf(stderr, \"panic: \" m \" at %s\\n\", __oc_loc); else fprintf(stderr, \"panic: \" m \"\\n\"); } while (0)\n");
+    // Out of line: with its printing and exit in every check, C compilers took much longer.
+    buf_append(out, "__attribute__((noreturn, cold, noinline)) static void __oc_die(const char *m) {\n");
+    buf_append(out, "    if (__oc_loc) fprintf(stderr, \"panic: %s at %s\\n\", m, __oc_loc); else fprintf(stderr, \"panic: %s\\n\", m);\n");
+    buf_append(out, "    exit(1);\n}\n");
     // Running out of stack is a panic too (#143): main installs a SIGSEGV / SIGBUS handler on an
     // alternate stack, and a fault inside the stack's range (its limit, plus the kernel's guard
     // gap) reports it. Any other fault returns; SA_RESETHAND restored the default action, so the
@@ -2224,15 +2227,15 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static void __oc_stack_guard(void* top) { (void)top; }\n");
     buf_append(out, "#endif\n");
     buf_append(out, "static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {\n");
-    buf_append(out, "    if (start > end || end > s.len) { __oc_panic(\"slice index out of bounds\"); exit(1); }\n");
+    buf_append(out, "    if (start > end || end > s.len) __oc_die(\"slice index out of bounds\");\n");
     buf_append(out, "    return (oc_string){ .ptr = s.ptr + start, .len = end - start };\n");
     buf_append(out, "}\n\n");
 
     // --fp-trap: x - x is 0 for every finite x, and NaN for NaN and for either infinity.
     buf_append(out, "static inline uint64_t f64_to_bits(double x) { uint64_t u; memcpy(&u, &x, 8); return u; }\n");
-    buf_append(out, "static inline size_t __oc_bound(size_t i, size_t n) { if (i >= n) { __oc_panic(\"slice index out of bounds\"); exit(1); } return i; }\n");
-    buf_append(out, "static inline uint32_t __oc_enum(uint64_t v, uint64_t n) { if (v >= n) { __oc_panic(\"invalid enum value\"); exit(1); } return (uint32_t)v; }\n");
-    buf_append(out, "static inline size_t __oc_range(size_t lo, size_t hi, size_t n) { if (lo > hi || hi > n) { __oc_panic(\"slice index out of bounds\"); exit(1); } return lo; }\n");
+    buf_append(out, "static inline size_t __oc_bound(size_t i, size_t n) { if (i >= n) __oc_die(\"slice index out of bounds\"); return i; }\n");
+    buf_append(out, "static inline uint32_t __oc_enum(uint64_t v, uint64_t n) { if (v >= n) __oc_die(\"invalid enum value\"); return (uint32_t)v; }\n");
+    buf_append(out, "static inline size_t __oc_range(size_t lo, size_t hi, size_t n) { if (lo > hi || hi > n) __oc_die(\"slice index out of bounds\"); return lo; }\n");
     buf_append(out, "#define __OC_FCHK(x, loc) ({ __auto_type _r = (x); if (!(_r - _r == 0)) { fprintf(stderr, \"panic: floating-point result is NaN or infinite at %s\\n\", loc); exit(1); } _r; })\n\n");
 
     // View of a fixed-size array as a slice. A raw pointer has no length, so slicing one is a
@@ -2240,40 +2243,40 @@ fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#define __OC_ARR(a) ((oc_string){ .ptr = (const uint8_t*)(a), .len = __builtin_choose_expr(__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), (void)0, sizeof(a)) })\n\n");
 
     buf_append(out, "static inline uint8_t __oc_index_str(oc_string s, size_t idx) {\n");
-    buf_append(out, "    if (idx >= s.len) { __oc_panic(\"slice index out of bounds\"); exit(1); }\n");
+    buf_append(out, "    if (idx >= s.len) __oc_die(\"slice index out of bounds\");\n");
     buf_append(out, "    return s.ptr[idx];\n");
     buf_append(out, "}\n\n");
 
     // Array vs pointer is decided by the C type, so struct fields and shadowed names are covered too.
     // "+ 0" keeps -Wsizeof-pointer-div quiet in the branch that is discarded for pointers.
-    buf_append(out, "#define __OC_AT(a, i) (*__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), &(__oc_notnull(a))[i], ({ size_t _i = (size_t)(i); if (_i >= (sizeof(a) + 0) / sizeof((a)[0])) { __oc_panic(\"slice index out of bounds\"); exit(1); } &(a)[_i]; })))\n\n");
+    buf_append(out, "#define __OC_AT(a, i) (*__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), &(__oc_notnull(a))[i], ({ size_t _i = (size_t)(i); if (_i >= (sizeof(a) + 0) / sizeof((a)[0])) __oc_die(\"slice index out of bounds\"); &(a)[_i]; })))\n\n");
 
     buf_append(out, "static inline int64_t __oc_div_check(int64_t a, int64_t b) {\n");
-    buf_append(out, "    if (b == 0) { __oc_panic(\"division by zero\"); exit(1); }\n");
+    buf_append(out, "    if (b == 0) __oc_die(\"division by zero\");\n");
     buf_append(out, "    return a / b;\n");
     buf_append(out, "}\n\n");
 
     buf_append(out, "static inline int64_t __oc_mod_check(int64_t a, int64_t b) {\n");
-    buf_append(out, "    if (b == 0) { __oc_panic(\"division by zero\"); exit(1); }\n");
+    buf_append(out, "    if (b == 0) __oc_die(\"division by zero\");\n");
     buf_append(out, "    return a % b;\n");
     buf_append(out, "}\n\n");
 
-    buf_append(out, "#define __oc_notnull(p) ({ __auto_type _p = (p); if (!_p) { __oc_panic(\"null pointer dereference\"); exit(1); } _p; })\n");
+    buf_append(out, "#define __oc_notnull(p) ({ __auto_type _p = (p); if (!_p) __oc_die(\"null pointer dereference\"); _p; })\n");
     // The type of a + b, a - b, a * b: the wider operand's; at equal width the unsigned one.
     // (The validator gives literals the other operand's type, so C's int never decides.)
     buf_append(out, "#define __OC_RANK(a, b) __typeof__(__builtin_choose_expr(sizeof(a) > sizeof(b), (a), __builtin_choose_expr(sizeof(b) > sizeof(a), (b), __builtin_choose_expr((__typeof__(a))-1 > 0, (a), (b)))))\n");
-    buf_append(out, "#define __OC_SHL(T, a, b) ({ T _a = (T)(a); __auto_type _b = (b); if ((uint64_t)_b >= sizeof(T) * 8) { __oc_panic(\"shift count out of range\"); exit(1); } (T)((uint64_t)_a << _b); })\n");
-    buf_append(out, "#define __OC_SHR(T, a, b) ({ T _a = (T)(a); __auto_type _b = (b); if ((uint64_t)_b >= sizeof(T) * 8) { __oc_panic(\"shift count out of range\"); exit(1); } (T)(_a >> _b); })\n");
+    buf_append(out, "#define __OC_SHL(T, a, b) ({ T _a = (T)(a); __auto_type _b = (b); if ((uint64_t)_b >= sizeof(T) * 8) __oc_die(\"shift count out of range\"); (T)((uint64_t)_a << _b); })\n");
+    buf_append(out, "#define __OC_SHR(T, a, b) ({ T _a = (T)(a); __auto_type _b = (b); if ((uint64_t)_b >= sizeof(T) * 8) __oc_die(\"shift count out of range\"); (T)(_a >> _b); })\n");
     // / % & | ^ give a result of the same type as + - * (C would give a narrow one int), and
     // it must fit. A divisor of -1 is 0 - a (MIN / -1 overflows instead of faulting in C), and
     // MIN % -1 overflows too.
-    buf_append(out, "#define __OC_DIV(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a / _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
-    buf_append(out, "#define __OC_MOD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) { __oc_panic(\"division by zero\"); exit(1); } __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a % _b, 0, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1) { _r = 0; } _r; })\n");
+    buf_append(out, "#define __OC_DIV(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) __oc_die(\"division by zero\"); __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a / _b, 0, &_r)) __oc_die(\"integer overflow\"); _r; })\n");
+    buf_append(out, "#define __OC_MOD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) __oc_die(\"division by zero\"); __OC_RANK(_a, _b) _r; if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a % _b, 0, &_r)) __oc_die(\"integer overflow\"); if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1) { _r = 0; } _r; })\n");
     buf_append(out, "#define __OC_SEQ(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); _a op _b; })\n");
     buf_append(out, "#define __OC_BIT(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); (__OC_RANK(_a, _b))(_a op _b); })\n");
-    buf_append(out, "#define __OC_ADD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_add_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
-    buf_append(out, "#define __OC_SUB(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_sub_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
-    buf_append(out, "#define __OC_MUL(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_mul_overflow(_a, _b, &_r)) { __oc_panic(\"integer overflow\"); exit(1); } _r; })\n");
+    buf_append(out, "#define __OC_ADD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_add_overflow(_a, _b, &_r)) __oc_die(\"integer overflow\"); _r; })\n");
+    buf_append(out, "#define __OC_SUB(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_sub_overflow(_a, _b, &_r)) __oc_die(\"integer overflow\"); _r; })\n");
+    buf_append(out, "#define __OC_MUL(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_RANK(_a, _b) _r; if (__builtin_mul_overflow(_a, _b, &_r)) __oc_die(\"integer overflow\"); _r; })\n");
     buf_append(out, "#define __OC_WRAP(op, a, b) ({ __auto_type _a = (a); __auto_type _b = (b); __typeof__(__builtin_choose_expr(sizeof(_a) < 4, _a, __builtin_choose_expr(sizeof(_b) < 4, _b, _a + _b))) _r; (void)__builtin_##op##_overflow(_a, _b, &_r); _r; })\n\n");
 
     // 1.5 Emit top-level let constants
