@@ -1,0 +1,17 @@
+// h dies with the block, and what keep stored in it too: o outlives both.
+struct T { s: string, n: i32 }
+fn keep(h: *mut T, v: string) { h.s = v; }
+
+fn f() -> i32 {
+    let mut o: string = "";
+    if true {
+        let b: [2]u8 = [67, 68];
+        let mut h: T = T { s: "", n: 1 };
+        keep(&mut h, b[0..2]);
+        o = h.s;
+    }
+    print(o);
+    return 0;
+}
+
+fn main() { let _ = f(); }

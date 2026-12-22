@@ -1,0 +1,61 @@
+// A struct that holds a reference to a local may still be read, and may be the source of anything
+// that is not that reference.
+import "std/mem.oc";
+
+struct Big { v: [4]i32 }
+struct Out { name: string, n: i32, next: *mut Out }
+struct Ctx { arena: *mut Arena, big: *Big, src: string, n: i32 }
+
+fn init(c: *mut Ctx, a: *mut Arena, b: *Big, src: string) {
+    c.arena = a;
+    c.big = b;
+    c.src = src;
+}
+fn name_of(c: *mut Ctx, o: *mut Out) { o.name = c.src; }
+fn deep_name(c: *mut Ctx, o: *mut Out) { o.next.name = c.src; }
+fn none() -> Out { return Out { name: "", n: 1, next: (0).as(*mut Out) }; }
+
+// c holds the addresses of scratch and big; only a string literal leaves with o.
+fn build(rest: *mut Out) -> Out {
+    let mut scratch: Arena = arena_init(256);
+    let big: Big = Big { v: [7] };
+    let mut c: Ctx = Ctx { arena: (0).as(*mut Arena), big: (0).as(*Big), src: "", n: 5 };
+    init(&mut c, &mut scratch, &big, "literal");
+    let mut o: Out = none();
+    name_of(&mut c, &mut o);
+    deep_name(&mut c, rest);
+    o.n = c.big.v[0] + c.n;
+    arena_deinit(&mut scratch);
+    return o;
+}
+
+// A number next to the view, and the length of the view, are numbers.
+fn count() -> i32 {
+    let b: [3]u8 = [65, 66, 67];
+    let mut o: Out = none();
+    let mut c: Ctx = Ctx { arena: (0).as(*mut Arena), big: (0).as(*Big), src: b[0..3], n: 5 };
+    name_of(&mut c, &mut o);
+    print(o.name);
+    return o.n + o.name.len.as(i32) + c.n;
+}
+
+// A field behind a pointer into an arena is not on the stack.
+fn field(a: *mut Arena) -> *mut string {
+    let o: *mut Out = arena_new<Out>(a);
+    o.name = "in the arena";
+    return &mut o.name;
+}
+
+fn main() {
+    let mut last: Out = none();
+    let mut rest: Out = none();
+    rest.next = &mut last;
+    let o: Out = build(&mut rest);
+    print(o.name);
+    print(o.n);
+    print(last.name);
+    print(count());
+    let mut a: Arena = arena_init(256);
+    print(*field(&mut a));
+    arena_deinit(&mut a);
+}

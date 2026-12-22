@@ -1896,8 +1896,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         n_fns = n_fns + 1;
         d = d.next;
     }
-    let mut fns_arena: Arena = arena_init(n_fns * 16 + 4096);
-    e.fns = decl_index_init(&mut fns_arena, n_fns);
+    e.fns = decl_index_init(arena, n_fns);
     d = root.left;
     while d != (0).as(*mut AstNode) {
         if d.tag == NODE_FN { decl_index_add(&mut e.fns, d); }
@@ -1934,6 +1933,5 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         d = nxt;
     }
     let ok: bool = e.ok;
-    arena_deinit(&mut fns_arena);
     return ok;
 }

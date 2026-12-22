@@ -1,0 +1,15 @@
+// c.arena is a: the string that say makes with it lives as long as a, not as long as c.
+import "std/str.oc";
+import "std/mem.oc";
+
+struct Ctx { arena: *mut Arena, n: i32 }
+
+fn say(c: *mut Ctx, name: string) -> string { return str_concat(c.arena, "hello ", name); }
+
+fn main() {
+    let mut a: Arena = arena_init(256);
+    let mut c: Ctx = Ctx { arena: &mut a, n: 1 };
+    let text: string = say(&mut c, "you");
+    arena_reset(&mut a);
+    print(text);
+}

@@ -1,0 +1,10 @@
+// xs is a slice of names: what is stored through it is in names.
+fn f() -> string {
+    let b: [2]u8 = [67, 68];
+    let mut names: [2]string = ["", ""];
+    let xs: []string = names[..];
+    xs[0] = b[0..2];
+    return names[0];
+}
+
+fn main() { print(f()); }

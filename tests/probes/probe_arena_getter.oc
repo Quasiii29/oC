@@ -1,0 +1,18 @@
+// next_of returns a pointer it finds in n: here to m.
+import "std/str.oc";
+import "std/mem.oc";
+
+struct N { s: string, next: *mut N }
+fn none() -> N { return N { s: "", next: (0).as(*mut N) }; }
+fn next_of(n: *mut N) -> *mut N { return n.next; }
+
+fn main() {
+    let mut a: Arena = arena_init(256);
+    let mut m: N = none();
+    let mut n: N = none();
+    n.next = &mut m;
+    let p: *mut N = next_of(&mut n);
+    p.s = str_concat(&mut a, "x", "y");
+    arena_reset(&mut a);
+    print(m.s);
+}

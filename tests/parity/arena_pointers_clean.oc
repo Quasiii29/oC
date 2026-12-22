@@ -1,0 +1,59 @@
+// Following pointers into memory that holds arena strings: what does not depend on the arena that is
+// reset stays usable.
+import "std/str.oc";
+import "std/mem.oc";
+
+struct N { s: string, next: *mut N, k: i32 }
+struct Ctx { arena: *mut Arena, k: i32 }
+struct List { head: *mut N, n: i32 }
+
+fn none() -> N { return N { s: "none", next: (0).as(*mut N), k: 1 }; }
+fn say(c: *mut Ctx, name: string) -> string { return str_concat(c.arena, "hello ", name); }
+fn add(l: *mut List, a: *mut Arena, s: string) {
+    let n: *mut N = arena_new<N>(a);
+    n.s = s;
+    n.next = l.head;
+    l.head = n;
+    l.n = l.n + 1;
+}
+fn total(l: *List) -> usize {
+    let mut t: usize = 0;
+    let mut n: *mut N = l.head;
+    while n != (0).as(*mut N) {
+        t = t + n.s.len;
+        n = n.next;
+    }
+    return t;
+}
+
+fn main() {
+    let mut kept: Arena = arena_init(4096);
+    let mut scratch: Arena = arena_init(4096);
+
+    let mut m: N = none();
+    let mut n: N = none();
+    n.next = &mut m;
+    let q: *mut N = &mut n;
+    q.s = str_concat(&mut scratch, "a", "b");
+    print(n.s);                          // ab
+    let p: *mut N = n.next;
+    p.s = str_concat(&mut kept, "c", "d");
+    arena_reset(&mut scratch);
+    print(m.s);                          // cd: from kept
+
+    let mut c: Ctx = Ctx { arena: &mut scratch, k: 5 };
+    print(say(&mut c, "a"));
+    arena_reset(&mut scratch);           // c itself is not stale
+    print(say(&mut c, "b"));
+    print(c.k);
+
+    let mut l: List = List { head: (0).as(*mut N), n: 0 };
+    add(&mut l, &mut kept, "one");
+    add(&mut l, &mut kept, str_concat(&mut kept, "tw", "o!"));
+    arena_reset(&mut scratch);
+    print(total(&l));                    // 7
+    print(l.head.s);                     // two!
+    arena_deinit(&mut scratch);
+    print(l.head.next.s);                // one
+    arena_deinit(&mut kept);
+}

@@ -1,0 +1,12 @@
+// keep stores a view of b in h, a local like b: fine, but h.s must not leave then.
+struct T { s: string, n: i32 }
+fn keep(h: *mut T, v: string) { h.s = v; }
+
+fn f() -> string {
+    let b: [2]u8 = [67, 68];
+    let mut h: T = T { s: "", n: 1 };
+    keep(&mut h, b[0..2]);
+    return h.s;
+}
+
+fn main() { print(f()); }

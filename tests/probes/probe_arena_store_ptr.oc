@@ -1,0 +1,15 @@
+// q points to n: what is stored through q is in n, and stale after the reset.
+import "std/str.oc";
+import "std/mem.oc";
+
+struct N { s: string, next: *mut N }
+fn none() -> N { return N { s: "", next: (0).as(*mut N) }; }
+
+fn main() {
+    let mut a: Arena = arena_init(256);
+    let mut n: N = none();
+    let q: *mut N = &mut n;
+    q.s = str_concat(&mut a, "x", "y");
+    arena_reset(&mut a);
+    print(n.s);
+}

@@ -1,0 +1,18 @@
+// first returns what v points to, by way of a local struct and a pointer to it.
+struct T { s: string, n: i32 }
+fn copy(o: *mut T, v: *T) { *o = *v; }
+
+fn first(v: string) -> string {
+    let x: T = T { s: v, n: 1 };
+    let q: *T = &x;
+    let mut h: T = T { s: "", n: 1 };
+    copy(&mut h, q);
+    return h.s;
+}
+
+fn f() -> string {
+    let b: [2]u8 = [67, 68];
+    return first(b[0..2]);
+}
+
+fn main() { print(f()); }
