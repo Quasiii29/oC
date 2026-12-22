@@ -889,11 +889,12 @@ fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
         let mut checked: bool = out.fp_trap;
         if is_comparison_tok(expr.tok.tag) { checked = false; }
         if checked { buf_append(out, "__OC_FCHK("); }
-        buf_append(out, "(");
+        // In temporaries: gcc folds a nested 0.0 - (double)i to -(double)i, which is -0.0 for i = 0.
+        buf_append(out, "__OC_SEQ(");
         codegen_expr(expr.left, out);
-        buf_append(out, " ");
+        buf_append(out, ", ");
         buf_append(out, expr.tok.slice);
-        buf_append(out, " ");
+        buf_append(out, ", ");
         codegen_expr(expr.right, out);
         buf_append(out, ")");
         if checked { cg_fchk_close(out, expr.tok); }
