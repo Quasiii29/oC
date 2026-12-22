@@ -1,0 +1,12 @@
+// ... nor the block that declares b.
+struct B { v: [8]i32, n: i32 }
+
+fn main() {
+    let mut x: i32 = 1;
+    let mut r: *mut i32 = &mut x;
+    if x == 1 {
+        let mut b: B = B { v: [1], n: 5 };
+        r = &mut *(&mut b.n);
+    }
+    print(*r);
+}

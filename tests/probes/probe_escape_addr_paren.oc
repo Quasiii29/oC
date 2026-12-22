@@ -1,0 +1,9 @@
+// (&mut b).n is b.n: its address does not leave the function either.
+struct B { v: [8]i32, n: i32 }
+
+fn dangling() -> *mut i32 {
+    let mut b: B = B { v: [1], n: 5 };
+    return &mut (&mut b).n;
+}
+
+fn main() { print(*dangling()); }

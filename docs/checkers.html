@@ -75,6 +75,7 @@
         <div class="example-card" id="e1">
           <div class="example-header"><span class="example-title">E1. A reference to a local is not returned</span></div>
           <p>A function cannot return the address of one of its locals, or a slice of a local array: the frame is gone when the caller uses it. Returning the value itself is fine.</p>
+          <p>The address of something behind a pointer (<code>&amp;mut id(&amp;mut b).n</code>, <code>&amp;mut (*p).n</code>) counts as that pointer: it may go where the pointer may go.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>fn get() -&gt; u8 {
     let x: u8 = 7;
@@ -93,7 +94,7 @@ fn main() {
     print(get()[0]);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_param_escape</code>, <code>probe_slice_escape</code>, <code>probe_array_slice_escape</code>, <code>probe_field_slice_escape</code></p>
+          <p class="tests">Tests: <code>probe_param_escape</code>, <code>probe_slice_escape</code>, <code>probe_array_slice_escape</code>, <code>probe_field_slice_escape</code>, <code>probe_escape_addr_call</code>, <code>probe_escape_addr_paren</code>; parity <code>addr_behind_pointer</code></p>
         </div>
         <div class="example-card" id="e2">
           <div class="example-header"><span class="example-title">E2. A reference is not stored where it outlives the local</span></div>

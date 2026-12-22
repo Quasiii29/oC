@@ -478,7 +478,9 @@ fn mem_expr_arena_borrow_or(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out:
                 mem_arr_or_row(out, st.arenas, rs.as(usize), ctx.words);
                 return;
             }
+            let pl: MemPlace = mem_analyze_place(ctx, st, cur.left);
             cur = cur.left;
+            if pl.via_ptr != (0).as(*mut AstNode) { cur = pl.via_ptr; } // &p.f points where p does
             continue;
         }
         return;
@@ -696,7 +698,7 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
     }
     if expr.tag == NODE_ADDRESS_OF {
         let pl: MemPlace = mem_analyze_place(ctx, st, expr.left);
-        if pl.via_ptr != (0).as(*mut AstNode) && pl.via_ptr.tag == NODE_IDENT { return mem_contains_stack_ref(ctx, st, pl.via_ptr); }
+        if pl.via_ptr != (0).as(*mut AstNode) { return mem_contains_stack_ref(ctx, st, pl.via_ptr); } // &p.f points where p does
         let id: i32 = mem_ident_slot(expr.left);
         if id >= 0 && id.as(usize) < ctx.v_cnt && mem_slot_local(ctx, st, id.as(usize)) {
             return id;
@@ -1860,6 +1862,10 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 }
             }
             let mut src_s: i32 = mem_addr_of_slot(n.right);
+            if src_s >= 0 && n.right.tag == NODE_ADDRESS_OF {
+                let pl: MemPlace = mem_analyze_place(ctx, st, n.right.left);
+                if pl.via_ptr != (0).as(*mut AstNode) { src_s = -1; } // &p.f is not in p
+            }
             if src_s < 0 { src_s = mem_local_array_slice_slot(ctx, st, n.right); }
             let tgt_s: i32 = mem_ident_slot(n.left);
             let mut val_s: i32 = -1;
