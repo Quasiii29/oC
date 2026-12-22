@@ -1,0 +1,50 @@
+// References to locals that stay in the scope of the local, and values that only come from a struct
+// that holds one.
+struct T { s: string, n: i32 }
+struct Q { p: *mut T, name: string }
+
+fn put(out: *mut string, v: string) { *out = v; }
+fn point(out: *mut *i32, v: *i32) { *out = v; }
+fn name_of(q: *Q) -> string { return q.name; }
+fn text_of(q: *Q) -> string { return q.p.s; }
+
+// q holds the address of t; the strings it leads to are literals.
+fn names() -> string {
+    let mut t: T = T { s: "text", n: 1 };
+    let q: Q = Q { p: &mut t, name: "name" };
+    print(text_of(&q));
+    return name_of(&q);
+}
+
+fn direct() -> string {
+    let mut t: T = T { s: "inner", n: 1 };
+    let q: Q = Q { p: &mut t, name: "" };
+    let s: string = q.p.s;
+    return s;
+}
+
+fn main() {
+    let b: [3]u8 = [65, 66, 67];
+    let v: string = b[0..3];
+
+    let mut w: string = "";          // starts as a literal, then a view of b
+    put(&mut w, v);
+    print(w);
+    put(&mut w, b[1..2]);
+    print(w);
+
+    let mut t: T = T { s: "", n: 2 };
+    put(&mut t.s, v);
+    print(t.s);
+    let mut all: [2]string = ["", ""];
+    put(&mut all[1], b[0..1]);
+    print(all[1]);
+
+    let x: i32 = 7;
+    let mut p: *i32 = (0).as(*i32);  // starts as null
+    point(&mut p, &x);
+    print(*p);
+
+    print(names());
+    print(direct());
+}
