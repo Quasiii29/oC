@@ -275,6 +275,56 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Imports: a module is the file it resolves to, however the import spells it ==="
+WORK="$(mktemp -d)"
+mkdir -p "$WORK/a" "$WORK/b" "$WORK/sub"
+printf 'fn a_util() -> i32 { return 1; }\n' > "$WORK/a/util.oc"
+printf 'fn b_util() -> i32 { return 2; }\n' > "$WORK/b/util.oc"
+printf 'import "util.oc";\nfn ax() -> i32 { return a_util(); }\n' > "$WORK/a/x.oc"
+printf 'import "util.oc";\nfn by() -> i32 { return b_util(); }\n' > "$WORK/b/y.oc"
+# the second util.oc was taken for the first and skipped
+printf 'import "a/x.oc";\nimport "b/y.oc";\nfn main() { print(ax() * 10 + by()); }\n' > "$WORK/names.oc"
+# one file under four spellings was loaded four times
+printf 'import "../a/util.oc";\nfn s() -> i32 { return a_util() + 3; }\n' > "$WORK/sub/s.oc"
+printf 'import "a/util.oc";\nimport "./a//util.oc";\nimport "sub/../b/../a/util";\nimport "sub/s.oc";\nfn main() { print(a_util() * 10 + s()); }\n' > "$WORK/spelling.oc"
+printf 'import "cycle2.oc";\nfn one() -> i32 { return 1; }\nfn main() { print(two() + 10); }\n' > "$WORK/cycle.oc"
+printf 'import "./cycle.oc";\nfn two() -> i32 { return one() + 1; }\n' > "$WORK/cycle2.oc"
+# each level of an import chain took 50 KB of stack: about 150 files deep overflowed it
+python3 -c '
+import sys
+d = sys.argv[1]
+for i in range(300):
+    open(d + "/d%d.oc" % i, "w").write(("import \"d%d.oc\";\n" % (i + 1) if i < 299 else "") + "fn h%d() -> i32 { return %d; }\n" % (i, i))
+open(d + "/chain.oc", "w").write("import \"d0.oc\";\nfn main() { print(h299()); }\n")
+' "$WORK"
+# a diagnostic names the file that was opened, not the first place looked in
+mkdir -p "$WORK/lib"
+printf 'fn broken() -> i32 { return "x"; }\n' > "$WORK/lib/broken.oc"
+printf 'import "lib/broken.oc";\nfn main() { print(broken()); }\n' > "$WORK/sub/shown.oc"
+TOTAL=$((TOTAL + 1))
+got="$(cd "$WORK" && "$OCC" check sub/shown.oc 2>&1 || true)"
+if [ "$got" = "lib/broken.oc:1:29: error: expected i32, got string in a return value" ]; then
+  echo "  [PASS] imports: a diagnostic names the file that was opened"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] imports: a diagnostic in lib/broken.oc printed: $got"
+  exit 1
+fi
+for case in "names:12" "spelling:14" "cycle:12" "chain:299"; do
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$("$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true)"
+    if [ "$got" = "${case#*:}" ]; then
+      echo "  [PASS] imports, ${case%%:*} ($backend): $got"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] imports, ${case%%:*} ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Many functions: compile time grows linearly with them (#160) ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

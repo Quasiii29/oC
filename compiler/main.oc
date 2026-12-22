@@ -60,7 +60,7 @@ fn is_safe_path(s: string, allow_backslash: bool) -> bool {
 }
 
 struct ModuleLoader {
-    visited: [2048]string, // two spellings per file
+    visited: [1024]string, // the module_key of every file loaded so far
     visited_count: usize,
     file_buf: MutBytes, // every module is read here, then copied at its real size
     map: SourceMap,  // which file each line of the combined source came from
@@ -155,6 +155,55 @@ fn try_read_module(path: string, dst: MutBytes, too_large: *mut bool) -> i64 {
     return -1;
 }
 
+// The places an import is looked for, in order: next to the importing file, as written (from the
+// current directory), then beside the compiler and one and two levels above it. "" for none.
+fn module_candidate(arena: *mut Arena, k: usize, path: string, base_dir: string, exe_dir: string) -> string {
+    if k == 0 {
+        if base_dir.len == 0 || is_abs_path(path) { return ""; }
+        return str_concat(arena, base_dir, path);
+    }
+    if k == 1 { return path; }
+    if exe_dir.len == 0 { return ""; }
+    if k == 2 { return str_concat(arena, exe_dir, path); }
+    if k == 3 { return str_concat(arena, str_concat(arena, exe_dir, "../"), path); }
+    return str_concat(arena, str_concat(arena, exe_dir, "../../"), path);
+}
+
+// One spelling per file: "lib/../a.oc" and "./a.oc" are both "a.oc".
+// shortcut: by name only, so a file also reached through a symlinked directory counts as two.
+fn module_key(arena: *mut Arena, path: string) -> string {
+    let key: MutBytes = arena_bytes(arena, path.len + 1);
+    let mut n: usize = 0;
+    let mut i: usize = 0;
+    if path.len > 0 {
+        if is_path_sep(path[0]) { bytes_set(key, 0, 47); n = 1; }
+    }
+    let root: usize = n;
+    let mut fixed: usize = n; // the root, or leading ".." parts, which a later ".." cannot remove
+    while i < path.len {
+        let start: usize = i;
+        while i < path.len && !is_path_sep(path[i]) { i = i + 1; }
+        let part: string = path[start..i];
+        i = i + 1;
+        if part.len == 0 || str_eq(part, ".") { continue; }
+        let up: bool = str_eq(part, "..");
+        if up && n > fixed {
+            while n > fixed && bytes_get(key, n - 1) != 47 { n = n - 1; }
+            if n > fixed { n = n - 1; } // the separator before it
+            continue;
+        }
+        if n > root { bytes_set(key, n, 47); n = n + 1; }
+        let mut j: usize = 0;
+        while j < part.len {
+            bytes_set(key, n, part[j]);
+            n = n + 1;
+            j = j + 1;
+        }
+        if up { fixed = n; }
+    }
+    return bytes_view(bytes_sub(key, 0, n));
+}
+
 fn load_module_recursive(
     path: string,
     base_dir: string,
@@ -163,77 +212,33 @@ fn load_module_recursive(
     loader: *mut ModuleLoader,
     arena: *mut Arena
 ) -> bool {
-    let mut i: usize = 0;
-    while i < loader.visited_count {
-        if str_eq(loader.visited[i], path) {
-            return true;
-        }
-        i = i + 1;
-    }
-
-    let file_buf: MutBytes = loader.file_buf;
     let mut bytes: i64 = -1;
     let mut too_large: bool = false;
     let mut resolved_path: string = path;
     let mut shown_path: string = path; // name used in diagnostics
-    let mut from_mem: bool = false;
-    if loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path) {
-        // The text of the file being checked comes from memory (an editor's unsaved buffer);
-        // its imports resolve from P's directory, as for the file itself.
-        from_mem = true;
-        bytes = loader.main_src.len.as(i64);
-    }
-
-    if !from_mem && base_dir.len > 0 {
-        if path.len > 0 {
-            if !is_abs_path(path) {
-                let cand1: string = str_concat(arena, base_dir, path);
-                bytes = try_read_module(cand1, file_buf, &mut too_large);
-                if bytes >= 0 {
-                    resolved_path = cand1;
-                    shown_path = cand1;
-                }
+    let mut key: string = "";
+    // The text of the file being checked comes from memory (an editor's unsaved buffer);
+    // its imports resolve from P's directory, as for the file itself.
+    let from_mem: bool = loader.main_path.len > 0 && base_dir.len == 0 && str_eq(path, loader.main_path);
+    let mut k: usize = 0;
+    while k < 5 && bytes < 0 && !too_large {
+        let cand: string = module_candidate(arena, k, path, base_dir, exe_dir);
+        if cand.len > 0 {
+            key = module_key(arena, cand);
+            let mut i: usize = 0;
+            while i < loader.visited_count {
+                if str_eq(loader.visited[i], key) { return true; }
+                i = i + 1;
             }
-        }
-    }
-
-    if !from_mem && bytes < 0 && !too_large {
-        bytes = try_read_module(path, file_buf, &mut too_large);
-        if bytes >= 0 {
-            resolved_path = path;
-        }
-    }
-
-    if !from_mem && bytes < 0 && !too_large {
-        if exe_dir.len > 0 {
-            let cand2: string = str_concat(arena, exe_dir, path);
-            bytes = try_read_module(cand2, file_buf, &mut too_large);
-            if bytes >= 0 {
-                resolved_path = cand2;
+            if from_mem {
+                bytes = loader.main_src.len.as(i64);
+            } else {
+                bytes = try_read_module(cand, loader.file_buf, &mut too_large);
             }
+            resolved_path = cand;
+            if k == 0 && bytes >= 0 { shown_path = cand; }
         }
-    }
-
-    if !from_mem && bytes < 0 && !too_large {
-        if exe_dir.len > 0 {
-            let up1: string = str_concat(arena, exe_dir, "../");
-            let cand3: string = str_concat(arena, up1, path);
-            bytes = try_read_module(cand3, file_buf, &mut too_large);
-            if bytes >= 0 {
-                resolved_path = cand3;
-            }
-        }
-    }
-
-    if !from_mem && bytes < 0 && !too_large {
-        if exe_dir.len > 0 {
-            let up2: string = str_concat(arena, exe_dir, "../../");
-            let cand4: string = str_concat(arena, up2, path);
-            bytes = try_read_module(cand4, file_buf, &mut too_large);
-            if bytes >= 0 {
-                resolved_path = cand4;
-            }
-        }
+        k = k + 1;
     }
 
     if too_large || bytes >= 2097152 {
@@ -248,31 +253,18 @@ fn load_module_recursive(
         print("'");
         return false;
     }
-
-    i = 0;
-    while i < loader.visited_count {
-        if str_eq(loader.visited[i], resolved_path) {
-            return true;
-        }
-        i = i + 1;
-    }
-
-    if loader.visited_count + 2 > 2048 {
+    if loader.visited_count >= 1024 {
         print("error: compiler limit: a program can have at most 1024 source files");
         return false;
     }
-    loader.visited[loader.visited_count] = arena_dup_str(arena, path);
+    loader.visited[loader.visited_count] = key;
     loader.visited_count = loader.visited_count + 1;
-    if !str_eq(resolved_path, path) {
-        loader.visited[loader.visited_count] = arena_dup_str(arena, resolved_path);
-        loader.visited_count = loader.visited_count + 1;
-    }
 
     let cur_dir: string = dir_of_path(arena, resolved_path);
 
     let mut src: string = loader.main_src;
     if !from_mem {
-        match arena_try_copy(arena, bytes_view(bytes_sub(file_buf, 0, bytes.as(usize)))) {
+        match arena_try_copy(arena, bytes_view(bytes_sub(loader.file_buf, 0, bytes.as(usize)))) {
             Ok(t) => { src = t; }
             Err(_) => {
                 print("error: compiler limit: the program's source files do not fit the compiler's 64 MiB arena");
@@ -300,8 +292,6 @@ fn load_module_recursive(
                         raw = raw[1..raw.len - 1];
                     }
                 }
-                let mut sub_path_buf: CodeBuffer = buf_init(256);
-                buf_append(&mut sub_path_buf, raw);
                 let mut need_dot_oc: bool = false;
                 if raw.len < 3 {
                     need_dot_oc = true;
@@ -312,12 +302,9 @@ fn load_module_recursive(
                 } else if raw[raw.len - 1] != 99 {
                     need_dot_oc = true;
                 }
-                if need_dot_oc {
-                    buf_append(&mut sub_path_buf, ".oc");
-                }
-                let sub_path: string = buf_to_string(&mut sub_path_buf);
+                let mut sub_path: string = raw;
+                if need_dot_oc { sub_path = str_concat(arena, raw, ".oc"); }
                 let ok_sub: bool = load_module_recursive(sub_path, cur_dir, exe_dir, out, loader, arena);
-                buf_deinit(&mut sub_path_buf);
                 if !ok_sub {
                     return false;
                 }
@@ -332,10 +319,6 @@ fn load_module_recursive(
         }
     }
 
-    if loader.map.count >= 1024 {
-        print("error: compiler limit: a program can have at most 1024 source files");
-        return false;
-    }
     loader.map.first_line[loader.map.count] = loader.lines + 1;
     loader.map.path[loader.map.count] = arena_dup_str(arena, shown_path);
     loader.map.count = loader.map.count + 1;
