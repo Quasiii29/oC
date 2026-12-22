@@ -1,0 +1,16 @@
+// The native runtime's own name: std's file functions called this one instead of the system call,
+// and passed it a file descriptor as a reference (1.1.5).
+import "std/fs.oc";
+import "std/mem.oc";
+
+fn __oc_sys_read(p: &mut i32) -> i64 {
+    *p = 1;
+    return 0;
+}
+
+fn main() {
+    let mut a: Arena = arena_init(65536);
+    let text: string = file_read_arena(&mut a, "/etc/hostname", 100) catch "";
+    print(text.len);
+    arena_deinit(&mut a);
+}
