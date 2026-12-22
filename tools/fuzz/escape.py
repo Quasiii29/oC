@@ -1,13 +1,14 @@
 """Random stack-borrow programs for the escape checker (#146 phase 2), with their ground truth.
 
 main holds three targets that live for the whole function: b (struct FzB { v: *u8 }), t (*u8)
-and s (struct FzS { s: string }). Each action stores the address of a local (or a slice of a
-local array) into one of them, along one of several paths: an assignment, a field store, a
-helper that stores through its parameter, through a local alias of it, through a pointer it
-returns, a generic helper, a store inside a loop, or a producer function whose own local dies
-when it returns; possibly by way of a local struct, filled by a helper, through a pointer to it or
-by copying another. Other actions keep the reference in something that dies with the local, or
-read a target after a call that overwrites the stack (fz_smash).
+and s (struct FzS { s: string }). Each action stores a reference to a local or to a temporary
+(&x, a slice of an array, a part of a struct, directly or behind a call's pointer) into one of
+them, along one of several paths: an assignment, a field store, a helper that stores through its
+parameter, through a local alias of it, through a pointer it returns, a generic helper, a store
+inside a loop, or a producer function whose own local dies when it returns; possibly by way of a
+local struct, filled by a helper, through a pointer to it or by copying another. Other actions
+keep the reference in something that dies with the local, or read a target after a call that
+overwrites the stack (fz_smash).
 
 Ground truth comes from the model, not from running the program:
   ESCAPE  some store puts a reference into a target that outlives the local (an inner block's
@@ -34,6 +35,8 @@ HELPERS = {
     "fz_copy_s": "fn fz_copy_s(o: *mut FzS, v: *FzS) { o.s = v.s; }",
     "fz_get": "fn fz_get(h: *FzB) -> *u8 { return h.v; }",
     "fz_get_s": "fn fz_get_s(h: *FzS) -> string { return h.s; }",
+    "fz_mk": "fn fz_mk(v: u8) -> FzC { return FzC { x: v, a: [v, v] }; }",
+    "fz_id": "fn fz_id(c: *mut FzC) -> *mut FzC { return c; }",
     "fz_put_nested": "fn fz_put_nested(n: *mut FzN, v: *u8) { n.b.v = v; }",
     "fz_smash": "fn fz_smash() -> u64 {\n    let mut junk: [512]u8 = [0];\n    let mut i: usize = 0;\n    let mut sum: u64 = 0;\n    while i < 512 {\n        junk[i] = 238;\n        sum = sum + junk[i].as(u64);\n        i = i + 1;\n    }\n    return sum;\n}",
 }
@@ -109,11 +112,20 @@ class Gen:
         v = self.rng.randrange(3, 200)
         return v, str(v)
 
-    def local(self, k, tgt, v):
-        """(declaration, reference) of local k holding v."""
-        if tgt == "s":
-            return "let a%d: [2]u8 = [%d, %d];" % (k, v, v), "a%d[0..2]" % k
-        return "let x%d: u8 = %d;" % (k, v), "&x%d" % k
+    def local(self, k, tgt, v, temporary=True):
+        """(declaration, reference) of local k holding v, or of a temporary made from it, which
+        lives as long as the block."""
+        way = self.rng.random()
+        if way < 0.5 or (way >= 0.75 and not temporary):
+            if tgt == "s":
+                return "let a%d: [2]u8 = [%d, %d];" % (k, v, v), "a%d[0..2]" % k
+            return "let x%d: u8 = %d;" % (k, v), "&x%d" % k
+        part = "%s.a[0..2]" if tgt == "s" else self.rng.choice(["&%s.x", "&%s.a[1]"])
+        if way < 0.75:
+            place = self.rng.choice(["fz_id(&mut c%d)", "(&mut c%d)", "(*fz_id(&mut c%d))"]) % k
+            return "let mut c%d: FzC = fz_mk(%d);" % (k, v), part % place
+        temp = self.rng.choice(["fz_mk(x%d)", "FzC { x: x%d, a: [x%d, x%d] }"])
+        return "let x%d: u8 = %d;" % (k, v), part % (temp % ((k,) * temp.count("%")))
 
     def through(self, tgt, ref):
         """(lines, reference): ref, or the same reference read back from a local struct that a
@@ -174,12 +186,13 @@ class Gen:
         return "if %s { %s; }" % (cond, kind), cond == "true", kind == "break"
 
     def loop_same_scope(self):
-        """A local of main stored in a loop that may be left before the store, or after it."""
+        """A local of main (a temporary would be the loop's) stored in a loop that may be left
+        before the store, or after it."""
         k = self.fresh()
         tgt = self.rng.choice(TARGETS)
         path = self.rng.choice(PATHS[tgt])
         v, shown = self.value(tgt)
-        decl, ref = self.local(k, tgt, v)
+        decl, ref = self.local(k, tgt, v, temporary=False)
         n = self.rng.choice([0, 1, 2])
         line, taken, _ = self.loop_exit()
         store = store_line(tgt, path, ref, False, k)
@@ -312,7 +325,8 @@ def render(acts):
         for f in a.funcs:
             used.update(helpers_of(f))
             funcs.append(f)
-    out = ["struct FzB { v: *u8 }", "struct FzS { s: string }", "struct FzN { b: *mut FzB }", ""]
+    out = ["struct FzB { v: *u8 }", "struct FzS { s: string }", "struct FzN { b: *mut FzB }",
+           "struct FzC { x: u8, a: [2]u8 }", ""]
     for name in HELPERS:
         if name in used:
             out += [HELPERS[name], ""]
