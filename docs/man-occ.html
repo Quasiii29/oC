@@ -104,7 +104,7 @@
 |  [Input .oc Files]                                                                |
 |          |                                                                        |
 |          v                                                                        |
-|  [ModuleLoader]  ---> Recursive import resolution, 128-module cycle deduplication |
+|  [ModuleLoader]  ---> Recursive import resolution, cycle deduplication            |
 |          |                                                                        |
 |          v                                                                        |
 |  [Lexer]         ---> 25 Keywords, radices (0x, 0b), floats, 10-prec tokens       |
@@ -131,7 +131,7 @@
         </p>
         <ol>
           <li>
-            <strong>Module Ingestion &amp; Deduplication:</strong> Starting at the root compilation unit, <code>ModuleLoader</code> scans top-level <code>import</code> statements, resolves relative paths, and maintains a 128-entry visited registry to prevent circular imports or redundant parsing.
+            <strong>Module Ingestion &amp; Deduplication:</strong> Starting at the root compilation unit, <code>ModuleLoader</code> scans top-level <code>import</code> statements, resolves relative paths, and maintains a registry of loaded files to prevent circular imports or redundant parsing.
           </li>
           <li>
             <strong>Lexical &amp; Syntactic Analysis:</strong> The Pratt parser creates a structured AST rooted at <code>NODE_PROGRAM</code>, holding function declarations, struct definitions, and typed expressions. All allocations occur inside a 64 MiB regional bump arena without heap fragmentation.
@@ -455,6 +455,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>64 copies of file descriptors live at once in one function (variables or struct fields holding a descriptor that another variable also holds).</li>
           <li>Loops nested 64 deep in one function.</li>
           <li>1024 instantiations of generic functions and structs in a program.</li>
+          <li>1024 source files in a program, imported standard-library modules included.</li>
           <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, and 64 MiB for the syntax tree of the whole program (with the runtime modules the native backend adds, in the order of 130,000 short statements).</li>
         </ul>
       </section>

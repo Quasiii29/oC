@@ -61,8 +61,8 @@ struct AstNode {
 // line is a line of that combined text; this map turns it back into a file and a line in it.
 struct SourceMap {
     count: usize,
-    first_line: [128]u32, // line of the combined source where file i starts
-    path: [128]string,
+    first_line: [1024]u32, // line of the combined source where file i starts
+    path: [1024]string,
 }
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.
