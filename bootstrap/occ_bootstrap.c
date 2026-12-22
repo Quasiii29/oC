@@ -476,9 +476,6 @@ static const size_t NG_RA_SLOTS__oc = 4096;
 static const size_t NG_INLINE_NODES__oc = 24;
 static const size_t NG_INLINE_NODES_FLAT__oc = 8;
 static const size_t NG_INLINE_RETS__oc = 256;
-static const size_t NG_STRUCT_CAP__oc = 512;
-static const size_t NG_FIELD_CAP__oc = 8192;
-static const size_t NG_CONST_CAP__oc = 2048;
 static const size_t NG_NN_CAP__oc = 64;
 static const size_t NG_BREAK_CAP__oc = 65536;
 static const size_t NG_IMP_EXIT_PROCESS__oc = 0;
@@ -518,9 +515,10 @@ typedef struct AstNode__oc AstNode__oc;
 typedef struct SourceMap__oc SourceMap__oc;
 typedef struct __Slice__PmutAstNode __Slice__PmutAstNode;
 typedef struct DeclIndex__oc DeclIndex__oc;
+typedef struct __Slice__u32 __Slice__u32;
+typedef struct RowIndex__oc RowIndex__oc;
 typedef struct Parser__oc Parser__oc;
 typedef struct __Slice__string __Slice__string;
-typedef struct __Slice__u32 __Slice__u32;
 typedef struct __Slice__i8 __Slice__i8;
 typedef struct __Slice__bool __Slice__bool;
 typedef struct FnEffects__oc FnEffects__oc;
@@ -549,6 +547,7 @@ typedef struct __Slice__MemDecl __Slice__MemDecl;
 typedef struct MemCtx__oc MemCtx__oc;
 typedef struct MemPlace__oc MemPlace__oc;
 typedef struct PlaceInfo__oc PlaceInfo__oc;
+typedef struct __Slice__Token __Slice__Token;
 typedef struct Generics__oc Generics__oc;
 typedef struct GArgs__oc GArgs__oc;
 typedef struct GBind__oc GBind__oc;
@@ -576,6 +575,7 @@ typedef struct __ErrorUnion__PmutAstNode__u32 __ErrorUnion__PmutAstNode__u32;
 typedef struct __ErrorUnion____Slice__PmutAstNode__u32 __ErrorUnion____Slice__PmutAstNode__u32;
 typedef struct __Slice__FdState __Slice__FdState;
 typedef struct __ErrorUnion__PmutFnEffects__u32 __ErrorUnion__PmutFnEffects__u32;
+typedef struct __ErrorUnion____Slice__u32__u32 __ErrorUnion____Slice__u32__u32;
 typedef struct __ErrorUnion____Slice__CfgBlock__u32 __ErrorUnion____Slice__CfgBlock__u32;
 typedef struct __ErrorUnion____Slice__CfgOp__u32 __ErrorUnion____Slice__CfgOp__u32;
 typedef struct __ErrorUnion____Slice__i32__u32 __ErrorUnion____Slice__i32__u32;
@@ -583,11 +583,11 @@ typedef struct __ErrorUnion____Slice__FdState__u32 __ErrorUnion____Slice__FdStat
 typedef struct __ErrorUnion____Slice__bool__u32 __ErrorUnion____Slice__bool__u32;
 typedef struct __ErrorUnion____Slice__u64__u32 __ErrorUnion____Slice__u64__u32;
 typedef struct __ErrorUnion____Slice__i16__u32 __ErrorUnion____Slice__i16__u32;
-typedef struct __ErrorUnion____Slice__u32__u32 __ErrorUnion____Slice__u32__u32;
 typedef struct __ErrorUnion____Slice__MemDecl__u32 __ErrorUnion____Slice__MemDecl__u32;
 typedef struct __ErrorUnion____Slice__u16__u32 __ErrorUnion____Slice__u16__u32;
 typedef struct __ErrorUnion____Slice__i8__u32 __ErrorUnion____Slice__i8__u32;
 typedef struct __ErrorUnion____Slice__usize__u32 __ErrorUnion____Slice__usize__u32;
+typedef struct __ErrorUnion____Slice__Token__u32 __ErrorUnion____Slice__Token__u32;
 
 struct Arena {
     size_t offset__0;
@@ -680,6 +680,16 @@ struct DeclIndex__oc {
     size_t cap__0;
 };
 
+struct __Slice__u32 {
+    uint32_t* ptr;
+    size_t len;
+};
+
+struct RowIndex__oc {
+    __Slice__u32 slots__0;
+    size_t cap__0;
+};
+
 struct Parser__oc {
     Lexer__oc lex__0;
     Token__oc current__0;
@@ -696,11 +706,6 @@ struct Parser__oc {
 
 struct __Slice__string {
     oc_string* ptr;
-    size_t len;
-};
-
-struct __Slice__u32 {
-    uint32_t* ptr;
     size_t len;
 };
 
@@ -1013,13 +1018,21 @@ struct PlaceInfo__oc {
     int32_t root_idx__0;
 };
 
+struct __Slice__Token {
+    Token__oc* ptr;
+    size_t len;
+};
+
 struct Generics__oc {
     AstNode__oc* tmpl__0;
-    oc_string inst_name__0[1024];
-    oc_string inst_tmpl__0[1024];
-    oc_string inst_args__0[1024];
-    Token__oc inst_site__0[1024];
+    __Slice__string inst_name__0;
+    __Slice__string inst_tmpl__0;
+    __Slice__string inst_args__0;
+    __Slice__Token inst_site__0;
+    __Slice__u32 inst_depth__0;
     size_t inst_count__0;
+    RowIndex__oc inst_index__0;
+    uint32_t depth__0;
     Arena* arena__0;
     SourceMap__oc* m__0;
     AstNode__oc* root__0;
@@ -1053,7 +1066,7 @@ struct Errs__oc {
     oc_string sym_types__0[512];
     size_t sym_count__0;
     AstNode__oc* pre__0;
-    DeclIndex__oc fns__0;
+    DeclIndex__oc decls__0;
 };
 
 struct StmtList__oc {
@@ -1134,8 +1147,7 @@ struct NativeGen__oc {
     __Slice__bool fn_has_offset__0;
     size_t fn_count__0;
     size_t fn_cap__0;
-    __Slice__u32 fn_index__0;
-    size_t fn_index_cap__0;
+    RowIndex__oc fn_index__0;
     DeclIndex__oc decls__0;
     __Slice__string ra_keys__0;
     __Slice__u64 ra_uses__0;
@@ -1193,8 +1205,9 @@ struct NativeGen__oc {
     __Slice__string struct_names__0;
     __Slice__i32 struct_sizes__0;
     __Slice__i32 struct_aligns__0;
+    __Slice__usize struct_first__0;
     size_t struct_count__0;
-    __Slice__string field_struct__0;
+    RowIndex__oc struct_index__0;
     __Slice__string field_names__0;
     __Slice__i32 field_offsets__0;
     __Slice__string field_types__0;
@@ -1213,6 +1226,7 @@ struct NativeGen__oc {
     __Slice__u64 const_vals__0;
     __Slice__PmutAstNode const_inits__0;
     size_t const_count__0;
+    RowIndex__oc const_index__0;
     int32_t loop_depth__0;
     __Slice__usize break_patches__0;
     size_t break_count__0;
@@ -1331,6 +1345,11 @@ struct __ErrorUnion__PmutFnEffects__u32 {
     FnEffects__oc* value__0;
 };
 
+struct __ErrorUnion____Slice__u32__u32 {
+    uint64_t code__0;
+    __Slice__u32 value__0;
+};
+
 struct __ErrorUnion____Slice__CfgBlock__u32 {
     uint64_t code__0;
     __Slice__CfgBlock value__0;
@@ -1366,11 +1385,6 @@ struct __ErrorUnion____Slice__i16__u32 {
     __Slice__i16 value__0;
 };
 
-struct __ErrorUnion____Slice__u32__u32 {
-    uint64_t code__0;
-    __Slice__u32 value__0;
-};
-
 struct __ErrorUnion____Slice__MemDecl__u32 {
     uint64_t code__0;
     __Slice__MemDecl value__0;
@@ -1389,6 +1403,11 @@ struct __ErrorUnion____Slice__i8__u32 {
 struct __ErrorUnion____Slice__usize__u32 {
     uint64_t code__0;
     __Slice__usize value__0;
+};
+
+struct __ErrorUnion____Slice__Token__u32 {
+    uint64_t code__0;
+    __Slice__Token value__0;
 };
 
 size_t arg_count(void);
@@ -1540,6 +1559,9 @@ DeclIndex__oc decl_index_init__oc(Arena* a__0, size_t n__0);
 void decl_index_add__oc(DeclIndex__oc* ix__0, AstNode__oc* d__0);
 DeclIndex__oc decl_index_build__oc(Arena* a__0, AstNode__oc* root__0);
 AstNode__oc* find_decl__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, oc_string name__0, uint32_t tag__0);
+RowIndex__oc row_index_init__oc(Arena* a__0, size_t n__0);
+void row_index_add__oc(RowIndex__oc* ix__0, oc_string name__0, size_t row__0);
+int32_t row_index_find__oc(RowIndex__oc* ix__0, __Slice__string names__0, oc_string name__0);
 AstNode__oc* find_fn_def__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, oc_string name__0);
 void print_str_raw__oc(oc_string s__0);
 void print_u32_raw__oc(uint32_t n__0);
@@ -1700,7 +1722,6 @@ bool validator_check_field__oc(Validator__oc* v__0, AstNode__oc* expr__0);
 oc_string validator_field_type__oc(Validator__oc* v__0, oc_string s_name__0, oc_string f_name__0);
 oc_string validator_stack_place_type__oc(Validator__oc* v__0, AstNode__oc* expr__0);
 oc_string strip_ptr_type__oc(oc_string t__0);
-AstNode__oc* program_find_global__oc(AstNode__oc* program__0, oc_string name__0);
 AstNode__oc* program_find_fn__oc(AstNode__oc* program__0, oc_string name__0);
 AstNode__oc* validator_find_decl__oc(Validator__oc* v__0, oc_string name__0, uint32_t tag__0);
 AstNode__oc* validator_find_fn__oc(Validator__oc* v__0, oc_string name__0);
@@ -1943,7 +1964,7 @@ bool validate_stmt__oc(Validator__oc* v__0, AstNode__oc* stmt__0);
 bool validate_function__oc(AstNode__oc* f__0, FnEffects__oc* fx__0, AstNode__oc* program__0, Arena* arena__0, SourceMap__oc* m__0, Generics__oc* g__0, Arena* scratch__0);
 bool bind_free_ints__oc(Validator__oc* v__0, AstNode__oc* n__0);
 bool check_main_signature__oc(SourceMap__oc* m__0, AstNode__oc* f__0);
-bool check_const_decl__oc(AstNode__oc* root__0, SourceMap__oc* m__0, AstNode__oc* k__0);
+bool check_const_decl__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, SourceMap__oc* m__0, AstNode__oc* k__0);
 bool check_const_value__oc(SourceMap__oc* m__0, AstNode__oc* k__0);
 bool fold_const_cast__oc(SourceMap__oc* m__0, AstNode__oc* k__0);
 AstNode__oc* fold_cast_literal__oc(SourceMap__oc* m__0, AstNode__oc* k__0, AstNode__oc* e__0);
@@ -1953,6 +1974,7 @@ bool summarize_function__oc(FnEffects__oc* fx__0, size_t slot__0, AstNode__oc* f
 bool validate_program__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m__0, Generics__oc* g__0);
 oc_string gx_done__oc(StrBuf sb__0);
 void gx_err__oc(Generics__oc* g__0, Token__oc tok__0, oc_string msg__0, oc_string name__0);
+int32_t gx_find_inst__oc(Generics__oc* g__0, oc_string name__0);
 oc_string gx_canon__oc(Generics__oc* g__0, oc_string t__0);
 GArgs__oc gx_split_arena__oc(Arena* arena__0, oc_string text__0);
 GArgs__oc gx_split__oc(Generics__oc* g__0, oc_string text__0);
@@ -2038,7 +2060,7 @@ AstNode__oc* dz_stmt__oc(Errs__oc* e__0, AstNode__oc* s__0);
 AstNode__oc* dz_stmts__oc(Errs__oc* e__0, AstNode__oc* first__0);
 oc_string dz_type__oc(Errs__oc* e__0, oc_string t__0);
 void order_structs__oc(AstNode__oc* root__0, Arena* arena__0);
-void order_struct_visit__oc(__Slice__PmutAstNode structs__0, __Slice__i8 state__0, size_t n__0, size_t at__0, __Slice__PmutAstNode sorted__0, size_t* done__0);
+void order_struct_visit__oc(__Slice__PmutAstNode structs__0, __Slice__string names__0, RowIndex__oc* by_name__0, __Slice__i8 state__0, size_t at__0, __Slice__PmutAstNode sorted__0, size_t* done__0);
 oc_string dz_slice_types__oc(Errs__oc* e__0, oc_string t__0);
 bool dz_is_slice_type__oc(oc_string t__0);
 oc_string dz_elem_type__oc(oc_string t__0);
@@ -2150,7 +2172,6 @@ int32_t ng_find_field_offset__oc(NativeGen__oc* ng__0, oc_string s_name__0, oc_s
 oc_string ng_find_field_type__oc(NativeGen__oc* ng__0, oc_string s_name__0, oc_string f_name__0);
 int32_t ng_scalar_width__oc(oc_string t__0);
 int32_t ng_field_width__oc(NativeGen__oc* ng__0, oc_string s_name__0, oc_string f_name__0);
-void ng_index_fn__oc(NativeGen__oc* ng__0, size_t row__0);
 int32_t ng_fn_row__oc(NativeGen__oc* ng__0, oc_string name__0, bool need_offset__0);
 oc_string ng_find_fn_ret_type__oc(NativeGen__oc* ng__0, oc_string fn_name__0);
 oc_string ng_strip_ptr_type__oc(oc_string t__0);
@@ -2378,6 +2399,7 @@ MutBytes bytes_from_array__64(__typeof__(uint8_t[64])* arr__0);
 MutBytes bytes_from_array__4096(__typeof__(uint8_t[4096])* arr__0);
 __ErrorUnion__PmutAstNode__u32 arena_try_new__AstNode(Arena* arena__0);
 __ErrorUnion____Slice__PmutAstNode__u32 arena_try_slice__PmutAstNode(Arena* arena__0, size_t count__0);
+__Slice__u32 arena_slice__u32(Arena* arena__0, size_t count__0);
 __Slice__CfgBlock arena_slice__CfgBlock(Arena* arena__0, size_t count__0);
 __Slice__CfgOp arena_slice__CfgOp(Arena* arena__0, size_t count__0);
 __Slice__i32 arena_slice__i32(Arena* arena__0, size_t count__0);
@@ -2385,7 +2407,6 @@ __Slice__FdState arena_slice__FdState(Arena* arena__0, size_t count__0);
 __Slice__bool arena_slice__bool(Arena* arena__0, size_t count__0);
 __Slice__u64 arena_slice__u64(Arena* arena__0, size_t count__0);
 __Slice__i16 arena_slice__i16(Arena* arena__0, size_t count__0);
-__Slice__u32 arena_slice__u32(Arena* arena__0, size_t count__0);
 __Slice__MemDecl arena_slice__MemDecl(Arena* arena__0, size_t count__0);
 __Slice__u16 arena_slice__u16(Arena* arena__0, size_t count__0);
 __ErrorUnion__PmutFnEffects__u32 arena_try_new__FnEffects(Arena* arena__0);
@@ -2396,6 +2417,8 @@ __Slice__usize ng_doubled__usize__oc(Arena* a__0, __Slice__usize full__0);
 __Slice__string ng_doubled__string__oc(Arena* a__0, __Slice__string full__0);
 __Slice__bool ng_doubled__bool__oc(Arena* a__0, __Slice__bool full__0);
 MutBytes bytes_from_array__16(__typeof__(uint8_t[16])* arr__0);
+__Slice__Token arena_slice__Token(Arena* arena__0, size_t count__0);
+__ErrorUnion____Slice__u32__u32 arena_try_slice__u32(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__CfgBlock__u32 arena_try_slice__CfgBlock(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__CfgOp__u32 arena_try_slice__CfgOp(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__i32__u32 arena_try_slice__i32(Arena* arena__0, size_t count__0);
@@ -2403,11 +2426,11 @@ __ErrorUnion____Slice__FdState__u32 arena_try_slice__FdState(Arena* arena__0, si
 __ErrorUnion____Slice__bool__u32 arena_try_slice__bool(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__u64__u32 arena_try_slice__u64(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__i16__u32 arena_try_slice__i16(Arena* arena__0, size_t count__0);
-__ErrorUnion____Slice__u32__u32 arena_try_slice__u32(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__MemDecl__u32 arena_try_slice__MemDecl(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__u16__u32 arena_try_slice__u16(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__i8__u32 arena_try_slice__i8(Arena* arena__0, size_t count__0);
 __ErrorUnion____Slice__usize__u32 arena_try_slice__usize(Arena* arena__0, size_t count__0);
+__ErrorUnion____Slice__Token__u32 arena_try_slice__Token(Arena* arena__0, size_t count__0);
 
 size_t arg_count(void) {
     int32_t n__0 = ((int32_t)0);
@@ -5229,6 +5252,30 @@ AstNode__oc* find_decl__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, oc_string 
     return ((AstNode__oc*)(0));
 }
 
+RowIndex__oc row_index_init__oc(Arena* a__0, size_t n__0) {
+    return (RowIndex__oc){ .slots__0 = arena_slice__u32(a__0, __OC_ADD(__OC_MUL(n__0, ((size_t)2)), ((size_t)1))), .cap__0 = __OC_ADD(__OC_MUL(n__0, ((size_t)2)), ((size_t)1)) };
+}
+
+void row_index_add__oc(RowIndex__oc* ix__0, oc_string name__0, size_t row__0) {
+    size_t h__0 = decl_slot__oc(name__0, ((__oc_notnull(ix__0))->cap__0));
+    while (__OC_SEQ(__OC_AT((((((__oc_notnull(ix__0))->slots__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ix__0))->slots__0)).len)))), !=, ((uint32_t)0))) {
+    h__0 = __OC_MOD(__OC_ADD(h__0, ((size_t)1)), ((__oc_notnull(ix__0))->cap__0));
+    }
+    __OC_AT((((((__oc_notnull(ix__0))->slots__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ix__0))->slots__0)).len)))) = ({ __auto_type _v = (__OC_ADD(row__0, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; });
+}
+
+int32_t row_index_find__oc(RowIndex__oc* ix__0, __Slice__string names__0, oc_string name__0) {
+    size_t h__0 = decl_slot__oc(name__0, ((__oc_notnull(ix__0))->cap__0));
+    while (__OC_SEQ(__OC_AT((((((__oc_notnull(ix__0))->slots__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ix__0))->slots__0)).len)))), !=, ((uint32_t)0))) {
+    uint32_t r__0 = __OC_SUB(__OC_AT((((((__oc_notnull(ix__0))->slots__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ix__0))->slots__0)).len)))), ((uint32_t)1));
+    if (str_eq(__OC_AT((((names__0).ptr)), (__oc_bound(({ __auto_type _v = (r__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((names__0).len)))), name__0)) {
+    return ({ __auto_type _v = (r__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
+    }
+    h__0 = __OC_MOD(__OC_ADD(h__0, ((size_t)1)), ((__oc_notnull(ix__0))->cap__0));
+    }
+    return ((int32_t)(-(int64_t)1));
+}
+
 AstNode__oc* find_fn_def__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, oc_string name__0) {
     if (__OC_SEQ(((ix__0).cap__0), ==, ((size_t)0))) {
     AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
@@ -6241,7 +6288,7 @@ AstNode__oc* parse_expr__oc(Parser__oc* p__0, uint32_t min_prec__0) {
     else {
     Token__oc op_tok__0 = ((__oc_notnull(p__0))->current__0);
     parser_advance__oc(p__0);
-    bool __oc_discard_3543_17 = parse_deeper__oc(p__0);
+    bool __oc_discard_3572_17 = parse_deeper__oc(p__0);
     AstNode__oc* right__0 = parse_expr__oc(p__0, __OC_ADD(prec__0, ((uint32_t)1)));
     AstNode__oc* bin__0 = ast_alloc_node__oc(((__oc_notnull(p__0))->arena__0), NODE_BINARY__oc, op_tok__0);
     ((__oc_notnull(bin__0))->left__0) = left__0;
@@ -9443,19 +9490,6 @@ oc_string strip_ptr_type__oc(oc_string t__0) {
     return __oc_slice_str(t__0, 1, ((t__0).len));
 }
 
-AstNode__oc* program_find_global__oc(AstNode__oc* program__0, oc_string name__0) {
-    AstNode__oc* d__0 = ((__oc_notnull(program__0))->left__0);
-    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_LET__oc)) {
-    if (str_eq(((((__oc_notnull(d__0))->tok__0)).slice__0), name__0)) {
-    return d__0;
-    }
-    }
-    d__0 = ((__oc_notnull(d__0))->next__0);
-    }
-    return ((AstNode__oc*)(0));
-}
-
 AstNode__oc* program_find_fn__oc(AstNode__oc* program__0, oc_string name__0) {
     AstNode__oc* decl__0 = ((__oc_notnull(program__0))->left__0);
     while (__OC_SEQ(decl__0, !=, ((AstNode__oc*)(0)))) {
@@ -9839,13 +9873,13 @@ bool is_known_type__oc(DeclIndex__oc ix__0, AstNode__oc* program__0, oc_string t
 void report_unknown_type__oc(SourceMap__oc* m__0, Generics__oc* g__0, int32_t inst__0, Token__oc tok__0, oc_string t__0) {
     if (__OC_SEQ(inst__0, >=, ((int32_t)0))) {
     size_t i__0 = ({ __auto_type _v = (inst__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
-    print_src_loc__oc(m__0, __OC_AT((((__oc_notnull(g__0))->inst_site__0)), (i__0)));
+    print_src_loc__oc(m__0, __OC_AT((((((__oc_notnull(g__0))->inst_site__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(g__0))->inst_site__0)).len)))));
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("error: unknown type '"), .len = sizeof("error: unknown type '") - 1 });
     print_str_raw__oc(t__0);
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("' (in "), .len = sizeof("' (in ") - 1 });
-    print_str_raw__oc(__OC_AT((((__oc_notnull(g__0))->inst_tmpl__0)), (i__0)));
+    print_str_raw__oc(__OC_AT((((((__oc_notnull(g__0))->inst_tmpl__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(g__0))->inst_tmpl__0)).len)))));
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 });
-    print_str_raw__oc(__OC_AT((((__oc_notnull(g__0))->inst_args__0)), (i__0)));
+    print_str_raw__oc(__OC_AT((((((__oc_notnull(g__0))->inst_args__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(g__0))->inst_args__0)).len)))));
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(">)\012"), .len = sizeof(">)\012") - 1 });
     return;
     }
@@ -9859,15 +9893,7 @@ bool check_program_types__oc(AstNode__oc* program__0, SourceMap__oc* m__0, Gener
     bool ok__0 = true;
     AstNode__oc* d__0 = ((__oc_notnull(program__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    int32_t inst__0 = ((int32_t)(-(int64_t)1));
-    size_t gi__0 = ((size_t)0);
-    while (__OC_SEQ(gi__0, <, ((__oc_notnull(g__0))->inst_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(g__0))->inst_name__0)), (gi__0)), ((((__oc_notnull(d__0))->tok__0)).slice__0))) {
-    inst__0 = ({ __auto_type _v = (gi__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
-    break;
-    }
-    gi__0 = __OC_ADD(gi__0, ((size_t)1));
-    }
+    int32_t inst__0 = gx_find_inst__oc(g__0, ((((__oc_notnull(d__0))->tok__0)).slice__0));
     if ((!check_node_types__oc(program__0, m__0, g__0, inst__0, d__0))) {
     ok__0 = false;
     }
@@ -10336,20 +10362,18 @@ void validator_print_instance__oc(Validator__oc* v__0) {
     if (__OC_SEQ(((__oc_notnull(v__0))->gen__0), ==, ((Generics__oc*)(0)))) {
     return;
     }
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_name__0)), (i__0)), ((__oc_notnull(v__0))->fn_name__0))) {
-    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(" (in "), .len = sizeof(" (in ") - 1 });
-    print_str_raw__oc(__OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)), (i__0)));
-    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 });
-    print_str_raw__oc(__OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_args__0)), (i__0)));
-    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(">, instantiated at "), .len = sizeof(">, instantiated at ") - 1 });
-    print_src_pos__oc(((__oc_notnull(v__0))->srcmap__0), __OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_site__0)), (i__0)));
-    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
+    int32_t row__0 = gx_find_inst__oc(((__oc_notnull(v__0))->gen__0), ((__oc_notnull(v__0))->fn_name__0));
+    if (__OC_SEQ(row__0, <, ((int32_t)0))) {
     return;
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
+    size_t i__0 = ({ __auto_type _v = (row__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(" (in "), .len = sizeof(" (in ") - 1 });
+    print_str_raw__oc(__OC_AT((((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)).len)))));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 });
+    print_str_raw__oc(__OC_AT((((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_args__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_args__0)).len)))));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(">, instantiated at "), .len = sizeof(">, instantiated at ") - 1 });
+    print_src_pos__oc(((__oc_notnull(v__0))->srcmap__0), __OC_AT((((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_site__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_site__0)).len)))));
+    print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)(")"), .len = sizeof(")") - 1 });
 }
 
 bool validator_check_operands__oc(Validator__oc* v__0, AstNode__oc* expr__0) {
@@ -13854,7 +13878,7 @@ bool taint_join_edge__oc(int32_t succ__0, TaintWork__oc* work__0, __Slice__bool 
     __OC_AT((((in_path__0).ptr)), (__oc_bound(__OC_ADD(base__0, i__0), ((in_path__0).len)))) = __OC_AT((((((__oc_notnull(work__0))->path__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(work__0))->path__0)).len))));
     i__0 = __OC_ADD(i__0, ((size_t)1));
     }
-    bool __oc_discard_9949_13 = pt_join__oc((&(((__oc_notnull(work__0))->pt__0))), u__0);
+    bool __oc_discard_9957_13 = pt_join__oc((&(((__oc_notnull(work__0))->pt__0))), u__0);
     __OC_AT((((in_san__0).ptr)), (__oc_bound(u__0, ((in_san__0).len)))) = ((__oc_notnull(work__0))->san__0);
     __OC_AT((((has_in__0).ptr)), (__oc_bound(u__0, ((has_in__0).len)))) = true;
     __OC_AT((((dirty__0).ptr)), (__oc_bound(u__0, ((dirty__0).len)))) = true;
@@ -13958,7 +13982,7 @@ bool check_taint_cfg_in__oc(AstNode__oc* f__0, Cfg__oc* cfg__0, FnEffects__oc* f
     size_t oi__0 = ({ __auto_type _v = (((blk__0).op_start__0)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend__0 = __OC_ADD(oi__0, ({ __auto_type _v = (((blk__0).op_count__0)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi__0, <, oend__0)) {
-    bool __oc_discard_10071_25 = taint_exec_op__oc((&(ctx__0)), (&(work__0)), __OC_AT((((((__oc_notnull(cfg__0))->ops__0)).ptr)), (__oc_bound(oi__0, ((((__oc_notnull(cfg__0))->ops__0)).len)))));
+    bool __oc_discard_10079_25 = taint_exec_op__oc((&(ctx__0)), (&(work__0)), __OC_AT((((((__oc_notnull(cfg__0))->ops__0)).ptr)), (__oc_bound(oi__0, ((((__oc_notnull(cfg__0))->ops__0)).len)))));
     oi__0 = __OC_ADD(oi__0, ((size_t)1));
     }
     if (__OC_SEQ(((blk__0).succ0__0), >=, ((int32_t)0))) {
@@ -14496,7 +14520,7 @@ void mem_expr_arena_borrow_or__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNod
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur__0))->tag__0), ==, NODE_CALL__oc)) {
-    bool __oc_discard_10565_17 = mem_arena_source_or__oc(ctx__0, st__0, cur__0, out__0);
+    bool __oc_discard_10573_17 = mem_arena_source_or__oc(ctx__0, st__0, cur__0, out__0);
     AstNode__oc* a__0 = ((__oc_notnull(cur__0))->left__0);
     size_t ai__0 = ((size_t)0);
     while (__OC_SEQ(a__0, !=, ((AstNode__oc*)(0)))) {
@@ -16692,7 +16716,7 @@ bool mem_join_edge__oc(int32_t succ__0, MemWork__oc* work__0, __Slice__bool has_
     __OC_AT((((in_aref__0).ptr)), (__oc_bound(__OC_ADD(rb__0, k__0), ((in_aref__0).len)))) = __OC_AT((((((__oc_notnull(work__0))->arena_ref__0)).ptr)), (__oc_bound(k__0, ((((__oc_notnull(work__0))->arena_ref__0)).len))));
     k__0 = __OC_ADD(k__0, ((size_t)1));
     }
-    bool __oc_discard_12335_13 = pt_join__oc((&(((__oc_notnull(work__0))->points__0))), u__0);
+    bool __oc_discard_12343_13 = pt_join__oc((&(((__oc_notnull(work__0))->points__0))), u__0);
     __OC_AT((((has_in__0).ptr)), (__oc_bound(u__0, ((has_in__0).len)))) = true;
     __OC_AT((((dirty__0).ptr)), (__oc_bound(u__0, ((dirty__0).len)))) = true;
     return true;
@@ -17024,7 +17048,7 @@ bool check_mem_cfg_in__oc(AstNode__oc* f__0, Cfg__oc* cfg__0, FnEffects__oc* fx_
     size_t oi__0 = ({ __auto_type _v = (((blk__0).op_start__0)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     size_t oend__0 = __OC_ADD(oi__0, ({ __auto_type _v = (((blk__0).op_count__0)); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }));
     while (__OC_SEQ(oi__0, <, oend__0)) {
-    bool __oc_discard_12644_25 = mem_exec_op__oc((&(ctx__0)), (&(work__0)), oi__0, __OC_AT((((((__oc_notnull(cfg__0))->ops__0)).ptr)), (__oc_bound(oi__0, ((((__oc_notnull(cfg__0))->ops__0)).len)))));
+    bool __oc_discard_12652_25 = mem_exec_op__oc((&(ctx__0)), (&(work__0)), oi__0, __OC_AT((((((__oc_notnull(cfg__0))->ops__0)).ptr)), (__oc_bound(oi__0, ((((__oc_notnull(cfg__0))->ops__0)).len)))));
     oi__0 = __OC_ADD(oi__0, ((size_t)1));
     }
     if (__OC_SEQ(((blk__0).succ0__0), >=, ((int32_t)0))) {
@@ -17514,13 +17538,9 @@ bool check_expr_use_node__oc(Validator__oc* v__0, AstNode__oc* expr__0) {
     }
     }
     oc_string called__0 = ((((__oc_notnull(expr__0))->tok__0)).slice__0);
-    size_t gi__0 = ((size_t)0);
-    while (__OC_SEQ(gi__0, <, ((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_name__0)), (gi__0)), called__0)) {
-    called__0 = __OC_AT((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)), (gi__0));
-    break;
-    }
-    gi__0 = __OC_ADD(gi__0, ((size_t)1));
+    int32_t inst__0 = gx_find_inst__oc(((__oc_notnull(v__0))->gen__0), called__0);
+    if (__OC_SEQ(inst__0, >=, ((int32_t)0))) {
+    called__0 = __OC_AT((((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)).ptr)), (__oc_bound(({ __auto_type _v = (inst__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(((__oc_notnull(v__0))->gen__0)))->inst_tmpl__0)).len))));
     }
     bool hidden__0 = __OC_SEQ(validator_find_var__oc(v__0, called__0), >=, ((int32_t)0));
     if (str_eq(called__0, ((__oc_notnull(v__0))->initializing_var__0))) {
@@ -17769,7 +17789,7 @@ bool check_expr_use_node__oc(Validator__oc* v__0, AstNode__oc* expr__0) {
     }
     }
     oc_string root__0 = fx_root_name__oc(((__oc_notnull(expr__0))->left__0));
-    if (((__OC_SEQ(((root__0).len), >, ((size_t)0)) && __OC_SEQ(validator_find_var__oc(v__0, root__0), <, ((int32_t)0))) && __OC_SEQ(program_find_global__oc(((__oc_notnull(v__0))->program__0), root__0), !=, ((AstNode__oc*)(0))))) {
+    if (((__OC_SEQ(((root__0).len), >, ((size_t)0)) && __OC_SEQ(validator_find_var__oc(v__0, root__0), <, ((int32_t)0))) && __OC_SEQ(validator_find_decl__oc(v__0, root__0, NODE_LET__oc), !=, ((AstNode__oc*)(0))))) {
     print_src_loc__oc(((__oc_notnull(v__0))->srcmap__0), ((__oc_notnull(expr__0))->tok__0));
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("error: a top-level constant has no address; copy '"), .len = sizeof("error: a top-level constant has no address; copy '") - 1 });
     print_str_raw__oc(root__0);
@@ -18022,7 +18042,7 @@ bool validate_assign__oc(Validator__oc* v__0, AstNode__oc* stmt__0) {
     }
     else {
     int32_t lhs_idx__0 = validator_find_var__oc(v__0, ((((__oc_notnull(((__oc_notnull(stmt__0))->left__0)))->tok__0)).slice__0));
-    if ((__OC_SEQ(lhs_idx__0, <, ((int32_t)0)) && __OC_SEQ(program_find_global__oc(((__oc_notnull(v__0))->program__0), ((((__oc_notnull(((__oc_notnull(stmt__0))->left__0)))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0))))) {
+    if ((__OC_SEQ(lhs_idx__0, <, ((int32_t)0)) && __OC_SEQ(validator_find_decl__oc(v__0, ((((__oc_notnull(((__oc_notnull(stmt__0))->left__0)))->tok__0)).slice__0), NODE_LET__oc), !=, ((AstNode__oc*)(0))))) {
     print_src_loc__oc(((__oc_notnull(v__0))->srcmap__0), ((__oc_notnull(stmt__0))->tok__0));
     print_str_raw__oc((oc_string){ .ptr = (const uint8_t*)("error: cannot assign to top-level constant '"), .len = sizeof("error: cannot assign to top-level constant '") - 1 });
     print_str_raw__oc(((((__oc_notnull(((__oc_notnull(stmt__0))->left__0)))->tok__0)).slice__0));
@@ -18336,18 +18356,14 @@ bool check_main_signature__oc(SourceMap__oc* m__0, AstNode__oc* f__0) {
     return false;
 }
 
-bool check_const_decl__oc(AstNode__oc* root__0, SourceMap__oc* m__0, AstNode__oc* k__0) {
+bool check_const_decl__oc(DeclIndex__oc ix__0, AstNode__oc* root__0, SourceMap__oc* m__0, AstNode__oc* k__0) {
     oc_string t__0 = ((__oc_notnull(k__0))->type_name__0);
     oc_string what__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     if (starts_with(t__0, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 })) {
     what__0 = (oc_string){ .ptr = (const uint8_t*)("an array"), .len = sizeof("an array") - 1 };
     }
-    AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
-    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    if ((__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_STRUCT_DECL__oc) && str_eq(((((__oc_notnull(d__0))->tok__0)).slice__0), t__0))) {
+    if (__OC_SEQ(find_decl__oc(ix__0, root__0, t__0, NODE_STRUCT_DECL__oc), !=, ((AstNode__oc*)(0)))) {
     what__0 = (oc_string){ .ptr = (const uint8_t*)("a struct"), .len = sizeof("a struct") - 1 };
-    }
-    d__0 = ((__oc_notnull(d__0))->next__0);
     }
     if ((__OC_SEQ(((what__0).len), ==, ((size_t)0)) && (!is_const_literal__oc(((__oc_notnull(k__0))->left__0))))) {
     what__0 = (oc_string){ .ptr = (const uint8_t*)("a computed value"), .len = sizeof("a computed value") - 1 };
@@ -18557,7 +18573,7 @@ bool validate_program__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* 
     }
     }
     if (__OC_SEQ(((__oc_notnull(top__0))->tag__0), ==, NODE_LET__oc)) {
-    if ((!check_const_decl__oc(root__0, m__0, top__0))) {
+    if ((!check_const_decl__oc(((__oc_notnull(g__0))->decls__0), root__0, m__0, top__0))) {
     return false;
     }
     if (__OC_SEQ(((((__oc_notnull(top__0))->type_name__0)).len), ==, ((size_t)0))) {
@@ -18748,6 +18764,10 @@ void gx_err__oc(Generics__oc* g__0, Token__oc tok__0, oc_string msg__0, oc_strin
     ((__oc_notnull(g__0))->ok__0) = false;
 }
 
+int32_t gx_find_inst__oc(Generics__oc* g__0, oc_string name__0) {
+    return row_index_find__oc((&(((__oc_notnull(g__0))->inst_index__0))), ((__oc_notnull(g__0))->inst_name__0), name__0);
+}
+
 oc_string gx_canon__oc(Generics__oc* g__0, oc_string t__0) {
     return canon_type__oc(((__oc_notnull(g__0))->arena__0), t__0);
 }
@@ -18853,6 +18873,9 @@ oc_string gx_join__oc(Generics__oc* g__0, GArgs__oc args__0) {
 }
 
 AstNode__oc* gx_template__oc(Generics__oc* g__0, oc_string name__0) {
+    if (__OC_SEQ(((((__oc_notnull(g__0))->decls__0)).cap__0), >, ((size_t)0))) {
+    return find_decl__oc(((__oc_notnull(g__0))->decls__0), ((__oc_notnull(g__0))->root__0), name__0, NODE_GENERIC__oc);
+    }
     AstNode__oc* t__0 = ((__oc_notnull(g__0))->tmpl__0);
     while (__OC_SEQ(t__0, !=, ((AstNode__oc*)(0)))) {
     if (str_eq(((((__oc_notnull(t__0))->tok__0)).slice__0), name__0)) {
@@ -18973,6 +18996,7 @@ void gx_append__oc(Generics__oc* g__0, AstNode__oc* d__0) {
     ((__oc_notnull(((__oc_notnull(g__0))->last__0)))->next__0) = d__0;
     }
     ((__oc_notnull(g__0))->last__0) = d__0;
+    decl_index_add__oc((&(((__oc_notnull(g__0))->decls__0))), d__0);
 }
 
 oc_string gx_instantiate__oc(Generics__oc* g__0, AstNode__oc* t__0, GArgs__oc args__0, Token__oc site__0) {
@@ -19002,15 +19026,11 @@ oc_string gx_instantiate__oc(Generics__oc* g__0, AstNode__oc* t__0, GArgs__oc ar
     }
     }
     oc_string name__0 = gx_mangled__oc(g__0, ((((__oc_notnull(t__0))->tok__0)).slice__0), args__0);
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(g__0))->inst_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(g__0))->inst_name__0)), (i__0)), name__0)) {
+    if (__OC_SEQ(gx_find_inst__oc(g__0, name__0), >=, ((int32_t)0))) {
     return name__0;
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    if (__OC_SEQ(((__oc_notnull(g__0))->inst_count__0), >=, ((size_t)1024))) {
-    gx_err__oc(g__0, site__0, (oc_string){ .ptr = (const uint8_t*)("too many generic instantiations (1024); is a generic instantiating itself with ever larger types\077 "), .len = sizeof("too many generic instantiations (1024); is a generic instantiating itself with ever larger types\077 ") - 1 }, ((((__oc_notnull(t__0))->tok__0)).slice__0));
+    if (((__OC_SEQ(((__oc_notnull(g__0))->depth__0), >=, ((uint32_t)64)) || __OC_SEQ(((name__0).len), >, ((size_t)65536))) || __OC_SEQ(((__oc_notnull(g__0))->inst_count__0), >=, ((((__oc_notnull(g__0))->inst_name__0)).len)))) {
+    gx_err__oc(g__0, site__0, (oc_string){ .ptr = (const uint8_t*)("too many generic instantiations; is a generic instantiating itself with ever larger types\077 "), .len = sizeof("too many generic instantiations; is a generic instantiating itself with ever larger types\077 ") - 1 }, ((((__oc_notnull(t__0))->tok__0)).slice__0));
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
     AstNode__oc* p__0 = ((__oc_notnull(t__0))->left__0);
@@ -19038,10 +19058,12 @@ oc_string gx_instantiate__oc(Generics__oc* g__0, AstNode__oc* t__0, GArgs__oc ar
     p__0 = ((__oc_notnull(p__0))->next__0);
     k__0 = __OC_ADD(k__0, ((size_t)1));
     }
-    __OC_AT((((__oc_notnull(g__0))->inst_name__0)), (((__oc_notnull(g__0))->inst_count__0))) = name__0;
-    __OC_AT((((__oc_notnull(g__0))->inst_tmpl__0)), (((__oc_notnull(g__0))->inst_count__0))) = ((((__oc_notnull(t__0))->tok__0)).slice__0);
-    __OC_AT((((__oc_notnull(g__0))->inst_args__0)), (((__oc_notnull(g__0))->inst_count__0))) = gx_join__oc(g__0, args__0);
-    __OC_AT((((__oc_notnull(g__0))->inst_site__0)), (((__oc_notnull(g__0))->inst_count__0))) = site__0;
+    __OC_AT((((((__oc_notnull(g__0))->inst_name__0)).ptr)), (__oc_bound(((__oc_notnull(g__0))->inst_count__0), ((((__oc_notnull(g__0))->inst_name__0)).len)))) = name__0;
+    __OC_AT((((((__oc_notnull(g__0))->inst_tmpl__0)).ptr)), (__oc_bound(((__oc_notnull(g__0))->inst_count__0), ((((__oc_notnull(g__0))->inst_tmpl__0)).len)))) = ((((__oc_notnull(t__0))->tok__0)).slice__0);
+    __OC_AT((((((__oc_notnull(g__0))->inst_args__0)).ptr)), (__oc_bound(((__oc_notnull(g__0))->inst_count__0), ((((__oc_notnull(g__0))->inst_args__0)).len)))) = gx_join__oc(g__0, args__0);
+    __OC_AT((((((__oc_notnull(g__0))->inst_site__0)).ptr)), (__oc_bound(((__oc_notnull(g__0))->inst_count__0), ((((__oc_notnull(g__0))->inst_site__0)).len)))) = site__0;
+    __OC_AT((((((__oc_notnull(g__0))->inst_depth__0)).ptr)), (__oc_bound(((__oc_notnull(g__0))->inst_count__0), ((((__oc_notnull(g__0))->inst_depth__0)).len)))) = __OC_ADD(((__oc_notnull(g__0))->depth__0), ((uint32_t)1));
+    row_index_add__oc((&(((__oc_notnull(g__0))->inst_index__0))), name__0, ((__oc_notnull(g__0))->inst_count__0));
     ((__oc_notnull(g__0))->inst_count__0) = __OC_ADD(((__oc_notnull(g__0))->inst_count__0), ((size_t)1));
     AstNode__oc* copy__0 = gx_clone__oc(g__0, ((__oc_notnull(t__0))->right__0));
     ((__oc_notnull(copy__0))->next__0) = ((AstNode__oc*)(0));
@@ -19211,14 +19233,16 @@ bool gx_unify__oc(Generics__oc* g__0, AstNode__oc* params__0, oc_string pat__0, 
     }
     int64_t lt__0 = find(pat__0, (oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 });
     if (__OC_SEQ(lt__0, >, ((int64_t)0))) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(g__0))->inst_count__0))) {
-    if (str_eq(__OC_AT((((__oc_notnull(g__0))->inst_name__0)), (i__0)), con__0)) {
-    if ((!str_eq(__OC_AT((((__oc_notnull(g__0))->inst_tmpl__0)), (i__0)), __oc_slice_str(pat__0, 0, ({ __auto_type _v = (lt__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }))))) {
+    int32_t row__0 = gx_find_inst__oc(g__0, con__0);
+    if (__OC_SEQ(row__0, <, ((int32_t)0))) {
+    return false;
+    }
+    size_t i__0 = ({ __auto_type _v = (row__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    if ((!str_eq(__OC_AT((((((__oc_notnull(g__0))->inst_tmpl__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(g__0))->inst_tmpl__0)).len)))), __oc_slice_str(pat__0, 0, ({ __auto_type _v = (lt__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }))))) {
     return false;
     }
     GArgs__oc pa__0 = gx_split__oc(g__0, __oc_slice_str(pat__0, __OC_ADD(({ __auto_type _v = (lt__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1)), __OC_SUB(((pat__0).len), ((size_t)1))));
-    GArgs__oc ca__0 = gx_split__oc(g__0, __OC_AT((((__oc_notnull(g__0))->inst_args__0)), (i__0)));
+    GArgs__oc ca__0 = gx_split__oc(g__0, __OC_AT((((((__oc_notnull(g__0))->inst_args__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(g__0))->inst_args__0)).len)))));
     if (__OC_SEQ(((pa__0).n__0), !=, ((ca__0).n__0))) {
     return false;
     }
@@ -19230,10 +19254,6 @@ bool gx_unify__oc(Generics__oc* g__0, AstNode__oc* params__0, oc_string pat__0, 
     j__0 = __OC_ADD(j__0, ((size_t)1));
     }
     return true;
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    return false;
     }
     return str_eq(pat__0, con__0);
 }
@@ -19458,13 +19478,22 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     ((__oc_notnull(g__0))->m__0) = m__0;
     ((__oc_notnull(g__0))->root__0) = root__0;
     ((__oc_notnull(g__0))->ok__0) = true;
-    AstNode__oc* first_tmpl__0 = ((AstNode__oc*)(0));
-    AstNode__oc* prev__0 = ((AstNode__oc*)(0));
+    size_t n__0 = ((((__oc_notnull(g__0))->inst_name__0)).len);
     AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
+    n__0 = __OC_ADD(n__0, ((size_t)1));
+    d__0 = ((__oc_notnull(d__0))->next__0);
+    }
+    ((__oc_notnull(g__0))->decls__0) = decl_index_init__oc(arena__0, n__0);
+    AstNode__oc* first_tmpl__0 = ((AstNode__oc*)(0));
+    AstNode__oc* prev__0 = ((AstNode__oc*)(0));
+    d__0 = ((__oc_notnull(root__0))->left__0);
+    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
     AstNode__oc* nxt__0 = ((__oc_notnull(d__0))->next__0);
+    bool twice__0 = (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_GENERIC__oc) && __OC_SEQ(gx_template__oc(g__0, ((((__oc_notnull(d__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0))));
+    decl_index_add__oc((&(((__oc_notnull(g__0))->decls__0))), d__0);
     if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_GENERIC__oc)) {
-    if (__OC_SEQ(gx_template__oc(g__0, ((((__oc_notnull(d__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0)))) {
+    if (twice__0) {
     gx_err__oc(g__0, ((__oc_notnull(d__0))->tok__0), (oc_string){ .ptr = (const uint8_t*)("generic defined twice: "), .len = sizeof("generic defined twice: ") - 1 }, ((((__oc_notnull(d__0))->tok__0)).slice__0));
     }
     else {
@@ -19487,7 +19516,7 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     ((__oc_notnull(g__0))->last__0) = prev__0;
     AstNode__oc* t__0 = ((__oc_notnull(g__0))->tmpl__0);
     while (__OC_SEQ(t__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(program_find_fn__oc(root__0, ((((__oc_notnull(t__0))->tok__0)).slice__0)), !=, ((AstNode__oc*)(0)))) {
+    if (__OC_SEQ(find_decl__oc(((__oc_notnull(g__0))->decls__0), root__0, ((((__oc_notnull(t__0))->tok__0)).slice__0), NODE_FN__oc), !=, ((AstNode__oc*)(0)))) {
     gx_err__oc(g__0, ((__oc_notnull(t__0))->tok__0), (oc_string){ .ptr = (const uint8_t*)("a generic and an ordinary function share the name "), .len = sizeof("a generic and an ordinary function share the name ") - 1 }, ((((__oc_notnull(t__0))->tok__0)).slice__0));
     }
     t__0 = ((__oc_notnull(t__0))->next__0);
@@ -19495,6 +19524,11 @@ bool expand_generics__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m
     Validator__oc v__0 = (Validator__oc){ .fx__0 = ((FnEffects__oc*)(0)), .program__0 = root__0, .ret_type__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .vars__0 = { (VarInfo__oc){ .name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .type_name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .scope_depth__0 = ((uint32_t)0), .is_stack_local__0 = false, .is_mut__0 = false } }, .vars_count__0 = ((size_t)0), .scope_depth__0 = ((uint32_t)1), .has_error__0 = false, .initializing_var__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .srcmap__0 = m__0, .fn_name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .gen__0 = g__0, .arena__0 = ((__oc_notnull(g__0))->arena__0), .fn_slot__0 = ((int32_t)(-(int64_t)1)), .param_count__0 = ((size_t)0), .std_fn__0 = false, .stmt_expr__0 = ((AstNode__oc*)(0)), .unsafe_depth__0 = ((uint32_t)0) };
     d__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
+    ((__oc_notnull(g__0))->depth__0) = ((uint32_t)0);
+    int32_t inst__0 = gx_find_inst__oc(g__0, ((((__oc_notnull(d__0))->tok__0)).slice__0));
+    if (__OC_SEQ(inst__0, >=, ((int32_t)0))) {
+    ((__oc_notnull(g__0))->depth__0) = __OC_AT((((((__oc_notnull(g__0))->inst_depth__0)).ptr)), (__oc_bound(({ __auto_type _v = (inst__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(g__0))->inst_depth__0)).len))));
+    }
     if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
     AstNode__oc* f__0 = ((__oc_notnull(d__0))->left__0);
     while (__OC_SEQ(f__0, !=, ((AstNode__oc*)(0)))) {
@@ -19535,6 +19569,9 @@ void dz_err__oc(Errs__oc* e__0, Token__oc tok__0, oc_string msg__0, oc_string na
 }
 
 AstNode__oc* dz_enum__oc(Errs__oc* e__0, oc_string name__0) {
+    if (__OC_SEQ(((((__oc_notnull(e__0))->decls__0)).cap__0), >, ((size_t)0))) {
+    return find_decl__oc(((__oc_notnull(e__0))->decls__0), ((__oc_notnull(e__0))->root__0), name__0, NODE_ENUM__oc);
+    }
     AstNode__oc* en__0 = ((__oc_notnull(e__0))->enums__0);
     while (__OC_SEQ(en__0, !=, ((AstNode__oc*)(0)))) {
     if (str_eq(((((__oc_notnull(en__0))->tok__0)).slice__0), name__0)) {
@@ -19617,26 +19654,18 @@ oc_string dz_type_of__oc(Errs__oc* e__0, AstNode__oc* x__0) {
     return dz_sym__oc(e__0, ((((__oc_notnull(x__0))->tok__0)).slice__0));
     }
     if (__OC_SEQ(((__oc_notnull(x__0))->tag__0), ==, NODE_CALL__oc)) {
-    AstNode__oc* f__0 = program_find_fn__oc(((__oc_notnull(e__0))->root__0), ((((__oc_notnull(x__0))->tok__0)).slice__0));
-    if (__OC_SEQ(f__0, !=, ((AstNode__oc*)(0)))) {
+    AstNode__oc* f__0 = dz_find_fn__oc(e__0, ((((__oc_notnull(x__0))->tok__0)).slice__0));
+    if (__OC_SEQ(f__0, ==, ((AstNode__oc*)(0)))) {
+    return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    AstNode__oc* g__0 = find_decl__oc(((__oc_notnull(e__0))->decls__0), ((__oc_notnull(e__0))->root__0), ((((__oc_notnull(x__0))->tok__0)).slice__0), NODE_GENERIC__oc);
+    if (__OC_SEQ(g__0, ==, ((AstNode__oc*)(0)))) {
     return ((__oc_notnull(f__0))->type_name__0);
     }
-    if (__OC_SEQ(((((__oc_notnull(x__0))->type_name__0)).len), >, ((size_t)0))) {
-    AstNode__oc* d__0 = ((__oc_notnull(((__oc_notnull(e__0))->root__0)))->left__0);
-    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_GENERIC__oc)) {
-    if (__OC_SEQ(((__oc_notnull(d__0))->right__0), !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(((__oc_notnull(d__0))->right__0)))->tag__0), ==, NODE_FN__oc)) {
-    if (str_eq(((((__oc_notnull(d__0))->tok__0)).slice__0), ((((__oc_notnull(x__0))->tok__0)).slice__0))) {
-    return ({ __auto_type __oc_arg99_0 = (((__oc_notnull(e__0))->arena__0)); __auto_type __oc_arg99_1 = (((__oc_notnull(((__oc_notnull(d__0))->right__0)))->type_name__0)); __auto_type __oc_arg99_2 = (((__oc_notnull(d__0))->left__0)); __auto_type __oc_arg99_3 = (gx_split_arena__oc(((__oc_notnull(e__0))->arena__0), ((__oc_notnull(x__0))->type_name__0))); gx_subst_arena__oc(__oc_arg99_0, __oc_arg99_1, __oc_arg99_2, __oc_arg99_3); });
-    }
-    }
-    }
-    }
-    d__0 = ((__oc_notnull(d__0))->next__0);
-    }
-    }
+    if (__OC_SEQ(((((__oc_notnull(x__0))->type_name__0)).len), ==, ((size_t)0))) {
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
+    }
+    return ({ __auto_type __oc_arg99_0 = (((__oc_notnull(e__0))->arena__0)); __auto_type __oc_arg99_1 = (((__oc_notnull(f__0))->type_name__0)); __auto_type __oc_arg99_2 = (((__oc_notnull(g__0))->left__0)); __auto_type __oc_arg99_3 = (gx_split_arena__oc(((__oc_notnull(e__0))->arena__0), ((__oc_notnull(x__0))->type_name__0))); gx_subst_arena__oc(__oc_arg99_0, __oc_arg99_1, __oc_arg99_2, __oc_arg99_3); });
     }
     if (__OC_SEQ(((__oc_notnull(x__0))->tag__0), ==, NODE_FIELD_ACCESS__oc)) {
     if (__OC_SEQ(((__oc_notnull(x__0))->left__0), !=, ((AstNode__oc*)(0)))) {
@@ -19668,10 +19697,8 @@ oc_string dz_type_of__oc(Errs__oc* e__0, AstNode__oc* x__0) {
     return ({ __auto_type __oc_arg100_0 = (((__oc_notnull(e__0))->arena__0)); __auto_type __oc_arg100_1 = ((oc_string){ .ptr = (const uint8_t*)("*mut "), .len = sizeof("*mut ") - 1 }); __auto_type __oc_arg100_2 = (trim(__oc_slice_str(st__0, 2, ((st__0).len)))); str_concat(__oc_arg100_0, __oc_arg100_1, __oc_arg100_2); });
     }
     }
-    AstNode__oc* d__0 = ((__oc_notnull(((__oc_notnull(e__0))->root__0)))->left__0);
-    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
-    if (str_eq(((((__oc_notnull(d__0))->tok__0)).slice__0), st__0)) {
+    AstNode__oc* d__0 = find_decl__oc(((__oc_notnull(e__0))->decls__0), ((__oc_notnull(e__0))->root__0), st__0, NODE_STRUCT_DECL__oc);
+    if (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
     AstNode__oc* f__0 = ((__oc_notnull(d__0))->left__0);
     while (__OC_SEQ(f__0, !=, ((AstNode__oc*)(0)))) {
     if (str_eq(((((__oc_notnull(f__0))->tok__0)).slice__0), ((((__oc_notnull(x__0))->tok__0)).slice__0))) {
@@ -19679,9 +19706,6 @@ oc_string dz_type_of__oc(Errs__oc* e__0, AstNode__oc* x__0) {
     }
     f__0 = ((__oc_notnull(f__0))->next__0);
     }
-    }
-    }
-    d__0 = ((__oc_notnull(d__0))->next__0);
     }
     }
     }
@@ -21264,6 +21288,8 @@ void order_structs__oc(AstNode__oc* root__0, Arena* arena__0) {
     __Slice__PmutAstNode structs__0 = arena_slice__PmutAstNode(arena__0, n__0);
     __Slice__PmutAstNode sorted__0 = arena_slice__PmutAstNode(arena__0, n__0);
     __Slice__i8 state__0 = arena_slice__i8(arena__0, n__0);
+    __Slice__string names__0 = arena_slice__string(arena__0, n__0);
+    RowIndex__oc by_name__0 = row_index_init__oc(arena__0, n__0);
     size_t i__0 = ((size_t)0);
     size_t k__0 = ((size_t)0);
     d__0 = ((__oc_notnull(root__0))->left__0);
@@ -21271,7 +21297,8 @@ void order_structs__oc(AstNode__oc* root__0, Arena* arena__0) {
     __OC_AT((((all__0).ptr)), (__oc_bound(i__0, ((all__0).len)))) = d__0;
     if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
     __OC_AT((((structs__0).ptr)), (__oc_bound(k__0, ((structs__0).len)))) = d__0;
-    __OC_AT((((state__0).ptr)), (__oc_bound(k__0, ((state__0).len)))) = ((int8_t)0);
+    __OC_AT((((names__0).ptr)), (__oc_bound(k__0, ((names__0).len)))) = ((((__oc_notnull(d__0))->tok__0)).slice__0);
+    row_index_add__oc((&(by_name__0)), __OC_AT((((names__0).ptr)), (__oc_bound(k__0, ((names__0).len)))), k__0);
     k__0 = __OC_ADD(k__0, ((size_t)1));
     }
     i__0 = __OC_ADD(i__0, ((size_t)1));
@@ -21280,7 +21307,7 @@ void order_structs__oc(AstNode__oc* root__0, Arena* arena__0) {
     size_t done__0 = ((size_t)0);
     k__0 = ((size_t)0);
     while (__OC_SEQ(k__0, <, n__0)) {
-    order_struct_visit__oc(structs__0, state__0, n__0, k__0, sorted__0, (&(done__0)));
+    order_struct_visit__oc(structs__0, names__0, (&(by_name__0)), state__0, k__0, sorted__0, (&(done__0)));
     k__0 = __OC_ADD(k__0, ((size_t)1));
     }
     k__0 = ((size_t)0);
@@ -21301,7 +21328,7 @@ void order_structs__oc(AstNode__oc* root__0, Arena* arena__0) {
     ((__oc_notnull(__OC_AT((((all__0).ptr)), (__oc_bound(__OC_SUB(total__0, ((size_t)1)), ((all__0).len))))))->next__0) = ((AstNode__oc*)(0));
 }
 
-void order_struct_visit__oc(__Slice__PmutAstNode structs__0, __Slice__i8 state__0, size_t n__0, size_t at__0, __Slice__PmutAstNode sorted__0, size_t* done__0) {
+void order_struct_visit__oc(__Slice__PmutAstNode structs__0, __Slice__string names__0, RowIndex__oc* by_name__0, __Slice__i8 state__0, size_t at__0, __Slice__PmutAstNode sorted__0, size_t* done__0) {
     if (__OC_SEQ(__OC_AT((((state__0).ptr)), (__oc_bound(at__0, ((state__0).len)))), !=, ((int8_t)0))) {
     return;
     }
@@ -21316,12 +21343,9 @@ void order_struct_visit__oc(__Slice__PmutAstNode structs__0, __Slice__i8 state__
     }
     t__0 = el__0;
     }
-    size_t j__0 = ((size_t)0);
-    while (__OC_SEQ(j__0, <, n__0)) {
-    if (str_eq(((((__oc_notnull(__OC_AT((((structs__0).ptr)), (__oc_bound(j__0, ((structs__0).len))))))->tok__0)).slice__0), t__0)) {
-    order_struct_visit__oc(structs__0, state__0, n__0, j__0, sorted__0, done__0);
-    }
-    j__0 = __OC_ADD(j__0, ((size_t)1));
+    int32_t held__0 = row_index_find__oc(by_name__0, names__0, t__0);
+    if (__OC_SEQ(held__0, >=, ((int32_t)0))) {
+    order_struct_visit__oc(structs__0, names__0, by_name__0, state__0, ({ __auto_type _v = (held__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), sorted__0, done__0);
     }
     f__0 = ((__oc_notnull(f__0))->next__0);
     }
@@ -21682,7 +21706,7 @@ void dz_types__oc(Errs__oc* e__0, AstNode__oc* n__0) {
 }
 
 AstNode__oc* dz_find_fn__oc(Errs__oc* e__0, oc_string name__0) {
-    return find_decl__oc(((__oc_notnull(e__0))->fns__0), ((__oc_notnull(e__0))->root__0), name__0, NODE_FN__oc);
+    return find_decl__oc(((__oc_notnull(e__0))->decls__0), ((__oc_notnull(e__0))->root__0), name__0, NODE_FN__oc);
 }
 
 bool dz_is_array_type__oc(oc_string t__0) {
@@ -21872,11 +21896,18 @@ void dz_fn__oc(Errs__oc* e__0, AstNode__oc* f__0) {
 }
 
 bool desugar_errors__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m__0) {
-    Errs__oc e__0 = (Errs__oc){ .enums__0 = ((AstNode__oc*)(0)), .arena__0 = arena__0, .m__0 = m__0, .root__0 = root__0, .ok__0 = true, .tmp_n__0 = ((uint32_t)0), .fn_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .syms__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_count__0 = ((size_t)0), .pre__0 = ((AstNode__oc*)(0)), .shared__0 = ((AstNode__oc*)(0)), .fns__0 = decl_index_empty__oc() };
+    Errs__oc e__0 = (Errs__oc){ .enums__0 = ((AstNode__oc*)(0)), .arena__0 = arena__0, .m__0 = m__0, .root__0 = root__0, .ok__0 = true, .tmp_n__0 = ((uint32_t)0), .fn_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .syms__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_types__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .sym_count__0 = ((size_t)0), .pre__0 = ((AstNode__oc*)(0)), .shared__0 = ((AstNode__oc*)(0)), .decls__0 = decl_index_empty__oc() };
+    size_t n_decls__0 = ((size_t)2);
+    AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
+    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
+    n_decls__0 = __OC_ADD(n_decls__0, ((size_t)1));
+    d__0 = ((__oc_notnull(d__0))->next__0);
+    }
+    ((e__0).decls__0) = decl_index_init__oc(arena__0, __OC_MUL(n_decls__0, ((size_t)2)));
     AstNode__oc* first_enum__0 = ((AstNode__oc*)(0));
     AstNode__oc* prev__0 = ((AstNode__oc*)(0));
     AstNode__oc* last__0 = ((AstNode__oc*)(0));
-    AstNode__oc* d__0 = ((__oc_notnull(root__0))->left__0);
+    d__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
     AstNode__oc* nxt__0 = ((__oc_notnull(d__0))->next__0);
     if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_ENUM__oc)) {
@@ -21887,6 +21918,7 @@ bool desugar_errors__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m_
     ((__oc_notnull(d__0))->next__0) = first_enum__0;
     first_enum__0 = d__0;
     ((e__0).enums__0) = d__0;
+    decl_index_add__oc((&(((e__0).decls__0))), d__0);
     }
     if (__OC_SEQ(prev__0, ==, ((AstNode__oc*)(0)))) {
     ((__oc_notnull(root__0))->left__0) = nxt__0;
@@ -21938,21 +21970,12 @@ bool desugar_errors__oc(AstNode__oc* root__0, Arena* arena__0, SourceMap__oc* m_
     else {
     ((__oc_notnull(last__0))->next__0) = tmpl__0;
     }
-    size_t n_fns__0 = ((size_t)0);
     d__0 = ((__oc_notnull(root__0))->left__0);
     while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    n_fns__0 = __OC_ADD(n_fns__0, ((size_t)1));
-    d__0 = ((__oc_notnull(d__0))->next__0);
-    }
-    ((e__0).fns__0) = decl_index_init__oc(arena__0, n_fns__0);
-    d__0 = ((__oc_notnull(root__0))->left__0);
-    while (__OC_SEQ(d__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_FN__oc)) {
-    decl_index_add__oc((&(((e__0).fns__0))), d__0);
-    }
+    decl_index_add__oc((&(((e__0).decls__0))), d__0);
     if (__OC_SEQ(((__oc_notnull(d__0))->tag__0), ==, NODE_GENERIC__oc)) {
     if (__OC_SEQ(((__oc_notnull(((__oc_notnull(d__0))->right__0)))->tag__0), ==, NODE_FN__oc)) {
-    decl_index_add__oc((&(((e__0).fns__0))), ((__oc_notnull(d__0))->right__0));
+    decl_index_add__oc((&(((e__0).decls__0))), ((__oc_notnull(d__0))->right__0));
     }
     }
     d__0 = ((__oc_notnull(d__0))->next__0);
@@ -22028,7 +22051,7 @@ bool buf_grow__oc(CodeBuffer__oc* buf__0) {
     if (__OC_SEQ(((__err71__0).code__0), !=, ((uint64_t)0))) {
     __err72__0 = ((size_t)0);
     }
-    size_t __oc_discard_17109_9 = __err72__0;
+    size_t __oc_discard_17110_9 = __err72__0;
     {
     sys_munmap(((void*)(((((__oc_notnull(buf__0))->buffer__0)).ptr))), ((__oc_notnull(buf__0))->capacity__0));
     }
@@ -25244,14 +25267,11 @@ bool ng_is_var_slice__oc(NativeGen__oc* ng__0, oc_string name__0) {
 }
 
 int32_t ng_struct_raw_size__oc(NativeGen__oc* ng__0, oc_string name__0) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(ng__0))->struct_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->struct_names__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->struct_names__0)).len)))), name__0)) {
-    return __OC_AT((((((__oc_notnull(ng__0))->struct_sizes__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->struct_sizes__0)).len))));
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
+    int32_t i__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->struct_index__0))), ((__oc_notnull(ng__0))->struct_names__0), name__0);
+    if (__OC_SEQ(i__0, <, ((int32_t)0))) {
     return ((int32_t)0);
+    }
+    return __OC_AT((((((__oc_notnull(ng__0))->struct_sizes__0)).ptr)), (__oc_bound(({ __auto_type _v = (i__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(ng__0))->struct_sizes__0)).len))));
 }
 
 int32_t ng_type_size__oc(NativeGen__oc* ng__0, oc_string t__0) {
@@ -25291,12 +25311,9 @@ int32_t ng_type_align__oc(NativeGen__oc* ng__0, oc_string t__0) {
     }
     return ({ __auto_type __oc_arg235_0 = (ng__0); __auto_type __oc_arg235_1 = (ng_parse_array_elem__oc(t__0)); ng_type_align__oc(__oc_arg235_0, __oc_arg235_1); });
     }
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(ng__0))->struct_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->struct_names__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->struct_names__0)).len)))), t__0)) {
-    return __OC_AT((((((__oc_notnull(ng__0))->struct_aligns__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->struct_aligns__0)).len))));
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
+    int32_t i__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->struct_index__0))), ((__oc_notnull(ng__0))->struct_names__0), t__0);
+    if (__OC_SEQ(i__0, >=, ((int32_t)0))) {
+    return __OC_AT((((((__oc_notnull(ng__0))->struct_aligns__0)).ptr)), (__oc_bound(({ __auto_type _v = (i__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(ng__0))->struct_aligns__0)).len))));
     }
     return ng_scalar_width__oc(t__0);
 }
@@ -25306,22 +25323,21 @@ int32_t ng_find_struct_size__oc(NativeGen__oc* ng__0, oc_string name__0) {
 }
 
 int32_t ng_find_field_idx__oc(NativeGen__oc* ng__0, oc_string s_name__0, oc_string f_name__0) {
-    size_t i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(ng__0))->field_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->field_struct__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->field_struct__0)).len)))), s_name__0)) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->field_names__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->field_names__0)).len)))), f_name__0)) {
-    return ({ __auto_type _v = (i__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
+    int32_t s__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->struct_index__0))), ((__oc_notnull(ng__0))->struct_names__0), s_name__0);
+    if (__OC_SEQ(s__0, >=, ((int32_t)0))) {
+    size_t f__0 = __OC_AT((((((__oc_notnull(ng__0))->struct_first__0)).ptr)), (__oc_bound(({ __auto_type _v = (s__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(ng__0))->struct_first__0)).len))));
+    size_t end__0 = ((__oc_notnull(ng__0))->field_count__0);
+    if (__OC_SEQ(__OC_ADD(({ __auto_type _v = (s__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1)), <, ((__oc_notnull(ng__0))->struct_count__0))) {
+    end__0 = __OC_AT((((((__oc_notnull(ng__0))->struct_first__0)).ptr)), (__oc_bound(__OC_ADD(({ __auto_type _v = (s__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((size_t)1)), ((((__oc_notnull(ng__0))->struct_first__0)).len))));
+    }
+    while (__OC_SEQ(f__0, <, end__0)) {
+    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->field_names__0)).ptr)), (__oc_bound(f__0, ((((__oc_notnull(ng__0))->field_names__0)).len)))), f_name__0)) {
+    return ({ __auto_type _v = (f__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
+    }
+    f__0 = __OC_ADD(f__0, ((size_t)1));
     }
     }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
-    i__0 = ((size_t)0);
-    while (__OC_SEQ(i__0, <, ((__oc_notnull(ng__0))->field_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->field_names__0)).ptr)), (__oc_bound(i__0, ((((__oc_notnull(ng__0))->field_names__0)).len)))), f_name__0)) {
-    return ({ __auto_type _v = (i__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
-    }
-    i__0 = __OC_ADD(i__0, ((size_t)1));
-    }
+    ng_fail__oc(ng__0, (oc_string){ .ptr = (const uint8_t*)("native codegen error: internal: a field of an unknown type"), .len = sizeof("native codegen error: internal: a field of an unknown type") - 1 });
     return ((int32_t)(-(int64_t)1));
 }
 
@@ -25401,24 +25417,16 @@ int32_t ng_field_width__oc(NativeGen__oc* ng__0, oc_string s_name__0, oc_string 
     return ng_scalar_width__oc(__OC_AT((((((__oc_notnull(ng__0))->field_types__0)).ptr)), (__oc_bound(({ __auto_type _v = (idx__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(ng__0))->field_types__0)).len)))));
 }
 
-void ng_index_fn__oc(NativeGen__oc* ng__0, size_t row__0) {
-    size_t h__0 = decl_slot__oc(__OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(row__0, ((((__oc_notnull(ng__0))->fn_names__0)).len)))), ((__oc_notnull(ng__0))->fn_index_cap__0));
-    while (__OC_SEQ(__OC_AT((((((__oc_notnull(ng__0))->fn_index__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ng__0))->fn_index__0)).len)))), !=, ((uint32_t)0))) {
-    h__0 = __OC_MOD(__OC_ADD(h__0, ((size_t)1)), ((__oc_notnull(ng__0))->fn_index_cap__0));
-    }
-    __OC_AT((((((__oc_notnull(ng__0))->fn_index__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ng__0))->fn_index__0)).len)))) = ({ __auto_type _v = (__OC_ADD(row__0, ((size_t)1))); if (_v < 0 || (uint64_t)_v > 4294967295ULL) { __oc_panic("invalid unsigned cast"); exit(1); } (uint32_t)_v; });
-}
-
 int32_t ng_fn_row__oc(NativeGen__oc* ng__0, oc_string name__0, bool need_offset__0) {
-    size_t h__0 = decl_slot__oc(name__0, ((__oc_notnull(ng__0))->fn_index_cap__0));
-    while (__OC_SEQ(__OC_AT((((((__oc_notnull(ng__0))->fn_index__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ng__0))->fn_index__0)).len)))), !=, ((uint32_t)0))) {
-    size_t r__0 = ({ __auto_type _v = (__OC_SUB(__OC_AT((((((__oc_notnull(ng__0))->fn_index__0)).ptr)), (__oc_bound(h__0, ((((__oc_notnull(ng__0))->fn_index__0)).len)))), ((uint32_t)1))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
+    size_t h__0 = decl_slot__oc(name__0, ((((__oc_notnull(ng__0))->fn_index__0)).cap__0));
+    while (__OC_SEQ(__OC_AT((((((((__oc_notnull(ng__0))->fn_index__0)).slots__0)).ptr)), (__oc_bound(h__0, ((((((__oc_notnull(ng__0))->fn_index__0)).slots__0)).len)))), !=, ((uint32_t)0))) {
+    size_t r__0 = ({ __auto_type _v = (__OC_SUB(__OC_AT((((((((__oc_notnull(ng__0))->fn_index__0)).slots__0)).ptr)), (__oc_bound(h__0, ((((((__oc_notnull(ng__0))->fn_index__0)).slots__0)).len)))), ((uint32_t)1))); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(r__0, ((((__oc_notnull(ng__0))->fn_names__0)).len)))), name__0)) {
     if (((!need_offset__0) || __OC_AT((((((__oc_notnull(ng__0))->fn_has_offset__0)).ptr)), (__oc_bound(r__0, ((((__oc_notnull(ng__0))->fn_has_offset__0)).len)))))) {
     return ({ __auto_type _v = (r__0); if ((_v < 0 && (int64_t)_v < -2147483648LL) || (!(_v < 0) && (uint64_t)_v > 2147483647ULL)) { __oc_panic("invalid signed cast"); exit(1); } (int32_t)_v; });
     }
     }
-    h__0 = __OC_MOD(__OC_ADD(h__0, ((size_t)1)), ((__oc_notnull(ng__0))->fn_index_cap__0));
+    h__0 = __OC_MOD(__OC_ADD(h__0, ((size_t)1)), ((((__oc_notnull(ng__0))->fn_index__0)).cap__0));
     }
     return ((int32_t)(-(int64_t)1));
 }
@@ -25827,12 +25835,9 @@ oc_string ng_expr_type__oc(NativeGen__oc* ng__0, AstNode__oc* expr__0) {
     if (__OC_SEQ(ng_find_var_idx__oc(ng__0, ((((__oc_notnull(expr__0))->tok__0)).slice__0)), >=, ((int32_t)0))) {
     return ng_find_var_type__oc(ng__0, ((((__oc_notnull(expr__0))->tok__0)).slice__0));
     }
-    size_t ci__0 = ((size_t)0);
-    while (__OC_SEQ(ci__0, <, ((__oc_notnull(ng__0))->const_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->const_names__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_names__0)).len)))), ((((__oc_notnull(expr__0))->tok__0)).slice__0))) {
-    return __OC_AT((((((__oc_notnull(ng__0))->const_types__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_types__0)).len))));
-    }
-    ci__0 = __OC_ADD(ci__0, ((size_t)1));
+    int32_t ci__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->const_index__0))), ((__oc_notnull(ng__0))->const_names__0), ((((__oc_notnull(expr__0))->tok__0)).slice__0));
+    if (__OC_SEQ(ci__0, >=, ((int32_t)0))) {
+    return __OC_AT((((((__oc_notnull(ng__0))->const_types__0)).ptr)), (__oc_bound(({ __auto_type _v = (ci__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; }), ((((__oc_notnull(ng__0))->const_types__0)).len))));
     }
     return (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     }
@@ -26321,9 +26326,11 @@ int32_t ng_ra_slot__oc(NativeGen__oc* ng__0, oc_string name__0) {
 }
 
 bool ng_const_ident__oc(NativeGen__oc* ng__0, oc_string name__0, uint64_t* out__0) {
-    size_t ci__0 = ((size_t)0);
-    while (__OC_SEQ(ci__0, <, ((__oc_notnull(ng__0))->const_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->const_names__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_names__0)).len)))), name__0)) {
+    int32_t row__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->const_index__0))), ((__oc_notnull(ng__0))->const_names__0), name__0);
+    if (__OC_SEQ(row__0, <, ((int32_t)0))) {
+    return false;
+    }
+    size_t ci__0 = ({ __auto_type _v = (row__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     oc_string t__0 = __OC_AT((((((__oc_notnull(ng__0))->const_types__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_types__0)).len))));
     AstNode__oc* init__0 = __OC_AT((((((__oc_notnull(ng__0))->const_inits__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_inits__0)).len))));
     bool lit__0 = ((__OC_SEQ(((__oc_notnull(init__0))->tag__0), ==, NODE_INT__oc) || __OC_SEQ(((__oc_notnull(init__0))->tag__0), ==, NODE_BOOL__oc)) || ((__OC_SEQ(((__oc_notnull(init__0))->tag__0), ==, NODE_UNARY__oc) && __OC_SEQ(((__oc_notnull(init__0))->left__0), !=, ((AstNode__oc*)(0)))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(init__0))->left__0)))->tag__0), ==, NODE_INT__oc)));
@@ -26332,10 +26339,6 @@ bool ng_const_ident__oc(NativeGen__oc* ng__0, oc_string name__0, uint64_t* out__
     }
     (*(__oc_notnull(out__0))) = __OC_AT((((((__oc_notnull(ng__0))->const_vals__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_vals__0)).len))));
     return true;
-    }
-    ci__0 = __OC_ADD(ci__0, ((size_t)1));
-    }
-    return false;
 }
 
 bool ng_const_int__oc(NativeGen__oc* ng__0, AstNode__oc* e__0, uint64_t* out__0) {
@@ -27944,7 +27947,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_22041_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_22012_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -29272,17 +29275,15 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     ng_emit_disp_load_rax__oc(code__0, off__0);
     return;
     }
-    size_t ci__0 = ((size_t)0);
-    while (__OC_SEQ(ci__0, <, ((__oc_notnull(ng__0))->const_count__0))) {
-    if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->const_names__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_names__0)).len)))), ((((__oc_notnull(expr__0))->tok__0)).slice__0))) {
+    int32_t row__0 = row_index_find__oc((&(((__oc_notnull(ng__0))->const_index__0))), ((__oc_notnull(ng__0))->const_names__0), ((((__oc_notnull(expr__0))->tok__0)).slice__0));
+    if (__OC_SEQ(row__0, >=, ((int32_t)0))) {
+    size_t ci__0 = ({ __auto_type _v = (row__0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (size_t)_v; });
     if (str_eq(__OC_AT((((((__oc_notnull(ng__0))->const_types__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_types__0)).len)))), (oc_string){ .ptr = (const uint8_t*)("string"), .len = sizeof("string") - 1 })) {
     ng_emit_expr__oc(ng__0, code__0, data__0, __OC_AT((((((__oc_notnull(ng__0))->const_inits__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_inits__0)).len)))));
     return;
     }
     ng_emit_imm__oc(code__0, __OC_AT((((((__oc_notnull(ng__0))->const_vals__0)).ptr)), (__oc_bound(ci__0, ((((__oc_notnull(ng__0))->const_vals__0)).len)))), ((uint8_t)0));
     return;
-    }
-    ci__0 = __OC_ADD(ci__0, ((size_t)1));
     }
     return;
     }
@@ -31399,7 +31400,7 @@ void ng_define_helper__oc(NativeGen__oc* ng__0, oc_string name__0, size_t off__0
     __OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_names__0)).len)))) = name__0;
     __OC_AT((((((__oc_notnull(ng__0))->fn_has_offset__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_has_offset__0)).len)))) = true;
     __OC_AT((((((__oc_notnull(ng__0))->fn_offsets__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_offsets__0)).len)))) = off__0;
-    ng_index_fn__oc(ng__0, ((__oc_notnull(ng__0))->fn_count__0));
+    row_index_add__oc((&(((__oc_notnull(ng__0))->fn_index__0))), __OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_names__0)).len)))), ((__oc_notnull(ng__0))->fn_count__0));
     ((__oc_notnull(ng__0))->fn_count__0) = __OC_ADD(((__oc_notnull(ng__0))->fn_count__0), ((size_t)1));
     }
     else {
@@ -31886,16 +31887,30 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     Arena fix_arena__0 = arena_init(__OC_ADD(((size_t)100663296), __OC_MUL(src_len__0, ((size_t)60))));
     size_t fn_cap__0 = ((size_t)256);
     size_t n_decls__0 = ((size_t)0);
-    AstNode__oc* fn_scan__0 = ((__oc_notnull(root__0))->left__0);
-    while (__OC_SEQ(fn_scan__0, !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(fn_scan__0))->tag__0), ==, NODE_FN__oc)) {
+    size_t n_structs__0 = ((size_t)0);
+    size_t n_fields__0 = ((size_t)0);
+    size_t n_consts__0 = ((size_t)0);
+    AstNode__oc* count__0 = ((__oc_notnull(root__0))->left__0);
+    while (__OC_SEQ(count__0, !=, ((AstNode__oc*)(0)))) {
+    if (__OC_SEQ(((__oc_notnull(count__0))->tag__0), ==, NODE_FN__oc)) {
     fn_cap__0 = __OC_ADD(fn_cap__0, ((size_t)1));
     }
-    n_decls__0 = __OC_ADD(n_decls__0, ((size_t)1));
-    fn_scan__0 = ((__oc_notnull(fn_scan__0))->next__0);
+    if (__OC_SEQ(((__oc_notnull(count__0))->tag__0), ==, NODE_LET__oc)) {
+    n_consts__0 = __OC_ADD(n_consts__0, ((size_t)1));
     }
-    Arena ng_arena__0 = arena_init(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)33554432), __OC_MUL(fn_cap__0, ((size_t)64))), __OC_MUL(n_decls__0, ((size_t)16))), ((size_t)64)));
-    NativeGen__oc ng_state__0 = (NativeGen__oc){ .fn_names__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_offsets__0 = arena_slice__usize((&(ng_arena__0)), fn_cap__0), .fn_ret_types__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_has_offset__0 = arena_slice__bool((&(ng_arena__0)), fn_cap__0), .fn_count__0 = ((size_t)0), .fn_cap__0 = fn_cap__0, .fn_index__0 = arena_slice__u32((&(ng_arena__0)), __OC_ADD(__OC_MUL(fn_cap__0, ((size_t)2)), ((size_t)1))), .fn_index_cap__0 = __OC_ADD(__OC_MUL(fn_cap__0, ((size_t)2)), ((size_t)1)), .decls__0 = decl_index_build__oc((&(ng_arena__0)), root__0), .jump_if__0 = false, .jump_when__0 = false, .jump_patch__0 = ((size_t)0), .fix_arena__0 = (&(fix_arena__0)), .fixup_offsets__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .fixup_names__0 = arena_slice__string((&(fix_arena__0)), fix_cap__0), .fixup_is_6byte__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .fixup_count__0 = ((size_t)0), .fixup_cap__0 = fix_cap__0, .data_reloc_code__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_data__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_is_bss__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .data_reloc_count__0 = ((size_t)0), .data_reloc_cap__0 = fix_cap__0, .var_names__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_offsets__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_is_slice__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_types__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_active__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_scope__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_arr_len__0 = arena_slice__usize((&(ng_arena__0)), NG_VAR_CAP__oc), .var_reg__0 = arena_slice__i8((&(ng_arena__0)), NG_VAR_CAP__oc), .param_in_reg__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .ra_keys__0 = arena_slice__string((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_uses__0 = arena_slice__u64((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_decls__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_addr__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_ok__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_filled__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_fill_count__0 = ((size_t)0), .ra_full__0 = false, .ra_names__0 = arena_slice__string((&(ng_arena__0)), NG_RA_REGS__oc), .ra_regs__0 = arena_slice__i8((&(ng_arena__0)), NG_RA_REGS__oc), .ra_save__0 = arena_slice__i32((&(ng_arena__0)), NG_RA_REGS__oc), .ra_count__0 = ((size_t)0), .ra_leaf__0 = true, .var_floor__0 = ((size_t)0), .inline_depth__0 = ((size_t)0), .inline_rets__0 = arena_slice__usize((&(ng_arena__0)), NG_INLINE_RETS__oc), .inline_ret_count__0 = ((size_t)0), .nn_names__0 = arena_slice__string((&(ng_arena__0)), NG_NN_CAP__oc), .nn_alive__0 = arena_slice__bool((&(ng_arena__0)), NG_NN_CAP__oc), .nn_count__0 = ((size_t)0), .nn_floor__0 = ((size_t)0), .bc_ok__0 = false, .bc_idx__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .bc_str__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .var_count__0 = ((size_t)0), .curr_off__0 = ((int32_t)0), .low_off__0 = ((int32_t)0), .stmt_off__0 = ((int32_t)0), .scope_depth__0 = ((int32_t)0), .sret_off__0 = ((int32_t)0), .struct_names__0 = arena_slice__string((&(ng_arena__0)), NG_STRUCT_CAP__oc), .struct_sizes__0 = arena_slice__i32((&(ng_arena__0)), NG_STRUCT_CAP__oc), .struct_aligns__0 = arena_slice__i32((&(ng_arena__0)), NG_STRUCT_CAP__oc), .struct_count__0 = ((size_t)0), .field_struct__0 = arena_slice__string((&(ng_arena__0)), NG_FIELD_CAP__oc), .field_names__0 = arena_slice__string((&(ng_arena__0)), NG_FIELD_CAP__oc), .field_offsets__0 = arena_slice__i32((&(ng_arena__0)), NG_FIELD_CAP__oc), .field_types__0 = arena_slice__string((&(ng_arena__0)), NG_FIELD_CAP__oc), .field_count__0 = ((size_t)0), .root__0 = root__0, .fp_trap__0 = fp_trap__0, .panic_loc__0 = panic_loc__0, .loc_fn__0 = false, .loc_save_off__0 = ((int32_t)0), .arena_poison__0 = arena_poison__0, .srcmap__0 = m__0, .cur_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt__0 = ((AstNode__oc*)(0)), .const_types__0 = arena_slice__string((&(ng_arena__0)), NG_CONST_CAP__oc), .const_names__0 = arena_slice__string((&(ng_arena__0)), NG_CONST_CAP__oc), .const_vals__0 = arena_slice__u64((&(ng_arena__0)), NG_CONST_CAP__oc), .const_inits__0 = arena_slice__PmutAstNode((&(ng_arena__0)), NG_CONST_CAP__oc), .const_count__0 = ((size_t)0), .loop_depth__0 = ((int32_t)0), .break_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .break_count__0 = ((size_t)0), .cont_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .cont_count__0 = ((size_t)0), .target__0 = target__0, .has_error__0 = false, .iat_fix_code__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_slot__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_count__0 = ((size_t)0) };
+    if (__OC_SEQ(((__oc_notnull(count__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
+    n_structs__0 = __OC_ADD(n_structs__0, ((size_t)1));
+    AstNode__oc* f__0 = ((__oc_notnull(count__0))->left__0);
+    while (__OC_SEQ(f__0, !=, ((AstNode__oc*)(0)))) {
+    n_fields__0 = __OC_ADD(n_fields__0, ((size_t)1));
+    f__0 = ((__oc_notnull(f__0))->next__0);
+    }
+    }
+    n_decls__0 = __OC_ADD(n_decls__0, ((size_t)1));
+    count__0 = ((__oc_notnull(count__0))->next__0);
+    }
+    Arena ng_arena__0 = arena_init(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)33554432), __OC_MUL(__OC_ADD(__OC_ADD(__OC_ADD(fn_cap__0, n_structs__0), n_fields__0), n_consts__0), ((size_t)64))), __OC_MUL(n_decls__0, ((size_t)16))), ((size_t)256)));
+    NativeGen__oc ng_state__0 = (NativeGen__oc){ .fn_names__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_offsets__0 = arena_slice__usize((&(ng_arena__0)), fn_cap__0), .fn_ret_types__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_has_offset__0 = arena_slice__bool((&(ng_arena__0)), fn_cap__0), .fn_count__0 = ((size_t)0), .fn_cap__0 = fn_cap__0, .fn_index__0 = row_index_init__oc((&(ng_arena__0)), fn_cap__0), .decls__0 = decl_index_build__oc((&(ng_arena__0)), root__0), .jump_if__0 = false, .jump_when__0 = false, .jump_patch__0 = ((size_t)0), .fix_arena__0 = (&(fix_arena__0)), .fixup_offsets__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .fixup_names__0 = arena_slice__string((&(fix_arena__0)), fix_cap__0), .fixup_is_6byte__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .fixup_count__0 = ((size_t)0), .fixup_cap__0 = fix_cap__0, .data_reloc_code__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_data__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_is_bss__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .data_reloc_count__0 = ((size_t)0), .data_reloc_cap__0 = fix_cap__0, .var_names__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_offsets__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_is_slice__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_types__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_active__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_scope__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_arr_len__0 = arena_slice__usize((&(ng_arena__0)), NG_VAR_CAP__oc), .var_reg__0 = arena_slice__i8((&(ng_arena__0)), NG_VAR_CAP__oc), .param_in_reg__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .ra_keys__0 = arena_slice__string((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_uses__0 = arena_slice__u64((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_decls__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_addr__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_ok__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_filled__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_fill_count__0 = ((size_t)0), .ra_full__0 = false, .ra_names__0 = arena_slice__string((&(ng_arena__0)), NG_RA_REGS__oc), .ra_regs__0 = arena_slice__i8((&(ng_arena__0)), NG_RA_REGS__oc), .ra_save__0 = arena_slice__i32((&(ng_arena__0)), NG_RA_REGS__oc), .ra_count__0 = ((size_t)0), .ra_leaf__0 = true, .var_floor__0 = ((size_t)0), .inline_depth__0 = ((size_t)0), .inline_rets__0 = arena_slice__usize((&(ng_arena__0)), NG_INLINE_RETS__oc), .inline_ret_count__0 = ((size_t)0), .nn_names__0 = arena_slice__string((&(ng_arena__0)), NG_NN_CAP__oc), .nn_alive__0 = arena_slice__bool((&(ng_arena__0)), NG_NN_CAP__oc), .nn_count__0 = ((size_t)0), .nn_floor__0 = ((size_t)0), .bc_ok__0 = false, .bc_idx__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .bc_str__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .var_count__0 = ((size_t)0), .curr_off__0 = ((int32_t)0), .low_off__0 = ((int32_t)0), .stmt_off__0 = ((int32_t)0), .scope_depth__0 = ((int32_t)0), .sret_off__0 = ((int32_t)0), .struct_names__0 = arena_slice__string((&(ng_arena__0)), n_structs__0), .struct_sizes__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_aligns__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_first__0 = arena_slice__usize((&(ng_arena__0)), n_structs__0), .struct_count__0 = ((size_t)0), .struct_index__0 = row_index_init__oc((&(ng_arena__0)), n_structs__0), .field_names__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_offsets__0 = arena_slice__i32((&(ng_arena__0)), n_fields__0), .field_types__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_count__0 = ((size_t)0), .root__0 = root__0, .fp_trap__0 = fp_trap__0, .panic_loc__0 = panic_loc__0, .loc_fn__0 = false, .loc_save_off__0 = ((int32_t)0), .arena_poison__0 = arena_poison__0, .srcmap__0 = m__0, .cur_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt__0 = ((AstNode__oc*)(0)), .const_types__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_names__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_vals__0 = arena_slice__u64((&(ng_arena__0)), n_consts__0), .const_inits__0 = arena_slice__PmutAstNode((&(ng_arena__0)), n_consts__0), .const_count__0 = ((size_t)0), .const_index__0 = row_index_init__oc((&(ng_arena__0)), n_consts__0), .loop_depth__0 = ((int32_t)0), .break_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .break_count__0 = ((size_t)0), .cont_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .cont_count__0 = ((size_t)0), .target__0 = target__0, .has_error__0 = false, .iat_fix_code__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_slot__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_count__0 = ((size_t)0) };
     NativeGen__oc* ng__0 = (&(ng_state__0));
     bool is_win__0 = __OC_SEQ(target__0, ==, OC_TARGET_WINDOWS_X86_64);
     AstNode__oc* scan__0 = ((__oc_notnull(root__0))->left__0);
@@ -31903,6 +31918,7 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     if (__OC_SEQ(((__oc_notnull(scan__0))->tag__0), ==, NODE_STRUCT_DECL__oc)) {
     oc_string s_name__0 = ((((__oc_notnull(scan__0))->tok__0)).slice__0);
     bool is_packed__0 = str_eq(((__oc_notnull(scan__0))->type_name__0), (oc_string){ .ptr = (const uint8_t*)("packed"), .len = sizeof("packed") - 1 });
+    size_t first__0 = ((__oc_notnull(ng__0))->field_count__0);
     int32_t f_off__0 = ((int32_t)0);
     int32_t s_align__0 = ((int32_t)1);
     AstNode__oc* sf__0 = ((__oc_notnull(scan__0))->left__0);
@@ -31917,33 +31933,23 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     if (__OC_SEQ(f_al__0, >, s_align__0)) {
     s_align__0 = f_al__0;
     }
-    if (__OC_SEQ(((__oc_notnull(ng__0))->field_count__0), <, NG_FIELD_CAP__oc)) {
-    __OC_AT((((((__oc_notnull(ng__0))->field_struct__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->field_count__0), ((((__oc_notnull(ng__0))->field_struct__0)).len)))) = s_name__0;
     __OC_AT((((((__oc_notnull(ng__0))->field_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->field_count__0), ((((__oc_notnull(ng__0))->field_names__0)).len)))) = ((((__oc_notnull(sf__0))->tok__0)).slice__0);
     __OC_AT((((((__oc_notnull(ng__0))->field_offsets__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->field_count__0), ((((__oc_notnull(ng__0))->field_offsets__0)).len)))) = f_off__0;
     __OC_AT((((((__oc_notnull(ng__0))->field_types__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->field_count__0), ((((__oc_notnull(ng__0))->field_types__0)).len)))) = ft__0;
     ((__oc_notnull(ng__0))->field_count__0) = __OC_ADD(((__oc_notnull(ng__0))->field_count__0), ((size_t)1));
-    }
-    else {
-    ng_fail__oc(ng__0, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many struct fields in the program (8192)"), .len = sizeof("native codegen error: too many struct fields in the program (8192)") - 1 });
-    }
     f_off__0 = __OC_ADD(f_off__0, f_sz__0);
     sf__0 = ((__oc_notnull(sf__0))->next__0);
     }
     f_off__0 = __OC_MUL(__OC_DIV(__OC_SUB(__OC_ADD(f_off__0, s_align__0), ((int32_t)1)), s_align__0), s_align__0);
-    if (__OC_SEQ(((__oc_notnull(ng__0))->struct_count__0), <, NG_STRUCT_CAP__oc)) {
     __OC_AT((((((__oc_notnull(ng__0))->struct_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->struct_count__0), ((((__oc_notnull(ng__0))->struct_names__0)).len)))) = s_name__0;
     __OC_AT((((((__oc_notnull(ng__0))->struct_sizes__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->struct_count__0), ((((__oc_notnull(ng__0))->struct_sizes__0)).len)))) = f_off__0;
     __OC_AT((((((__oc_notnull(ng__0))->struct_aligns__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->struct_count__0), ((((__oc_notnull(ng__0))->struct_aligns__0)).len)))) = s_align__0;
+    __OC_AT((((((__oc_notnull(ng__0))->struct_first__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->struct_count__0), ((((__oc_notnull(ng__0))->struct_first__0)).len)))) = first__0;
+    row_index_add__oc((&(((__oc_notnull(ng__0))->struct_index__0))), s_name__0, ((__oc_notnull(ng__0))->struct_count__0));
     ((__oc_notnull(ng__0))->struct_count__0) = __OC_ADD(((__oc_notnull(ng__0))->struct_count__0), ((size_t)1));
-    }
-    else {
-    ng_fail__oc(ng__0, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many structs in the program (512)"), .len = sizeof("native codegen error: too many structs in the program (512)") - 1 });
-    }
     }
     else if (__OC_SEQ(((__oc_notnull(scan__0))->tag__0), ==, NODE_LET__oc)) {
     if (__OC_SEQ(((__oc_notnull(scan__0))->left__0), !=, ((AstNode__oc*)(0)))) {
-    if (__OC_SEQ(((__oc_notnull(ng__0))->const_count__0), <, NG_CONST_CAP__oc)) {
     AstNode__oc* lit__0 = ((__oc_notnull(scan__0))->left__0);
     bool negative__0 = false;
     if (__OC_SEQ(((__oc_notnull(lit__0))->tag__0), ==, NODE_UNARY__oc)) {
@@ -31988,11 +31994,8 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     __OC_AT((((((__oc_notnull(ng__0))->const_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->const_count__0), ((((__oc_notnull(ng__0))->const_names__0)).len)))) = ((((__oc_notnull(scan__0))->tok__0)).slice__0);
     __OC_AT((((((__oc_notnull(ng__0))->const_types__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->const_count__0), ((((__oc_notnull(ng__0))->const_types__0)).len)))) = c_type__0;
     __OC_AT((((((__oc_notnull(ng__0))->const_vals__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->const_count__0), ((((__oc_notnull(ng__0))->const_vals__0)).len)))) = c_val__0;
+    row_index_add__oc((&(((__oc_notnull(ng__0))->const_index__0))), ((((__oc_notnull(scan__0))->tok__0)).slice__0), ((__oc_notnull(ng__0))->const_count__0));
     ((__oc_notnull(ng__0))->const_count__0) = __OC_ADD(((__oc_notnull(ng__0))->const_count__0), ((size_t)1));
-    }
-    else {
-    ng_fail__oc(ng__0, (oc_string){ .ptr = (const uint8_t*)("native codegen error: too many top-level constants (2048)"), .len = sizeof("native codegen error: too many top-level constants (2048)") - 1 });
-    }
     }
     }
     else if (__OC_SEQ(((__oc_notnull(scan__0))->tag__0), ==, NODE_FN__oc)) {
@@ -32000,7 +32003,7 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     __OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_names__0)).len)))) = ((((__oc_notnull(scan__0))->tok__0)).slice__0);
     __OC_AT((((((__oc_notnull(ng__0))->fn_offsets__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_offsets__0)).len)))) = ((size_t)0);
     __OC_AT((((((__oc_notnull(ng__0))->fn_ret_types__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_ret_types__0)).len)))) = ((__oc_notnull(scan__0))->type_name__0);
-    ng_index_fn__oc(ng__0, ((__oc_notnull(ng__0))->fn_count__0));
+    row_index_add__oc((&(((__oc_notnull(ng__0))->fn_index__0))), __OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_names__0)).len)))), ((__oc_notnull(ng__0))->fn_count__0));
     ((__oc_notnull(ng__0))->fn_count__0) = __OC_ADD(((__oc_notnull(ng__0))->fn_count__0), ((size_t)1));
     }
     else {
@@ -32097,7 +32100,7 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     __OC_AT((((((__oc_notnull(ng__0))->fn_offsets__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_offsets__0)).len)))) = ((__oc_notnull(code__0))->len);
     __OC_AT((((((__oc_notnull(ng__0))->fn_ret_types__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_ret_types__0)).len)))) = ((__oc_notnull(decl__0))->type_name__0);
     __OC_AT((((((__oc_notnull(ng__0))->fn_has_offset__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_has_offset__0)).len)))) = true;
-    ng_index_fn__oc(ng__0, ((__oc_notnull(ng__0))->fn_count__0));
+    row_index_add__oc((&(((__oc_notnull(ng__0))->fn_index__0))), __OC_AT((((((__oc_notnull(ng__0))->fn_names__0)).ptr)), (__oc_bound(((__oc_notnull(ng__0))->fn_count__0), ((((__oc_notnull(ng__0))->fn_names__0)).len)))), ((__oc_notnull(ng__0))->fn_count__0));
     ((__oc_notnull(ng__0))->fn_count__0) = __OC_ADD(((__oc_notnull(ng__0))->fn_count__0), ((size_t)1));
     }
     }
@@ -34078,7 +34081,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err76__0).code__0), !=, ((uint64_t)0))) {
     __err77__0 = ((size_t)0);
     }
-    size_t __oc_discard_27085_25 = __err77__0;
+    size_t __oc_discard_27058_25 = __err77__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34379,7 +34382,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err79__0 = ((size_t)0);
     }
     size_t n__0 = __err79__0;
-    bool __oc_discard_27340_9 = unlink_file(out_path__0);
+    bool __oc_discard_27313_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg312_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg312_1 = (shown__0); print_diags_json__oc(__oc_arg312_0, __oc_arg312_1); });
     arena_deinit((&(arena__0)));
@@ -34512,8 +34515,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27473_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27474_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27446_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27447_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34590,7 +34593,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27549_13 = unlink_file(vsix__0);
+    bool __oc_discard_27522_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
@@ -35013,7 +35016,8 @@ int main(int argc, char** argv) {
     }
     return ((int32_t)0);
     }
-    Generics__oc gen__0 = (Generics__oc){ .tmpl__0 = ((AstNode__oc*)(0)), .inst_name__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_tmpl__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_args__0 = { (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 } }, .inst_site__0 = { (Token__oc){ .tag__0 = ((uint32_t)0), .slice__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .line__0 = ((uint32_t)0), .col__0 = ((uint32_t)0) } }, .inst_count__0 = ((size_t)0), .arena__0 = (&(tree__0)), .m__0 = (&(((loader__0).map__0))), .root__0 = prog__0, .last__0 = ((AstNode__oc*)(0)), .ok__0 = true, .decls__0 = decl_index_empty__oc() };
+    size_t inst_cap__0 = __OC_ADD(((size_t)1024), __OC_DIV(((combined_src__0).len), ((size_t)16)));
+    Generics__oc gen__0 = (Generics__oc){ .tmpl__0 = ((AstNode__oc*)(0)), .inst_name__0 = arena_slice__string((&(tree__0)), inst_cap__0), .inst_tmpl__0 = arena_slice__string((&(tree__0)), inst_cap__0), .inst_args__0 = arena_slice__string((&(tree__0)), inst_cap__0), .inst_site__0 = arena_slice__Token((&(tree__0)), inst_cap__0), .inst_depth__0 = arena_slice__u32((&(tree__0)), inst_cap__0), .inst_count__0 = ((size_t)0), .inst_index__0 = row_index_init__oc((&(tree__0)), inst_cap__0), .depth__0 = ((uint32_t)0), .arena__0 = (&(tree__0)), .m__0 = (&(((loader__0).map__0))), .root__0 = prog__0, .last__0 = ((AstNode__oc*)(0)), .ok__0 = true, .decls__0 = decl_index_empty__oc() };
     if ((!desugar_errors__oc(prog__0, (&(tree__0)), (&(((loader__0).map__0)))))) {
     buf_deinit__oc((&(combined_buf__0)));
     arena_deinit((&(arena__0)));
@@ -35519,6 +35523,24 @@ __ErrorUnion____Slice__PmutAstNode__u32 arena_try_slice__PmutAstNode(Arena* aren
     }
 }
 
+__Slice__u32 arena_slice__u32(Arena* arena__0, size_t count__0) {
+    __ErrorUnion____Slice__u32__u32 r__0 = arena_try_slice__u32(arena__0, count__0);
+    __ErrorUnion____Slice__u32__u32 __err9__0 = r__0;
+    if (__OC_SEQ(((__err9__0).code__0), ==, ((uint64_t)0))) {
+    __Slice__u32 s__0 = ((__err9__0).value__0);
+    return s__0;
+    }
+    else {
+    {
+    sys_write(((int32_t)2), (((oc_string){ .ptr = (const uint8_t*)("panic: arena out of memory\012"), .len = sizeof("panic: arena out of memory\012") - 1 }).ptr), ((size_t)27));
+    sys_exit(((int32_t)1));
+    }
+    }
+    {
+    return (__Slice__u32){ .ptr = ((uint32_t*)(0)), .len = ((size_t)0) };
+    }
+}
+
 __Slice__CfgBlock arena_slice__CfgBlock(Arena* arena__0, size_t count__0) {
     __ErrorUnion____Slice__CfgBlock__u32 r__0 = arena_try_slice__CfgBlock(arena__0, count__0);
     __ErrorUnion____Slice__CfgBlock__u32 __err9__0 = r__0;
@@ -35642,24 +35664,6 @@ __Slice__i16 arena_slice__i16(Arena* arena__0, size_t count__0) {
     }
     {
     return (__Slice__i16){ .ptr = ((int16_t*)(0)), .len = ((size_t)0) };
-    }
-}
-
-__Slice__u32 arena_slice__u32(Arena* arena__0, size_t count__0) {
-    __ErrorUnion____Slice__u32__u32 r__0 = arena_try_slice__u32(arena__0, count__0);
-    __ErrorUnion____Slice__u32__u32 __err9__0 = r__0;
-    if (__OC_SEQ(((__err9__0).code__0), ==, ((uint64_t)0))) {
-    __Slice__u32 s__0 = ((__err9__0).value__0);
-    return s__0;
-    }
-    else {
-    {
-    sys_write(((int32_t)2), (((oc_string){ .ptr = (const uint8_t*)("panic: arena out of memory\012"), .len = sizeof("panic: arena out of memory\012") - 1 }).ptr), ((size_t)27));
-    sys_exit(((int32_t)1));
-    }
-    }
-    {
-    return (__Slice__u32){ .ptr = ((uint32_t*)(0)), .len = ((size_t)0) };
     }
 }
 
@@ -35816,6 +35820,53 @@ MutBytes bytes_from_array__16(__typeof__(uint8_t[16])* arr__0) {
     {
     uint8_t* p__0 = ((uint8_t*)(arr__0));
     return (MutBytes){ .ptr = p__0, .len = ((size_t)16) };
+    }
+}
+
+__Slice__Token arena_slice__Token(Arena* arena__0, size_t count__0) {
+    __ErrorUnion____Slice__Token__u32 r__0 = arena_try_slice__Token(arena__0, count__0);
+    __ErrorUnion____Slice__Token__u32 __err9__0 = r__0;
+    if (__OC_SEQ(((__err9__0).code__0), ==, ((uint64_t)0))) {
+    __Slice__Token s__0 = ((__err9__0).value__0);
+    return s__0;
+    }
+    else {
+    {
+    sys_write(((int32_t)2), (((oc_string){ .ptr = (const uint8_t*)("panic: arena out of memory\012"), .len = sizeof("panic: arena out of memory\012") - 1 }).ptr), ((size_t)27));
+    sys_exit(((int32_t)1));
+    }
+    }
+    {
+    return (__Slice__Token){ .ptr = ((Token__oc*)(0)), .len = ((size_t)0) };
+    }
+}
+
+__ErrorUnion____Slice__u32__u32 arena_try_slice__u32(Arena* arena__0, size_t count__0) {
+    if (__OC_SEQ(count__0, ==, ((size_t)0))) {
+    {
+    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__u32){ .ptr = ((uint32_t*)(0)), .len = ((size_t)0) } };
+    }
+    }
+    size_t elem_sz__0 = ((size_t)0);
+    {
+    elem_sz__0 = __OC_SUB(((size_t)((((uint32_t*)(64)) + 1))), ((size_t)64));
+    }
+    if (__OC_SEQ(elem_sz__0, >, ((size_t)0))) {
+    if (__OC_SEQ(count__0, >, __OC_DIV(arena_remaining(arena__0), elem_sz__0))) {
+    return (__ErrorUnion____Slice__u32__u32){ .code__0 = __OC_ADD(({ __auto_type _v = (0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
+    }
+    }
+    uint8_t* raw__0 = ((uint8_t*)(0));
+    {
+    __ErrorUnion__Pmutu8__u32 __err8__0 = arena_try_alloc(arena__0, __OC_MUL(count__0, elem_sz__0));
+    if (__OC_SEQ(((__err8__0).code__0), !=, ((uint64_t)0))) {
+    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((__err8__0).code__0) };
+    }
+    raw__0 = ((__err8__0).value__0);
+    }
+    {
+    uint32_t* typed__0 = ((uint32_t*)(raw__0));
+    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__u32){ .ptr = typed__0, .len = count__0 } };
     }
 }
 
@@ -36022,35 +36073,6 @@ __ErrorUnion____Slice__i16__u32 arena_try_slice__i16(Arena* arena__0, size_t cou
     }
 }
 
-__ErrorUnion____Slice__u32__u32 arena_try_slice__u32(Arena* arena__0, size_t count__0) {
-    if (__OC_SEQ(count__0, ==, ((size_t)0))) {
-    {
-    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__u32){ .ptr = ((uint32_t*)(0)), .len = ((size_t)0) } };
-    }
-    }
-    size_t elem_sz__0 = ((size_t)0);
-    {
-    elem_sz__0 = __OC_SUB(((size_t)((((uint32_t*)(64)) + 1))), ((size_t)64));
-    }
-    if (__OC_SEQ(elem_sz__0, >, ((size_t)0))) {
-    if (__OC_SEQ(count__0, >, __OC_DIV(arena_remaining(arena__0), elem_sz__0))) {
-    return (__ErrorUnion____Slice__u32__u32){ .code__0 = __OC_ADD(({ __auto_type _v = (0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
-    }
-    }
-    uint8_t* raw__0 = ((uint8_t*)(0));
-    {
-    __ErrorUnion__Pmutu8__u32 __err8__0 = arena_try_alloc(arena__0, __OC_MUL(count__0, elem_sz__0));
-    if (__OC_SEQ(((__err8__0).code__0), !=, ((uint64_t)0))) {
-    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((__err8__0).code__0) };
-    }
-    raw__0 = ((__err8__0).value__0);
-    }
-    {
-    uint32_t* typed__0 = ((uint32_t*)(raw__0));
-    return (__ErrorUnion____Slice__u32__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__u32){ .ptr = typed__0, .len = count__0 } };
-    }
-}
-
 __ErrorUnion____Slice__MemDecl__u32 arena_try_slice__MemDecl(Arena* arena__0, size_t count__0) {
     if (__OC_SEQ(count__0, ==, ((size_t)0))) {
     {
@@ -36164,6 +36186,35 @@ __ErrorUnion____Slice__usize__u32 arena_try_slice__usize(Arena* arena__0, size_t
     {
     size_t* typed__0 = ((size_t*)(raw__0));
     return (__ErrorUnion____Slice__usize__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__usize){ .ptr = typed__0, .len = count__0 } };
+    }
+}
+
+__ErrorUnion____Slice__Token__u32 arena_try_slice__Token(Arena* arena__0, size_t count__0) {
+    if (__OC_SEQ(count__0, ==, ((size_t)0))) {
+    {
+    return (__ErrorUnion____Slice__Token__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__Token){ .ptr = ((Token__oc*)(0)), .len = ((size_t)0) } };
+    }
+    }
+    size_t elem_sz__0 = ((size_t)0);
+    {
+    elem_sz__0 = __OC_SUB(((size_t)((((Token__oc*)(64)) + 1))), ((size_t)64));
+    }
+    if (__OC_SEQ(elem_sz__0, >, ((size_t)0))) {
+    if (__OC_SEQ(count__0, >, __OC_DIV(arena_remaining(arena__0), elem_sz__0))) {
+    return (__ErrorUnion____Slice__Token__u32){ .code__0 = __OC_ADD(({ __auto_type _v = (0); if (_v < 0) { __oc_panic("invalid unsigned cast"); exit(1); } (uint64_t)_v; }), ((uint64_t)1)) };
+    }
+    }
+    uint8_t* raw__0 = ((uint8_t*)(0));
+    {
+    __ErrorUnion__Pmutu8__u32 __err8__0 = arena_try_alloc(arena__0, __OC_MUL(count__0, elem_sz__0));
+    if (__OC_SEQ(((__err8__0).code__0), !=, ((uint64_t)0))) {
+    return (__ErrorUnion____Slice__Token__u32){ .code__0 = ((__err8__0).code__0) };
+    }
+    raw__0 = ((__err8__0).value__0);
+    }
+    {
+    Token__oc* typed__0 = ((Token__oc*)(raw__0));
+    return (__ErrorUnion____Slice__Token__u32){ .code__0 = ((uint64_t)0), .value__0 = (__Slice__Token){ .ptr = typed__0, .len = count__0 } };
     }
 }
 

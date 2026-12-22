@@ -448,6 +448,66 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== A large program: compile time grows linearly with every kind of declaration ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# 150,000 lines: 5,000 times a constant, structs, an enum, an error type and generics. A second
+# or two to check, build and run here; when each lookup of a struct, enum, constant or generic
+# walked all of them it took minutes, and the tables held 512 structs, 2,048 constants, 1,024
+# instantiations and 262,144 relocations (--panic-loc adds two for each statement).
+want="$(python3 -c '
+import sys
+unit = """
+let LIMIT@: i32 = @;
+enum Kind@ { Low, High }
+enum Fault@ { Empty }
+struct Item@ { id: i32, name: string }
+struct Pair@<A, B> { first: A, second: B }
+
+fn swap@<A, B>(p: Pair@<A, B>) -> Pair@<B, A> {
+    return Pair@<B, A> { first: p.second, second: p.first };
+}
+fn kind@(n: i32) -> Kind@ {
+    if n < LIMIT@ { return Kind@.Low; }
+    return Kind@.High;
+}
+fn last@(items: []Item@) -> i32!Fault@ {
+    if items.len == 0 { return Err(Fault@.Empty); }
+    return Ok(items[items.len - 1].id);
+}
+fn run@(n: i32) -> i32 {
+    let items: [2]Item@ = [Item@ { id: n, name: "a" }, Item@ { id: n + 1, name: "bc" }];
+    let p: Pair@<i32, string> = Pair@<i32, string> { first: n, second: items[1].name };
+    let q: Pair@<string, i32> = swap@<i32, string>(p);
+    let id: i32 = last@(items[0..2]) catch 0;
+    match kind@(n) {
+        Low => { return q.second + id; }
+        High => { return q.first.len.as(i32); }
+    }
+    return 0;
+}
+"""
+n = 5000
+for k in range(5):
+    with open(sys.argv[1] + "/part%d.oc" % k, "w") as f:
+        for i in range(k, n, 5): f.write(unit.replace("@", str(i)))
+with open(sys.argv[1] + "/large.oc", "w") as f:
+    f.write("".join("import \"part%d.oc\";\n" % k for k in range(5)))
+    f.write("fn main() {\n    let mut t: i32 = 0;\n" + "".join("    t = (t + run%d(2500)) %% 9973;\n" % i for i in range(n)) + "    print(t);\n}\n")
+print(sum(5001 if 2500 < i else 2 for i in range(n)) % 9973)
+' "$WORK")"
+start=$(date +%s)
+got="$({ "$OCC" check "$WORK/large.oc" && "$OCC" run "$WORK/large.oc" --backend native --panic-loc; } 2>&1 || true)"
+took=$(( $(date +%s) - start ))
+if [ "$got" = "$want" ] && [ "$took" -le 30 ]; then
+  echo "  [PASS] 150,000 lines checked, built and run in ${took}s"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] 150,000 lines took ${took}s (limit 30s) and printed: ${got:0:500} (want $want)"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== Native: more than 65,536 calls and overflow checks in a program ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
@@ -1091,8 +1151,21 @@ cp "$ROOT/tests/probes/probe_native_big_struct_return.oc" "$ROOT/tests/probes/pr
 { echo 'fn main() {'; for b in 0 1 2 3 4; do echo '    {'; s=$((b*420)); e=$((s+419)); for i in $(seq $s $e); do echo "        let v$i: i64 = $i;"; done; if [ "$b" = "4" ]; then echo '        print(v2048);'; fi; echo '    }'; done; echo '}'; } > "$WORK/vars.oc"
 { for i in $(seq 0 2055); do echo "let C$i: i64 = $i;"; done; echo 'fn main() { print(C2048); }'; } > "$WORK/consts.oc"
 { for i in $(seq 0 512); do echo "struct S$i { x: i64 }"; done; echo 'fn main() { let s: S512 = S512 { x: 512 }; print(s.x); }'; } > "$WORK/structs.oc"
-for entry in "vars.oc|2048|too many variables in one function (2048)" "consts.oc|2048|too many top-level constants (2048)" \
-             "structs.oc|512|too many structs in the program (512)"; do
+for entry in "consts.oc|2048" "structs.oc|512"; do # sized to the program since 1.1.9
+  IFS='|' read -r f want <<<"$entry"
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    got="$("$OCC" run "$WORK/$f" --backend "$backend" 2>&1 || true)"
+    if [ "$got" = "$want" ]; then
+      echo "  [PASS] $f: more than $want of them ($backend)"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] $f ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+for entry in "vars.oc|2048|too many variables in one function (2048)"; do
   IFS='|' read -r f want_c want_err <<<"$entry"
   TOTAL=$((TOTAL + 1))
   got_c="$("$OCC" run "$WORK/$f" --backend c 2>&1)"

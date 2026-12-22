@@ -195,18 +195,6 @@ fn strip_ptr_type(t: string) -> string {
 }
 
 // First declaration (`fn` or `extern fn`) of function `name` in the program, or null.
-// A top-level `let` (a constant) named `name`, or null.
-fn program_find_global(program: *mut AstNode, name: string) -> *mut AstNode {
-    let mut d: *mut AstNode = program.left;
-    while d != (0).as(*mut AstNode) {
-        if d.tag == NODE_LET {
-            if str_eq(d.tok.slice, name) { return d; }
-        }
-        d = d.next;
-    }
-    return (0).as(*mut AstNode);
-}
-
 fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
     let mut decl: *mut AstNode = program.left;
     while decl != (0).as(*mut AstNode) {
@@ -527,12 +515,7 @@ fn check_program_types(program: *mut AstNode, m: *SourceMap, g: *Generics) -> bo
     let mut ok: bool = true;
     let mut d: *mut AstNode = program.left;
     while d != (0).as(*mut AstNode) {
-        let mut inst: i32 = -1;
-        let mut gi: usize = 0;
-        while gi < g.inst_count {
-            if str_eq(g.inst_name[gi], d.tok.slice) { inst = gi.as(i32); break; }
-            gi = gi + 1;
-        }
+        let inst: i32 = gx_find_inst(g, d.tok.slice);
         if !check_node_types(program, m, g, inst, d) { ok = false; }
         d = d.next;
     }
@@ -856,20 +839,16 @@ fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
 // instantiation, so an error in shared generic code names the use that caused it.
 fn validator_print_instance(v: *mut Validator) {
     if v.gen == (0).as(*Generics) { return; }
-    let mut i: usize = 0;
-    while i < v.gen.inst_count {
-        if str_eq(v.gen.inst_name[i], v.fn_name) {
-            print_str_raw(" (in ");
-            print_str_raw(v.gen.inst_tmpl[i]);
-            print_str_raw("<");
-            print_str_raw(v.gen.inst_args[i]);
-            print_str_raw(">, instantiated at ");
-            print_src_pos(v.srcmap, v.gen.inst_site[i]);
-            print_str_raw(")");
-            return;
-        }
-        i = i + 1;
-    }
+    let row: i32 = gx_find_inst(v.gen, v.fn_name);
+    if row < 0 { return; }
+    let i: usize = row.as(usize);
+    print_str_raw(" (in ");
+    print_str_raw(v.gen.inst_tmpl[i]);
+    print_str_raw("<");
+    print_str_raw(v.gen.inst_args[i]);
+    print_str_raw(">, instantiated at ");
+    print_src_pos(v.srcmap, v.gen.inst_site[i]);
+    print_str_raw(")");
 }
 
 // Operators work on numbers, bools and pointers. A struct or a string operand used to reach

@@ -182,6 +182,35 @@ fn find_decl(ix: DeclIndex, root: *mut AstNode, name: string, tag: u32) -> *mut 
     return (0).as(*mut AstNode);
 }
 
+// The rows of a table by name: 1 + row in open addressing, 0 = empty. Rows that share a name lie
+// along one probe sequence in the order they were added.
+struct RowIndex {
+    slots: []u32,
+    cap: usize,
+}
+
+// An empty index for up to n rows.
+fn row_index_init(a: *mut Arena, n: usize) -> RowIndex {
+    return RowIndex { slots: arena_slice<u32>(a, n * 2 + 1), cap: n * 2 + 1 };
+}
+
+fn row_index_add(ix: *mut RowIndex, name: string, row: usize) {
+    let mut h: usize = decl_slot(name, ix.cap);
+    while ix.slots[h] != 0 { h = (h + 1) % ix.cap; }
+    ix.slots[h] = (row + 1).as(u32);
+}
+
+// The first row named `name`, where names[row] is the name of a row; -1 if none.
+fn row_index_find(ix: *RowIndex, names: []string, name: string) -> i32 {
+    let mut h: usize = decl_slot(name, ix.cap);
+    while ix.slots[h] != 0 {
+        let r: u32 = ix.slots[h] - 1;
+        if str_eq(names[r.as(usize)], name) { return r.as(i32); }
+        h = (h + 1) % ix.cap;
+    }
+    return -1;
+}
+
 // The first function definition (NODE_FN with a body) named `name`, or null.
 fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode {
     if ix.cap == 0 {

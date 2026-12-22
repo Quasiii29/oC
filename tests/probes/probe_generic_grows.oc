@@ -1,0 +1,9 @@
+// Each f<T> uses f<Box<T>>: no program has room for all of them.
+struct Box<T> { v: T }
+
+fn f<T>(x: T, n: i32) -> i32 {
+    if n == 0 { return 0; }
+    return n + f<Box<T>>(Box<T> { v: x }, n - 1);
+}
+
+fn main() { print(f<i32>(1, 3)); }

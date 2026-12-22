@@ -1,0 +1,13 @@
+// The type doubles with each step: the compiler ran out of memory for its name.
+struct Pair<A, B> { a: A, b: B }
+
+fn f<T>(x: *T, n: i32) -> i32 {
+    if n == 0 { return 0; }
+    let y: Pair<T, T> = Pair<T, T> { a: *x, b: *x };
+    return f<Pair<T, T>>(&y, n - 1);
+}
+
+fn main() {
+    let k: i32 = 1;
+    print(f<i32>(&k, 3));
+}
