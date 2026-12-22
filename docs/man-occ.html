@@ -455,7 +455,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>64 copies of file descriptors live at once in one function (variables or struct fields holding a descriptor that another variable also holds).</li>
           <li>Loops nested 64 deep in one function.</li>
           <li>Instantiations of generic functions and structs that lead to one another 64 deep, and 1024 of them in a program plus one for every 16 bytes of its source.</li>
-          <li>1024 source files in a program, imported standard-library modules included.</li>
+          <li>8192 source files in a program, imported standard-library modules included, and a chain of 1024 files that import one another.</li>
           <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, 64 MiB of source in a program, and 64 MiB plus 64 bytes per byte of source for its syntax tree (real programs need 15 to 35 bytes per byte).</li>
         </ul>
       </section>
