@@ -734,7 +734,7 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
                 }
                 if can_ret {
                     let s: i32 = mem_contains_stack_ref(ctx, st, a);
-                    if s >= 0 { return s; }
+                    if s >= 0 && (!has_def || mem_call_kinds(ctx, st, expr, a, ai) != 0) { return s; }
                 }
             }
             a = a.next;
@@ -748,6 +748,10 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
             // a number next to the reference, unless an address was stored as one
             let r: i32 = mem_root_slot(expr);
             if r < 0 || r.as(usize) >= ctx.v_cnt || (st.srk[r.as(usize)] & 8) == 0 { return -1; }
+        } else if st.points.on && t.len > 0 {
+            // a value of another type than the references held there: q.p.s, a string, where q.p is &h
+            let r: *mut AstNode = mem_root_node(expr);
+            if r != (0).as(*mut AstNode) && !mem_type_holds(ctx, t, mem_held_kinds(ctx, st, r) | mem_expr_srk(ctx, st, r)) { return -1; }
         }
         if mem_place_goes_through(ctx, st, expr) {
             if !mem_pointee_holds_stack(ctx, st, expr.left) { return -1; }
@@ -781,6 +785,22 @@ fn mem_ref_kind(ctx: *MemCtx, t: string) -> u16 {
     return 4;
 }
 
+// Whether a value of type t can hold a stack reference of one of these kinds.
+fn mem_type_holds(ctx: *MemCtx, t: string, kinds: u16) -> bool {
+    if kinds == 0 || (kinds & 12) != 0 { return true; }
+    let mut b: usize = 0;
+    while b < 16 {
+        if ((kinds >> b.as(u16)) & 1) != 0 {
+            let mut mem: string = "[1]u8";
+            if b == 1 { mem = "Arena"; }
+            if b >= 4 { mem = ctx.fx.held[b - 4]; }
+            if fx_leads(ctx.fx, t, mem) { return true; }
+        }
+        b = b + 1;
+    }
+    return false;
+}
+
 // Whether a value of one of the types in list `key` of fx.kept can hold a reference of these kinds: a
 // string is no *Arena.
 fn mem_kept_holds(ctx: *MemCtx, key: usize, kinds: u16) -> bool {
@@ -789,16 +809,7 @@ fn mem_kept_holds(ctx: *MemCtx, key: usize, kinds: u16) -> bool {
     if first == ET_ANY || kinds == 0 || (kinds & 12) != 0 { return true; }
     let mut i: usize = first.as(usize);
     while i != 0 {
-        let mut b: usize = 0;
-        while b < 16 {
-            if ((kinds >> b.as(u16)) & 1) != 0 {
-                let mut mem: string = "[1]u8";
-                if b == 1 { mem = "Arena"; }
-                if b >= 4 { mem = ctx.fx.held[b - 4]; }
-                if fx_leads(ctx.fx, ctx.fx.et_name[i], mem) { return true; }
-            }
-            b = b + 1;
-        }
+        if mem_type_holds(ctx, ctx.fx.et_name[i], kinds) { return true; }
         i = ctx.fx.et_next[i].as(usize);
     }
     return false;
@@ -849,8 +860,36 @@ fn mem_expr_srk(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> u16 {
         }
         return rk;
     }
+    if expr.tag == NODE_CALL && fx_lookup(ctx.fx, expr.tok.slice) >= 0 {
+        let mut rk: u16 = 0;
+        let mut a: *mut AstNode = expr.left;
+        let mut ai: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if fx_param_views(ctx.fx, expr.tok.slice, ai) && mem_contains_stack_ref(ctx, st, a) >= 0 { rk = rk | mem_call_kinds(ctx, st, expr, a, ai); }
+            a = a.next;
+            ai = ai + 1;
+        }
+        if rk != 0 { return rk; }
+    }
     if mem_contains_stack_ref(ctx, st, expr) >= 0 { return 7; }
     return 0;
+}
+
+// The kinds of stack reference that the result of `call`, a view of its argument number n, arg, may
+// hold; 0 for none, by its type.
+fn mem_call_kinds(ctx: *MemCtx, st: *MemWork, call: *mut AstNode, arg: *mut AstNode, n: usize) -> u16 {
+    let mut kinds: u16 = mem_held_kinds(ctx, st, arg) | mem_expr_srk(ctx, st, arg);
+    let t: string = mem_expr_type(ctx, st, call);
+    if kinds == 0 || t.len == 0 || fx_recasts(ctx.fx, call.tok.slice, n) { return 7; }
+    if (kinds & 12) != 0 { return kinds; }
+    let mut b: u16 = 0;
+    let mut held: u16 = 0;
+    while b < 16 {
+        let one: u16 = (1).as(u16) << b;
+        if (kinds & one) != 0 && mem_type_holds(ctx, t, one) { held = held | one; }
+        b = b + 1;
+    }
+    return held;
 }
 
 fn mem_arg_pointee_srk(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> u16 {
@@ -1112,8 +1151,10 @@ fn mem_store_target_depth(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> i64 
         if a == arg && !str_eq(a.type_name, "mut") { return -2; }
         let d: i64 = mem_place_mem_depth(ctx, st, a.left);
         let t: string = mem_expr_type(ctx, st, a.left);
-        let mut holds_ptr: bool = starts_with(t, "*") || starts_with(t, "&") || starts_with(t, "__Slice__");
-        if str_eq(t, "string") { holds_ptr = true; }
+        // The callee may also store into what the target points to, but bytes and numbers behind a
+        // string or a const pointer hold no reference: there only the target itself counts.
+        let mut holds_ptr: bool = starts_with(t, "*mut ") || starts_with(t, "&mut ") || starts_with(t, "__Slice__");
+        if !holds_ptr && (starts_with(t, "*") || starts_with(t, "&")) { holds_ptr = fx_can_point(t[1..t.len]); }
         if holds_ptr { return mem_min_i64(d, mem_pointee_depth(ctx, st, a.left)); }
         return d;
     }
