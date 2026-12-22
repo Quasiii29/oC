@@ -35134,6 +35134,10 @@ int main(int argc, char** argv) {
     if (at_once__0) {
     uint32_t k__0 = ((uint32_t)0);
     while (__OC_SEQ(k__0, <, CG_PARTS__oc)) {
+    if (__OC_SEQ(k__0, >, ((uint32_t)0))) {
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" | "), .len = sizeof(" | ") - 1 });
+    }
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("{ "), .len = sizeof("{ ") - 1 });
     cc_with_flags__oc((&(cmd_buf__0)), cc_cmd__0, opt_flag__0, host__0, out_target__0);
     buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" -D__OC_PART="), .len = sizeof(" -D__OC_PART=") - 1 });
     buf_append_u32__oc((&(cmd_buf__0)), k__0);
@@ -35141,27 +35145,27 @@ int main(int argc, char** argv) {
     buf_append__oc((&(cmd_buf__0)), stage_c_path__0);
     buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" -o "), .len = sizeof(" -o ") - 1 });
     ({ __auto_type __oc_arg321_0 = ((&(cmd_buf__0))); __auto_type __oc_arg321_1 = (part_path__oc((&(arena__0)), tmp_dir__0, k__0)); buf_append__oc(__oc_arg321_0, __oc_arg321_1); });
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" & p"), .len = sizeof(" & p") - 1 });
-    buf_append_u32__oc((&(cmd_buf__0)), k__0);
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("=$!; "), .len = sizeof("=$!; ") - 1 });
+    if (__OC_SEQ(k__0, >, ((uint32_t)0))) {
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("; cat > /dev/null"), .len = sizeof("; cat > /dev/null") - 1 });
+    }
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("; }"), .len = sizeof("; }") - 1 });
     k__0 = __OC_ADD(k__0, ((uint32_t)1));
     }
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("failed=0; "), .len = sizeof("failed=0; ") - 1 });
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("; "), .len = sizeof("; ") - 1 });
     k__0 = ((uint32_t)0);
     while (__OC_SEQ(k__0, <, CG_PARTS__oc)) {
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("wait $p"), .len = sizeof("wait $p") - 1 });
-    buf_append_u32__oc((&(cmd_buf__0)), k__0);
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" || failed=1; "), .len = sizeof(" || failed=1; ") - 1 });
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("[ -f "), .len = sizeof("[ -f ") - 1 });
+    ({ __auto_type __oc_arg322_0 = ((&(cmd_buf__0))); __auto_type __oc_arg322_1 = (part_path__oc((&(arena__0)), tmp_dir__0, k__0)); buf_append__oc(__oc_arg322_0, __oc_arg322_1); });
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" ] && "), .len = sizeof(" ] && ") - 1 });
     k__0 = __OC_ADD(k__0, ((uint32_t)1));
     }
-    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)("[ $failed = 0 ] && "), .len = sizeof("[ $failed = 0 ] && ") - 1 });
     }
     cc_with_flags__oc((&(cmd_buf__0)), cc_cmd__0, opt_flag__0, host__0, out_target__0);
     buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
     if (at_once__0) {
     uint32_t k__0 = ((uint32_t)0);
     while (__OC_SEQ(k__0, <, CG_PARTS__oc)) {
-    ({ __auto_type __oc_arg322_0 = ((&(cmd_buf__0))); __auto_type __oc_arg322_1 = (part_path__oc((&(arena__0)), tmp_dir__0, k__0)); buf_append__oc(__oc_arg322_0, __oc_arg322_1); });
+    ({ __auto_type __oc_arg323_0 = ((&(cmd_buf__0))); __auto_type __oc_arg323_1 = (part_path__oc((&(arena__0)), tmp_dir__0, k__0)); buf_append__oc(__oc_arg323_0, __oc_arg323_1); });
     buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" "), .len = sizeof(" ") - 1 });
     k__0 = __OC_ADD(k__0, ((uint32_t)1));
     }

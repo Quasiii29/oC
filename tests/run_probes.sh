@@ -562,6 +562,31 @@ else
   echo "  [FAIL] a part that does not compile printed: ${got:0:500}"
   exit 1
 fi
+TOTAL=$((TOTAL + 1))
+# A cc that takes 30 seconds, and Ctrl-C (SIGINT to the process group) after one.
+mkdir "$WORK/slow" "$WORK/tmp"
+printf '#!/bin/sh\nexec sleep 30\n' > "$WORK/slow/cc"
+chmod +x "$WORK/slow/cc"
+got="$(PATH="$WORK/slow:$PATH" TMPDIR="$WORK/tmp" python3 -c '
+import os, signal, subprocess, sys, time
+p = subprocess.Popen([sys.argv[1], "build", sys.argv[2], "-o", sys.argv[3]], start_new_session=True, stdout=subprocess.DEVNULL)
+time.sleep(1)
+os.killpg(p.pid, signal.SIGINT)
+status = p.wait(timeout=10)
+time.sleep(0.2)
+try:
+    os.killpg(p.pid, signal.SIGKILL)
+    print("status", status, "with compilers still running")
+except ProcessLookupError:
+    print("status", status)
+' "$OCC" "$WORK/large.oc" "$WORK/out" 2>&1 || true)"
+if [ "$got" = "status 1" ] && [ -z "$(ls "$WORK/tmp")" ]; then
+  echo "  [PASS] Ctrl-C stops the compilers of all parts"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] Ctrl-C while the parts compile: ${got:0:500}; left behind: $(ls "$WORK/tmp")"
+  exit 1
+fi
 rm -rf "$WORK"
 fi
 
