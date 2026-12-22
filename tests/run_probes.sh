@@ -342,16 +342,19 @@ rm -rf "$WORK"
 
 echo "=== Imports: the checked text may be in an import cycle before its file exists ==="
 WORK="$(mktemp -d)"
-printf 'import "new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/lib.oc"
-for text in 'import "new.oc";' 'import "lib.oc";'; do
-  for path in new.oc "$WORK/new.oc"; do
+mkdir -p "$WORK/src/lib"
+printf 'import "new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/src/b.oc"
+printf 'import "./new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/src/dot.oc"
+printf 'import "../new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/src/lib/up.oc"
+for file in new.oc b.oc dot.oc lib/up.oc; do
+  for path in src/new.oc "$WORK/src/new.oc"; do
     TOTAL=$((TOTAL + 1))
-    got="$(cd "$WORK" && printf '%s\nfn a() -> i32 { return 1; }\nfn main() { print(a()); }\n' "$text" | "$OCC" check - --assume-path "$path" 2>&1 || true)"
+    got="$(cd "$WORK" && printf 'import "%s";\nfn a() -> i32 { return 1; }\nfn main() { print(a()); }\n' "$file" | "$OCC" check - --assume-path "$path" 2>&1 || true)"
     if [ -z "$got" ]; then
-      echo "  [PASS] unsaved ${path##*/} with $text ($([ "$path" = new.oc ] && echo relative || echo absolute) path)"
+      echo "  [PASS] unsaved new.oc imports $file ($([ "$path" = src/new.oc ] && echo relative || echo absolute) path)"
       PASS=$((PASS + 1))
     else
-      echo "  [FAIL] unsaved $path with $text printed: $got"
+      echo "  [FAIL] unsaved $path imports $file, printed: $got"
       exit 1
     fi
   done
