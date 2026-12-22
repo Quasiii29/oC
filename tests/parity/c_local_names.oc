@@ -2,6 +2,13 @@
 // C runtime calls, and the temporaries its macros declare. x + _a used to print 2 on the C
 // backend, because __OC_ADD declares its own _a.
 struct S { SEEK_SET: i32, EOF: i32, _r: i32, ptr: i32, len: i32 }
+struct P { a: i32 }
+struct Box<T> { v: T }
+let K: i32 = 40;
+
+// A local or parameter may also share its name with a struct or a constant.
+fn sum(P: P, q: P) -> i32 { let r: P = P { a: P.a + q.a }; return r.a; }
+fn next(K: i32) -> i32 { return K + 1; }
 
 fn add(ENOENT: i32, stdin: i32, _b: i32) -> i32 { return ENOENT + stdin * _b; }
 
@@ -34,4 +41,12 @@ fn main(count: i32, words: **u8) {
     print(_v.as(u8));                   // 5
     print(_f.as(i32));                  // 2
     print(1.5 - _f);                    // -1.000000
+
+    let P: P = P { a: 4 };
+    let q: P = P { a: P.a + 1 };
+    print(sum(P, q));                   // 9
+    let Box: Box<P> = Box<P> { v: q };
+    let other: Box<i32> = Box<i32> { v: 6 };
+    print(Box.v.a + other.v);           // 11
+    print(next(K) + K);                 // 81
 }
