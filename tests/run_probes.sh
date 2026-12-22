@@ -249,6 +249,32 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Many source files: each takes its own size in the compiler's arena, not 2 MiB ==="
+WORK="$(mktemp -d)"
+# 30 files filled the 64 MiB arena; past 128 the tables of loaded files dropped entries.
+python3 -c '
+import sys
+d = sys.argv[1]
+for i in range(1100):
+    open(d + "/m%d.oc" % i, "w").write("fn f%d() -> i32 { return %d; }\n" % (i, i))
+for n in (30, 900, 1100):
+    open(d + "/all%d.oc" % n, "w").write("".join("import \"m%d.oc\";\n" % i for i in range(n)) + "fn main() { print(f%d()); }\n" % (n - 1))
+' "$WORK"
+for backend in c native; do
+  for case in "30:29" "900:899" "1100:error: compiler limit: a program can have at most 1024 source files"; do
+    TOTAL=$((TOTAL + 1))
+    got="$("$OCC" run "$WORK/all${case%%:*}.oc" --backend "$backend" 2>&1 || true)"
+    if [ "$got" = "${case#*:}" ]; then
+      echo "  [PASS] ${case%%:*} imported files ($backend): $got"
+      PASS=$((PASS + 1))
+    else
+      echo "  [FAIL] ${case%%:*} imported files ($backend) printed: $got"
+      exit 1
+    fi
+  done
+done
+rm -rf "$WORK"
+
 echo "=== Many functions: compile time grows linearly with them (#160) ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
