@@ -474,6 +474,16 @@ fn mem_expr_arena_borrow(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out: *m
     mem_expr_arena_borrow_or(ctx, st, expr, out);
 }
 
+// The system calls, whose result never points to what an argument points to.
+fn mem_returns_no_ref(fn_name: string) -> bool {
+    if str_eq(fn_name, "sys_read") || str_eq(fn_name, "sys_write") || str_eq(fn_name, "sys_open") || str_eq(fn_name, "sys_close") { return true; }
+    if str_eq(fn_name, "sys_chmod") || str_eq(fn_name, "sys_unlink") || str_eq(fn_name, "sys_connect") || str_eq(fn_name, "sys_bind") { return true; }
+    if str_eq(fn_name, "sys_listen") || str_eq(fn_name, "sys_accept") || str_eq(fn_name, "sys_setsockopt_timeo") || str_eq(fn_name, "sys_setsockopt_reuseaddr") { return true; }
+    if str_eq(fn_name, "sys_net_read") || str_eq(fn_name, "sys_net_write") || str_eq(fn_name, "sys_net_close") || str_eq(fn_name, "sys_getrandom") { return true; }
+    if str_eq(fn_name, "sys_bss") || str_eq(fn_name, "__lin_accept") || str_eq(fn_name, "__lin_setsockopt") || str_eq(fn_name, "__lin_sendto") { return true; }
+    return str_eq(fn_name, "__lin_recvfrom") || str_eq(fn_name, "win_call5") || str_eq(fn_name, "win_call5_i32") || str_eq(fn_name, "sys_rmdir") || str_eq(fn_name, "system");
+}
+
 extern fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32;
 extern fn mem_pointee_depth(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> i64;
 extern fn mem_place_holds_stack(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> bool;
@@ -664,14 +674,8 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
     }
     if expr.tag == NODE_CALL {
         let fn_name: string = expr.tok.slice;
-        if str_eq(fn_name, "arena_alloc") || str_eq(fn_name, "lexer_next") || str_eq(fn_name, "read_file") || str_eq(fn_name, "write_file") { return -1; }
-        if str_eq(fn_name, "sys_read") || str_eq(fn_name, "sys_write") || str_eq(fn_name, "sys_open") || str_eq(fn_name, "sys_close") { return -1; }
-        if str_eq(fn_name, "sys_chmod") || str_eq(fn_name, "sys_unlink") || str_eq(fn_name, "sys_connect") || str_eq(fn_name, "sys_bind") { return -1; }
-        if str_eq(fn_name, "sys_listen") || str_eq(fn_name, "sys_accept") || str_eq(fn_name, "sys_setsockopt_timeo") || str_eq(fn_name, "sys_setsockopt_reuseaddr") { return -1; }
-        if str_eq(fn_name, "sys_net_read") || str_eq(fn_name, "sys_net_write") || str_eq(fn_name, "sys_net_close") || str_eq(fn_name, "sys_getrandom") { return -1; }
-        if str_eq(fn_name, "sys_bss") || str_eq(fn_name, "__lin_accept") || str_eq(fn_name, "__lin_setsockopt") || str_eq(fn_name, "__lin_sendto") { return -1; }
-        if str_eq(fn_name, "__lin_recvfrom") || str_eq(fn_name, "win_call5") || str_eq(fn_name, "win_call5_i32") || str_eq(fn_name, "sys_rmdir") || str_eq(fn_name, "system") { return -1; }
-        let has_def: bool = fx_lookup(ctx.fx, fn_name) >= 0;
+        let has_def: bool = fx_lookup(ctx.fx, fn_name) >= 0; // its summary says what it returns
+        if !has_def && mem_returns_no_ref(fn_name) { return -1; }
         let mut a: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while a != (0).as(*mut AstNode) {

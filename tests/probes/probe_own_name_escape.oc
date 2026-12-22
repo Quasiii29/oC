@@ -1,0 +1,13 @@
+// std has a write_file, and the checkers knew that it returns no reference. This one is the
+// program's own: until 1.1.4 r was a reference to a local that no longer exists.
+fn write_file(p: &i32) -> &i32 { return p; }
+
+fn dangling() -> &i32 {
+    let x: i32 = 5;
+    return write_file(&x);
+}
+
+fn main() {
+    let r: &i32 = dangling();
+    print(*r);
+}
