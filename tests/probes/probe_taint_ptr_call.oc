@@ -1,0 +1,12 @@
+// The callee writes where the pointer points, whether it gets &mut cmd or a copy of the pointer.
+import "std/os.oc";
+
+extern fn system(cmd: *u8) -> i32;
+fn fill(out: *mut string) { *out = arg_at(1); }
+
+fn main() {
+    let mut cmd: string = "true";
+    let q: *mut string = &mut cmd;
+    fill(q);
+    unsafe { let _ = system(cmd.ptr); }
+}

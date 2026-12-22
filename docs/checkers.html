@@ -526,7 +526,7 @@ fn main() {
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_taint_cmd_inject</code>, <code>probe_taint_raw_open</code>, <code>probe_taint_wrapper</code>, <code>probe_taint_byte_copy</code>, <code>probe_taint_out_param</code>; parity <code>taint_flows_clean</code></p>
+          <p class="tests">Tests: <code>probe_taint_cmd_inject</code>, <code>probe_taint_raw_open</code>, <code>probe_taint_wrapper</code>, <code>probe_taint_byte_copy</code>, <code>probe_taint_out_param</code>, <code>probe_taint_ptr_field</code>, <code>probe_taint_ptr_holder</code>, <code>probe_taint_ptr_read</code>; parity <code>taint_flows_clean</code></p>
         </div>
         <h3>Conservative (safe, but rejected)</h3>
         <ul>
@@ -536,7 +536,7 @@ fn main() {
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
           <li><code>is_safe_path</code> is your own predicate, trusted by name inside an <code>if</code> condition: the compiler does not check what it accepts.</li>
-          <li>After <code>let q = &amp;mut p;</code>, the write <code>*q = input;</code> taints <code>p</code>, but these do not taint the variable behind the pointer: a write to a field through it (<code>q.name = input;</code>), a write to an element of a slice of an array (<code>s[0] = input;</code>), and passing <code>q</code> to a function that stores input through it (passing <code>&amp;mut p</code> does).</li>
+          <li>Writes through a pointer that comes from an <code>extern fn</code>: the checker does not know what it points to. After <code>let q = &amp;mut p;</code> it does, also when <code>q</code> is copied, kept in a struct or array, returned by a function or passed to one, and for slices of an array: a write through <code>q</code> taints <code>p</code>, and a read through <code>q</code> sees what <code>p</code> holds.</li>
           <li>Input that arrives through C functions (<code>extern fn</code>) that are not in the source list.</li>
         </ul>
       </section>

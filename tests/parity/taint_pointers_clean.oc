@@ -1,0 +1,42 @@
+// Following pointers does not taint what they do not point to (any more).
+import "std/os.oc";
+
+extern fn system(cmd: *u8) -> i32;
+
+struct Job { cmd: string, n: i32 }
+struct Queue { next: *mut Job, name: string }
+
+fn is_safe_path(s: string, allow_backslash: bool) -> bool { return s.len < 1 && !allow_backslash; }
+fn store(job: *mut Job, v: string) { job.cmd = v; }
+fn run(s: string) { unsafe { print(system(s.ptr)); } }
+
+fn main() {
+    let input: string = arg_at(1);
+    let mut job: Job = Job { cmd: "exit 1\0", n: 1 };
+    let mut other: Job = Job { cmd: "exit 2\0", n: 2 };
+
+    let queue: Queue = Queue { next: &mut other, name: "exit 3\0" };
+    let mut q: *mut Job = &mut job;
+    q = &mut other; // moved before the store
+    q.cmd = input;
+    run(job.cmd);                        // 1
+    let copy: Job = job;
+    let next: *mut Job = queue.next;
+    store(next, input);
+    run(queue.name);                     // 3: only what queue.next points to holds input
+    run(copy.cmd);                       // 1
+
+    let mut cmds: [2]string = ["exit 4\0", "exit 4\0"];
+    let before: [2]string = cmds;
+    let view: []string = cmds[..];
+    view[0] = input;
+    run(before[0]);                      // 4: a copy of the array, not a view
+
+    let mut cmd: string = "exit 5\0";
+    let p: *mut string = &mut cmd;
+    *p = input;
+    cmd = "exit 6\0";
+    run(cmd);                            // 6: overwritten
+    let view_of_input: string = input[..];
+    if is_safe_path(view_of_input, false) { run("exit 7\0"); print(view_of_input.len); } // 7 0
+}

@@ -1,0 +1,11 @@
+// The other way round: q was made while cmd was clean, and reads what cmd holds now.
+import "std/os.oc";
+
+extern fn system(cmd: *u8) -> i32;
+
+fn main() {
+    let mut cmd: string = "true";
+    let q: *string = &cmd;
+    cmd = arg_at(1);
+    unsafe { let _ = system((*q).ptr); }
+}

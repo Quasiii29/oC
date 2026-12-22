@@ -1,0 +1,11 @@
+// A slice is a view of the array: input stored in an element of it is in the array.
+import "std/os.oc";
+
+extern fn system(cmd: *u8) -> i32;
+
+fn main() {
+    let mut cmds: [2]string = ["true", "true"];
+    let view: []string = cmds[..];
+    view[1] = arg_at(1);
+    unsafe { let _ = system(cmds[1].ptr); }
+}
