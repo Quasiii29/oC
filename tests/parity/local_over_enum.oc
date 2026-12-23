@@ -1,0 +1,16 @@
+// A local variable, a parameter or a loop variable wins over an enum with the same name.
+enum a { len, X, Y }
+enum c { X, Y }
+struct S { X: i32, Y: i32 }
+
+fn size(a: string) -> usize { return a.len; }
+fn field(a: S) -> i32 { return a.X + a.Y; }
+
+fn main() {
+    print(size("abcdef"));
+    print(field(S { X: 40, Y: 2 }));
+    let list: [2]S = [S { X: 7, Y: 8 }];
+    for c in list { print(c.Y); }
+    let e: c = c.Y; // no variable here: the enum
+    print(e.as(i32) + a.Y.as(i32));
+}

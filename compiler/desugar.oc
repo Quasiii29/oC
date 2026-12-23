@@ -131,6 +131,16 @@ fn dz_sym(e: *mut Errs, name: string) -> string {
     return c.type_name;
 }
 
+// The enum that name means before a dot; a variable with that name comes first.
+fn dz_enum_value(e: *mut Errs, name: string) -> *mut AstNode {
+    let mut i: usize = 0;
+    while i < e.sym_count {
+        if str_eq(e.syms[i], name) { return (0).as(*mut AstNode); }
+        i = i + 1;
+    }
+    return dz_enum(e, name);
+}
+
 // Declared type of an expression, as far as the error constructs need it: variables,
 // calls, and enum values.
 fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
@@ -147,7 +157,7 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     if x.tag == NODE_FIELD_ACCESS {
         if x.left != (0).as(*mut AstNode) {
             if x.left.tag == NODE_IDENT {
-                if dz_enum(e, x.left.tok.slice) != (0).as(*mut AstNode) { return x.left.tok.slice; }
+                if dz_enum_value(e, x.left.tok.slice) != (0).as(*mut AstNode) { return x.left.tok.slice; }
             }
             let mut st: string = dz_type_of(e, x.left);
             if starts_with(st, "*mut ") { st = st[5..st.len]; }
@@ -545,7 +555,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x.tag == NODE_FIELD_ACCESS {
         if x.left != (0).as(*mut AstNode) {
             if x.left.tag == NODE_IDENT {
-                let en: *mut AstNode = dz_enum(e, x.left.tok.slice);
+                let en: *mut AstNode = dz_enum_value(e, x.left.tok.slice);
                 if en != (0).as(*mut AstNode) { // Enum.Variant -> its number
                     let k: i32 = dz_variant(en, x.tok.slice);
                     if k < 0 {
