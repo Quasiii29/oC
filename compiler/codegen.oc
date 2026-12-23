@@ -1184,7 +1184,8 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         let mut at: u32 = cg_effects(expr.right, out);
         if expr.right.tag != NODE_INT { at = at | CG_BOUNDS; }
         let ordered: bool = cg_order_shows(cg_effects(expr.left, out), at);
-        if ordered && cg_is_returned(expr.left, out) { // an array in it has no address: keep the struct
+        // An array in a returned struct has no address: keep the struct.
+        if ordered && starts_with(base_t, "[") && expr.left.tag == NODE_FIELD_ACCESS && cg_is_returned(expr.left, out) {
             let of: u32 = cg_open_ordered(expr.left.left, out);
             buf_append(out, "__OC_AT((__oc_arg");
             buf_append_u32(out, of);
