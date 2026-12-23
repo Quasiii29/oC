@@ -4,16 +4,20 @@
 Each open .oc document is checked when it is opened, saved, and after a short pause in typing.
 Its current text goes to `occ check - --assume-path <name> --diagnostics=json` on stdin, run in
 the document's directory, so unsaved edits are checked and imports resolve as they do for
-`occ build`. The compiler stops at its first error, so a check shows at most one diagnostic,
-possibly in a file the document imports.
+`occ build`. The compiler reports all errors about names in one run, and else stops at its first
+error, possibly in a file the document imports.
 
 Navigation (outline, go to definition, find references, hover) uses `occ check --symbols`: every
 declaration of the document's program and every use of each name, resolved by the compiler. It
 needs only a parse; while the text does not parse, the last index is kept.
 
 Completion offers the names in scope at the cursor and the keywords, the fields of a struct after
-`x.` or `x.y.`, the variants of an enum after `Enum.`, and std/ and nearby modules in an import.
-Signature help shows the parameters of the function whose call the cursor is in.
+`x.` or `x.y.`, the variants of an enum after `Enum.`, what a named import offers after `http.`, and
+std/ and nearby modules in an import. Signature help shows the parameters of the function whose call
+the cursor is in.
+
+Rename changes names that no other file can use (locals, private declarations, names of imports) and
+only if the program with the new name means the same: the compiler reads both.
 
 Usage: occ_lsp.py [--occ PATH]
 The compiler is --occ, else $OCC, else `occ` on PATH, else bin/occ of the checkout this file is in.
@@ -34,7 +38,8 @@ CHECK_TIMEOUT = 120
 IMPORT_RE = re.compile(r'^\s*import\s+"([^"]*)"')
 IMPORT_PREFIX_RE = re.compile(r'^\s*import\s+"([^"]*)$')
 MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
-TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_]\w*)")
+CALLEE_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*(?:<[^<>()]*>)?\s*$")
+NAME_RE = re.compile(r"(?!__|_\Z)[A-Za-z_]\w*\Z", re.ASCII)
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
             "if", "import", "in", "let", "match", "mut", "packed", "print", "pub", "return", "struct", "true",
             "try", "unsafe", "while"]
@@ -50,11 +55,11 @@ KEYWORD_DOCS = {
 }
 # LSP CompletionItemKind of each kind of oC symbol
 COMPLETION_KIND = {"function": 3, "struct": 22, "field": 5, "enum": 13, "variant": 20, "constant": 21,
-                   "parameter": 6, "variable": 6, "type_parameter": 25}
+                   "parameter": 6, "variable": 6, "type_parameter": 25, "module": 9}
 
 # LSP SymbolKind of each kind of oC symbol
 SYMBOL_KIND = {"function": 12, "struct": 23, "field": 8, "enum": 10, "variant": 22, "constant": 14,
-               "parameter": 13, "variable": 13, "type_parameter": 26}
+               "parameter": 13, "variable": 13, "type_parameter": 26, "module": 2}
 
 
 def find_occ(argv):
@@ -123,6 +128,10 @@ def to_range(line_text, line, col):
     return {"start": {"line": line, "character": a}, "end": {"line": line, "character": max(b, a)}}
 
 
+class Refused(Exception):
+    """A request that cannot be done, with the reason to show."""
+
+
 PARSE_ERROR = object()  # a framed message whose body is not JSON in UTF-8
 EOF = object()          # the end of input: unlike None, never a message (a body can be `null`)
 MAX_BODY = 64 << 20     # bytes; a document is at most 2 MiB of source, a few times that as JSON
@@ -162,15 +171,15 @@ class Index:
 
     def __init__(self, data, cwd):
         self.files = [os.path.normpath(os.path.join(cwd, f)) for f in data["files"]]
+        self.root = data["root"]                # the document
+        self.sees = set(data["sees"])           # files whose public names it uses without a prefix
         self.syms = data["symbols"]
+        self.raw = data
         self.refs = {}                          # norm(path) -> [(line, column, symbol)]
         self.uses = [[] for _ in self.syms]     # symbol -> [(path, line, column)]
         self.kids = {}                          # symbol -> its fields, variants, parameters...
-        self.globals = {}                       # name -> function, struct, enum or constant
         for s, sym in enumerate(self.syms):
             self.kids.setdefault(sym["parent"], []).append(s)
-            if sym["parent"] == -1:
-                self.globals.setdefault(sym["name"], s)
         for s, f, line, col in data["refs"]:
             path = self.files[f]
             self.refs.setdefault(norm(path), []).append((line, col, s))
@@ -181,38 +190,51 @@ class Index:
         return self.files[f], line, col
 
     def at(self, path, line, col):
-        """The symbol whose use or declaration covers byte column col of line, or None."""
+        """The symbol whose use or declaration covers byte column col of line or ends right before
+        it (a cursor behind a name), or None."""
         for l, c, s in self.refs.get(norm(path), ()):
-            if l == line and c <= col < c + len(self.syms[s]["name"].encode("utf-8")):
+            if l == line and c <= col <= c + len(self.syms[s]["name"].encode("utf-8")):
                 return s
         key = norm(path)
         for s, sym in enumerate(self.syms):
             f, l, c = sym["at"]
-            if l == line and c <= col < c + len(sym["name"].encode("utf-8")) and norm(self.files[f]) == key:
+            if l == line and c <= col <= c + len(sym["name"].encode("utf-8")) and norm(self.files[f]) == key:
                 return s
         return None
 
     def children(self, s, kind):
         return [i for i in self.kids.get(s, ()) if self.syms[i]["kind"] == kind]
 
-    def visible(self, path, line, col):
-        """name -> symbol for what a name at byte column col of line means: the innermost local in
-        scope there, else the global."""
-        key, here, out = norm(path), (line, col), {}
+    def visible(self, line, col):
+        """name -> symbol for what a name at byte column col of a line of the document means: the
+        innermost local in scope there, else its own or a public name of a file it imports."""
+        here, out = (line, col), {}
         for s, sym in enumerate(self.syms):  # globals first, then locals in declaration order
-            end = sym.get("scope_end")
+            end, file = sym.get("scope_end"), sym["at"][0]
             if end is None:
-                if sym["parent"] == -1:
+                if sym["parent"] == -1 and (file == self.root or (file in self.sees and sym.get("pub"))):
                     out[sym["name"]] = s
-            elif (sym["at"][1], sym["at"][2]) < here < (end[1], end[2]) and norm(self.files[sym["at"][0]]) == key:
+            elif file == self.root and (sym["at"][1], sym["at"][2]) < here < (end[1], end[2]):
                 out[sym["name"]] = s
         return out
 
-    def struct_of(self, typ):
-        """The struct a type is about, past pointers, references and array brackets."""
-        m = TYPE_NAME_RE.match(typ or "")
-        s = self.globals.get(m.group(1)) if m else None
-        return s if s is not None and self.syms[s]["kind"] == "struct" else None
+    def offered(self, module):
+        """What stands after `http.`: the public names of the files behind a named import."""
+        files = set(self.syms[module].get("offers", ()))
+        return [s for s in self.kids.get(-1, ()) if self.syms[s].get("pub") and self.syms[s]["at"][0] in files]
+
+    def function(self, name):
+        """The function that the document calls name: parse or http.parse."""
+        module, _, member = name.rpartition(".")
+        names = self.kids.get(-1, ())
+        if module:
+            names = [f for s in names if self.syms[s]["kind"] == "module" and self.syms[s]["name"] == module
+                     for f in self.offered(s)]
+        else:
+            names = sorted((s for s in names if self.syms[s]["at"][0] == self.root
+                            or (self.syms[s]["at"][0] in self.sees and self.syms[s].get("pub"))),
+                           key=lambda s: self.syms[s]["at"][0] != self.root)
+        return next((s for s in names if self.syms[s]["kind"] == "function" and self.syms[s]["name"] == member), None)
 
     def signature(self, s):
         sym = self.syms[s]
@@ -228,6 +250,8 @@ class Index:
             return "struct %s {\n%s\n}" % (name, "\n".join(fields)) if fields else "struct %s {}" % name
         if kind == "enum":
             return "enum %s { %s }" % (name, ", ".join(self.syms[i]["name"] for i in self.children(s, "variant")))
+        if kind == "module":
+            return 'import "%s" as %s' % (typ, name)
         if kind == "field":
             return "%s.%s: %s" % (self.syms[sym["parent"]]["name"], name, typ)
         if kind == "variant":
@@ -286,6 +310,7 @@ class Server:
                     "hoverProvider": True,
                     "completionProvider": {"triggerCharacters": [".", "\"", "/"]},
                     "signatureHelpProvider": {"triggerCharacters": ["(", ","]},
+                    "renameProvider": {"prepareProvider": True},
                 },
                 "serverInfo": {"name": "occ-lsp"},
             })
@@ -324,6 +349,10 @@ class Server:
             self.reply(msg["id"], self.completion(params))
         elif method == "textDocument/signatureHelp":
             self.reply(msg["id"], self.signature_help(params))
+        elif method == "textDocument/prepareRename":
+            self.reply(msg["id"], self.prepare_rename(params))
+        elif method == "textDocument/rename":
+            self.reply(msg["id"], self.rename(params))
         elif "id" in msg:
             self.send({"jsonrpc": "2.0", "id": msg["id"],
                        "error": {"code": -32601, "message": "method not supported: %s" % method}})
@@ -565,20 +594,27 @@ class Server:
         keywords = [{"label": k, "kind": 14} for k in KEYWORDS]
         if index is None:
             return keywords
-        visible = index.visible(uri_to_path(uri), pos["line"] + 1, len(prefix.encode("utf-8")) + 1)
+        visible = index.visible(pos["line"] + 1, len(prefix.encode("utf-8")) + 1)
         m = MEMBER_RE.search(prefix)
         if m is None:
             return keywords + [self.item(index, s) for s in visible.values()]
         chain = m.group(1).split(".")
         s = visible.get(chain[0])
+        if s is not None and index.syms[s]["kind"] == "module": # http. or http.Method.
+            offered = index.offered(s)
+            if len(chain) == 1:
+                return [self.item(index, o) for o in offered]
+            chain = chain[1:]
+            s = next((o for o in offered if index.syms[o]["name"] == chain[0]
+                      and index.syms[o]["kind"] in ("enum", "constant")), None)
         if s is None:
             return []
         if index.syms[s]["kind"] == "enum":
             return [self.item(index, v) for v in index.children(s, "variant")] if len(chain) == 1 else []
-        st = index.struct_of(index.syms[s]["type"])
+        st = index.syms[s].get("of")
         for name in chain[1:]:
             fields = [f for f in index.children(st, "field") if index.syms[f]["name"] == name] if st is not None else []
-            st = index.struct_of(index.syms[fields[0]]["type"]) if fields else None
+            st = index.syms[fields[0]].get("of") if fields else None
         return [self.item(index, f) for f in index.children(st, "field")] if st is not None else []
 
     def signature_help(self, params):
@@ -601,9 +637,9 @@ class Server:
                 if parens > 0:
                     parens -= 1
                     continue
-                m = re.search(r"([A-Za-z_]\w*)\s*(?:<[^<>()]*>)?\s*$", before[:i])
-                s = index.globals.get(m.group(1)) if m else None
-                if s is None or index.syms[s]["kind"] != "function":
+                m = CALLEE_RE.search(before[:i])
+                s = index.function(m.group(1)) if m else None
+                if s is None:
                     return None
                 ps = index.children(s, "parameter")
                 return {"signatures": [{"label": index.signature(s), "parameters": [
@@ -621,6 +657,67 @@ class Server:
                 commas += 1
         return None
 
+    # --- rename ------------------------------------------------------------------------------
+    def rename_target(self, params):
+        """(index of the document as it is now, its text, the symbol at the position)."""
+        uri, pos = params["textDocument"]["uri"], params["position"]
+        with self.cv:
+            text = self.docs.get(uri)
+        if text is None:
+            raise Refused("this file is not open")
+        path = uri_to_path(uri)
+        cwd, status, out = self.run_occ(path, text, "--symbols")
+        if status != 0:
+            raise Refused("the file has a syntax error; fix that first")
+        index = Index(json.loads(out), cwd)
+        s = index.at(path, pos["line"] + 1, byte_col(self.line(text, pos["line"]), pos["character"]))
+        if s is None or index.syms[s]["name"] == "_":
+            raise Refused("no name that can be changed stands here")
+        sym = index.syms[s]
+        name, owner = sym["name"], index.syms[sym["parent"]] if sym["kind"] in ("field", "variant") else sym
+        if sym["at"][0] != index.root:
+            raise Refused("'%s' is declared in %s; rename it there" % (name, os.path.basename(index.files[sym["at"][0]])))
+        if owner.get("pub"):
+            raise Refused("'%s' is public: other files may use it, and they would not be changed" % owner["name"])
+        if sym["kind"] == "function" and (name == "main" or sym.get("extern")):
+            raise Refused("the program starts at main" if name == "main" else "'%s' is defined outside of this program" % name)
+        return index, text, s
+
+    def prepare_rename(self, params):
+        index, text, s = self.rename_target(params)
+        pos = params["position"]
+        col = byte_col(self.line(text, pos["line"]), pos["character"])
+        name = index.syms[s]["name"]
+        places = [(l, c) for p, l, c in index.uses[s] + [index.decl(s)] if norm(p) == norm(index.files[index.root])]
+        line, start = next((l, c) for l, c in places
+                           if l == pos["line"] + 1 and c <= col <= c + len(name.encode("utf-8")))
+        return {"range": to_range(self.line(text, line - 1), line - 1, start), "placeholder": name}
+
+    def rename(self, params):
+        uri, new = params["textDocument"]["uri"], params["newName"]
+        index, text, s = self.rename_target(params)
+        if not NAME_RE.match(new) or new in KEYWORDS:
+            raise Refused("'%s' cannot be a name" % new)
+        root, places = norm(index.files[index.root]), index.uses[s] + [index.decl(s)]
+        if any(norm(p) != root for p, _, _ in places):
+            raise Refused("'%s' is used in other files" % index.syms[s]["name"])
+        old, lines, edits = index.syms[s]["name"], text.split("\n"), []
+        for line, col in sorted({(l, c) for _, l, c in places}, reverse=True):
+            edits.append({"range": to_range(self.line(text, line - 1), line - 1, col), "newText": new})
+            raw = lines[line - 1].encode("utf-8")
+            lines[line - 1] = (raw[:col - 1] + new.encode("utf-8") + raw[col - 1 + len(old.encode("utf-8")):]).decode("utf-8")
+        # The compiler reads the program with the new name: every name must mean what it did.
+        path, changed = uri_to_path(uri), "\n".join(lines)
+        _, status, out = self.run_occ(path, changed, "--symbols")
+        shape = lambda data: ([r[0] for r in data["refs"]], [(x["kind"], x["parent"]) for x in data["symbols"]])
+        if status != 0 or shape(json.loads(out)) != shape(index.raw):
+            raise Refused("'%s' has another meaning somewhere in this file" % new)
+        for t, why in ((text, "the program has an error, which could hide a use of the name; fix that first"),
+                       (changed, "the program would not compile with the name '%s'" % new)):
+            if any(d.get("severity") != "warning" for d in json.loads(self.run_occ(path, t, "--diagnostics=json")[2])):
+                raise Refused(why)
+        return {"changes": {uri: edits}}
+
 
 def main():
     server = Server(find_occ(sys.argv), sys.stdout.buffer)
@@ -636,6 +733,8 @@ def main():
         elif msg:
             try:
                 server.handle(msg)
+            except Refused as e:
+                server.send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32803, "message": str(e)}})
             except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
                 if "id" in msg:
                     server.send({"jsonrpc": "2.0", "id": msg["id"],

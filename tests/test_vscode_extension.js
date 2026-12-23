@@ -21,6 +21,7 @@ class CompletionItem { constructor(label, kind) { this.label = label; this.kind 
 class SignatureHelp { constructor() { this.signatures = []; } }
 class SignatureInformation { constructor(label) { this.label = label; this.parameters = []; } }
 class ParameterInformation { constructor(label) { this.label = label; } }
+class WorkspaceEdit { constructor() { this.edits = []; } replace(uri, range, text) { this.edits.push([uri, range, text]); } }
 const uriOf = (href) => ({ href, fsPath: fileURLToPath(href), toString: () => href });
 const Uri = { file: (p) => uriOf(pathToFileURL(p).href), parse: (s) => uriOf(s) };
 
@@ -32,7 +33,7 @@ let lastPublish = Promise.resolve();
 let onPublish = () => {};
 const vscode = {
   Range, Location, Diagnostic, Hover, MarkdownString, DocumentSymbol, CompletionItem,
-  SignatureHelp, SignatureInformation, ParameterInformation, Uri,
+  SignatureHelp, SignatureInformation, ParameterInformation, Uri, WorkspaceEdit,
   DiagnosticSeverity: { Error: 0, Warning: 1 },
   window: {
     createOutputChannel: () => ({ append() {}, appendLine() {}, dispose() {} }),
@@ -59,6 +60,7 @@ const vscode = {
     registerDocumentSymbolProvider: (s, p) => (providers.symbols = p, { dispose() {} }),
     registerCompletionItemProvider: (s, p) => (providers.completion = p, { dispose() {} }),
     registerSignatureHelpProvider: (s, p) => (providers.signature = p, { dispose() {} }),
+    registerRenameProvider: (s, p) => (providers.rename = p, { dispose() {} }),
   },
 };
 const resolve = Module._resolveFilename;
@@ -128,6 +130,11 @@ async function main() {
     const help = await providers.signature.provideSignatureHelp(doc, pos(2, 24));
     check("signature help in make(", help && help.signatures[0].label === "fn make(x: i32) -> Point"
       && help.signatures[0].parameters[0].label === "x: i32", help);
+
+    const edit = await providers.rename.provideRenameEdits(doc, pos(3, 10), "point");
+    check("rename a local: its declaration and use", edit.edits.length === 2 && edit.edits.every(([u, , t]) => u.toString() === uri && t === "point"), edit);
+    const refusal = await providers.rename.prepareRename(doc, pos(2, 20)).then(() => "", (e) => e.message);
+    check("rename that is refused: the reason reaches the user", refusal.includes("is declared in geo.oc"), refusal);
 
     listeners.close.forEach((f) => f(doc));
     await ext.deactivate();

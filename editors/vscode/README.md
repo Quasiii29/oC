@@ -2,7 +2,7 @@
 
 The oC language for VS Code: syntax colors for `.oc` files, and from the oC compiler's language
 server (`occ lsp`) its errors as you type, go to definition, find references, hover, the outline,
-completion and signature help.
+completion, signature help and rename.
 
 It needs oC itself: clone https://github.com/Quasiii29/oC, build it, and run `occ install`. That
 also installs this extension when VS Code's `code` command is on your PATH. The server needs

@@ -5,6 +5,7 @@ With --occ-lsp the server is started as editors start it, by `occ lsp`."""
 import json
 import os
 import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -166,6 +167,8 @@ def run(work):
 
     navigation(c, d)
     completion(c, d)
+    modules(c, d)
+    rename(c, d)
 
     c.request("shutdown", None)
     c.notify("exit", None)
@@ -298,6 +301,157 @@ def completion(c, d):
     h_fn = c.request("textDocument/hover", at(un_uri, 1, 29))
     check("hover on unsafe fn shows unsafe fn signature",
           h_fn and "unsafe fn raw_id(x: i32) -> i32" in h_fn["contents"]["value"], h_fn)
+
+
+# web.oc and mail.oc declare the same names; app.oc uses one through a name, the other directly.
+WEB = """pub struct Item { size: i32 }
+pub enum Kind { Get, Post }
+pub let LIMIT: i32 = 5;
+pub fn make(n: i32) -> Item { return Item { size: helper(n) }; }
+fn helper(n: i32) -> i32 { return n; }
+"""
+MAIL = """pub struct Item { text: string, back: *mut Item }
+pub fn make(s: string) -> Item { return Item { text: s, back: (0).as(*mut Item) }; }
+fn hidden() { }
+"""
+APP = """import "web.oc" as web;
+import "mail.oc";
+struct Box { item: web.Item, my_count: i32 }
+fn helper(count: i32) -> i32 { return count + web.LIMIT; }
+fn main() {
+    let w: web.Item = web.make(1);
+    let m: Item = make("a");
+    let b: Box = Box { item: w, my_count: helper(2) };
+    print(w.size + b.item.size + b.my_count);
+    print(m.text);
+    if web.Kind.Get == web.Kind.Post { print(web.LIMIT); }
+}
+"""
+
+
+def modules(c, d):
+    (d / "web.oc").write_text(WEB)
+    (d / "mail.oc").write_text(MAIL)
+    (d / "hub.oc").write_text('pub import "web.oc";\npub fn own() { }\n')
+    app = (d / "app.oc").as_uri()
+
+    def show(text, version):
+        c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": version}, "contentChanges": [{"text": text}]})
+        return c.diagnostics(app)
+
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": app, "languageId": "oc", "version": 1, "text": APP}})
+    check("a program with a named import checks clean", c.diagnostics(app) == [], "diagnostics")
+    for name, (line, ch), want in [
+        ("definition of web.make: the one in web.oc", (5, 28), ("web.oc", 3, 7)),
+        ("definition of make: the one in mail.oc", (6, 18), ("mail.oc", 1, 7)),
+        ("definition of web.Item", (5, 17), ("web.oc", 0, 11)),
+        ("definition of Item", (6, 11), ("mail.oc", 0, 11)),
+        ("definition of web: the import", (5, 12), ("app.oc", 0, 19)),
+        ("definition of web.LIMIT", (3, 52), ("web.oc", 2, 8)),
+        ("definition of web.Kind.Post", (10, 34), ("web.oc", 1, 21)),
+        ("definition of w.size: a field of web.Item", (8, 13), ("web.oc", 0, 18)),
+        ("definition of b.item.size: through a field of this file", (8, 26), ("web.oc", 0, 18)),
+        ("definition of m.text: a field of the other Item", (9, 13), ("mail.oc", 0, 18)),
+        ("definition of helper: this file's, not web.oc's", (7, 44), ("app.oc", 3, 3)),
+    ]:
+        loc = c.request("textDocument/definition", at(app, line, ch))
+        check(name, loc is not None and place(loc) == want, loc)
+    refs = c.request("textDocument/references", dict(at(app, 6, 11), context={"includeDeclaration": True}))
+    got = sorted(place(r) for r in refs)
+    check("references of Item: also in *mut Item, and none of web.Item",
+          got == [("app.oc", 6, 11)] + [("mail.oc", n, m.start()) for n, l in enumerate(MAIL.split("\n"))
+                                        for m in re.finditer("Item", l)], got)
+    hover = c.request("textDocument/hover", at(app, 5, 23))
+    check("hover on the name of an import", hover and 'import "web.oc" as web' in hover["contents"]["value"], hover)
+
+    def complete(line, ch):
+        return labels(c.request("textDocument/completion", at(app, line, ch)))
+
+    got = complete(5, 26)
+    check("completion after web.: its public names", got == {"Item", "Kind", "LIMIT", "make"}, got)
+    got = complete(10, 16)
+    check("completion after web.Kind.: the variants", got == {"Get", "Post"}, got)
+    got = complete(8, 12)
+    check("completion after w.: the fields of web.Item", got == {"size"}, got)
+    got = complete(8, 26)
+    check("completion after b.item.: through a field", got == {"size"}, got)
+    got = complete(9, 12)
+    check("completion after m.: the fields of the other Item", got == {"text", "back"}, got)
+    got = complete(9, 10)
+    check("completion of a name: public names of plain imports and of this file, names of imports",
+          {"web", "Item", "make", "helper", "Box", "w", "m", "b"} <= got, got)
+    check("completion of a name: nothing private to other files, nothing behind a named import",
+          not ({"hidden", "Kind", "LIMIT", "arena_mmap"} & got), got)
+    sig = c.request("textDocument/signatureHelp", at(app, 5, 31))
+    check("signature help in web.make(", sig and sig["signatures"][0]["label"] == "fn make(n: i32) -> Item", sig)
+    sig = c.request("textDocument/signatureHelp", at(app, 6, 24))
+    check("signature help in make(", sig and sig["signatures"][0]["label"] == "fn make(s: string) -> Item", sig)
+    hub = 'import "hub.oc" as hub;\nfn main() { hub.own(); print(hub.make(1).size); }\n'
+    check("a file that passes names on checks clean", show(hub, 2) == [], "diagnostics")
+    got = complete(1, 16)
+    check("completion after hub.: also what hub.oc passes on", got == {"own", "Item", "Kind", "LIMIT", "make"}, got)
+    ds = show(APP.replace("web.make(1)", "web.helper(1)").replace('make("a")', "hidden()"), 3)
+    check("two errors about names at once", len(ds) == 2 and all("is private to" in x["message"] for x in ds), ds)
+    loc = c.request("textDocument/definition", at(app, 5, 28))
+    check("definition of a private name: there, although it is an error", loc is not None and place(loc) == ("web.oc", 4, 3), loc)
+    show("fn main() {" + "{}" * 20000 + "}\n", 4)
+    got = c.request("textDocument/documentSymbol", {"textDocument": {"uri": app}})
+    check("an index of a function with 20,000 blocks", [s["name"] for s in got] == ["main"], got)
+
+
+def rename(c, d):
+    app = (d / "app.oc").as_uri()
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 5}, "contentChanges": [{"text": APP}]})
+    check("back to the program that checks clean", c.diagnostics(app) == [], "diagnostics")
+
+    def ask(method, line, ch, **more):
+        c.next_id += 1
+        c.send({"id": c.next_id, "method": "textDocument/" + method, "params": dict(at(app, line, ch), **more)})
+        return c.wait(lambda m: m.get("id") == c.next_id, method)
+
+    def renamed(line, ch, new):
+        lines = APP.split("\n")
+        for e in ask("rename", line, ch, newName=new)["result"]["changes"][app]:
+            a, b = e["range"]["start"], e["range"]["end"]
+            lines[a["line"]] = lines[a["line"]][:a["character"]] + e["newText"] + lines[a["line"]][b["character"]:]
+        return "\n".join(lines)
+
+    got = ask("prepareRename", 7, 45)["result"]
+    check("prepareRename: the name and its place", got == {"placeholder": "helper", "range":
+          {"start": {"line": 7, "character": 42}, "end": {"line": 7, "character": 48}}}, got)
+    got = renamed(7, 45, "assist")
+    check("rename a private function: this file's only", got == APP.replace("helper", "assist"), got)
+    got = renamed(5, 23, "www")
+    check("rename an import: the name of it and in front of every dot",
+          got == APP.replace("as web;", "as www;").replace("web.", "www.").replace('"www.oc"', '"web.oc"'), got)
+    got = renamed(2, 32, "n")
+    check("rename a field of a private struct", got == APP.replace("my_count", "n"), got)
+    got = renamed(5, 9, "first")
+    check("rename a local variable", got == APP.replace("let w:", "let first:").replace("item: w,", "item: first,").replace("print(w.", "print(first."), got)
+    for name, (line, ch), new, why in [
+        ("a public name of another file", (6, 18), "build", "is declared in mail.oc"),
+        ("a name that is taken by an import", (7, 45), "make", "another meaning"),
+        ("a name that hides another one", (5, 9), "m", "another meaning"),
+        ("a keyword", (5, 9), "match", "cannot be a name"),
+        ("not a name", (5, 9), "a b", "cannot be a name"),
+        ("_, which stands for no name", (5, 9), "_", "cannot be a name"),
+        ("main", (4, 4), "start", "the program starts at main"),
+    ]:
+        got = ask("rename", line, ch, newName=new)
+        check("rename refuses " + name, why in got.get("error", {}).get("message", ""), got)
+    two = "extern fn later(n: i32) -> i32;\nfn main() { print(later(1)); }\nfn later(n: i32) -> i32 { return n; }\n"
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 6}, "contentChanges": [{"text": two}]})
+    c.diagnostics(app)
+    got = ask("rename", 1, 20, newName="after")
+    got = sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in got["result"]["changes"][app])
+    check("rename a function that an extern fn announces: there too", got == [(0, 10), (1, 18), (2, 3)], got)
+    web = (d / "web.oc").as_uri()
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": web, "languageId": "oc", "version": 1, "text": WEB}})
+    c.diagnostics(web)
+    c.next_id += 1
+    c.send({"id": c.next_id, "method": "textDocument/prepareRename", "params": at(web, 3, 8)})
+    got = c.wait(lambda m: m.get("id") == c.next_id, "prepareRename")
+    check("rename refuses a public name in its own file", "is public" in got.get("error", {}).get("message", ""), got)
 
 
 if __name__ == "__main__":

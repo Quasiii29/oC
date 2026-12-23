@@ -1,6 +1,6 @@
 // oC for VS Code: starts the oC language server (`occ lsp`) and connects it to the editor.
 // No dependencies: a small LSP client for exactly what occ lsp offers (diagnostics, hover,
-// definition, references, outline, completion, signature help), with full-text sync.
+// definition, references, outline, completion, signature help, rename), with full-text sync.
 "use strict";
 const vscode = require("vscode");
 const { spawn } = require("child_process");
@@ -11,6 +11,7 @@ let diagnostics = null;
 let nextId = 1;
 const pending = new Map(); // request id -> resolve
 let inbox = Buffer.alloc(0);
+const REQUEST_FAILED = -32803; // refused, with a reason for the user
 
 function send(msg) {
   if (!server) return;
@@ -51,7 +52,7 @@ function receive(msg) {
     const resolve = pending.get(msg.id);
     pending.delete(msg.id);
     if (msg.error) output.appendLine("occ lsp: " + msg.error.message);
-    if (resolve) resolve(msg.error ? null : msg.result);
+    if (resolve) resolve(msg.error && msg.error.code === REQUEST_FAILED ? new Error(msg.error.message) : msg.error ? null : msg.result);
   } else if (msg.method === "textDocument/publishDiagnostics") {
     diagnostics.set(vscode.Uri.parse(msg.params.uri), msg.params.diagnostics.map(toDiagnostic));
   } else if (msg.method === "window/logMessage") {
@@ -93,6 +94,17 @@ function toSignatureHelp(h) {
   help.activeSignature = h.activeSignature || 0;
   help.activeParameter = h.activeParameter || 0;
   return help;
+}
+
+// A rename that the server refuses rejects, and VS Code shows the reason.
+const orThrow = (r) => { if (r instanceof Error) throw r; return r; };
+
+function toEdit(e) {
+  const edit = new vscode.WorkspaceEdit();
+  for (const [uri, changes] of Object.entries(e.changes)) {
+    for (const c of changes) edit.replace(vscode.Uri.parse(uri), range(c.range), c.newText);
+  }
+  return edit;
 }
 
 const at = (doc, pos) => ({ textDocument: { uri: doc.uri.toString() }, position: { line: pos.line, character: pos.character } });
@@ -164,7 +176,13 @@ function activate(context) {
     L.registerCompletionItemProvider(sel, { provideCompletionItems: (doc, pos) => request("textDocument/completion", at(doc, pos))
       .then((cs) => (cs || []).map(toCompletion)) }, ".", "\"", "/"),
     L.registerSignatureHelpProvider(sel, { provideSignatureHelp: (doc, pos) => request("textDocument/signatureHelp", at(doc, pos))
-      .then((h) => h && toSignatureHelp(h)) }, "(", ",")
+      .then((h) => h && toSignatureHelp(h)) }, "(", ","),
+    L.registerRenameProvider(sel, {
+      prepareRename: (doc, pos) => request("textDocument/prepareRename", at(doc, pos)).then(orThrow)
+        .then((r) => r && { range: range(r.range), placeholder: r.placeholder }),
+      provideRenameEdits: (doc, pos, newName) => request("textDocument/rename", Object.assign(at(doc, pos), { newName })).then(orThrow)
+        .then((e) => e && toEdit(e)),
+    })
   );
   if (vscode.workspace.isTrusted) return startServer(context);
   // Restricted Mode: syntax colors only. The server starts when the folder is trusted, since
