@@ -1,0 +1,22 @@
+// An array field taken through a pointer: native used the first element as an address.
+enum F { X }
+struct S { a: [4]i64, k: i64 }
+struct Names { n: [2]string, k: i32 }
+
+fn wrap<T>(p: *T) -> T!F { return Ok(*p); }
+
+fn main() {
+    let a: [4]i64 = [1, 2, 3, 4];
+    let p: *[4]i64 = &a;
+    let s: S = S { a: *p, k: 7 };
+    print(s.a[0] + s.a[3]);
+    print(s.k);
+    let words: [2]string = ["one", "three"];
+    let q: *[2]string = &words;
+    let n: Names = Names { k: 8, n: *q };
+    print(n.n[0]);
+    print(n.n[1]);
+    print(n.k);
+    let r: [4]i64!F = wrap<[4]i64>(&a);
+    match r { Ok(v) => print(v[3]), Err(e) => print(0) }
+}
