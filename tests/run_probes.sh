@@ -577,7 +577,9 @@ printf '#!/bin/sh\nexec sleep 30\n' > "$WORK/slow/cc"
 chmod +x "$WORK/slow/cc"
 got="$(PATH="$WORK/slow:$PATH" TMPDIR="$WORK/tmp" python3 -c '
 import os, signal, subprocess, sys, time
-p = subprocess.Popen([sys.argv[1], "build", sys.argv[2], "-o", sys.argv[3]], start_new_session=True, stdout=subprocess.DEVNULL)
+# not inherited: a suite that was started with & ignores SIGINT
+normal = lambda: signal.signal(signal.SIGINT, signal.SIG_DFL)
+p = subprocess.Popen([sys.argv[1], "build", sys.argv[2], "-o", sys.argv[3]], start_new_session=True, preexec_fn=normal, stdout=subprocess.DEVNULL)
 time.sleep(1)
 os.killpg(p.pid, signal.SIGINT)
 status = p.wait(timeout=10)
