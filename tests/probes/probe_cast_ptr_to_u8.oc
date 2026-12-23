@@ -1,0 +1,6 @@
+// Native put the whole address into the u8.
+fn main() {
+    let x: i32 = 5;
+    let p: *i32 = &x;
+    print(p.as(u8));
+}

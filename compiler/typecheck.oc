@@ -1144,6 +1144,37 @@ fn validator_value_type(v: *mut Validator, value: *mut AstNode) -> string {
     return validator_expr_type(v, value);
 }
 
+// What .as(T) converts: numbers, bools and enums into each other, and pointers into pointers and
+// 64-bit integers. Everything else has only its own type: native took the bits as they were, and
+// n.as(string) was a string at any address. `cast` is the .as(), or the __oc_enum call that one to
+// an enum has become.
+fn validator_check_cast(v: *mut Validator, cast: *mut AstNode) -> bool {
+    let mut to: string = "an enum";
+    let mut tk: string = "enum";
+    if cast.tag == NODE_CAST {
+        to = cast.type_name;
+        tk = type_kind(to);
+    }
+    let from: string = validator_value_type(v, cast.left);
+    let fk: string = type_kind(from);
+    let from_arr: bool = starts_with(from, "[") && !starts_with(from, "[]");
+    if str_eq(from, to) && !from_arr { return true; }
+    let mut ok: bool = tk.len > 0 && !str_eq(tk, "string");
+    if str_eq(fk, "ptr") { ok = str_eq(tk, "ptr") || str_eq(tk, "bool") || (str_eq(tk, "int") && int_type_bits(to) == 64); }
+    else if from_arr { ok = str_eq(tk, "ptr"); }
+    else if str_eq(fk, "string") || starts_with(from, "[") || starts_with(from, "__Slice__") || validator_is_struct_type(v, from) { ok = false; }
+    else if str_eq(fk, "float") { ok = str_eq(tk, "int") || str_eq(tk, "float") || str_eq(tk, "enum"); }
+    if ok { return true; }
+    print_src_loc(v.srcmap, cast.tok);
+    print_str_raw("error: .as() cannot turn ");
+    if from.len == 0 { print_str_raw("this value"); } else { print_type_as_written(from, false); }
+    print_str_raw(" into ");
+    print_type_as_written(to, false);
+    print_str_raw("\n");
+    v.has_error = true;
+    return false;
+}
+
 // A value goes only where its kind fits: no string into an i64, no number into a bool or a
 // string (the C compiler rejected these with an error about the generated C; the native
 // backend compiled them into garbage). Numbers between integer and float types are checked

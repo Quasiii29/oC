@@ -1,0 +1,6 @@
+// On native this was a string at an address the program chose, without unsafe.
+fn main() {
+    let n: i64 = 4096;
+    let s: string = n.as(string);
+    print(s.len);
+}
