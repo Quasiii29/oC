@@ -1,0 +1,4 @@
+// The error was printed, but the program compiled.
+fn main() {
+    for i, k in 0..3 { print(i); }
+}

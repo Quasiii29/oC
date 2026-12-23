@@ -156,6 +156,7 @@ COMPILE_REJECT=(
   "probe_ok_two_values.oc|probe_ok_two_values.oc:3:26: error: Ok(...) takes one value and no type arguments"
   "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
   "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
+  "probe_for_range_two_vars.oc|probe_for_range_two_vars.oc:3:12: parse error: range 'for' takes one variable, not two 'k'"
   "probe_dot_no_field.oc|probe_dot_no_field.oc:5:20: parse error: a field name must follow '.', not ';'"
   "probe_literal_dup_field.oc|probe_literal_dup_field.oc:4:26: error: field 'a' is given twice in this S literal"
   "probe_union_unknown_error.oc|probe_union_unknown_error.oc:2:4: error: unknown error type 'Nope': the type after ! must be an enum"
