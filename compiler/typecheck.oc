@@ -474,7 +474,7 @@ fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
         else if starts_with(base, "[") {
             let close: i64 = find(base, "]");
             if close < 0 { return false; }
-            if close > 1 && !is_digit(base[1]) { return false; } // [N]T, and N is not a parameter here
+            for c in base[1..close.as(usize)] { if !is_digit(c) { return false; } } // [N]T, and N is not a parameter here
             base = base[close.as(usize) + 1..base.len];
             peeling = true;
         }

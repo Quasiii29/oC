@@ -1,0 +1,7 @@
+// The length in a type argument is a single number too.
+struct Box<T> { v: T }
+
+fn main() {
+    let b = Box<[2 * 3]i64> { v: [1] };
+    print(b.v[0]);
+}

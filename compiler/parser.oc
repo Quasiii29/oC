@@ -153,6 +153,30 @@ fn parse_array_len(p: *mut Parser) {
     while p.current.tag != TOK_RBRACKET && p.current.tag != TOK_EOF { parser_advance(p); }
 }
 
+extern fn parse_type_text(p: *mut Parser) -> string;
+
+// `<T, 16, Pair<i32, u8>>`: types and integers. Returns the address of what follows the `>`.
+fn parse_type_args(p: *mut Parser) -> usize {
+    if parse_deeper(p) {
+        parser_advance(p);
+        let mut more: bool = true;
+        while more {
+            if p.current.tag == TOK_INT { parser_advance(p); } else { let _ = parse_type_text(p); }
+            more = p.current.tag == TOK_COMMA;
+            if more { parser_advance(p); }
+        }
+    }
+    p.depth = p.depth - 1;
+    if p.current.tag == TOK_SHR { // `>>` closes two lists: the second `>` is the next token
+        p.current.tag = TOK_GT;
+        p.current.slice = p.current.slice[1..2];
+        p.current.col = p.current.col + 1;
+        return p.current.slice.ptr.as(usize);
+    }
+    let close: Token = parser_expect(p, TOK_GT);
+    return close.slice.ptr.as(usize) + close.slice.len;
+}
+
 fn parse_type_text(p: *mut Parser) -> string {
     if p.current.tag == TOK_EOF {
         parser_error(p, p.current, "parse error: expected a type, found");
@@ -198,20 +222,7 @@ fn parse_type_text(p: *mut Parser) -> string {
     end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
     parser_advance(p);
     if p.current.tag == TOK_LT { // a generic struct type: Pair<i32, u8>
-        let mut depth: i32 = 0;
-        let mut scanning: bool = true;
-        while scanning {
-            let t: u32 = p.current.tag;
-            if t == TOK_LT { depth = depth + 1; }
-            if t == TOK_GT { depth = depth - 1; }
-            if t == TOK_SHR { depth = depth - 2; } // `>>` closes two levels
-            if t == TOK_EOF { scanning = false; }
-            if scanning {
-                end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
-                parser_advance(p);
-                if depth <= 0 { scanning = false; }
-            }
-        }
+        end_off = parse_type_args(p) - base;
     }
 
     if p.current.tag == TOK_BANG { // an error union: i64!ParseError
@@ -229,19 +240,23 @@ fn parse_type_text(p: *mut Parser) -> string {
 fn canon_type(arena: *mut Arena, t: string) -> string {
     let mut sb: StrBuf = strbuf_init(arena, t.len * 2 + 1);
     let mut i: usize = 0;
+    let mut in_len: bool = false;
     while i < t.len {
         let start: usize = i;
         while i < t.len && is_ident_char(t[i]) { i = i + 1; }
         if i > start {
             let mut len: u64 = 0;
-            if start > 0 && t[start - 1] == 91 && is_digit(t[start]) && int_literal_mag(t[start..i], &mut len) {
+            if in_len && is_digit(t[start]) && int_literal_mag(t[start..i], &mut len) {
                 strbuf_push_u64(&mut sb, len); // [0x10]u8 and [1_6]u8 are [16]u8
                 continue;
             }
             strbuf_push_str(&mut sb, t[start..i]);
             if str_eq(t[start..i], "mut") { strbuf_push(&mut sb, 32); }
         } else {
-            if !is_space(t[i]) { strbuf_push(&mut sb, t[i]); }
+            if !is_space(t[i]) {
+                strbuf_push(&mut sb, t[i]);
+                in_len = t[i] == 91;
+            }
             i = i + 1;
         }
     }
@@ -348,12 +363,11 @@ fn parser_try_type_args(p: *mut Parser) -> string {
     if ok {
         if end_off <= start_off { ok = false; } // `<>`
     }
-    if !ok {
-        p.lex = saved_lex;
-        p.current = saved_cur;
-        return "";
-    }
-    return p.lex.source[start_off..end_off];
+    p.lex = saved_lex;
+    p.current = saved_cur;
+    if !ok { return ""; }
+    let _ = parse_type_args(p); // the same tokens again, checked
+    return canon_type(p.arena, p.lex.source[start_off..end_off]);
 }
 
 fn parse_primary(p: *mut Parser) -> *mut AstNode {

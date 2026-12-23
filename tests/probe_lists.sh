@@ -154,6 +154,7 @@ COMPILE_REJECT=(
   "probe_match_enum_payload.oc|probe_match_enum_payload.oc:6:11: error: an enum variant holds no value: A(x)"
   "probe_match_union_dotted.oc|probe_match_union_dotted.oc:8:12: error: a match on an error union has Ok(..) and Err(..) arms, not zz.Err"
   "probe_ok_two_values.oc|probe_ok_two_values.oc:3:26: error: Ok(...) takes one value and no type arguments"
+  "probe_type_args_array_len.oc|probe_type_args_array_len.oc:5:20: parse error: the length of an array must be a single number, found '*'"
   "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
   "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
   "probe_for_range_two_vars.oc|probe_for_range_two_vars.oc:3:12: parse error: range 'for' takes one variable, not two 'k'"
