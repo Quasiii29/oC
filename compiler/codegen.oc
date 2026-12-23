@@ -1165,7 +1165,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
 
     if expr.tag == NODE_INDEX {
         if is_expr_string(expr.left, out) {
-            if cg_has_call(expr.left) && cg_has_call(expr.right) { // the string first; C does not order them
+            if cg_order_shows(cg_effects(expr.left, out), cg_effects(expr.right, out)) { // the string first; C does not order them
                 let seq: u32 = cg_open_ordered(expr.left, out);
                 buf_append(out, "__oc_index_str(__oc_arg");
                 buf_append_u32(out, seq);
@@ -1188,8 +1188,22 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         if !via_array_ptr && expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
             via_array_ptr = starts_with(cg_expr_type(expr.left.left, out), "[");
         }
-        // C does not order the array and the index: with a call in both, the array goes first.
-        let ordered: bool = cg_has_call(expr.left) && cg_has_call(expr.right);
+        // C does not order the array and the index with its check: the array goes first where that
+        // shows.
+        let mut at: u32 = cg_effects(expr.right, out);
+        if expr.right.tag != NODE_INT { at = at | CG_BOUNDS; }
+        let ordered: bool = cg_order_shows(cg_effects(expr.left, out), at);
+        if ordered && cg_is_returned(expr.left, out) { // an array in it has no address: keep the struct
+            let of: u32 = cg_open_ordered(expr.left.left, out);
+            buf_append(out, "__OC_AT((__oc_arg");
+            buf_append_u32(out, of);
+            buf_append(out, ".");
+            buf_append_field(out, expr.left.tok.slice);
+            buf_append(out, "), (");
+            codegen_expr(expr.right, out);
+            buf_append(out, ")); })");
+            return;
+        }
         let by_address: bool = via_array_ptr || starts_with(base_t, "[");
         let seq: u32 = out.arg_seq;
         if ordered {
@@ -1228,8 +1242,13 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             if expr.right.right != (0).as(*mut AstNode) { has_end = true; }
         }
         // What is sliced is evaluated once, then the bounds in order; C orders nothing here.
-        let mut ordered: bool = cg_has_call(expr.left);
-        if has_start && has_end && cg_has_call(expr.right.left) && cg_has_call(expr.right.right) { ordered = true; }
+        let of: u32 = cg_effects(expr.left, out);
+        let mut ordered: bool = (of & CG_CALLS) != 0;
+        if has_start || has_end {
+            let lo: u32 = cg_effects(expr.right.left, out);
+            let hi: u32 = cg_effects(expr.right.right, out);
+            if cg_order_shows(of, lo | hi) || cg_order_shows(lo, hi) { ordered = true; }
+        }
         let seq: u32 = out.arg_seq;
         if ordered {
             out.arg_seq = out.arg_seq + 1;
@@ -1440,7 +1459,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, ")");
             return;
         }
-        if cg_args_ordered(expr.left) {
+        if cg_args_ordered(expr.left, out) {
             // Arguments are evaluated left to right (OC-LANG(7)), and C leaves their order
             // unspecified: through temporaries, in order, when a call among them could see
             // or change what another one reads.
@@ -1494,12 +1513,67 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
 
 }
 
-// Whether an expression, or one after it in its list, calls a function: the only expressions
-// with side effects in oC.
-fn cg_has_call(e: *mut AstNode) -> bool {
-    if e == (0).as(*mut AstNode) { return false; }
-    if e.tag == NODE_CALL && !starts_with(e.tok.slice, "__oc_") { return true; } // not a check of an index or a cast
-    return cg_has_call(e.left) || cg_has_call(e.right) || cg_has_call(e.next);
+// What evaluating an expression can do that another one can tell: call a function, or panic,
+// with a bit for each message.
+let CG_CALLS: u32 = 1;
+let CG_BOUNDS: u32 = 2;
+let CG_NULL: u32 = 4;
+let CG_OVERFLOW: u32 = 8;
+let CG_DIV: u32 = 16;
+let CG_SHIFT: u32 = 32;
+let CG_CAST: u32 = 64;
+let CG_FP: u32 = 384; // two bits: the message names the operation (--fp-trap)
+
+fn cg_effects(e: *mut AstNode, out: *mut CodeBuffer) -> u32 {
+    if e == (0).as(*mut AstNode) { return 0; }
+    let mut own: u32 = 0;
+    if e.tag == NODE_CALL && !starts_with(e.tok.slice, "__oc_") { return CG_CALLS; }
+    if e.tag == NODE_CALL { if str_eq(e.tok.slice, "__oc_enum") { own = CG_CAST; } else { own = CG_BOUNDS; } }
+    if e.tag == NODE_SLICE { own = CG_BOUNDS; }
+    if e.tag == NODE_INDEX {
+        own = CG_BOUNDS;
+        if is_expr_pointer(e.left, out) { own = own | CG_NULL; }
+    }
+    if e.tag == NODE_DEREF { own = CG_NULL; }
+    if e.tag == NODE_FIELD_ACCESS { if is_expr_pointer(e.left, out) { own = CG_NULL; } }
+    if e.tag == NODE_CAST { own = CG_CAST; }
+    if e.tag == NODE_UNARY { if e.tok.tag == TOK_MINUS { own = CG_OVERFLOW; } }
+    if e.tag == NODE_BINARY && !is_bool_op_tok(e.tok.tag) {
+        if is_shift_tok(e.tok.tag) { own = CG_SHIFT; }
+        else if e.tok.tag == TOK_SLASH || e.tok.tag == TOK_PERCENT { own = CG_DIV | CG_OVERFLOW; }
+        else if e.tok.tag == TOK_PLUS || e.tok.tag == TOK_MINUS || e.tok.tag == TOK_STAR { own = CG_OVERFLOW; }
+        if out.fp_trap { own = own | CG_FP; }
+    }
+    let mut part: *mut AstNode = e.left; // operands, arguments or fields
+    while part != (0).as(*mut AstNode) {
+        own = own | cg_effects(part, out);
+        part = part.next;
+    }
+    return own | cg_effects(e.right, out);
+}
+
+// Whether it matters which of two expressions with effects a and b goes first: not when both can
+// only panic with the same message.
+fn cg_order_shows(a: u32, b: u32) -> bool {
+    if a == 0 || b == 0 { return false; }
+    let both: u32 = a | b;
+    return (both & CG_CALLS) != 0 || (both & (both - 1)) != 0;
+}
+
+// Whether e is an array inside the value that a call returns or a literal makes: `mk().v`.
+fn cg_is_returned(e: *mut AstNode, out: *mut CodeBuffer) -> bool {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) {
+        if x.tag == NODE_FIELD_ACCESS {
+            if is_expr_pointer(x.left, out) { return false; }
+        } else if x.tag == NODE_INDEX {
+            if !starts_with(cg_expr_type(x.left, out), "[") { return false; }
+        } else {
+            return x != e && (x.tag == NODE_CALL || x.tag == NODE_STRUCT_INIT);
+        }
+        x = x.left;
+    }
+    return false;
 }
 
 // Emits `({ __auto_type __oc_argN = (e); ` and returns N: e is evaluated once, before what follows.
@@ -1515,10 +1589,19 @@ fn cg_open_ordered(e: *mut AstNode, out: *mut CodeBuffer) -> u32 {
 }
 
 // Whether the arguments from `first` on must be evaluated through temporaries to keep their
-// left-to-right order: two or more of them, one of which calls a function.
-fn cg_args_ordered(first: *mut AstNode) -> bool {
+// left-to-right order: two or more of them, one of which calls a function (it may change a
+// variable that is another), or that can panic with different messages.
+fn cg_args_ordered(first: *mut AstNode, out: *mut CodeBuffer) -> bool {
     if first == (0).as(*mut AstNode) || first.next == (0).as(*mut AstNode) { return false; }
-    return cg_has_call(first);
+    let mut before: u32 = 0;
+    let mut a: *mut AstNode = first;
+    while a != (0).as(*mut AstNode) {
+        let own: u32 = cg_effects(a, out);
+        if (own & CG_CALLS) != 0 || cg_order_shows(before, own) { return true; }
+        before = before | own;
+        a = a.next;
+    }
+    return false;
 }
 
 // Expressions that are bool in oC but plain `int` in C (literals before C23, comparisons, `!x`).
@@ -1798,7 +1881,9 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
             return;
         }
         buf_append(out, "    ");
-        if cg_has_call(stmt.left) { // the value first; C does not order them
+        let place: u32 = cg_effects(stmt.left, out);
+        // The value first; C does not order them. A call in the place may change what the value reads.
+        if (place & CG_CALLS) != 0 || cg_order_shows(place, cg_effects(stmt.right, out)) {
             buf_append(out, "{ __auto_type _oc_v = (");
             codegen_expr(stmt.right, out);
             buf_append(out, "); ");
