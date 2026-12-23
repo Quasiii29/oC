@@ -88,7 +88,7 @@ fn dz_variant(en: *mut AstNode, name: string) -> i32 {
 }
 
 // Position of the '!' of an error union type ("i64!ParseError"), -1 if none.
-fn dz_bang(t: string) -> i64 {
+pub fn dz_bang(t: string) -> i64 {
     let mut depth: i32 = 0;
     let mut i: usize = 0;
     while i < t.len {
@@ -100,8 +100,8 @@ fn dz_bang(t: string) -> i64 {
     return -1;
 }
 
-fn dz_ok_type(t: string) -> string { return trim(t[0..dz_bang(t).as(usize)]); }
-fn dz_err_type(t: string) -> string { return trim(t[dz_bang(t).as(usize) + 1..t.len]); }
+pub fn dz_ok_type(t: string) -> string { return trim(t[0..dz_bang(t).as(usize)]); }
+pub fn dz_err_type(t: string) -> string { return trim(t[dz_bang(t).as(usize) + 1..t.len]); }
 
 fn dz_sym_add(e: *mut Errs, at: Token, name: string, t: string) {
     if e.sym_count >= 512 { // without its type, a use of the variable would get a misleading error

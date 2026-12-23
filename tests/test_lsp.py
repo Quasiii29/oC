@@ -394,14 +394,32 @@ def modules(c, d):
     check("two errors about names at once", len(ds) == 2 and all("is private to" in x["message"] for x in ds), ds)
     loc = c.request("textDocument/definition", at(app, 5, 28))
     check("definition of a private name: there, although it is an error", loc is not None and place(loc) == ("web.oc", 4, 3), loc)
-    show("fn main() {" + "{}" * 20000 + "}\n", 4)
+    got = show("""import "web.oc";
+enum Bad { Empty, Full }
+fn find(n: i32) -> Item!Bad { if n == 0 { return Err(Bad.Empty); } return Ok(make(n)); }
+fn use(p: *mut Item) -> i32!Bad {
+    let f = try find(1);
+    unsafe { print((p + 1).size); }
+    match find(2) { Ok(v) => { print(v.size); } Err(e) => { match e { Bad.Full => { } Bad.Empty => { } } } }
+    return Ok(f.size);
+}
+""", 4)
+    check("a program with errors as values checks clean", got == [], got)
+    for name, (line, ch) in [("f = try find()", (7, 16)), ("(p + 1)", (5, 28)), ("v in Ok(v)", (6, 40))]:
+        loc = c.request("textDocument/definition", at(app, line, ch))
+        check("definition of a field of " + name, loc is not None and place(loc) == ("web.oc", 0, 18), loc)
+    got = complete(6, 39)
+    check("completion after v. in Ok(v)", got == {"size"}, got)
+    hover = c.request("textDocument/hover", at(app, 6, 53))
+    check("hover on e in Err(e): its enum", hover and "let e: Bad" in hover["contents"]["value"], hover)
+    show("fn main() {" + "{}" * 20000 + "}\n", 5)
     got = c.request("textDocument/documentSymbol", {"textDocument": {"uri": app}})
     check("an index of a function with 20,000 blocks", [s["name"] for s in got] == ["main"], got)
 
 
 def rename(c, d):
     app = (d / "app.oc").as_uri()
-    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 5}, "contentChanges": [{"text": APP}]})
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 6}, "contentChanges": [{"text": APP}]})
     check("back to the program that checks clean", c.diagnostics(app) == [], "diagnostics")
 
     def ask(method, line, ch, **more):
@@ -440,7 +458,7 @@ def rename(c, d):
         got = ask("rename", line, ch, newName=new)
         check("rename refuses " + name, why in got.get("error", {}).get("message", ""), got)
     two = "extern fn later(n: i32) -> i32;\nfn main() { print(later(1)); }\nfn later(n: i32) -> i32 { return n; }\n"
-    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 6}, "contentChanges": [{"text": two}]})
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 7}, "contentChanges": [{"text": two}]})
     c.diagnostics(app)
     got = ask("rename", 1, 20, newName="after")
     got = sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in got["result"]["changes"][app])
