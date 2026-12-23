@@ -180,6 +180,7 @@ COMPILE_REJECT=(
   "probe_named_import.oc|probe_named_import.oc:11:11: error: 'Request' is no public enum or constant of "
   "probe_named_import.oc|probe_named_import.oc:12:11: error: 'parse' is a name of an import here; write web.parse"
   "probe_named_import.oc|probe_named_import.oc:13:11: error: 'web' is the name of an import; a name of that file must follow, as in web.name"
+  "probe_import_without_file.oc|probe_import_without_file.oc:1:8: parse error: the name of a file in quotes must follow 'import', not 'as'"
   "probe_late_import.oc|probe_late_import.oc:4:1: parse error: imports must come before the declarations of a file, not after them: 'import'"
   "probe_named_import_twice.oc|probe_named_import_twice.oc:2:28: error: two imports have the name 'web'"
   "probe_named_import_pub.oc|probe_named_import_pub.oc:1:29: parse error: \`pub import\` passes the names on as they are, without 'as'"
