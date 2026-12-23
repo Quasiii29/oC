@@ -42,6 +42,10 @@ stack: chains of functions with frames up to more than the stack, recursing to a
 order: expressions and assignments with calls that print, change variables or fail
   (tools/fuzz/order.py). The model says what a program prints; both backends must print it.
 
+flow: functions with nested loops, match, defer, early returns, try, catch, names declared again
+  and generics (tools/fuzz/flow.py). An interpreter says what a program prints and whether it
+  panics; both backends must agree with it.
+
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
 found. Seeds are deterministic: program i of a run uses seed S + i.
@@ -61,6 +65,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arith       # noqa: E402
 import escape      # noqa: E402
 import fd as fdgen # noqa: E402
+import flow        # noqa: E402
 import lifetime    # noqa: E402
 import order       # noqa: E402
 import syscount    # noqa: E402
@@ -475,9 +480,48 @@ def order_job(args):
 
 
 # ---------------------------------------------------------------------------------------
+# flow mode
+
+def flow_verdict(prog, work):
+    want = flow.expected(prog)
+    if want is None:
+        return None, "", "too long", False
+    src = flow.render(prog)
+    for backend in ("c", "native"):
+        path = os.path.join(work, "w_" + backend)
+        ok, msg = build(src, path, backend)
+        if not ok:
+            if "defer" in first_error(msg): # a documented restriction, not modeled
+                return None, "", "defer and names", False
+            return "false-positive", "%s: %s" % (backend, first_error(msg)), "valid", False
+        rc, out, err = execute(path)
+        if (out, err.strip()) != (want[0], want[1] and "panic: " + want[1]) or rc != (1 if want[1] else 0):
+            return "wrong-output", "%s: exit %s, printed %r %s, expected %r" % (backend, rc, out, err[:120], want), "valid", True
+    return None, "", "valid", True
+
+
+def flow_job(args):
+    seed, = args
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = flow_verdict(flow.generate(seed), work)
+    return {"mode": "flow", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+def flow_minimize(prog, category, work):
+    again = True
+    while again:
+        again = False
+        for less in flow.smaller(prog):
+            if flow_verdict(less, work)[0] == category:
+                prog, again = less, True
+                break
+    return prog
+
+
+# ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job, "order": order_job}
+         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -545,6 +589,8 @@ def main():
                 elif mode == "stack":
                     fns, depth, _, _ = stack.generate(r["seed"])
                     src = stack.render(fns, depth)   # small already: one chain
+                elif mode == "flow":
+                    src = flow.render(flow_minimize(flow.generate(r["seed"]), cat, work))
                 elif mode == "order":
                     src = order.render(minimize_actions(order.generate(r["seed"]), order_verdict, cat, work))
                 elif mode == "unsafe":
