@@ -1174,8 +1174,8 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
         let prev_tag: u32 = p.current.tag;
         let prev_idx: usize = p.lex.index;
         let mut decl: *mut AstNode = (0).as(*mut AstNode);
-        // `pub fn f`: accepted, and without effect until names are private by default (#205).
-        if p.current.tag == TOK_IDENT && str_eq(p.current.slice, "pub") {
+        let is_pub: bool = p.current.tag == TOK_IDENT && str_eq(p.current.slice, "pub");
+        if is_pub {
             parser_advance(p);
             let t: u32 = p.current.tag;
             if t != TOK_FN && t != TOK_UNSAFE && t != TOK_EXTERN && t != TOK_ENUM && t != TOK_STRUCT && t != TOK_PACKED && t != TOK_LET && t != TOK_IMPORT {
@@ -1218,6 +1218,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
         }
 
         if decl != (0).as(*mut AstNode) {
+            if decl.tag == NODE_GENERIC { decl.right.is_pub = is_pub; } else { decl.is_pub = is_pub; }
             if first_decl == (0).as(*mut AstNode) {
                 first_decl = decl;
                 last_decl = decl;

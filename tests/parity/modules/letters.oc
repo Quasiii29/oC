@@ -1,0 +1,5 @@
+// Names that other files use for a constant, a type parameter and a variable.
+enum NAME { Zero, One }
+enum T { Zero, One, Two }
+enum it { k }
+pub fn letters_run() { print(NAME.One.as(i32) + T.Two.as(i32) + it.k.as(i32)); }

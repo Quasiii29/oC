@@ -1,0 +1,6 @@
+// `extern fn` does not reach a private function of another file.
+import "modules/secret.oc";
+
+extern fn helper() -> i32;
+
+fn main() { print(helper()); }

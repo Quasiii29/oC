@@ -1,0 +1,2 @@
+// The program starts at the main of the file being built, not at one that it imports.
+import "modules/program.oc";

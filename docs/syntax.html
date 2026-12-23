@@ -80,7 +80,7 @@
 
         <h2>SYNOPSIS</h2>
         <pre><code>// Grammatical Structure of an oC Compilation Unit
-&lt;source_file&gt;   ::= { &lt;import_stmt&gt; | &lt;top_let&gt; | &lt;struct_decl&gt; | &lt;enum_decl&gt; | &lt;fn_decl&gt; }*
+&lt;source_file&gt;   ::= { [ "pub" ] ( &lt;import_stmt&gt; | &lt;top_let&gt; | &lt;struct_decl&gt; | &lt;enum_decl&gt; | &lt;fn_decl&gt; ) }*
 &lt;import_stmt&gt;   ::= "import" &lt;string_literal&gt; ";"
 &lt;top_let&gt;       ::= "let" &lt;ident&gt; [ ":" &lt;type&gt; ] "=" &lt;expr&gt; ";"
 &lt;struct_decl&gt;   ::= [ "packed" ] "struct" &lt;ident&gt; [ "&lt;" &lt;type_params&gt; "&gt;" ] "{" { &lt;ident&gt; ":" &lt;type&gt; [ "," ] }* "}"
@@ -231,7 +231,12 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
             <tr>
               <td><span class="keyword-pill">import</span></td>
               <td>Module</td>
-              <td>Imports another <code>.oc</code> source module relative to the working directory. <code>import "std/io.oc";</code></td>
+              <td>Makes the public names of another <code>.oc</code> file usable in this one. <code>import "std/io.oc";</code></td>
+            </tr>
+            <tr>
+              <td><span class="keyword-pill">pub</span></td>
+              <td>Module</td>
+              <td>In front of a top-level declaration: files that import this one can use the name. <code>pub fn area(w: i32, h: i32) -&gt; i32 { return w * h; }</code> In front of an <code>import</code>: passes the names of that file on. It is a keyword only there, so a variable may be called <code>pub</code>.</td>
             </tr>
             <tr>
               <td><span class="keyword-pill">print</span></td>
@@ -1184,7 +1189,7 @@ extern fn sys_exit(code: i32);</code></pre>
           Every call must name a function declared with <code>fn</code> or <code>extern fn</code>, or one of the built-ins <code>sqrt_f64</code>, <code>f64_to_bits</code>, <code>wrapping_add</code>, <code>wrapping_sub</code> and <code>wrapping_mul</code>, which a program cannot define itself. Anything else is a compile error on both backends, reported as <code>file.oc:line:col: error: undefined function 'name'</code>. A C library function therefore needs an <code>extern fn</code> declaration, which marks the code the validator cannot see into. It links only with <code>--backend c</code>; the native backend has no C library and reports <code>unresolved symbol 'name'</code>.
         </p>
         <p>
-          Functions, structs and top-level constants share one namespace, and each name may be defined only once in the whole program, imported files included. A second definition is an error that names both places, for example <code>prog.oc:5:4: error: 'find' is already defined at std/str.oc:42:8</code>; a program cannot replace a library function, even by accident, nor a system function such as <code>sys_mmap</code> that an imported <code>std</code> module calls. <code>extern fn</code> declarations may repeat, and one may come before the definition as a forward declaration, with the same parameter and result types.
+          Functions, structs and top-level constants share one namespace per file. A name that a file defines twice, or defines and also gets from a file it imports, is an error that names both places, for example <code>prog.oc:5:4: error: 'find' is already defined at std/str.oc:42:8</code>. So a program cannot replace a library function by accident, nor a system function such as <code>sys_close</code> that an imported <code>std</code> module offers. Files that do not see each other's names may use the same ones (see <a href="#modules">Module System</a>). <code>extern fn</code> declarations may repeat, and one may come before the definition as a forward declaration, with the same parameter and result types.
         </p>
         <pre data-occ-rejects="error: undefined function 'abs'"><code>fn main() {
     print(abs(-5)); // needs: extern fn abs(x: i32) -&gt; i32;
@@ -1331,8 +1336,31 @@ fn main() {
       <section id="modules">
         <h2>10. Module System &amp; Import Resolution</h2>
         <p>
-          Code in <code>oC</code> is organized into modular files. Modules are included using the <code>import "path/to/file.oc";</code> directive.
+          Every file is a module. <code>import "path/to/file.oc";</code> makes the public names of another file usable in this one.
         </p>
+
+        <h3>Private and Public Names</h3>
+        <p>
+          A top-level <code>fn</code>, <code>struct</code>, <code>enum</code>, <code>let</code> or <code>extern fn</code> can be used only in its own file, unless <code>pub</code> is in front of it:
+        </p>
+        <pre><code>// shapes.oc
+import "std/math.oc";
+
+pub struct Circle { r: f64 }
+pub fn area(c: *Circle) -&gt; f64 { return PI * square(c.r); }
+
+fn square(x: f64) -&gt; f64 { return x * x; } // private to shapes.oc</code></pre>
+        <ul>
+          <li>A file sees its own names and the public names of the files that it imports itself. It does not see what those files import, unless they pass it on with <code>pub import "x.oc";</code>.</li>
+          <li>Different files may use the same name for different things. If a file sees two declarations of a name, using it is an error; so is defining a name that an imported file offers.</li>
+          <li>The parameters, result, fields and type of a public declaration cannot use a private type of the file, because other files could not write that type.</li>
+          <li>The program starts at <code>main</code> of the file being built. A <code>main</code> in an imported file does not count.</li>
+        </ul>
+        <p>
+          The compiler reports all errors about names in one run, each name once per file:
+        </p>
+        <pre><code>app.oc:7:13: error: 'square' is private to shapes.oc; write `pub fn` there to use it from other files
+app.oc:4:9: error: 'arena_init' is in std/mem.oc, which this file does not import</code></pre>
 
         <h3>Path Resolution Algorithm</h3>
         <p>

@@ -1,0 +1,10 @@
+// One error for each file that is not imported, whatever this file uses of it.
+import "modules/behind.oc";
+import "std/str.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    print(trim(" x "));
+    print(open_secret() + behind() + helper());
+    arena_deinit(&mut a);
+}

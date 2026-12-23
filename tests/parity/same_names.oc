@@ -5,6 +5,15 @@ import "modules/front.oc";
 import "modules/enums.oc";
 import "modules/structs.oc";
 import "modules/generic.oc";
+import "modules/letters.oc";
+import "std/os.oc";
+
+// private in left.oc and right.oc, so these are this file's own
+struct Item { k: u8 }
+let NAME: string = "main";
+
+// std/os.oc calls the real one; this is another function
+fn sys_argv(i: i32) -> string { return "mine"; }
 
 // also in std/str.oc, which left.oc imports and this file does not
 fn trim(x: i32) -> i32 { return x - 1; }
@@ -17,4 +26,10 @@ fn main() {
     enums_run();     // the same names for an enum, a struct, a generic struct and a constant
     structs_run();
     generic_run();
+    letters_run();
+    let it: Item = Item { k: 200 };
+    print(it.k);
+    print(NAME.len); // of the string constant in this file
+    print(sys_argv(0));
+    print(arg_at(0).len > 4);
 }

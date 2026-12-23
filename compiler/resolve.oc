@@ -1,7 +1,7 @@
-// Names per file (#205). Files may declare the same name; each use means the declaration in its own
-// file, else the one in a file that it imports. This pass runs on the program as parsed and gives
-// all but one of the equal names another name in the whole program, `init` -> `init$m3`, so that
-// everything after it sees unique names. A program without equal names is left as it is.
+// Names per file (#205). A use of a name means the declaration in its own file, else a `pub` one in a
+// file that it imports; anything else is an error. This pass runs on the program as parsed. Files may
+// declare the same name: it gives all but one of the equal names another name in the whole program,
+// `init` -> `init$m3`, so that everything after it sees unique names.
 import "std/mem.oc";
 import "std/str.oc";
 import "compiler/token.oc";
@@ -22,17 +22,19 @@ struct Names {
     kind: []u32,
     first: []u32,         // the first row with the same name
     more: []u32,          // 1 + the next row with the same name; 0 ends the list from the first one
-    twice: []bool,        // of a first row: two files declare the name
+    told: []u32,          // 1 + the last file with an error about this row
+    told_file: []u32,     // ... and about not importing this file
     id: []u32,            // 0 if it keeps its name in the whole program, else it is name$m<id>
     count: usize,
     by_name: []u32,       // 1 + first row of a name ...
-    by_file: []u32,       // ... and 1 + row of an equal name in one file; open addressing
+    by_file: []u32,       // ... and 1 + row of a name in one file; open addressing
     sees: []u32,          // the files whose names the current file sees
     sees_count: usize,
     mark: []u32,          // mark[i] = visit: file i is in sees
     visit: u32,
     cur: u32,             // the current file
     tparams: *mut AstNode,
+    public: *mut AstNode, // the `pub` declaration whose signature is being resolved, or null
     locals: []string,     // in scope, innermost last
     depth: usize,
     ok: bool,
@@ -78,12 +80,12 @@ fn nm_first(nm: *Names, name: string) -> i32 {
     return -1;
 }
 
-// The row called name, of one of the kinds, in `file`, for a name that two files declare; or -1.
-fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32) -> i32 {
+// The row called name, of one of the kinds, in `file`, or -1. Another file sees only a `pub` one.
+fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32, only_pub: bool) -> i32 {
     let mut h: usize = nm_slot(nm, name, file);
     while nm.by_file[h] != 0 {
         let r: usize = (nm.by_file[h] - 1).as(usize);
-        if nm.file[r] == file && (nm.kind[r] & kinds) != 0 && str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
+        if nm.file[r] == file && (nm.kind[r] & kinds) != 0 && (nm.decl[r].is_pub || !only_pub) && str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
         h = (h + 1) % nm.by_file.len;
     }
     return -1;
@@ -91,7 +93,7 @@ fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32) -> i32 {
 
 fn nm_add_in_file(nm: *mut Names, r: usize) {
     let name: string = nm.decl[r].tok.slice;
-    if nm_in_file(nm, name, nm.kind[r], nm.file[r]) >= 0 { return; }
+    if nm_in_file(nm, name, nm.kind[r], nm.file[r], false) >= 0 { return; }
     let mut h: usize = nm_slot(nm, name, nm.file[r]);
     while nm.by_file[h] != 0 { h = (h + 1) % nm.by_file.len; }
     nm.by_file[h] = (r + 1).as(u32);
@@ -131,6 +133,9 @@ fn nm_error_two(nm: *mut Names, at: Token, name: string, what: string, a: usize,
         x = b;
         y = a;
     }
+    nm.ok = false;
+    if nm.told[x] == nm.cur + 1 { return; }
+    nm.told[x] = nm.cur + 1;
     print_src_loc(nm.m, at);
     print_str_raw("error: '");
     print_str_raw(name);
@@ -139,49 +144,122 @@ fn nm_error_two(nm: *mut Names, at: Token, name: string, what: string, a: usize,
     print_str_raw(" and ");
     print_src_pos(nm.m, nm.decl[y].tok);
     print_str_raw(hint);
-    nm.ok = false;
 }
 
-// The declaration that name means in the current file, where it stands for one of the kinds; -1 if
-// two files do not declare it.
-fn nm_find(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
-    let first: i32 = nm_first(nm, name);
-    if first < 0 || !nm.twice[first.as(usize)] { return -1; }
-    let own: i32 = nm_in_file(nm, name, kinds, nm.cur);
-    if own >= 0 { return own; }
+// How row r is declared, after `pub`.
+fn nm_keyword(nm: *Names, r: usize) -> string {
+    if nm.kind[r] == NK_LET { return "let"; }
+    if nm.kind[r] == NK_ENUM { return "enum"; }
+    if nm.kind[r] == NK_STRUCT { return "struct"; }
+    if nm.decl[r].right == (0).as(*mut AstNode) { return "extern fn"; }
+    if nm.decl[r].is_unsafe { return "unsafe fn"; }
+    return "fn";
+}
+
+// The current file does not see any of the declarations called name. One error per file that is not
+// imported, and one per private name. False if there is no such declaration: the checkers say so.
+fn nm_error_hidden(nm: *mut Names, name: string, kinds: u32, at: Token) -> bool {
     let mut found: i32 = -1;
+    let mut i: u32 = (nm_first(nm, name) + 1).as(u32);
+    while i != 0 {
+        let r: usize = (i - 1).as(usize);
+        if (nm.kind[r] & kinds) != 0 {
+            // the most likely one: `pub`, else in a file that this one imports
+            if found < 0 || (!nm.decl[found.as(usize)].is_pub && (nm.decl[r].is_pub || nm.mark[nm.file[r].as(usize)] == nm.visit)) {
+                found = r.as(i32);
+            } else if nm.decl[r].is_pub && nm.id[r] != nm.id[found.as(usize)] {
+                nm_error_two(nm, at, name, "' is declared at ", found.as(usize), r, "; import the file you mean\n");
+                return true;
+            }
+        }
+        i = nm.more[r];
+    }
+    if found < 0 { return false; }
+    let r: usize = found.as(usize);
+    let f: usize = nm.file[r].as(usize);
+    let sees: bool = nm.mark[f] == nm.visit;
+    nm.ok = false;
+    if nm.decl[r].is_pub {
+        if nm.told_file[f] == nm.cur + 1 { return true; }
+        nm.told_file[f] = nm.cur + 1;
+    } else {
+        if nm.told[r] == nm.cur + 1 { return true; }
+        nm.told[r] = nm.cur + 1;
+    }
+    print_src_loc(nm.m, at);
+    print_str_raw("error: '");
+    print_str_raw(name);
+    if nm.decl[r].is_pub {
+        print_str_raw("' is in ");
+        print_exact(nm.m.path[f]);
+        print_str_raw(", which this file does not import\n");
+        return true;
+    }
+    print_str_raw("' is private to ");
+    print_exact(nm.m.path[f]);
+    if !nm.m.std[f] {
+        print_str_raw("; write `pub ");
+        print_str_raw(nm_keyword(nm, r));
+        if sees { print_str_raw("` there to use it from other files"); } else { print_str_raw("` there and import that file to use it here"); }
+    }
+    print_str_raw("\n");
+    return true;
+}
+
+// The declaration of one of the kinds that name means in the current file; -1 if it sees none.
+fn nm_visible(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
+    let first: i32 = nm_first(nm, name);
+    if first < 0 { return -1; }
+    let own: i32 = nm_in_file(nm, name, kinds, nm.cur, false);
+    if own >= 0 { return own; }
+    let f: usize = first.as(usize);
+    let mut found: i32 = -1;
+    if nm.more[f] == 0 { // most names: one declaration
+        if (nm.kind[f] & kinds) != 0 && nm.decl[f].is_pub && nm.mark[nm.file[f].as(usize)] == nm.visit { return first; }
+        return -1;
+    }
     let mut k: usize = 0;
     while k < nm.sees_count {
-        let r: i32 = nm_in_file(nm, name, kinds, nm.sees[k]);
+        let r: i32 = nm_in_file(nm, name, kinds, nm.sees[k], true);
         if r >= 0 {
             if found >= 0 && nm.id[found.as(usize)] != nm.id[r.as(usize)] {
                 nm_error_two(nm, at, name, "' can mean two declarations here: ", found.as(usize), r.as(usize), "\n");
-                return -1;
+                return found;
             }
             found = r;
         }
         k = k + 1;
     }
-    if found >= 0 { return found; }
-    if nm.m.std[nm.cur.as(usize)] { return -1; } // std means its own, which keeps its name
-    let mut i: u32 = first.as(u32) + 1; // not imported: fine if there is only one
-    while i != 0 {
-        let r: usize = (i - 1).as(usize);
-        if (nm.kind[r] & kinds) != 0 {
-            if found >= 0 && nm.id[found.as(usize)] != nm.id[r] {
-                nm_error_two(nm, at, name, "' is declared at ", found.as(usize), r, "; import the file you mean\n");
-                return -1;
-            }
-            found = r.as(i32);
-        }
-        i = nm.more[r];
-    }
     return found;
+}
+
+// The same, with an error if another file declares it.
+fn nm_find(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
+    let r: i32 = nm_visible(nm, name, kinds, at);
+    if r < 0 { let _ = nm_error_hidden(nm, name, kinds, at); }
+    return r;
 }
 
 fn nm_use(nm: *mut Names, n: *mut AstNode, kinds: u32) {
     let r: i32 = nm_find(nm, n.tok.slice, kinds, n.tok);
     if r >= 0 { n.tok.slice = nm_name(nm, r.as(usize)); }
+}
+
+// Callers of a public function would get a value whose type they cannot write.
+fn nm_error_signature(nm: *mut Names, r: usize, at: Token) {
+    nm.ok = false;
+    if nm.told[r] == nm.cur + 1 { return; }
+    nm.told[r] = nm.cur + 1;
+    print_src_loc(nm.m, at);
+    print_str_raw("error: the public '");
+    print_str_raw(nm.public.tok.slice);
+    print_str_raw("' uses '");
+    print_str_raw(nm.decl[r].tok.slice);
+    print_str_raw("', which is private to this file; write `pub ");
+    print_str_raw(nm_keyword(nm, r));
+    print_str_raw(" ");
+    print_str_raw(nm.decl[r].tok.slice);
+    print_str_raw("`\n");
 }
 
 // Type text with the names of structs and enums replaced by those in the whole program.
@@ -201,7 +279,9 @@ fn nm_type(nm: *mut Names, t: string, at: Token) -> string {
         while p != (0).as(*mut AstNode) && !str_eq(p.tok.slice, name) { p = p.next; }
         if p != (0).as(*mut AstNode) { continue; }
         let r: i32 = nm_find(nm, name, NK_STRUCT | NK_ENUM, at);
-        if r < 0 || nm.id[r.as(usize)] == 0 { continue; }
+        if r < 0 { continue; }
+        if nm.public != (0).as(*mut AstNode) && !nm.decl[r.as(usize)].is_pub { nm_error_signature(nm, r.as(usize), at); }
+        if nm.id[r.as(usize)] == 0 { continue; }
         if done == 0 { sb = strbuf_init(nm.arena, t.len + 16); }
         strbuf_push_str(&mut sb, t[done..start]);
         strbuf_push_str(&mut sb, nm_name(nm, r.as(usize)));
@@ -249,7 +329,11 @@ fn nm_expr(nm: *mut Names, first: *mut AstNode) {
     if e.tag == NODE_STRUCT_INIT { nm_use(nm, e, NK_STRUCT); }
     if e.type_name.len > 0 && e.tag != NODE_ADDRESS_OF { e.type_name = nm_type(nm, e.type_name, e.tok); }
     if e.tag == NODE_FIELD_ACCESS && e.left.tag == NODE_IDENT && !nm_is_local(nm, e.left.tok.slice) {
-        nm_use(nm, e.left, NK_ENUM | NK_LET); // Color.Red, or NAME.len of a string constant
+        let at: Token = e.left.tok; // Color.Red, or NAME.len of a string constant
+        let mut r: i32 = nm_visible(nm, at.slice, NK_ENUM, at);
+        if r < 0 { r = nm_visible(nm, at.slice, NK_LET, at); }
+        if r >= 0 { e.left.tok.slice = nm_name(nm, r.as(usize)); }
+        else if !nm_error_hidden(nm, at.slice, NK_ENUM, at) { let _ = nm_error_hidden(nm, at.slice, NK_LET, at); }
         return;
     }
     let mut a: *mut AstNode = e.left; // operands, arguments, elements or fields
@@ -280,8 +364,8 @@ fn nm_block(nm: *mut Names, b: *mut AstNode) {
 
 fn nm_stmt(nm: *mut Names, s: *mut AstNode) {
     if s.tag == NODE_LET {
-        nm_expr(nm, s.left);
         s.type_name = nm_type(nm, s.type_name, s.tok);
+        nm_expr(nm, s.left);
         nm_add_local(nm, s.tok.slice);
     } else if s.tag == NODE_BLOCK {
         nm_block(nm, s);
@@ -338,24 +422,21 @@ fn nm_decl(nm: *mut Names, top: *mut AstNode) {
     nm.tparams = (0).as(*mut AstNode);
     if top.tag == NODE_GENERIC { nm.tparams = top.left; }
     nm.depth = 0;
-    if d.tag == NODE_LET {
-        nm_expr(nm, d.left);
-        d.type_name = nm_type(nm, d.type_name, d.tok);
-        return;
-    }
-    if d.tag == NODE_ENUM { return; }
-    if d.tag == NODE_FN { d.type_name = nm_type(nm, d.type_name, d.tok); }
+    if d.tag == NODE_LET { nm_expr(nm, d.left); }
+    if d.is_pub { nm.public = d; }
+    if d.tag == NODE_LET || d.tag == NODE_FN { d.type_name = nm_type(nm, d.type_name, d.tok); }
     let mut p: *mut AstNode = nm.tparams; // `const N` is a value in the body
     while p != (0).as(*mut AstNode) {
         nm_add_local(nm, p.tok.slice);
         p = p.next;
     }
-    p = d.left; // parameters or fields
+    if d.tag == NODE_FN || d.tag == NODE_STRUCT_DECL { p = d.left; } // parameters or fields
     while p != (0).as(*mut AstNode) {
         p.type_name = nm_type(nm, p.type_name, p.tok);
         if d.tag == NODE_FN { nm_add_local(nm, p.tok.slice); }
         p = p.next;
     }
+    nm.public = (0).as(*mut AstNode);
     if d.tag == NODE_FN { nm_block(nm, d.right); }
 }
 
@@ -376,7 +457,8 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         kind: arena_slice<u32>(arena, n),
         first: arena_slice<u32>(arena, n),
         more: arena_slice<u32>(arena, n),
-        twice: arena_slice<bool>(arena, n),
+        told: arena_slice<u32>(arena, n),
+        told_file: arena_slice<u32>(arena, m.count),
         id: arena_slice<u32>(arena, n),
         count: n,
         by_name: arena_slice<u32>(arena, n * 2 + 1),
@@ -387,13 +469,11 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         visit: 0,
         cur: 0,
         tparams: (0).as(*mut AstNode),
-        locals: arena_slice<string>(arena, 0),
+        public: (0).as(*mut AstNode),
+        locals: arena_slice<string>(arena, src_len / 2 + 1),
         depth: 0,
         ok: true,
     };
-    // The rows, and which names two files declare. The files of std count as one.
-    let seen: []u32 = arena_slice<u32>(arena, n * 9); // of a first row, by kind: 1 + the first file
-    let mut any: bool = false;
     let mut r: usize = 0;
     let mut file: usize = 0;
     top = prog.left;
@@ -404,77 +484,105 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         nm.file[r] = file.as(u32);
         nm.kind[r] = nm_kind(d);
         nm.first[r] = r.as(u32);
+        let first: i32 = nm_first(&nm, d.tok.slice);
+        if first < 0 {
+            let mut h: usize = nm_slot(&nm, d.tok.slice, 0);
+            while nm.by_name[h] != 0 { h = (h + 1) % nm.by_name.len; }
+            nm.by_name[h] = (r + 1).as(u32);
+        } else {
+            nm.first[r] = first.as(u32);
+            nm.more[r] = nm.more[first.as(usize)];
+            nm.more[first.as(usize)] = (r + 1).as(u32);
+        }
         if !nm_is_extern(&nm, r) {
-            let first: i32 = nm_first(&nm, d.tok.slice);
-            if first < 0 {
-                let mut h: usize = nm_slot(&nm, d.tok.slice, 0);
-                while nm.by_name[h] != 0 { h = (h + 1) % nm.by_name.len; }
-                nm.by_name[h] = (r + 1).as(u32);
-            } else {
-                nm.first[r] = first.as(u32);
-                nm.more[r] = nm.more[first.as(usize)];
-                nm.more[first.as(usize)] = (r + 1).as(u32);
-            }
-            let f: usize = nm.first[r].as(usize);
-            let mut from: u32 = file.as(u32) + 1;
-            if m.std[file] { from = m.count.as(u32) + 1; }
-            let mut k: u32 = 1;
-            while k <= NK_ENUM {
-                let other: u32 = seen[f * 9 + k.as(usize)];
-                if (nm_clash(nm.kind[r]) & k) != 0 && other != 0 && other != from {
-                    nm.twice[f] = true;
-                    any = true;
-                }
-                k = k * 2;
-            }
-            if seen[f * 9 + nm.kind[r].as(usize)] == 0 { seen[f * 9 + nm.kind[r].as(usize)] = from; }
+            nm_add_in_file(&mut nm, r); // before the extern fns, which may stand for one in the same file
         }
         r = r + 1;
         top = top.next;
     }
-    if !any { return true; }
-    nm.locals = arena_slice<string>(arena, src_len / 2 + 1);
 
-    // std keeps its names, then the file being built, then the first file that has the name.
-    let keeper: []u32 = arena_slice<u32>(arena, n);
+    // One file keeps a name that several declare: std, else the file being built, else the first one.
+    // None does if a generic has a type parameter with that name, or for a type or constant with the
+    // name of a C function.
+    let keeper: []u32 = arena_slice<u32>(arena, n); // of a first row: 1 + a row of that file
     r = 0;
     while r < n {
-        let f: usize = nm.first[r].as(usize);
-        if f == r { keeper[r] = r.as(u32); }
-        else {
-            let k: usize = keeper[f].as(usize);
-            if m.std[nm.file[r].as(usize)] || (nm.file[r] == root_file && !m.std[nm.file[k].as(usize)]) { keeper[f] = r.as(u32); }
+        let k: u32 = keeper[nm.first[r].as(usize)];
+        if !nm_is_extern(&nm, r) && (k == 0 || m.std[nm.file[r].as(usize)] || (nm.file[r] == root_file && !m.std[nm.file[(k - 1).as(usize)].as(usize)])) {
+            keeper[nm.first[r].as(usize)] = (r + 1).as(u32);
         }
         r = r + 1;
     }
     r = 0;
+    top = prog.left;
+    while top != (0).as(*mut AstNode) {
+        let mut p: *mut AstNode = (0).as(*mut AstNode);
+        if top.tag == NODE_GENERIC { p = top.left; }
+        while p != (0).as(*mut AstNode) {
+            let f: i32 = nm_first(&nm, p.tok.slice);
+            if f >= 0 { keeper[f.as(usize)] = 0; }
+            p = p.next;
+        }
+        if nm_is_extern(&nm, r) {
+            let f: usize = nm.first[r].as(usize);
+            if keeper[f] != 0 && nm.kind[(keeper[f] - 1).as(usize)] != NK_FN { keeper[f] = 0; }
+        }
+        r = r + 1;
+        top = top.next;
+    }
+    r = 0;
     while r < n {
-        let f: usize = nm.first[r].as(usize);
-        if nm.twice[f] {
+        if !nm_is_extern(&nm, r) && !m.std[nm.file[r].as(usize)] {
+            let k: u32 = keeper[nm.first[r].as(usize)];
+            // the program's `main` is the one in the file being built
             let other_main: bool = nm.file[r] != root_file && str_eq(nm.decl[r].tok.slice, "main");
-            if !m.std[nm.file[r].as(usize)] && (nm.file[r] != nm.file[keeper[f].as(usize)] || other_main) {
-                nm.id[r] = nm.file[r] + 1;
-            }
-            nm_add_in_file(&mut nm, r);
+            if k == 0 || other_main || nm.file[r] != nm.file[(k - 1).as(usize)] { nm.id[r] = nm.file[r] + 1; }
         }
         r = r + 1;
     }
 
-    // An extern fn in a program's file means the definition in that file, the one in std, or the one
-    // that the file sees.
+    // An extern fn in a program's file means the definition in that file or the `pub` one that the
+    // file sees. If nothing defines it, it is a function of the system or of C.
     r = 0;
     while r < n {
-        let name: string = nm.decl[r].tok.slice;
-        let f: i32 = nm_first(&nm, name);
-        if nm_is_extern(&nm, r) && f >= 0 && nm.twice[f.as(usize)] {
-            let in_std: bool = m.std[nm.file[keeper[f.as(usize)].as(usize)].as(usize)];
-            if !in_std || nm_in_file(&nm, name, NK_FN, nm.file[r]) >= 0 {
+        if nm_is_extern(&nm, r) {
+            let name: string = nm.decl[r].tok.slice;
+            let mut def: i32 = nm_in_file(&nm, name, NK_FN, nm.file[r], false);
+            let mut hidden: i32 = -1;
+            if def < 0 {
                 nm_enter(&mut nm, nm.file[r]);
-                let target: i32 = nm_find(&mut nm, name, NK_FN, nm.decl[r].tok);
-                if target >= 0 { nm.id[r] = nm.id[target.as(usize)]; }
+                let mut i: u32 = nm.first[r] + 1;
+                while i != 0 {
+                    let o: usize = (i - 1).as(usize);
+                    if nm.kind[o] == NK_FN && nm.decl[o].right != (0).as(*mut AstNode) {
+                        if !nm.decl[o].is_pub || nm.mark[nm.file[o].as(usize)] != nm.visit {
+                            hidden = o.as(i32);
+                        } else if def >= 0 && nm.id[def.as(usize)] != nm.id[o] {
+                            nm_error_two(&mut nm, nm.decl[r].tok, name, "' can mean two declarations here: ", def.as(usize), o, "\n");
+                        } else {
+                            def = o.as(i32);
+                        }
+                    }
+                    i = nm.more[o];
+                }
             }
-            nm_add_in_file(&mut nm, r);
+            if def >= 0 {
+                nm.id[r] = nm.id[def.as(usize)];
+            } else if hidden >= 0 {
+                print_src_loc(m, nm.decl[r].tok);
+                print_str_raw("error: '");
+                print_str_raw(name);
+                print_str_raw("' is declared extern here, but ");
+                print_exact(m.path[nm.file[hidden.as(usize)].as(usize)]);
+                print_str_raw(" has a function with that name, which this file does not see\n");
+                nm.ok = false;
+            }
         }
+        r = r + 1;
+    }
+    r = 0;
+    while r < n {
+        nm_add_in_file(&mut nm, r); // the extern fns
         r = r + 1;
     }
 
@@ -484,10 +592,10 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         if r == 0 || nm.file[r] != nm.cur { nm_enter(&mut nm, nm.file[r]); }
         let d: *mut AstNode = nm.decl[r];
         // A name that the file declares and imports as well. `main` is no name for others.
-        if nm.twice[nm.first[r].as(usize)] && !nm_is_extern(&nm, r) && !m.std[nm.cur.as(usize)] && !str_eq(d.tok.slice, "main") {
+        if nm.more[nm.first[r].as(usize)] != 0 && !nm_is_extern(&nm, r) && !m.std[nm.cur.as(usize)] && !str_eq(d.tok.slice, "main") {
             let mut k: usize = 0;
             while k < nm.sees_count {
-                let o: i32 = nm_in_file(&nm, d.tok.slice, nm_clash(nm.kind[r]), nm.sees[k]);
+                let o: i32 = nm_in_file(&nm, d.tok.slice, nm_clash(nm.kind[r]), nm.sees[k], true);
                 if o >= 0 && nm.id[o.as(usize)] != nm.id[r] {
                     print_src_loc(m, d.tok);
                     print_str_raw("error: '");

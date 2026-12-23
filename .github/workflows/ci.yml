@@ -209,8 +209,8 @@ jobs:
             echo "probe_win_bss_unsafe.oc unexpectedly accepted"
             exit 1
           fi
-          grep -q "calling unsafe fn '__win_bss_get' requires an \`unsafe\` block" build/winbss.out
-          echo "probe_win_bss_unsafe.oc rejected safe call to __win_bss_get"
+          grep -q "error: '__win_bss_get' is private to " build/winbss.out
+          echo "probe_win_bss_unsafe.oc cannot reach the runtime's __win_bss_get"
 
       - name: occ.exe runs from another directory (std found via the real executable path)
         run: |
