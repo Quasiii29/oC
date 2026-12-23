@@ -1,0 +1,7 @@
+enum E { A, B }
+
+fn main() {
+    let s: string = "x";
+    let e: E = s.as(E);
+    print(e.as(i32));
+}

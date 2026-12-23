@@ -1,0 +1,8 @@
+// Native read the array from wherever the bytes of p pointed.
+struct P { a: usize, b: usize }
+
+fn main() {
+    let p: P = P { a: 4096, b: 9 };
+    let a: [4]i64 = p.as([4]i64);
+    print(a[1]);
+}
