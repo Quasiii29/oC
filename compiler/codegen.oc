@@ -1816,7 +1816,7 @@ fn codegen_stmt(stmt: *mut AstNode, out: *mut CodeBuffer) {
                     cg_let_name(out, stmt.tok);
                     buf_append(out, ");\n");
                 } else if use_zero_init {
-                    buf_append(out, "] = {0};\n");
+                    if str_eq(sz_str, "0") { buf_append(out, "] = {};\n"); } else { buf_append(out, "] = {0};\n"); }
                 } else {
                     buf_append(out, "] = ");
                     codegen_expr(stmt.left, out);
