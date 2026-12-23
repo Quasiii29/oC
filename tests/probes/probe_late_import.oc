@@ -1,0 +1,6 @@
+// This import used to be ignored.
+fn one() -> i32 { return 1; }
+
+import "std/str.oc";
+
+fn main() { print(one()); }
