@@ -1,0 +1,8 @@
+// Native returned the address of the array as its elements.
+fn id<T>(x: T) -> T { return x; }
+
+fn main() {
+    let a: [2]string = ["one", "two"];
+    let b: [2]string = id(a);
+    print(b[0]);
+}
