@@ -18184,6 +18184,9 @@ bool validate_assign__oc(Validator__oc* v__0, AstNode__oc* stmt__0) {
     ((__oc_notnull(v__0))->has_error__0) = true;
     return false;
     }
+    if (__OC_SEQ(lhs_idx__0, <, ((int32_t)0))) {
+    return check_expr_use__oc(v__0, ((__oc_notnull(stmt__0))->left__0));
+    }
     if (__OC_SEQ(lhs_idx__0, >=, ((int32_t)0))) {
     if ((!(((*({ __auto_type __oc_arg745 = &(((__oc_notnull(v__0))->vars__0)); &__OC_AT((*__oc_arg745), (({ __auto_type _v = (lhs_idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }))); }))).is_mut__0))) {
     print_src_loc__oc(((__oc_notnull(v__0))->srcmap__0), ((__oc_notnull(stmt__0))->tok__0));
@@ -22193,7 +22196,7 @@ bool buf_grow__oc(CodeBuffer__oc* buf__0) {
     if (__OC_SEQ(((__err71__0).code__0), !=, ((uint64_t)0))) {
     __err72__0 = ((size_t)0);
     }
-    size_t __oc_discard_17160_9 = __err72__0;
+    size_t __oc_discard_17161_9 = __err72__0;
     {
     sys_munmap(((void*)(((((__oc_notnull(buf__0))->buffer__0)).ptr))), ((__oc_notnull(buf__0))->capacity__0));
     }
@@ -28118,7 +28121,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
     if (is_arr__0) {
-    __auto_type __oc_discard_22064_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    __auto_type __oc_discard_22065_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -34268,7 +34271,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err76__0).code__0), !=, ((uint64_t)0))) {
     __err77__0 = ((size_t)0);
     }
-    size_t __oc_discard_27117_25 = __err77__0;
+    size_t __oc_discard_27118_25 = __err77__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34579,7 +34582,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err79__0 = ((size_t)0);
     }
     size_t n__0 = __err79__0;
-    bool __oc_discard_27383_9 = unlink_file(out_path__0);
+    bool __oc_discard_27384_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg1425_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg1425_1 = (shown__0); print_diags_json__oc(__oc_arg1425_0, __oc_arg1425_1); });
     arena_deinit((&(arena__0)));
@@ -34712,8 +34715,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27516_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27517_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27517_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27518_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34790,7 +34793,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27592_13 = unlink_file(vsix__0);
+    bool __oc_discard_27593_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));

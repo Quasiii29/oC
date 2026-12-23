@@ -1,0 +1,4 @@
+fn main() {
+    if true { let mut q: i32 = 1; print(q); }
+    q = 2;
+}

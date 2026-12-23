@@ -1,0 +1,6 @@
+// Native dropped the assignment without a word.
+fn main() {
+    let mut count: i32 = 1;
+    coutn = count + 1;
+    print(count);
+}

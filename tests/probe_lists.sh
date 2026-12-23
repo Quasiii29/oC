@@ -146,6 +146,8 @@ COMPILE_REJECT=(
   "probe_cast_struct_to_array.oc|probe_cast_struct_to_array.oc:6:33: error: .as() cannot turn P into [4]i64"
   "probe_cast_string_to_enum.oc|probe_cast_string_to_enum.oc:5:23: error: .as() cannot turn string into an enum"
   "probe_cast_ptr_to_u8.oc|probe_cast_ptr_to_u8.oc:5:19: error: .as() cannot turn *i32 into u8"
+  "probe_assign_undefined.oc|probe_assign_undefined.oc:4:5: error: undefined variable 'coutn'"
+  "probe_assign_out_of_scope.oc|probe_assign_out_of_scope.oc:3:5: error: undefined variable 'q'"
   "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
   "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
   "probe_dot_no_field.oc|probe_dot_no_field.oc:5:20: parse error: a field name must follow '.', not ';'"
