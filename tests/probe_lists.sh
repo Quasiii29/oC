@@ -156,6 +156,7 @@ COMPILE_REJECT=(
   "probe_ok_two_values.oc|probe_ok_two_values.oc:3:26: error: Ok(...) takes one value and no type arguments"
   "probe_type_args_array_len.oc|probe_type_args_array_len.oc:5:20: parse error: the length of an array must be a single number, found '*'"
   "probe_generic_array_value.oc|probe_generic_array_value.oc:6:24: error: a value of a type parameter cannot be an array; pass a slice or a pointer, or a struct that holds it: id"
+  "probe_cast_float_to_enum.oc|probe_cast_float_to_enum.oc:6:23: error: .as() cannot turn f64 into an enum"
   "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
   "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
   "probe_for_range_two_vars.oc|probe_for_range_two_vars.oc:3:12: parse error: range 'for' takes one variable, not two 'k'"

@@ -56,6 +56,24 @@ fn dz_enum(e: *mut Errs, name: string) -> *mut AstNode {
     return en;
 }
 
+// x.as(E) keeps its type E, but checks that the value is one of E's variants. In a generic, .as(T)
+// is one only once T is known (gx_fill).
+fn enum_cast_check(a: *mut Arena, x: *mut AstNode, en: *mut AstNode) {
+    if x.left == (0).as(*mut AstNode) || (x.left.tag == NODE_CALL && str_eq(x.left.tok.slice, "__oc_enum")) { return; }
+    let mut count: u64 = 0;
+    let mut v: *mut AstNode = en.left;
+    while v != (0).as(*mut AstNode) {
+        count = count + 1;
+        v = v.next;
+    }
+    let mut sb: StrBuf = strbuf_init(a, 20);
+    strbuf_push_u64(&mut sb, count);
+    let call: *mut AstNode = ast_alloc_node(a, NODE_CALL, dz_tok(x.tok, TOK_IDENT, "__oc_enum"));
+    call.left = x.left;
+    call.left.next = ast_alloc_node(a, NODE_INT, dz_tok(x.tok, TOK_INT, strbuf_to_string(&sb)));
+    x.left = call;
+}
+
 fn dz_variant(en: *mut AstNode, name: string) -> i32 {
     let mut v: *mut AstNode = en.left;
     let mut k: i32 = 0;
@@ -245,7 +263,7 @@ fn dz_tmp_name(e: *mut Errs, prefix: string) -> string {
 // __ErrorUnion<T, E> { code: <code>, value: <value> } for union type `ut`.
 fn dz_union_lit(e: *mut Errs, ut: string, code: *mut AstNode, value: *mut AstNode, at: Token) -> *mut AstNode {
     let s: *mut AstNode = ast_alloc_node(e.arena, NODE_STRUCT_INIT, dz_tok(at, TOK_IDENT, "__ErrorUnion"));
-    s.type_name = str_concat(e.arena, str_concat(e.arena, dz_ok_type(ut), ", "), dz_err_type(ut));
+    s.type_name = str_concat(e.arena, str_concat(e.arena, dz_ok_type(ut), ", "), enum_to_u32(e.arena, e.decls, e.root, dz_err_type(ut)));
     let fc: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "code"));
     fc.left = code;
     s.left = fc;
@@ -605,35 +623,8 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
     if x.tag == NODE_CAST {
         let target: *mut AstNode = dz_enum(e, x.type_name);
         if target != (0).as(*mut AstNode) {
-            // x.as(E) keeps its type E, but checks that the value is one of E's variants.
             dz_expr(e, x.left);
-            let mut checked: bool = false;
-            if x.left != (0).as(*mut AstNode) {
-                if x.left.tag == NODE_CALL { checked = str_eq(x.left.tok.slice, "__oc_enum"); }
-            }
-            if !checked {
-                let mut count: i32 = 0;
-                let mut v: *mut AstNode = target.left;
-                while v != (0).as(*mut AstNode) {
-                    count = count + 1;
-                    v = v.next;
-                }
-                let mut digits: [10]u8 = [0];
-                let mut pos: usize = 10;
-                let mut val: u32 = count.as(u32);
-                while pos > 0 {
-                    pos = pos - 1;
-                    digits[pos] = (48 + (val % 10)).as(u8);
-                    val = val / 10;
-                    if val == 0 { break; }
-                }
-                let mut sb: StrBuf = strbuf_init(e.arena, 12);
-                while pos < 10 {
-                    strbuf_push(&mut sb, digits[pos]);
-                    pos = pos + 1;
-                }
-                x.left = dz_call2(e, "__oc_enum", x.left, dz_int(e, gx_done(sb), x.tok), x.tok);
-            }
+            enum_cast_check(e.arena, x, target);
             return;
         }
     }
@@ -1462,10 +1453,24 @@ fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode {
     return out.head;
 }
 
-// "i64!ParseError" -> "__ErrorUnion<i64,u32>"; every enum name -> u32.
+// "i64!ParseError" -> "__ErrorUnion<i64,u32>". Other enum names stay until the generics are
+// expanded, where .as(T) has to know whether T is an enum (enum_types_to_u32).
 fn dz_type(e: *mut Errs, t: string) -> string {
     if t.len == 0 { return t; }
-    let mut sb: StrBuf = strbuf_init(e.arena, t.len + 24);
+    let b: i64 = dz_bang(t);
+    if b < 0 { return dz_slice_types(e, t); }
+    let mut u: StrBuf = strbuf_init(e.arena, t.len + 24);
+    strbuf_push_str(&mut u, "__ErrorUnion<");
+    strbuf_push_str(&mut u, dz_type(e, trim(t[0..b.as(usize)])));
+    strbuf_push_str(&mut u, ",");
+    strbuf_push_str(&mut u, enum_to_u32(e.arena, e.decls, e.root, dz_type(e, trim(t[b.as(usize) + 1..t.len]))));
+    strbuf_push_str(&mut u, ">");
+    return gx_done(u);
+}
+
+// Type text with every enum name -> u32.
+fn enum_to_u32(a: *mut Arena, ix: DeclIndex, root: *mut AstNode, t: string) -> string {
+    let mut sb: StrBuf = strbuf_init(a, t.len + 24);
     let mut i: usize = 0;
     while i < t.len {
         if is_ident_char(t[i]) {
@@ -1474,7 +1479,7 @@ fn dz_type(e: *mut Errs, t: string) -> string {
                 if !is_ident_char(t[j]) { break; }
                 j = j + 1;
             }
-            if dz_enum(e, t[i..j]) != (0).as(*mut AstNode) {
+            if find_decl(ix, root, t[i..j], NODE_ENUM) != (0).as(*mut AstNode) {
                 strbuf_push_str(&mut sb, "u32");
             } else {
                 strbuf_push_str(&mut sb, t[i..j]);
@@ -1485,16 +1490,7 @@ fn dz_type(e: *mut Errs, t: string) -> string {
             i = i + 1;
         }
     }
-    let s1: string = gx_done(sb);
-    let b: i64 = dz_bang(s1);
-    if b < 0 { return dz_slice_types(e, s1); }
-    let mut u: StrBuf = strbuf_init(e.arena, s1.len + 24);
-    strbuf_push_str(&mut u, "__ErrorUnion<");
-    strbuf_push_str(&mut u, dz_type(e, trim(s1[0..b.as(usize)])));
-    strbuf_push_str(&mut u, ",");
-    strbuf_push_str(&mut u, dz_type(e, trim(s1[b.as(usize) + 1..s1.len])));
-    strbuf_push_str(&mut u, ">");
-    return gx_done(u);
+    return gx_done(sb);
 }
 
 // Puts struct definitions in an order where each comes after the structs it holds by value: a
@@ -2128,6 +2124,7 @@ fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool 
         d.next = nxt;
         d = nxt;
     }
+    root.right = e.enums; // for expand_generics
     let ok: bool = e.ok;
     return ok;
 }

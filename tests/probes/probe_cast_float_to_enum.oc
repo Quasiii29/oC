@@ -1,0 +1,8 @@
+// Native took the bits of the float for the number of the variant.
+enum E { A, B }
+
+fn main() {
+    let f: f64 = 1.0;
+    let e: E = f.as(E);
+    print(e.as(i32));
+}

@@ -1171,7 +1171,7 @@ fn validator_check_cast(v: *mut Validator, cast: *mut AstNode) -> bool {
     if str_eq(fk, "ptr") { ok = str_eq(tk, "ptr") || str_eq(tk, "bool") || (str_eq(tk, "int") && int_type_bits(to) == 64); }
     else if from_arr { ok = str_eq(tk, "ptr"); }
     else if str_eq(fk, "string") || starts_with(from, "[") || starts_with(from, "__Slice__") || validator_is_struct_type(v, from) { ok = false; }
-    else if str_eq(fk, "float") { ok = str_eq(tk, "int") || str_eq(tk, "float") || str_eq(tk, "enum"); }
+    else if str_eq(fk, "float") { ok = str_eq(tk, "int") || str_eq(tk, "float"); }
     if ok { return true; }
     print_src_loc(v.srcmap, cast.tok);
     print_str_raw("error: .as() cannot turn ");

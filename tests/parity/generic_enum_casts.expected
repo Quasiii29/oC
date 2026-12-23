@@ -1,0 +1,9 @@
+green
+red
+green
+green
+green
+green
+1
+panic: invalid enum value
+exit 1
