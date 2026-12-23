@@ -249,7 +249,7 @@ fn nm_expr(nm: *mut Names, first: *mut AstNode) {
     if e.tag == NODE_STRUCT_INIT { nm_use(nm, e, NK_STRUCT); }
     if e.type_name.len > 0 && e.tag != NODE_ADDRESS_OF { e.type_name = nm_type(nm, e.type_name, e.tok); }
     if e.tag == NODE_FIELD_ACCESS && e.left.tag == NODE_IDENT && !nm_is_local(nm, e.left.tok.slice) {
-        nm_use(nm, e.left, NK_ENUM); // Color.Red: a constant has no fields
+        nm_use(nm, e.left, NK_ENUM | NK_LET); // Color.Red, or NAME.len of a string constant
         return;
     }
     let mut a: *mut AstNode = e.left; // operands, arguments, elements or fields
