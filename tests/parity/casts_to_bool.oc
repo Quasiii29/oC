@@ -1,0 +1,18 @@
+// .as(bool) is != 0: native kept the low byte of the value.
+fn conv<T, U>(x: U) -> T { return x.as(T); }
+
+fn main() {
+    let a: i32 = 256;
+    let b: i64 = 4294967296;
+    let c: i8 = -1;
+    let z: u16 = 0;
+    print(a.as(bool) == true);
+    print(b.as(bool).as(i32));
+    print(c.as(bool).as(i32));
+    print(z.as(bool));
+    print(conv<bool, i32>(a) == true);
+    let p: *i32 = &a;
+    let t: bool = p.as(bool);
+    print(t == true);
+    print(t.as(i32));
+}
