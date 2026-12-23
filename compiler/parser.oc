@@ -445,6 +445,13 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
             let mut call_tok: Token = p.current;
             if expr != (0).as(*mut AstNode) {
                 call_tok = expr.tok;
+                if expr.tag == NODE_FIELD_ACCESS { // `x.f(1)` would call f and drop x
+                    parser_error(p, call_tok, "parse error: oC has no methods: pass the value before the '.' as an argument of");
+                    p.has_error = true;
+                } else if expr.tag != NODE_IDENT { // `f(1)(2)` would call f(2)
+                    parser_error(p, p.current, "parse error: the name of a function must come before");
+                    p.has_error = true;
+                }
             }
             parser_advance(p);
             let call_node: *mut AstNode = ast_alloc_node(p.arena, NODE_CALL, call_tok);

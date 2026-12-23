@@ -1,0 +1,6 @@
+// `twice(1)(2)` must not call twice(2) and ignore the first call.
+fn twice(x: i32) -> i32 { return x * 2; }
+
+fn main() {
+    print(twice(1)(2));
+}
