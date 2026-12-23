@@ -1192,6 +1192,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
     let prog_node: *mut AstNode = ast_alloc_node(p.arena, NODE_PROGRAM, p.current);
     let mut first_decl: *mut AstNode = (0).as(*mut AstNode);
     let mut last_decl: *mut AstNode = (0).as(*mut AstNode);
+    let mut declared: bool = false; // in this file
 
     while true {
         if p.current.tag == TOK_EOF {
@@ -1200,6 +1201,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
             if p.lex.index < p.lex.source.len {
                 p.lex.index = p.lex.index + 1;
                 p.modules = (0).as(*mut AstNode);
+                declared = false;
                 parser_advance(p);
                 continue;
             }
@@ -1237,6 +1239,8 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
         } else if p.current.tag == TOK_LET {
             decl = parse_let_stmt(p);
         } else if p.current.tag == TOK_IMPORT {
+            // the driver looks for imports only before the first declaration
+            if declared { parser_error(p, p.current, "parse error: imports must come before the declarations of a file, not after them:"); }
             parser_advance(p);
             if p.current.tag == TOK_STRING {
                 parser_advance(p);
@@ -1262,6 +1266,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
         }
 
         if decl != (0).as(*mut AstNode) {
+            declared = true;
             if decl.tag == NODE_GENERIC { decl.right.is_pub = is_pub; } else { decl.is_pub = is_pub; }
             if first_decl == (0).as(*mut AstNode) {
                 first_decl = decl;
