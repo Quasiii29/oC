@@ -1,0 +1,4 @@
+import "modules/one.oc";
+import "modules/two.oc";
+
+fn main() { print(open_it()); }

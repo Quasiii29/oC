@@ -1174,6 +1174,14 @@ fn parse_program(p: *mut Parser) -> *mut AstNode {
         let prev_tag: u32 = p.current.tag;
         let prev_idx: usize = p.lex.index;
         let mut decl: *mut AstNode = (0).as(*mut AstNode);
+        // `pub fn f`: accepted, and without effect until names are private by default (#205).
+        if p.current.tag == TOK_IDENT && str_eq(p.current.slice, "pub") {
+            parser_advance(p);
+            let t: u32 = p.current.tag;
+            if t != TOK_FN && t != TOK_UNSAFE && t != TOK_EXTERN && t != TOK_ENUM && t != TOK_STRUCT && t != TOK_PACKED && t != TOK_LET && t != TOK_IMPORT {
+                parser_error(p, p.current, "parse error: a declaration or an import must follow 'pub', not");
+            }
+        }
 
         if p.current.tag == TOK_FN {
             decl = parse_fn_decl(p, false);

@@ -59,11 +59,16 @@ struct AstNode {
 
 // The driver parses one combined source: every imported file, dependencies first. A token's
 // line is a line of that combined text; this map turns it back into a file and a line in it.
+// A file that another one imports: the to-th file loaded.
+struct Import { to: u32, is_pub: bool, next: *mut Import }
+
 struct SourceMap {
     count: usize,
     first_line: [8192]u32, // line of the combined source where file i starts
     path: [8192]string,
     std: [8192]bool, // file i belongs to the standard library
+    imports: [8192]*mut Import, // of file i
+    loaded: [8192]u32, // the i-th file loaded is this file
 }
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.
@@ -232,9 +237,25 @@ fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode 
 
 extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
+// Diagnostics show the names that the program has: `init` for `init$m3` (resolve_names).
 fn print_str_raw(s: string) {
-    // s.ptr is valid for s.len bytes; fd 1 is stdout.
-    unsafe { sys_write(1, s.ptr, s.len); }
+    let mut from: usize = 0;
+    let mut i: usize = 0;
+    while i < s.len {
+        let mut j: usize = i + 1;
+        if s[i] == 36 && j + 1 < s.len && s[j] == 109 && is_digit(s[j + 1]) {
+            while j + 1 < s.len && is_digit(s[j + 1]) { j = j + 1; }
+            let part: string = s[from..i];
+            // part.ptr is valid for part.len bytes; fd 1 is stdout.
+            unsafe { sys_write(1, part.ptr, part.len); }
+            j = j + 1;
+            from = j;
+        }
+        i = j;
+    }
+    let rest: string = s[from..s.len];
+    // rest.ptr is valid for rest.len bytes; fd 1 is stdout.
+    unsafe { sys_write(1, rest.ptr, rest.len); }
 }
 
 fn print_u32_raw(n: u32) {

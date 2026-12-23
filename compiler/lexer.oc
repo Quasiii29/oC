@@ -64,8 +64,10 @@ fn is_ident_start(c: u8) -> bool {
     return false;
 }
 
+// A character of a name in the syntax tree: `$` is in those that resolve_names makes, and never in
+// the source.
 fn is_ident_char(c: u8) -> bool {
-    if is_ident_start(c) {
+    if is_ident_start(c) || c == 36 {
         return true;
     }
     if is_digit(c) {
@@ -164,7 +166,7 @@ fn lexer_next(lex: *mut Lexer) -> Token {
         lex.index = lex.index + 1;
         lex.col = lex.col + 1;
         while lex.index < lex.source.len {
-            if is_ident_char(lex.source[lex.index]) {
+            if is_ident_start(lex.source[lex.index]) || is_digit(lex.source[lex.index]) {
                 lex.index = lex.index + 1;
                 lex.col = lex.col + 1;
             } else {

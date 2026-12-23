@@ -1,0 +1,3 @@
+pub print(1);
+
+fn main() { }

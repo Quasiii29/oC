@@ -1,0 +1,48 @@
+import "hidden.oc";
+
+let LIMIT: i64 = 5000000000;
+enum Kind { None, Some, Large }
+enum Fail { No, Bad }
+struct Item { name: string, size: i64 }
+struct Box<T> { first: T, v: T }
+
+extern fn total(n: i64) -> i64;
+
+fn kind_of(i: *Item) -> Kind {
+    if i.size > LIMIT { return Kind.Large; }
+    return Kind.Some;
+}
+
+fn name(k: Kind) -> string {
+    match k {
+        Kind.None => { return "none"; }
+        Kind.Some => { return "some"; }
+        Kind.Large => { return "LARGE"; }
+    }
+}
+
+fn wrap<T>(v: T) -> Box<T> { return Box<T> { first: v, v: v }; }
+
+fn check(n: i64) -> Item!Fail {
+    if n < 0 { return Err(Fail.Bad); }
+    return Ok(Item { name: "ok", size: n });
+}
+
+// A type parameter and a local with the names of declarations.
+struct T { k: i32 }
+fn same<T>(v: T) -> T { return v; }
+fn local(LIMIT: i64) -> i64 { let Item: i64 = LIMIT + 1; return Item; }
+
+pub fn right_run() {
+    let items: [2]Item = [Item { name: "a", size: 1 }, Item { name: "b", size: LIMIT + 1 }];
+    for i in items { print(name(kind_of(&i))); }
+    let b: Box<Item> = wrap<Item>(items[1]);
+    print(b.first.name);
+    match check(-1) { Ok(i) => print(i.size), Err(e) => print(e.as(i32)) }
+    print(total(LIMIT));
+    print(same<i32>(4) + (T { k: 5 }).k);
+    print(local(7));
+    print(label());
+}
+
+fn total(n: i64) -> i64 { return n * 2; }
