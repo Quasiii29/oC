@@ -218,6 +218,10 @@ fn gx_fill(g: *mut Generics, n: *mut AstNode, params: *mut AstNode, args: GArgs)
         if cur.type_name.len > 0 {
             if cur.tag != NODE_ADDRESS_OF { cur.type_name = gx_subst(g, cur.type_name, params, args); }
         }
+        if cur.tag == NODE_CAST {
+            let en: *mut AstNode = find_decl(g.decls, g.root, cur.type_name, NODE_ENUM);
+            if en != (0).as(*mut AstNode) { enum_cast_check(g.arena, cur, en); }
+        }
         if cur.tag == NODE_IDENT {
             let mut p: *mut AstNode = params;
             let mut k: usize = 0;
@@ -692,7 +696,17 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         n = n + 1;
         d = d.next;
     }
+    d = root.right; // the enums
+    while d != (0).as(*mut AstNode) {
+        n = n + 1;
+        d = d.next;
+    }
     g.decls = decl_index_init(arena, n);
+    d = root.right;
+    while d != (0).as(*mut AstNode) {
+        decl_index_add(&mut g.decls, d);
+        d = d.next;
+    }
     // Take the templates out of the program.
     let mut first_tmpl: *mut AstNode = (0).as(*mut AstNode);
     let mut prev: *mut AstNode = (0).as(*mut AstNode);
@@ -776,6 +790,19 @@ fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut
         }
         d = d.next;
     }
+    if root.right != (0).as(*mut AstNode) { enum_types_to_u32(g, root.left); }
+    root.right = (0).as(*mut AstNode);
     return g.ok;
+}
+
+// An enum value is a u32 from here on.
+fn enum_types_to_u32(g: *mut Generics, n: *mut AstNode) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.type_name.len > 0 { cur.type_name = enum_to_u32(g.arena, g.decls, g.root, cur.type_name); }
+        enum_types_to_u32(g, cur.left);
+        enum_types_to_u32(g, cur.right);
+        cur = cur.next;
+    }
 }
 

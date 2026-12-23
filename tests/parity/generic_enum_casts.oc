@@ -1,0 +1,32 @@
+// .as(T) with T an enum checks the value like .as(Color) does: it took any number.
+enum Color { Red, Green }
+enum F { X }
+struct Box<T> { v: T }
+
+fn conv<T, U>(x: U) -> T { return x.as(T); }
+fn deep<T>(x: i32) -> T { return conv<T, i32>(x); }
+fn like<T>(old: T, x: i32) -> T { return x.as(T); }
+fn fill<T>(s: []T, x: i32) { s[0] = x.as(T); }
+fn boxed<T>(x: i32) -> Box<T> { return Box<T> { v: x.as(T) }; }
+fn union<T>(x: i32) -> T!F { return Ok(x.as(T)); }
+
+fn name(c: Color) -> string {
+    match c {
+        Color.Red => { return "red"; }
+        Color.Green => { return "green"; }
+    }
+}
+
+fn main() {
+    print(name(conv<Color, u8>(1)));
+    print(name(deep<Color>(0)));
+    let c: Color = Color.Red;
+    print(name(like(c, 1)));
+    let mut a: [2]Color = [Color.Red, Color.Red];
+    fill(a[..], 1);
+    print(name(a[0]));
+    print(name(boxed<Color>(1).v));
+    match union<Color>(1) { Ok(v) => print(name(v)), Err(e) => print(0) }
+    print(conv<i32, Color>(Color.Green));
+    print(name(deep<Color>(77)));
+}
