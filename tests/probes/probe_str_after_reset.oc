@@ -1,5 +1,6 @@
 // A string built in an arena must not be used after that arena is reset.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

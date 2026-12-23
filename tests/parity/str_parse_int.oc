@@ -2,6 +2,7 @@
 // range limits, junk and empty input (ok = false), radix 2 to 16, and text output.
 // Generated; both backends must print str_parse_int.expected exactly.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn show_i(r: ParsedI64) {
     print(r.ok);

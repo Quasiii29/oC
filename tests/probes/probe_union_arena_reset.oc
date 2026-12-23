@@ -1,5 +1,6 @@
 // A string from an arena inside Ok is still tracked: using it after arena_reset is rejected.
 import "std/str.oc";
+import "std/mem.oc";
 
 enum E { Bad }
 

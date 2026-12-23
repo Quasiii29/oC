@@ -1,6 +1,7 @@
 // expect: reject use-after-free: variable 'kv' used after arena 'a' was reset
 // The same through an out parameter: split_once stores views of `line` into kv.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

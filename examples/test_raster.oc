@@ -1,6 +1,10 @@
 // Pixel-level checks for the rasterizer. Prints each failure; the exit code is the count.
 import "raster/font.oc";
 import "raster/image.oc";
+import "raster/canvas.oc";
+import "raster/draw.oc";
+import "std/mem.oc";
+import "std/str.oc";
 
 fn expect(ok: bool, what: string, fails: *mut i32) {
     if !ok {

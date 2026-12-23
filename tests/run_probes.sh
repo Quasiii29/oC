@@ -44,7 +44,7 @@ echo "=== Source files saved with a UTF-8 byte order mark (Windows editors, Powe
 WORK="$(mktemp -d)"
 # EF BB BF at the start of a file is not source: it was reported as three unexpected characters.
 printf '\357\273\277import "lib.oc";\nfn main() {\n    print(twice(21));\n}\n' > "$WORK/main.oc"
-printf '\357\273\277// a module saved with a BOM too\nfn twice(x: i64) -> i64 { return x * 2; }\n' > "$WORK/lib.oc"
+printf '\357\273\277// a module saved with a BOM too\npub fn twice(x: i64) -> i64 { return x * 2; }\n' > "$WORK/lib.oc"
 for backend in c native; do
   TOTAL=$((TOTAL + 1))
   got="$("$OCC" run "$WORK/main.oc" --backend "$backend" 2>&1 || true)"
@@ -94,7 +94,7 @@ echo "=== CLI: occ check (front end and checkers, no code) ==="
 WORK="$(mktemp -d)"
 printf 'fn main() {\n    let x: i32 = 1;\n    print(x);\n}\n' > "$WORK/good.oc"
 printf 'fn main() {\n    let x: i32 = 1;\n    print(y);\n}\n' > "$WORK/bad.oc"
-printf 'fn twice(a: i32) -> i32 { return a * 2; }\n' > "$WORK/lib.oc"
+printf 'pub fn twice(a: i32) -> i32 { return a * 2; }\n' > "$WORK/lib.oc"
 printf 'import "lib.oc";\nfn main() {\n    print(twice(2));\n    print(z);\n}\n' > "$WORK/app.oc"
 # check_case <name> <expected status> <expected output> <command...>
 check_case() {
@@ -231,7 +231,7 @@ WORK="$(mktemp -d)"
 python3 -c '
 import sys
 d = sys.argv[1]
-open(d + "/m1.oc", "w").write("".join("fn a%d(x: i64) -> i64 { return x + %d; }\n" % (i, i) for i in range(1100)))
+open(d + "/m1.oc", "w").write("".join("pub fn a%d(x: i64) -> i64 { return x + %d; }\n" % (i, i) for i in range(1100)))
 open(d + "/m2.oc", "w").write("import \"m1.oc\";\nimport \"std/math.oc\";\n"
     + "".join("fn b%d(x: i64) -> i64 { return a%d(x); }\n" % (i, i) for i in range(1100))
     + "fn main() {\n    print(b0(1));\n    print(b1099(1));\n}\n")
@@ -257,7 +257,7 @@ python3 -c '
 import sys
 d = sys.argv[1]
 for i in range(2000):
-    open(d + "/m%d.oc" % i, "w").write("fn f%d() -> i32 { return %d; }\n" % (i, i))
+    open(d + "/m%d.oc" % i, "w").write("pub fn f%d() -> i32 { return %d; }\n" % (i, i))
 for n in (30, 2000):
     open(d + "/all%d.oc" % n, "w").write("".join("import \"m%d.oc\";\n" % i for i in range(n)) + "fn main() { print(f%d()); }\n" % (n - 1))
 for i in range(1100):
@@ -282,36 +282,36 @@ rm -rf "$WORK"
 echo "=== Imports: a module is the file it resolves to, however the import spells it ==="
 WORK="$(mktemp -d)"
 mkdir -p "$WORK/a" "$WORK/b" "$WORK/sub"
-printf 'fn a_util() -> i32 { return 1; }\n' > "$WORK/a/util.oc"
-printf 'fn b_util() -> i32 { return 2; }\n' > "$WORK/b/util.oc"
-printf 'import "util.oc";\nfn ax() -> i32 { return a_util(); }\n' > "$WORK/a/x.oc"
-printf 'import "util.oc";\nfn by() -> i32 { return b_util(); }\n' > "$WORK/b/y.oc"
+printf 'pub fn a_util() -> i32 { return 1; }\n' > "$WORK/a/util.oc"
+printf 'pub fn b_util() -> i32 { return 2; }\n' > "$WORK/b/util.oc"
+printf 'import "util.oc";\npub fn ax() -> i32 { return a_util(); }\n' > "$WORK/a/x.oc"
+printf 'import "util.oc";\npub fn by() -> i32 { return b_util(); }\n' > "$WORK/b/y.oc"
 # the second util.oc was taken for the first and skipped
 printf 'import "a/x.oc";\nimport "b/y.oc";\nfn main() { print(ax() * 10 + by()); }\n' > "$WORK/names.oc"
 # one file under four spellings was loaded four times
-printf 'import "../a/util.oc";\nfn s() -> i32 { return a_util() + 3; }\n' > "$WORK/sub/s.oc"
+printf 'import "../a/util.oc";\npub fn s() -> i32 { return a_util() + 3; }\n' > "$WORK/sub/s.oc"
 printf 'import "a/util.oc";\nimport "./a//util.oc";\nimport "sub/../b/../a/util";\nimport "sub/s.oc";\nfn main() { print(a_util() * 10 + s()); }\n' > "$WORK/spelling.oc"
 # an absolute path to the program made its imports absolute too, except those found from the
 # current directory: a/util.oc was loaded under both names
-printf 'import "a/util.oc";\nfn n() -> i32 { return a_util() + 1; }\n' > "$WORK/a/n.oc"
+printf 'import "a/util.oc";\npub fn n() -> i32 { return a_util() + 1; }\n' > "$WORK/a/n.oc"
 printf 'import "a/util.oc";\nimport "a/n.oc";\nfn main() { print(a_util() * 10 + n()); }\n' > "$WORK/absolute.oc"
-printf 'import "cycle2.oc";\nfn one() -> i32 { return 1; }\nfn main() { print(two() + 10); }\n' > "$WORK/cycle.oc"
-printf 'import "./cycle.oc";\nfn two() -> i32 { return one() + 1; }\n' > "$WORK/cycle2.oc"
+printf 'import "cycle2.oc";\npub fn one() -> i32 { return 1; }\nfn main() { print(two() + 10); }\n' > "$WORK/cycle.oc"
+printf 'import "./cycle.oc";\npub fn two() -> i32 { return one() + 1; }\n' > "$WORK/cycle2.oc"
 # each level of an import chain took 50 KB of stack: about 150 files deep overflowed it
 python3 -c '
 import sys
 d = sys.argv[1]
 for i in range(300):
-    open(d + "/d%d.oc" % i, "w").write(("import \"d%d.oc\";\n" % (i + 1) if i < 299 else "") + "fn h%d() -> i32 { return %d; }\n" % (i, i))
-open(d + "/chain.oc", "w").write("import \"d0.oc\";\nfn main() { print(h299()); }\n")
+    open(d + "/d%d.oc" % i, "w").write(("import \"d%d.oc\";\n" % (i + 1) if i < 299 else "") + "pub fn h%d() -> i32 { return %d; }\n" % (i, i))
+open(d + "/chain.oc", "w").write("import \"d0.oc\";\nimport \"d299.oc\";\nfn main() { print(h299()); }\n")
 ' "$WORK"
 # a diagnostic names the file that was opened, not the first place looked in
 mkdir -p "$WORK/lib"
-printf 'fn broken() -> i32 { return "x"; }\n' > "$WORK/lib/broken.oc"
+printf 'pub fn broken() -> i32 { return "x"; }\n' > "$WORK/lib/broken.oc"
 printf 'import "lib/broken.oc";\nfn main() { print(broken()); }\n' > "$WORK/sub/shown.oc"
 TOTAL=$((TOTAL + 1))
 got="$(cd "$WORK" && "$OCC" check sub/shown.oc 2>&1 || true)"
-if [ "$got" = "lib/broken.oc:1:29: error: expected i32, got string in a return value" ]; then
+if [ "$got" = "lib/broken.oc:1:33: error: expected i32, got string in a return value" ]; then
   echo "  [PASS] imports: a diagnostic names the file that was opened"
   PASS=$((PASS + 1))
 else
@@ -325,7 +325,7 @@ if [ "$(uname -s | cut -c1-5)" != "MINGW" ] && [ "$(uname -s | cut -c1-4)" != "M
   # link/../util.oc is b/util.oc, not the util.oc next to the program
   mkdir -p "$WORK/b/deep"
   ln -s b/deep "$WORK/link"
-  printf 'fn a_util() -> i32 { return 1; }\n' > "$WORK/util.oc"
+  printf 'pub fn a_util() -> i32 { return 1; }\n' > "$WORK/util.oc"
   printf 'import "util.oc";\nimport "link/../util.oc";\nfn main() { print(a_util() * 10 + b_util()); }\n' > "$WORK/symlink.oc"
 fi
 for case in $cases; do
@@ -353,7 +353,7 @@ printf 'import "../new.oc";\nfn b() -> i32 { return a(); }\n' > "$WORK/src/lib/u
 for file in new.oc b.oc dot.oc lib/up.oc; do
   for path in src/new.oc "$WORK/src/new.oc"; do
     TOTAL=$((TOTAL + 1))
-    got="$(cd "$WORK" && printf 'import "%s";\nfn a() -> i32 { return 1; }\nfn main() { print(a()); }\n' "$file" | "$OCC" check - --assume-path "$path" 2>&1 || true)"
+    got="$(cd "$WORK" && printf 'import "%s";\npub fn a() -> i32 { return 1; }\nfn main() { print(a()); }\n' "$file" | "$OCC" check - --assume-path "$path" 2>&1 || true)"
     if [ -z "$got" ]; then
       echo "  [PASS] unsaved new.oc imports $file ($([ "$path" = src/new.oc ] && echo relative || echo absolute) path)"
       PASS=$((PASS + 1))
@@ -479,7 +479,7 @@ fn last@(items: []Item@) -> i32!Fault@ {
     if items.len == 0 { return Err(Fault@.Empty); }
     return Ok(items[items.len - 1].id);
 }
-fn run@(n: i32) -> i32 {
+pub fn run@(n: i32) -> i32 {
     let items: [2]Item@ = [Item@ { id: n, name: "a" }, Item@ { id: n + 1, name: "bc" }];
     let p: Pair@<i32, string> = Pair@<i32, string> { first: n, second: items[1].name };
     let q: Pair@<string, i32> = swap@<i32, string>(p);
@@ -1132,7 +1132,7 @@ WORK="$(mktemp -d)"
 python3 -c '
 import sys
 for k in (1, 2):
-    open(sys.argv[1] + "/m%d.oc" % k, "w").write("fn m%d() {\n    let mut t: i64 = 0;\n" % k + ("t=" + "+".join(["t"] * 250) + ";\n") * 4000 + "}\n")
+    open(sys.argv[1] + "/m%d.oc" % k, "w").write("pub fn m%d() {\n    let mut t: i64 = 0;\n" % k + ("t=" + "+".join(["t"] * 250) + ";\n") * 4000 + "}\n")
 open(sys.argv[1] + "/big.oc", "w").write("import \"m1.oc\";\nimport \"m2.oc\";\nfn main() { m1(); m2(); }\n")
 ' "$WORK"
 got="$({ "$OCC" check "$WORK/big.oc" --backend native 2>&1 || true; })"

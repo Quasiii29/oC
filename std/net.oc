@@ -3,19 +3,19 @@
 import "os.oc";
 import "mem.oc";
 
-extern fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32;
-extern fn sys_connect(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
-extern fn sys_bind(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
-extern fn sys_listen(fd: i32, backlog: i32) -> i32;
-extern fn sys_accept(fd: i32) -> i32;
+pub extern fn sys_socket(domain: i32, sock_type: i32, protocol: i32) -> i32;
+pub extern fn sys_connect(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
+pub extern fn sys_bind(fd: i32, addr: *sockaddr_in, len: u32) -> i32;
+pub extern fn sys_listen(fd: i32, backlog: i32) -> i32;
+pub extern fn sys_accept(fd: i32) -> i32;
 extern fn sys_setsockopt_reuseaddr(fd: i32, val: i32) -> i32;
 extern fn sys_setsockopt_timeo(fd: i32, is_send: i32, ms: u32) -> i32;
-extern fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64;
-extern fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64;
-extern fn sys_net_close(fd: i32) -> i32;
-extern fn sys_close(fd: i32) -> i32;
+pub extern fn sys_net_read(fd: i32, buf: *mut u8, count: usize) -> i64;
+pub extern fn sys_net_write(fd: i32, buf: *u8, count: usize) -> i64;
+pub extern fn sys_net_close(fd: i32) -> i32;
+pub extern fn sys_close(fd: i32) -> i32;
 
-enum NetError {
+pub enum NetError {
     InvalidAddress,
     SocketFailed,
     BindFailed,
@@ -27,17 +27,17 @@ enum NetError {
     UnexpectedEof,
 }
 
-fn htons(hostshort: u16) -> u16 {
+pub fn htons(hostshort: u16) -> u16 {
     let hi: u16 = (hostshort / 256).as(u16);
     let lo: u16 = (hostshort % 256).as(u16);
     return ((lo * 256) + hi).as(u16);
 }
 
-fn ntohs(netshort: u16) -> u16 {
+pub fn ntohs(netshort: u16) -> u16 {
     return htons(netshort);
 }
 
-fn htonl(v: u32) -> u32 {
+pub fn htonl(v: u32) -> u32 {
     let b0: u32 = (v & 255) << 24;
     let b1: u32 = ((v >> 8) & 255) << 16;
     let b2: u32 = ((v >> 16) & 255) << 8;
@@ -45,23 +45,23 @@ fn htonl(v: u32) -> u32 {
     return b0 | b1 | b2 | b3;
 }
 
-fn ntohl(v: u32) -> u32 {
+pub fn ntohl(v: u32) -> u32 {
     return htonl(v);
 }
 
-packed struct sockaddr_in {
+pub packed struct sockaddr_in {
     sin_family: u16,
     sin_port: u16,
     sin_addr: u32,
     sin_zero: [8]u8,
 }
 
-fn ipv4_addr(a: u8, b: u8, c: u8, d: u8) -> u32 {
+pub fn ipv4_addr(a: u8, b: u8, c: u8, d: u8) -> u32 {
     return a.as(u32) | (b.as(u32) << 8) | (c.as(u32) << 16) | (d.as(u32) << 24);
 }
 
 // Strict dotted-decimal IPv4 parser (blocks octal "0177" and hex "0x7f" SSRF confusion).
-fn parse_ipv4(s: string) -> u32!NetError {
+pub fn parse_ipv4(s: string) -> u32!NetError {
     if s.len < 7 { return Err(NetError.InvalidAddress); }
     if s.len > 15 { return Err(NetError.InvalidAddress); }
     let mut octets: [4]u8 = [0];
@@ -99,11 +99,11 @@ fn parse_ipv4(s: string) -> u32!NetError {
     return Ok(ipv4_addr(octets[0], octets[1], octets[2], octets[3]));
 }
 
-fn net_close(fd: i32) {
+pub fn net_close(fd: i32) {
     unsafe { let _ = sys_net_close(fd); } // OS socket close syscall
 }
 
-fn net_set_timeout(fd: i32, timeout_ms: u32) -> i32!NetError {
+pub fn net_set_timeout(fd: i32, timeout_ms: u32) -> i32!NetError {
     let mut rc0: i32 = 0;
     let mut rc1: i32 = 0;
     unsafe { rc0 = sys_setsockopt_timeo(fd, 0, timeout_ms); } // OS setsockopt syscall
@@ -117,7 +117,7 @@ fn net_set_timeout(fd: i32, timeout_ms: u32) -> i32!NetError {
     return Ok(0);
 }
 
-fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
+pub fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
     let mut fd: i32 = -1;
     unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0); } // OS socket creation syscall
     if fd < 0 {
@@ -150,7 +150,7 @@ fn tcp_listen(addr_nbo: u32, port: u16, backlog: i32) -> i32!NetError {
     return Ok(fd);
 }
 
-fn tcp_accept(listener_fd: i32) -> i32!NetError {
+pub fn tcp_accept(listener_fd: i32) -> i32!NetError {
     let mut cfd: i32 = -1;
     unsafe { cfd = sys_accept(listener_fd); } // OS accept syscall
     if cfd < 0 {
@@ -159,7 +159,7 @@ fn tcp_accept(listener_fd: i32) -> i32!NetError {
     return Ok(cfd);
 }
 
-fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
+pub fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
     let mut fd: i32 = -1;
     unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0); } // OS socket creation syscall
     if fd < 0 {
@@ -194,7 +194,7 @@ fn tcp_connect(addr_nbo: u32, port: u16, timeout_ms: u32) -> i32!NetError {
     return Ok(fd);
 }
 
-fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
+pub fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
     if dst.len == 0 { return Ok(0); }
     let mut n: i64 = 0;
     unsafe { n = sys_net_read(fd, dst.ptr, dst.len); } // dst.ptr is valid for dst.len bytes
@@ -202,7 +202,7 @@ fn net_recv(fd: i32, dst: MutBytes) -> usize!NetError {
     return Ok(n.as(usize));
 }
 
-fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
+pub fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
     let mut got: usize = 0;
     while got < dst.len {
         let rem: MutBytes = bytes_sub(dst, got, dst.len);
@@ -215,7 +215,7 @@ fn net_recv_exact(fd: i32, dst: MutBytes) -> usize!NetError {
     return Ok(dst.len);
 }
 
-fn net_send_all(fd: i32, data: string) -> usize!NetError {
+pub fn net_send_all(fd: i32, data: string) -> usize!NetError {
     let mut sent: usize = 0;
     while sent < data.len {
         let rem: string = data[sent..data.len];
@@ -227,7 +227,7 @@ fn net_send_all(fd: i32, data: string) -> usize!NetError {
     return Ok(data.len);
 }
 
-fn probe_port(port: u16) -> bool {
+pub fn probe_port(port: u16) -> bool {
     let mut fd: i32 = -1
     unsafe { fd = sys_socket(OC_AF_INET, OC_SOCK_STREAM, 0) } // OS socket creation syscall
     if fd < 0 {

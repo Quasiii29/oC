@@ -9,6 +9,7 @@
 
 import "sys/float.oc";
 import "str.oc";
+import "mem.oc";
 
 // ---------------------------------------------------------------------------------------
 // print_f64(x, digits): x with `digits` significant digits (1 to 40), in the format of C's
@@ -278,7 +279,7 @@ fn fmt_format_f64(o: *mut [64]u8, x: f64, digits: u32) -> usize {
     return fmt_put_g(o, n, v, p);
 }
 
-fn print_f64(x: f64, digits: u32) {
+pub fn print_f64(x: f64, digits: u32) {
     let mut out: [64]u8 = [0];
     let n: usize = fmt_format_f64(&mut out, x, digits);
     out[n] = 10;
@@ -286,14 +287,14 @@ fn print_f64(x: f64, digits: u32) {
 }
 
 // Pushes the text of print_f64(x, digits), without the newline, onto a string builder.
-fn strbuf_push_f64(b: *mut StrBuf, x: f64, digits: u32) {
+pub fn strbuf_push_f64(b: *mut StrBuf, x: f64, digits: u32) {
     let mut out: [64]u8 = [0];
     let n: usize = fmt_format_f64(&mut out, x, digits);
     strbuf_push_str(b, out[0..n]);
 }
 
 // The text of print_f64(x, digits), without the newline, in the arena.
-fn f64_to_str(arena: *mut Arena, x: f64, digits: u32) -> string {
+pub fn f64_to_str(arena: *mut Arena, x: f64, digits: u32) -> string {
     let mut out: [64]u8 = [0];
     let n: usize = fmt_format_f64(&mut out, x, digits);
     return arena_copy(arena, out[0..n]);
@@ -315,7 +316,7 @@ fn f64_to_str(arena: *mut Arena, x: f64, digits: u32) -> string {
 // is found with big-integer long division, so the result is always correctly rounded.
 // ---------------------------------------------------------------------------------------
 
-struct ParsedF64 {
+pub struct ParsedF64 {
     ok: bool,
     value: f64,
 }
@@ -460,7 +461,7 @@ fn fmt_word_is(s: string, word: string) -> bool {
 // str_to_f64 is parse_f64 as an error union: Err(NumError.Empty) for "", Overflow for a
 // value too large for f64, BadDigit for anything else it rejects (inf and nan included).
 // str_to_f64_ieee is parse_f64_ieee as an error union (it never gives Overflow).
-fn str_to_f64(s: string) -> f64!NumError {
+pub fn str_to_f64(s: string) -> f64!NumError {
     if s.len == 0 { return Err(NumError.Empty); }
     let r: ParsedF64 = parse_f64_text(s, false);
     if !r.ok { return Err(NumError.BadDigit); }
@@ -469,7 +470,7 @@ fn str_to_f64(s: string) -> f64!NumError {
     return Ok(r.value);
 }
 
-fn str_to_f64_ieee(s: string) -> f64!NumError {
+pub fn str_to_f64_ieee(s: string) -> f64!NumError {
     if s.len == 0 { return Err(NumError.Empty); }
     let r: ParsedF64 = parse_f64_text(s, true);
     if !r.ok { return Err(NumError.BadDigit); }
@@ -477,7 +478,7 @@ fn str_to_f64_ieee(s: string) -> f64!NumError {
 }
 
 // Deprecated (kept for one release): use str_to_f64 / str_to_f64_ieee.
-fn parse_f64(s: string) -> ParsedF64 {
+pub fn parse_f64(s: string) -> ParsedF64 {
     let r: ParsedF64 = parse_f64_text(s, false);
     if !r.ok { return r; }
     if r.value > 1.7976931348623157e308 { return ParsedF64 { ok: false, value: 0.0 }; }
@@ -485,7 +486,7 @@ fn parse_f64(s: string) -> ParsedF64 {
     return r;
 }
 
-fn parse_f64_ieee(s: string) -> ParsedF64 {
+pub fn parse_f64_ieee(s: string) -> ParsedF64 {
     return parse_f64_text(s, true);
 }
 

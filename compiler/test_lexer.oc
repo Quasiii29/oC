@@ -1,6 +1,8 @@
 import "std/io.oc";
 import "std/fs.oc";
+import "std/mem.oc";
 import "compiler/lexer.oc";
+import "compiler/token.oc";
 
 fn main() {
     print("=== oC Self-Hosting Lexer Test ===");

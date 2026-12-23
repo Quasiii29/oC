@@ -3,32 +3,32 @@
 // instead of corrupting memory; the drawing functions clip so that never happens.
 import "std/mem.oc";
 
-struct Canvas {
+pub struct Canvas {
     w: i32,
     h: i32,
     px: []u32,
 }
 
 // A canvas of transparent black pixels. Panics on a negative size or a full arena.
-fn canvas_new(arena: *mut Arena, w: i32, h: i32) -> Canvas {
+pub fn canvas_new(arena: *mut Arena, w: i32, h: i32) -> Canvas {
     return Canvas { w: w, h: h, px: arena_slice<u32>(arena, w.as(usize) * h.as(usize)) };
 }
 
-fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
+pub fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     return (a.as(u32) << 24) | (r.as(u32) << 16) | (g.as(u32) << 8) | b.as(u32);
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> u32 {
+pub fn rgb(r: u8, g: u8, b: u8) -> u32 {
     return rgba(r, g, b, 255);
 }
 
 // One 8-bit channel of a color: shift 0 is blue, 8 green, 16 red, 24 alpha.
-fn chan(color: u32, shift: u32) -> u32 {
+pub fn chan(color: u32, shift: u32) -> u32 {
     return (color >> shift) & 0xFF;
 }
 
 // Porter-Duff "source over" with straight (non-premultiplied) alpha, rounded to nearest.
-fn blend(dst: u32, src: u32) -> u32 {
+pub fn blend(dst: u32, src: u32) -> u32 {
     let sa: u32 = chan(src, 24);
     if sa == 255 { return src; }
     if sa == 0 { return dst; }
@@ -45,20 +45,20 @@ fn blend(dst: u32, src: u32) -> u32 {
 }
 
 // Blends `color` onto pixel (x, y). Points outside the canvas are skipped.
-fn canvas_blend(c: *mut Canvas, x: i32, y: i32, color: u32) {
+pub fn canvas_blend(c: *mut Canvas, x: i32, y: i32, color: u32) {
     if x < 0 || y < 0 || x >= c.w || y >= c.h { return; }
     let i: usize = (y * c.w + x).as(usize);
     c.px[i] = blend(c.px[i], color);
 }
 
 // The pixel at (x, y), or 0 (transparent black) outside the canvas.
-fn canvas_get(c: *Canvas, x: i32, y: i32) -> u32 {
+pub fn canvas_get(c: *Canvas, x: i32, y: i32) -> u32 {
     if x < 0 || y < 0 || x >= c.w || y >= c.h { return 0; }
     return c.px[(y * c.w + x).as(usize)];
 }
 
 // Sets every pixel to `color` (no blending).
-fn canvas_clear(c: *mut Canvas, color: u32) {
+pub fn canvas_clear(c: *mut Canvas, color: u32) {
     let mut i: usize = 0;
     while i < c.px.len {
         c.px[i] = color;

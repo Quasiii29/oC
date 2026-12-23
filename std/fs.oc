@@ -1,14 +1,14 @@
 import "os.oc";
 import "mem.oc";
 
-extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
-extern fn sys_close(fd: i32) -> i32;
-extern fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64;
-extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
-extern fn sys_chmod(path: *u8, mode: u32) -> i32;
-extern fn sys_unlink(path: *u8) -> i32;
+pub extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+pub extern fn sys_close(fd: i32) -> i32;
+pub extern fn sys_read(fd: i32, buf: *mut u8, count: usize) -> i64;
+pub extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
+pub extern fn sys_chmod(path: *u8, mode: u32) -> i32;
+pub extern fn sys_unlink(path: *u8) -> i32;
 
-fn cstr_path_buf(path: string, out: MutBytes) -> bool {
+pub fn cstr_path_buf(path: string, out: MutBytes) -> bool {
     if path.len == 0 || path.len >= out.len {
         return false;
     }
@@ -45,7 +45,7 @@ unsafe fn cstr_path_checked(path: string, out_buf: *mut u8) -> bool {
 }
 
 // Safety: out_buf must point to at least 4096 writable bytes; prefer cstr_path_buf.
-unsafe fn cstr_path(path: string, out_buf: *mut u8) -> *u8 {
+pub unsafe fn cstr_path(path: string, out_buf: *mut u8) -> *u8 {
     let mut ok: bool = false;
     unsafe { ok = cstr_path_checked(path, out_buf); } // caller guarantees 4096 writable bytes
     if !ok {
@@ -55,7 +55,7 @@ unsafe fn cstr_path(path: string, out_buf: *mut u8) -> *u8 {
 }
 
 // Why a file operation failed.
-enum FsError {
+pub enum FsError {
     OpenFailed,  // missing, not allowed, or a symlink (paths are opened without following them)
     ReadFailed,
     WriteFailed, // includes writing fewer bytes than asked
@@ -64,7 +64,7 @@ enum FsError {
 
 // Validates `path` (non-empty, < 4096 bytes, no NULs, no leading '-', no '..' components)
 // and returns a NUL-terminated copy in `arena`. Cleans path taint.
-fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
+pub fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
     if path.len == 0 { return Err(FsError.OpenFailed); }
     if path.len > 4095 { return Err(FsError.OpenFailed); }
     if path[0] == 45 {
@@ -116,7 +116,7 @@ fn sanitize_path(arena: *mut Arena, path: string) -> *u8!FsError {
 }
 
 // Reads the entire file into `dst`; returns TooLarge if more than `dst.len` bytes exist.
-fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
+pub fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
     if !cstr_path_buf(path, pb) {
@@ -150,7 +150,7 @@ fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
 }
 
 // Reads the entire file into `arena` up to `max_bytes`; fails with TooLarge cleanly on cap or OOM.
-fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!FsError {
+pub fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!FsError {
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
     if !cstr_path_buf(path, pb) {
@@ -206,7 +206,7 @@ fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!
 
 // Reads up to max_len bytes of the file into out_buf; Ok(number of bytes read).
 // Safety: out_buf must point to at least max_len writable bytes; prefer file_read_bytes or file_read_arena.
-unsafe fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
+pub unsafe fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0]
     let pb: MutBytes = bytes_from_array(&mut pbuf)
     if !cstr_path_buf(path, pb) {
@@ -235,7 +235,7 @@ unsafe fn file_read(path: string, out_buf: *mut u8, max_len: usize) -> usize!FsE
 }
 
 // Creates or truncates the file and writes content; Ok(content.len).
-fn file_write(path: string, content: string) -> usize!FsError {
+pub fn file_write(path: string, content: string) -> usize!FsError {
     let mut pbuf: [4096]u8 = [0]
     let pb: MutBytes = bytes_from_array(&mut pbuf)
     if !cstr_path_buf(path, pb) {
@@ -263,7 +263,7 @@ fn file_write(path: string, content: string) -> usize!FsError {
 
 // Deprecated (kept for one release): use file_read_bytes. The byte count, or -1 on failure.
 // Safety: out_buf must point to at least max_len writable bytes.
-unsafe fn read_file(path: string, out_buf: *mut u8, max_len: usize) -> i64 {
+pub unsafe fn read_file(path: string, out_buf: *mut u8, max_len: usize) -> i64 {
     let mut r: usize!FsError = Err(FsError.OpenFailed);
     unsafe { r = file_read(path, out_buf, max_len); } // caller upholds out_buf/max_len contract
     match r {
@@ -274,7 +274,7 @@ unsafe fn read_file(path: string, out_buf: *mut u8, max_len: usize) -> i64 {
 }
 
 // Deprecated (kept for one release): use file_write.
-fn write_file(path: string, content: string) -> bool {
+pub fn write_file(path: string, content: string) -> bool {
     match file_write(path, content) {
         Ok(_) => { return true }
         Err(_) => { return false }
@@ -282,7 +282,7 @@ fn write_file(path: string, content: string) -> bool {
     return false
 }
 
-fn chmod_exec(path: string) -> bool {
+pub fn chmod_exec(path: string) -> bool {
     let mut pbuf: [4096]u8 = [0]
     let pb: MutBytes = bytes_from_array(&mut pbuf)
     if !cstr_path_buf(path, pb) {
@@ -293,7 +293,7 @@ fn chmod_exec(path: string) -> bool {
     return rc == 0
 }
 
-fn unlink_file(path: string) -> bool {
+pub fn unlink_file(path: string) -> bool {
     let mut pbuf: [4096]u8 = [0]
     let pb: MutBytes = bytes_from_array(&mut pbuf)
     if !cstr_path_buf(path, pb) {

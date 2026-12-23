@@ -11,14 +11,14 @@
 
 import "mem.oc";
 
-extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
-extern fn sys_exit(code: i32);
+pub extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
+pub extern fn sys_exit(code: i32);
 
 // ---------------------------------------------------------------------------------------
 // Comparison and views
 // ---------------------------------------------------------------------------------------
 
-fn str_eq(a: string, b: string) -> bool {
+pub fn str_eq(a: string, b: string) -> bool {
     if a.len != b.len { return false; }
     let mut i: usize = 0;
     while i < a.len {
@@ -28,18 +28,18 @@ fn str_eq(a: string, b: string) -> bool {
     return true;
 }
 
-fn starts_with(s: string, prefix: string) -> bool {
+pub fn starts_with(s: string, prefix: string) -> bool {
     if s.len < prefix.len { return false; }
     return str_eq(s[0..prefix.len], prefix);
 }
 
-fn ends_with(s: string, suffix: string) -> bool {
+pub fn ends_with(s: string, suffix: string) -> bool {
     if s.len < suffix.len { return false; }
     return str_eq(s[s.len - suffix.len..s.len], suffix);
 }
 
 // Index of the first occurrence of needle in s, or -1. An empty needle is found at 0.
-fn find(s: string, needle: string) -> i64 {
+pub fn find(s: string, needle: string) -> i64 {
     if needle.len > s.len { return -1; }
     let mut i: usize = 0;
     while i + needle.len <= s.len {
@@ -49,11 +49,11 @@ fn find(s: string, needle: string) -> i64 {
     return -1;
 }
 
-fn contains(s: string, needle: string) -> bool {
+pub fn contains(s: string, needle: string) -> bool {
     return find(s, needle) >= 0;
 }
 
-fn trim_start(s: string) -> string {
+pub fn trim_start(s: string) -> string {
     let mut i: usize = 0;
     while i < s.len {
         if !is_space(s[i]) { break; }
@@ -62,7 +62,7 @@ fn trim_start(s: string) -> string {
     return s[i..s.len];
 }
 
-fn trim_end(s: string) -> string {
+pub fn trim_end(s: string) -> string {
     let mut n: usize = s.len;
     while n > 0 {
         if !is_space(s[n - 1]) { break; }
@@ -71,11 +71,11 @@ fn trim_end(s: string) -> string {
     return s[0..n];
 }
 
-fn trim(s: string) -> string {
+pub fn trim(s: string) -> string {
     return trim_end(trim_start(s));
 }
 
-struct Split {
+pub struct Split {
     head: string,
     tail: string,
 }
@@ -87,7 +87,7 @@ struct Split {
 //     if split_once("key=value", "=", &mut kv) { ... kv.head is "key", kv.tail "value" }
 // (An out parameter rather than a returned struct: the native backend returns at most
 // 32 bytes, and {ok, head, tail} would be 40.)
-fn split_once(s: string, sep: string, out: *mut Split) -> bool {
+pub fn split_once(s: string, sep: string, out: *mut Split) -> bool {
     let at: i64 = find(s, sep);
     if at < 0 {
         out.head = s;
@@ -101,13 +101,13 @@ fn split_once(s: string, sep: string, out: *mut Split) -> bool {
 }
 
 // The len bytes of s starting at start. Panics if that range is not inside s.
-fn substr(s: string, start: usize, len: usize) -> string {
+pub fn substr(s: string, start: usize, len: usize) -> string {
     return s[start..start + len];
 }
 
 // A view of a NUL-terminated C string (the terminator is not included).
 // Safety: cstr must point to a valid NUL-terminated byte sequence.
-unsafe fn cstr_to_string(cstr: *u8) -> string {
+pub unsafe fn cstr_to_string(cstr: *u8) -> string {
     let mut len: usize = 0;
     unsafe { // caller guarantees cstr is NUL-terminated
         while cstr[len] != 0 {
@@ -121,39 +121,39 @@ unsafe fn cstr_to_string(cstr: *u8) -> string {
 // ASCII classification
 // ---------------------------------------------------------------------------------------
 
-fn is_digit(c: u8) -> bool {
+pub fn is_digit(c: u8) -> bool {
     if c < 48 { return false; }
     return c <= 57;
 }
 
-fn is_upper(c: u8) -> bool {
+pub fn is_upper(c: u8) -> bool {
     if c < 65 { return false; }
     return c <= 90;
 }
 
-fn is_lower(c: u8) -> bool {
+pub fn is_lower(c: u8) -> bool {
     if c < 97 { return false; }
     return c <= 122;
 }
 
-fn is_alpha(c: u8) -> bool {
+pub fn is_alpha(c: u8) -> bool {
     if is_upper(c) { return true; }
     return is_lower(c);
 }
 
 // Space, tab, newline, vertical tab, form feed, carriage return (as C's isspace).
-fn is_space(c: u8) -> bool {
+pub fn is_space(c: u8) -> bool {
     if c == 32 { return true; }
     if c < 9 { return false; }
     return c <= 13;
 }
 
-fn to_upper(c: u8) -> u8 {
+pub fn to_upper(c: u8) -> u8 {
     if is_lower(c) { return c - 32; }
     return c;
 }
 
-fn to_lower(c: u8) -> u8 {
+pub fn to_lower(c: u8) -> u8 {
     if is_upper(c) { return c + 32; }
     return c;
 }
@@ -164,7 +164,7 @@ fn to_lower(c: u8) -> u8 {
 
 // n bytes from the arena; panics when it is full.
 // Safety: caller must not read or write past the returned `n` bytes; prefer arena_bytes.
-unsafe fn str_alloc(arena: *mut Arena, n: usize) -> *mut u8 {
+pub unsafe fn str_alloc(arena: *mut Arena, n: usize) -> *mut u8 {
     let mut p: *mut u8 = (0).as(*mut u8);
     unsafe { p = arena_alloc(arena, n); } // caller upholds str_alloc size contract
     if p.as(usize) == 0 {
@@ -194,7 +194,7 @@ unsafe fn str_grow(arena: *mut Arena, buf: *mut u8, len: usize, cap: usize) -> *
     return bigger;
 }
 
-fn str_concat(arena: *mut Arena, a: string, b: string) -> string {
+pub fn str_concat(arena: *mut Arena, a: string, b: string) -> string {
     let total: usize = a.len + b.len;
     if total == 0 { return ""; }
     let buf: MutBytes = arena_bytes(arena, total);
@@ -204,7 +204,7 @@ fn str_concat(arena: *mut Arena, a: string, b: string) -> string {
 }
 
 // s repeated n times.
-fn str_repeat(arena: *mut Arena, s: string, n: usize) -> string {
+pub fn str_repeat(arena: *mut Arena, s: string, n: usize) -> string {
     let total: usize = s.len * n;
     if total == 0 { return ""; }
     let buf: MutBytes = arena_bytes(arena, total);
@@ -219,7 +219,7 @@ fn str_repeat(arena: *mut Arena, s: string, n: usize) -> string {
 // parts[0], sep, parts[1], sep, ... parts[count - 1]. `parts` points to an array of
 // strings: prefer str_join_slice.
 // Safety: parts must point to at least count valid string values.
-unsafe fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> string {
+pub unsafe fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string) -> string {
     if count == 0 { return ""; }
     let mut total: usize = sep.len * (count - 1);
     let mut i: usize = 0;
@@ -247,7 +247,7 @@ unsafe fn str_join(arena: *mut Arena, parts: *string, count: usize, sep: string)
 
 // s with every occurrence of `from` replaced by `to`, scanning left to right without
 // overlaps. An empty `from` matches nothing.
-fn str_replace(arena: *mut Arena, s: string, from: string, to: string) -> string {
+pub fn str_replace(arena: *mut Arena, s: string, from: string, to: string) -> string {
     let mut count: usize = 0;
     if from.len > 0 {
         let mut i: usize = 0;
@@ -285,7 +285,7 @@ fn str_replace(arena: *mut Arena, s: string, from: string, to: string) -> string
     return bytes_view(buf);
 }
 
-fn str_to_upper(arena: *mut Arena, s: string) -> string {
+pub fn str_to_upper(arena: *mut Arena, s: string) -> string {
     if s.len == 0 { return ""; }
     let buf: MutBytes = arena_bytes(arena, s.len);
     let mut i: usize = 0;
@@ -296,7 +296,7 @@ fn str_to_upper(arena: *mut Arena, s: string) -> string {
     return bytes_view(buf);
 }
 
-fn str_to_lower(arena: *mut Arena, s: string) -> string {
+pub fn str_to_lower(arena: *mut Arena, s: string) -> string {
     if s.len == 0 { return ""; }
     let buf: MutBytes = arena_bytes(arena, s.len);
     let mut i: usize = 0;
@@ -321,20 +321,20 @@ fn str_to_lower(arena: *mut Arena, s: string) -> string {
 // arena is reset.
 // ---------------------------------------------------------------------------------------
 
-struct StrBuf {
+pub struct StrBuf {
     arena: *mut Arena,
     buf: MutBytes,
     len: usize,
     cap: usize,
 }
 
-fn strbuf_init(arena: *mut Arena, cap: usize) -> StrBuf {
+pub fn strbuf_init(arena: *mut Arena, cap: usize) -> StrBuf {
     let mut c: usize = cap;
     if c < 16 { c = 16; }
     return StrBuf { arena: arena, buf: arena_bytes(arena, c), len: 0, cap: c };
 }
 
-fn strbuf_push(b: *mut StrBuf, c: u8) {
+pub fn strbuf_push(b: *mut StrBuf, c: u8) {
     if b.len == b.cap {
         b.cap = b.cap * 2;
         b.buf = arena_grow_bytes(b.arena, b.buf, b.len, b.cap);
@@ -343,7 +343,7 @@ fn strbuf_push(b: *mut StrBuf, c: u8) {
     b.len = b.len + 1;
 }
 
-fn strbuf_push_str(b: *mut StrBuf, s: string) {
+pub fn strbuf_push_str(b: *mut StrBuf, s: string) {
     while b.len + s.len > b.cap {
         b.cap = b.cap * 2;
         b.buf = arena_grow_bytes(b.arena, b.buf, b.len, b.cap);
@@ -353,7 +353,7 @@ fn strbuf_push_str(b: *mut StrBuf, s: string) {
 }
 
 // A view of what has been pushed so far (no copy).
-fn strbuf_to_string(b: *StrBuf) -> string {
+pub fn strbuf_to_string(b: *StrBuf) -> string {
     return bytes_view(bytes_sub(b.buf, 0, b.len));
 }
 
@@ -367,14 +367,14 @@ fn strbuf_to_string(b: *StrBuf) -> string {
 // ---------------------------------------------------------------------------------------
 
 // Why a number could not be parsed.
-enum NumError {
+pub enum NumError {
     Empty,    // the string is empty
     BadDigit, // a character that is not a digit of the radix (a sign alone, a space, ...)
     Overflow, // the value does not fit the type
 }
 
 // Value of an ASCII digit in bases up to 16 ('a'-'f' and 'A'-'F' are 10-15), or 99.
-fn digit_value(c: u8) -> u64 {
+pub fn digit_value(c: u8) -> u64 {
     if is_digit(c) { return (c - 48).as(u64); }
     if c >= 97 { if c <= 102 { return (c - 87).as(u64); } }
     if c >= 65 { if c <= 70 { return (c - 55).as(u64); } }
@@ -408,7 +408,7 @@ fn num_digits(s: string, radix: u64) -> u64!NumError {
     return Ok(v);
 }
 
-fn str_to_u64_radix(s: string, radix: u32) -> u64!NumError {
+pub fn str_to_u64_radix(s: string, radix: u32) -> u64!NumError {
     num_check_radix(radix);
     if s.len == 0 { return Err(NumError.Empty); }
     let mut digits: string = s;
@@ -416,7 +416,7 @@ fn str_to_u64_radix(s: string, radix: u32) -> u64!NumError {
     return num_digits(digits, radix.as(u64));
 }
 
-fn str_to_i64_radix(s: string, radix: u32) -> i64!NumError {
+pub fn str_to_i64_radix(s: string, radix: u32) -> i64!NumError {
     num_check_radix(radix);
     if s.len == 0 { return Err(NumError.Empty); }
     let mut neg: bool = false;
@@ -437,18 +437,18 @@ fn str_to_i64_radix(s: string, radix: u32) -> i64!NumError {
     return Ok(mag.as(i64));
 }
 
-fn str_to_u64(s: string) -> u64!NumError { return str_to_u64_radix(s, 10); }
-fn str_to_i64(s: string) -> i64!NumError { return str_to_i64_radix(s, 10); }
+pub fn str_to_u64(s: string) -> u64!NumError { return str_to_u64_radix(s, 10); }
+pub fn str_to_i64(s: string) -> i64!NumError { return str_to_i64_radix(s, 10); }
 
 // Deprecated (kept for one release): the same parsers with an `ok` flag that nothing forces
 // the caller to check. Use str_to_u64 / str_to_i64 (and the _radix versions) instead. A
 // radix outside 2..16 gives ok = false here instead of a panic.
-struct ParsedU64 {
+pub struct ParsedU64 {
     ok: bool,
     value: u64,
 }
 
-struct ParsedI64 {
+pub struct ParsedI64 {
     ok: bool,
     value: i64,
 }
@@ -481,18 +481,18 @@ fn parse_digits_u64(s: string, radix: u64) -> ParsedU64 {
     return parsed_u64(num_digits(s, radix));
 }
 
-fn parse_u64_radix(s: string, radix: u32) -> ParsedU64 {
+pub fn parse_u64_radix(s: string, radix: u32) -> ParsedU64 {
     if !radix_ok(radix.as(u64)) { return ParsedU64 { ok: false, value: 0 }; }
     return parsed_u64(str_to_u64_radix(s, radix));
 }
 
-fn parse_i64_radix(s: string, radix: u32) -> ParsedI64 {
+pub fn parse_i64_radix(s: string, radix: u32) -> ParsedI64 {
     if !radix_ok(radix.as(u64)) { return ParsedI64 { ok: false, value: 0 }; }
     return parsed_i64(str_to_i64_radix(s, radix));
 }
 
-fn parse_u64(s: string) -> ParsedU64 { return parse_u64_radix(s, 10); }
-fn parse_i64(s: string) -> ParsedI64 { return parse_i64_radix(s, 10); }
+pub fn parse_u64(s: string) -> ParsedU64 { return parse_u64_radix(s, 10); }
+pub fn parse_i64(s: string) -> ParsedI64 { return parse_i64_radix(s, 10); }
 
 // Writes the digits of v in base `radix` (2 to 16, lowercase) ending just before buf[end];
 // returns the index of the first digit.
@@ -532,12 +532,12 @@ fn i64_magnitude(n: i64) -> u64 {
     return (-(n + 1)).as(u64) + 1;
 }
 
-fn u64_to_str(arena: *mut Arena, n: u64) -> string { return int_text(arena, false, n, 10); }
-fn i64_to_str(arena: *mut Arena, n: i64) -> string { return int_text(arena, n < 0, i64_magnitude(n), 10); }
-fn u64_to_hex(arena: *mut Arena, n: u64) -> string { return int_text(arena, false, n, 16); }
+pub fn u64_to_str(arena: *mut Arena, n: u64) -> string { return int_text(arena, false, n, 10); }
+pub fn i64_to_str(arena: *mut Arena, n: i64) -> string { return int_text(arena, n < 0, i64_magnitude(n), 10); }
+pub fn u64_to_hex(arena: *mut Arena, n: u64) -> string { return int_text(arena, false, n, 16); }
 
 // Writing without a newline, to build a line piece by piece (print() always adds one).
-fn print_str(s: string) {
+pub fn print_str(s: string) {
     unsafe { sys_write(1, s.ptr, s.len); } // s.ptr is valid for s.len bytes
 }
 
@@ -549,9 +549,9 @@ fn print_int_text(neg: bool, mag: u64, radix: u64) {
     print_str(bytes_view(bytes_sub(tb, start, 24)));
 }
 
-fn print_u64(n: u64) { print_int_text(false, n, 10); }
-fn print_i64(n: i64) { print_int_text(n < 0, i64_magnitude(n), 10); }
-fn print_hex(n: u64) { print_int_text(false, n, 16); }
+pub fn print_u64(n: u64) { print_int_text(false, n, 10); }
+pub fn print_i64(n: i64) { print_int_text(n < 0, i64_magnitude(n), 10); }
+pub fn print_hex(n: u64) { print_int_text(false, n, 16); }
 
 // ---------------------------------------------------------------------------------------
 // Round 2 (#79): splitting into many parts, more search, ordering, padding, builder
@@ -576,7 +576,7 @@ fn str_panic(msg: string) {
 // "a,b,,c" at "," is ["a", "b", "", "c"]. A separator at either end gives an empty first
 // or last part, a string without one gives [s], and "" gives [""]. An empty separator is a
 // caller bug and panics. The parts are views of s; only the slice is in the arena.
-fn str_split(arena: *mut Arena, s: string, sep: string) -> []string {
+pub fn str_split(arena: *mut Arena, s: string, sep: string) -> []string {
     if sep.len == 0 { str_panic("str_split: empty separator"); }
     let mut n: usize = 1;
     let mut i: usize = 0;
@@ -609,7 +609,7 @@ fn str_split(arena: *mut Arena, s: string, sep: string) -> []string {
 // The lines of s without their line breaks ("\n" or "\r\n"). A final line break ends the
 // last line rather than starting an empty one, so "a\nb\n" and "a\nb" are both ["a", "b"];
 // "" has no lines, and "\n" has one empty line. Views of s, like str_split.
-fn str_lines(arena: *mut Arena, s: string) -> []string {
+pub fn str_lines(arena: *mut Arena, s: string) -> []string {
     let mut n: usize = 0;
     let mut i: usize = 0;
     while i < s.len {
@@ -644,7 +644,7 @@ fn str_lines(arena: *mut Arena, s: string) -> []string {
 }
 
 // parts[0], sep, parts[1], ... in one new string: str_join_slice(&mut a, words[0..3], ", ").
-fn str_join_slice(arena: *mut Arena, parts: []string, sep: string) -> string {
+pub fn str_join_slice(arena: *mut Arena, parts: []string, sep: string) -> string {
     if parts.len == 0 { return ""; }
     let mut total: usize = sep.len * (parts.len - 1);
     let mut i: usize = 0;
@@ -671,7 +671,7 @@ fn str_join_slice(arena: *mut Arena, parts: []string, sep: string) -> string {
 
 // Index of the first occurrence of needle at or after start, or -1 (also when start is past
 // the end). An empty needle is found at start.
-fn find_from(s: string, needle: string, start: usize) -> i64 {
+pub fn find_from(s: string, needle: string, start: usize) -> i64 {
     if start > s.len { return -1; }
     let at: i64 = find(s[start..s.len], needle);
     if at < 0 { return -1; }
@@ -679,7 +679,7 @@ fn find_from(s: string, needle: string, start: usize) -> i64 {
 }
 
 // Index of the last occurrence of needle, or -1. An empty needle is found at s.len.
-fn find_last(s: string, needle: string) -> i64 {
+pub fn find_last(s: string, needle: string) -> i64 {
     if needle.len > s.len { return -1; }
     let mut i: usize = s.len - needle.len + 1;
     while i > 0 {
@@ -691,7 +691,7 @@ fn find_last(s: string, needle: string) -> i64 {
 
 // Number of non-overlapping occurrences of needle, scanning left to right ("aaa" has one
 // "aa"). An empty needle occurs s.len + 1 times (before each byte and at the end).
-fn str_count(s: string, needle: string) -> usize {
+pub fn str_count(s: string, needle: string) -> usize {
     if needle.len == 0 { return s.len + 1; }
     let mut n: usize = 0;
     let mut i: usize = 0;
@@ -708,7 +708,7 @@ fn str_count(s: string, needle: string) -> usize {
 
 // Bytewise order: -1 if a sorts before b, 0 if equal, 1 if after. A prefix sorts first
 // ("ab" before "abc"); bytes compare as unsigned ("Z" before "a", ASCII before UTF-8).
-fn str_cmp(a: string, b: string) -> i32 {
+pub fn str_cmp(a: string, b: string) -> i32 {
     let mut n: usize = a.len;
     if b.len < n { n = b.len; }
     let mut i: usize = 0;
@@ -724,7 +724,7 @@ fn str_cmp(a: string, b: string) -> i32 {
 
 // s padded on the left (pad_left) or right (pad_right) with `fill` to `width` bytes, for
 // columns. A string already that wide is returned as it is (a view of s, nothing allocated).
-fn pad_left(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
+pub fn pad_left(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
     if s.len >= width { return s; }
     let buf: MutBytes = arena_bytes(arena, width);
     let pad: usize = width - s.len;
@@ -733,7 +733,7 @@ fn pad_left(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
     return bytes_view(buf);
 }
 
-fn pad_right(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
+pub fn pad_right(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
     if s.len >= width { return s; }
     let buf: MutBytes = arena_bytes(arena, width);
     let _ = bytes_copy(buf, s) catch 0;
@@ -742,31 +742,31 @@ fn pad_right(arena: *mut Arena, s: string, width: usize, fill: u8) -> string {
 }
 
 // Builder helpers: numbers go straight into the buffer (no temporary string per number).
-fn strbuf_push_u64(b: *mut StrBuf, n: u64) {
+pub fn strbuf_push_u64(b: *mut StrBuf, n: u64) {
     let mut tmp: [24]u8 = [0];
     let tb: MutBytes = bytes_from_array(&mut tmp);
     let start: usize = fmt_digits_back(tb, 24, n, 10);
     strbuf_push_str(b, bytes_view(bytes_sub(tb, start, 24)));
 }
 
-fn strbuf_push_i64(b: *mut StrBuf, n: i64) {
+pub fn strbuf_push_i64(b: *mut StrBuf, n: i64) {
     if n < 0 { strbuf_push(b, 45); }
     strbuf_push_u64(b, i64_magnitude(n));
 }
 
-fn strbuf_len(b: *StrBuf) -> usize {
+pub fn strbuf_len(b: *StrBuf) -> usize {
     return b.len;
 }
 
 // Empties the buffer and keeps its memory. A view taken earlier with strbuf_to_string now
 // shows whatever is pushed next: take a copy first (str_concat) if it must stay.
-fn strbuf_clear(b: *mut StrBuf) {
+pub fn strbuf_clear(b: *mut StrBuf) {
     b.len = 0;
 }
 
 // UTF-8. A string is bytes: s.len counts bytes and s[i] is a byte; these functions read the
 // code points explicitly, and never re-index by code point behind the caller's back.
-enum Utf8Error {
+pub enum Utf8Error {
     Truncated,  // the string ends inside a sequence
     BadByte,    // a byte that cannot start a sequence, or a missing continuation byte
     Overlong,   // a code point written with more bytes than it needs
@@ -775,13 +775,13 @@ enum Utf8Error {
 }
 
 // A code point and the bytes it takes.
-struct Utf8Char {
+pub struct Utf8Char {
     code: u32,
     width: usize,
 }
 
 // The code point starting at byte i of s. Panics if i is not inside s (a caller bug).
-fn utf8_decode(s: string, i: usize) -> Utf8Char!Utf8Error {
+pub fn utf8_decode(s: string, i: usize) -> Utf8Char!Utf8Error {
     let b0: u32 = s[i];
     if b0 < 128 { return Ok(Utf8Char { code: b0, width: 1 }); }
     let mut width: usize = 0;
@@ -817,7 +817,7 @@ fn utf8_decode(s: string, i: usize) -> Utf8Char!Utf8Error {
 }
 
 // Number of code points in s, or the first error.
-fn utf8_len(s: string) -> usize!Utf8Error {
+pub fn utf8_len(s: string) -> usize!Utf8Error {
     let mut n: usize = 0;
     let mut i: usize = 0;
     while i < s.len {
@@ -828,7 +828,7 @@ fn utf8_len(s: string) -> usize!Utf8Error {
     return Ok(n);
 }
 
-fn utf8_valid(s: string) -> bool {
+pub fn utf8_valid(s: string) -> bool {
     match utf8_len(s) {
         Ok(_) => { return true; }
         Err(_) => { return false; }

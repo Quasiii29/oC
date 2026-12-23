@@ -1,5 +1,6 @@
 // str_split's parts are views of s: once s's arena is reset they cannot be used (#79).
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

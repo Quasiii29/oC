@@ -1,4 +1,5 @@
 import "std/mem.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
@@ -8,7 +9,7 @@ import "compiler/cfg.oc";
 // `rows`: the variables whose memory x, or a pointer kept anywhere in x, may point into. A parameter
 // that may hold a pointer starts with itself: what the caller passed stands for what it points to.
 // A pointer from an extern fn points to nothing known.
-struct Points {
+pub struct Points {
     fx: *mut FnEffects,
     rows: []u64,  // v_cnt * words
     entry: []u64, // the rows on entry to each block, rows.len for each
@@ -18,7 +19,7 @@ struct Points {
     on: bool,     // off, and `rows` empty, in a function without anything to point with
 }
 
-fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -> Points {
+pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -> Points {
     let v_cnt: usize = cfg.max_vars;
     let on: bool = pt_needed(f) && v_cnt > 0;
     let words: usize = (v_cnt + 63) >> 6;
@@ -52,7 +53,7 @@ fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -> Po
 }
 
 // The state on entry to block b becomes the current one.
-fn pt_load(p: *mut Points, b: usize) {
+pub fn pt_load(p: *mut Points, b: usize) {
     let mut k: usize = 0;
     while k < p.rows.len {
         p.rows[k] = p.entry[b * p.rows.len + k];
@@ -61,7 +62,7 @@ fn pt_load(p: *mut Points, b: usize) {
 }
 
 // Merges the current state into the entry of block b; true if that grew. (A first visit adds to zeros.)
-fn pt_join(p: *Points, b: usize) -> bool {
+pub fn pt_join(p: *Points, b: usize) -> bool {
     let mut grew: bool = false;
     let mut k: usize = 0;
     while k < p.rows.len {
@@ -74,7 +75,7 @@ fn pt_join(p: *Points, b: usize) -> bool {
 }
 
 // Without an address or slice, and without a pointer parameter, there is nothing to follow.
-fn pt_needed(f: *mut AstNode) -> bool {
+pub fn pt_needed(f: *mut AstNode) -> bool {
     let mut p: *mut AstNode = f.left;
     while p != (0).as(*mut AstNode) {
         if pt_may_point(p.type_name) && !str_eq(p.type_name, "string") { return true; }
@@ -93,9 +94,9 @@ fn pt_takes_address(n: *mut AstNode) -> bool {
     return false;
 }
 
-fn pt_has(set: *[8]u64, i: usize) -> bool { return ((set[i >> 6] >> (i & 63).as(u64)) & 1) != 0; }
+pub fn pt_has(set: *[8]u64, i: usize) -> bool { return ((set[i >> 6] >> (i & 63).as(u64)) & 1) != 0; }
 
-fn pt_add(set: *mut [8]u64, slot: i32) {
+pub fn pt_add(set: *mut [8]u64, slot: i32) {
     if slot < 0 || slot >= 512 { return; }
     let i: usize = slot.as(usize);
     set[i >> 6] = set[i >> 6] | ((1).as(u64) << (i & 63).as(u64));
@@ -121,7 +122,7 @@ fn pt_add_rows(p: *Points, set: *mut [8]u64, from: *[8]u64) {
 }
 
 // Adds what is reachable from `set` through further pointers.
-fn pt_close(p: *Points, set: *mut [8]u64) {
+pub fn pt_close(p: *Points, set: *mut [8]u64) {
     let mut grew: bool = p.on;
     while grew {
         grew = false;
@@ -135,7 +136,7 @@ fn pt_close(p: *Points, set: *mut [8]u64) {
     }
 }
 
-fn pt_may_point(t: string) -> bool { return !is_scalar_value_type(t) && !is_float_type_name(t); }
+pub fn pt_may_point(t: string) -> bool { return !is_scalar_value_type(t) && !is_float_type_name(t); }
 
 // Whether selecting a field or element of a value of type t follows a pointer. (The .ptr of a string
 // or slice is part of the value; its elements are behind it.)
@@ -145,7 +146,7 @@ fn pt_follows(t: string, is_field: bool) -> bool {
 }
 
 // The variable behind a buffer argument: buf, &mut buf, bytes_sub(b, ...), bytes_from_array(&mut buf).
-fn pt_buf_slot(arg: *mut AstNode) -> i32 {
+pub fn pt_buf_slot(arg: *mut AstNode) -> i32 {
     let mut e: *mut AstNode = arg;
     while e != (0).as(*mut AstNode) {
         let mut step: bool = e.tag == NODE_CAST || e.tag == NODE_ADDRESS_OF || e.tag == NODE_INDEX || e.tag == NODE_FIELD_ACCESS || e.tag == NODE_DEREF;
@@ -159,10 +160,10 @@ fn pt_buf_slot(arg: *mut AstNode) -> i32 {
     return e.var_id.as(i32) - 1;
 }
 
-extern fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64);
+pub extern fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64);
 
 // Adds the variables in whose memory `place` is.
-fn pt_storage(p: *Points, place: *mut AstNode, set: *mut [8]u64) {
+pub fn pt_storage(p: *Points, place: *mut AstNode, set: *mut [8]u64) {
     let mut e: *mut AstNode = place;
     while e != (0).as(*mut AstNode) {
         if e.tag == NODE_IDENT {
@@ -183,7 +184,7 @@ fn pt_storage(p: *Points, place: *mut AstNode, set: *mut [8]u64) {
 }
 
 // Adds the variables that the value of `expr`, or a pointer in it, may point into.
-fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
+pub fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
     if expr == (0).as(*mut AstNode) || !p.on { return; }
     if expr.tag == NODE_IDENT {
         if expr.var_id > 0 { pt_add_row(p, set, expr.var_id.as(usize) - 1); }
@@ -243,7 +244,7 @@ fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
 }
 
 // slot = rhs, for a variable of type t.
-fn pt_assign(p: *mut Points, slot: usize, t: string, rhs: *mut AstNode) {
+pub fn pt_assign(p: *mut Points, slot: usize, t: string, rhs: *mut AstNode) {
     if !p.on || slot >= p.v_cnt { return; }
     let mut set: [8]u64 = [0]; // first, in case rhs uses the variable: p = bytes_sub(p, ...)
     if pt_may_point(t) { pt_of(p, rhs, &mut set); }
@@ -255,7 +256,7 @@ fn pt_assign(p: *mut Points, slot: usize, t: string, rhs: *mut AstNode) {
 }
 
 // Pointers stored somewhere in the variables of `to` stay possible until these are overwritten.
-fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
+pub fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
     let mut i: usize = 0;
     while p.on && i < p.v_cnt {
         if pt_has(to, i) {
@@ -271,7 +272,7 @@ fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
 
 // The pointers that call `c` stores: argument n into what argument m points to, for each pair in the
 // callee's summary.
-fn pt_call(p: *mut Points, c: *mut AstNode) {
+pub fn pt_call(p: *mut Points, c: *mut AstNode) {
     let mut to_arg: *mut AstNode = c.left;
     let mut m: usize = 0;
     while p.on && to_arg != (0).as(*mut AstNode) && m < 16 {
@@ -293,7 +294,7 @@ fn pt_call(p: *mut Points, c: *mut AstNode) {
     }
 }
 
-fn pt_clear(p: *mut Points, slot: usize) {
+pub fn pt_clear(p: *mut Points, slot: usize) {
     let mut w: usize = 0;
     while p.on && slot < p.v_cnt && w < p.words {
         p.rows[slot * p.words + w] = 0;
@@ -302,7 +303,7 @@ fn pt_clear(p: *mut Points, slot: usize) {
 }
 
 // The variables lo..hi go out of scope.
-fn pt_scope_exit(p: *mut Points, lo: usize, hi: usize) {
+pub fn pt_scope_exit(p: *mut Points, lo: usize, hi: usize) {
     let mut s: usize = lo;
     while p.on && s < hi && s < p.v_cnt {
         pt_clear(p, s);

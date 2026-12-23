@@ -1,5 +1,6 @@
 import "std/mem.oc";
 import "std/io.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
@@ -8,12 +9,14 @@ import "compiler/cfg.oc";
 import "compiler/check_fd.oc";
 import "compiler/check_taint.oc";
 import "compiler/check_mem.oc";
+import "compiler/generics.oc";
+import "compiler/lexer.oc";
 
 // -------------------------------------------------------------
 // Compile-time Active Safety Validator (Escape, Arena, Taint, FD)
 // -------------------------------------------------------------
 
-fn validator_find_var(v: *mut Validator, name: string) -> i32 {
+pub fn validator_find_var(v: *mut Validator, name: string) -> i32 {
     let mut i: usize = v.vars_count;
     while i > 0 {
         i = i - 1;
@@ -24,7 +27,7 @@ fn validator_find_var(v: *mut Validator, name: string) -> i32 {
     return -1;
 }
 
-fn get_ident_name(expr: *mut AstNode) -> string {
+pub fn get_ident_name(expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_IDENT { return expr.tok.slice; }
     if expr.tag == NODE_CAST { return get_ident_name(expr.left); }
@@ -34,7 +37,7 @@ fn get_ident_name(expr: *mut AstNode) -> string {
     return "";
 }
 
-fn get_underlying_address_of(expr: *mut AstNode) -> string {
+pub fn get_underlying_address_of(expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_ADDRESS_OF { return get_ident_name(expr.left); }
     if expr.tag == NODE_CAST { return get_underlying_address_of(expr.left); }
@@ -1175,7 +1178,7 @@ fn summarize_function(fx: *mut FnEffects, slot: usize, f: *mut AstNode) -> bool 
     return changed;
 }
 
-fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics) -> bool {
+pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics) -> bool {
     if !check_unique_names(root, m) { return false; }
     if !check_program_types(root, m, g) { return false; }
     if !check_calls_resolved(g.decls, root, m, root.left) { return false; }

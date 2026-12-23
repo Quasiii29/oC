@@ -1,30 +1,30 @@
 import "std/str.oc";
 import "compiler/token.oc";
 
-let TOK_BREAK: u32 = 25;
-let TOK_CONTINUE: u32 = 26;
-let TOK_TILDE: u32 = 85;
-let TOK_ENUM: u32 = 86;
-let TOK_MATCH: u32 = 87;
-let TOK_TRY: u32 = 88;
-let TOK_CATCH: u32 = 89;
-let TOK_FATARROW: u32 = 90; // =>
-let TOK_DEFER: u32 = 91;
-let TOK_FOR: u32 = 92;
-let TOK_IN: u32 = 93;
-let TOK_ANDAND: u32 = 94; // &&
-let TOK_OROR: u32 = 95;  // ||
-let TOK_UNSAFE: u32 = 96;
-let TOK_ERROR: u32 = 99;
+pub let TOK_BREAK: u32 = 25;
+pub let TOK_CONTINUE: u32 = 26;
+pub let TOK_TILDE: u32 = 85;
+pub let TOK_ENUM: u32 = 86;
+pub let TOK_MATCH: u32 = 87;
+pub let TOK_TRY: u32 = 88;
+pub let TOK_CATCH: u32 = 89;
+pub let TOK_FATARROW: u32 = 90; // =>
+pub let TOK_DEFER: u32 = 91;
+pub let TOK_FOR: u32 = 92;
+pub let TOK_IN: u32 = 93;
+pub let TOK_ANDAND: u32 = 94; // &&
+pub let TOK_OROR: u32 = 95;  // ||
+pub let TOK_UNSAFE: u32 = 96;
+pub let TOK_ERROR: u32 = 99;
 
-struct Lexer {
+pub struct Lexer {
     source: string,
     index: usize,
     line: u32,
     col: u32,
 }
 
-fn lexer_init(source: string) -> Lexer {
+pub fn lexer_init(source: string) -> Lexer {
     return Lexer {
         source: source,
         index: 0,
@@ -47,7 +47,7 @@ fn is_hex_digit(c: u8) -> bool {
     return false;
 }
 
-fn is_ident_start(c: u8) -> bool {
+pub fn is_ident_start(c: u8) -> bool {
     if c >= 97 {
         if c <= 122 {
             return true;
@@ -66,7 +66,7 @@ fn is_ident_start(c: u8) -> bool {
 
 // A character of a name in the syntax tree: `$` is in those that resolve_names makes, and never in
 // the source.
-fn is_ident_char(c: u8) -> bool {
+pub fn is_ident_char(c: u8) -> bool {
     if is_ident_start(c) || c == 36 {
         return true;
     }
@@ -105,7 +105,7 @@ fn check_keyword(s: string) -> u32 {
     return TOK_IDENT;
 }
 
-fn lexer_next(lex: *mut Lexer) -> Token {
+pub fn lexer_next(lex: *mut Lexer) -> Token {
     let mut skipping: bool = true;
     while skipping {
         if lex.index >= lex.source.len {

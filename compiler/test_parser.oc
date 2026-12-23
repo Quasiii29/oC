@@ -2,6 +2,7 @@ import "std/io.oc";
 import "std/fs.oc";
 import "std/mem.oc";
 import "compiler/parser.oc";
+import "compiler/ast.oc";
 
 fn print_ast(node: *mut AstNode) {
     if node == (0).as(*mut AstNode) {

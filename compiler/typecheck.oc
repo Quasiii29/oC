@@ -1,14 +1,19 @@
 import "std/mem.oc";
 import "std/io.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
+import "compiler/elf.oc";
+import "compiler/generics.oc";
+import "compiler/lexer.oc";
+import "compiler/validate.oc";
 
 // -------------------------------------------------------------
 // Types, Conversions, Literal Binding, and Arena Linearity
 // -------------------------------------------------------------
 
-fn print_err_ref_invalidated(name: string, bv: string) {
+pub fn print_err_ref_invalidated(name: string, bv: string) {
     print_str_raw("error: reference '");
     print_str_raw(name);
     print_str_raw("' invalidated by mutable operation on '");
@@ -16,7 +21,7 @@ fn print_err_ref_invalidated(name: string, bv: string) {
     print_str_raw("'\n");
 }
 
-fn print_err_uaf_reset(name: string, arena: string) {
+pub fn print_err_uaf_reset(name: string, arena: string) {
     print_str_raw("error: use-after-free: variable '");
     print_str_raw(name);
     print_str_raw("' used after arena '");
@@ -24,7 +29,7 @@ fn print_err_uaf_reset(name: string, arena: string) {
     print_str_raw("' was reset\n");
 }
 
-fn print_err_uaf_deinit(name: string, arena: string) {
+pub fn print_err_uaf_deinit(name: string, arena: string) {
     print_str_raw("error: use-after-free: variable '");
     print_str_raw(name);
     print_str_raw("' used after arena '");
@@ -32,7 +37,7 @@ fn print_err_uaf_deinit(name: string, arena: string) {
     print_str_raw("' was deinitialized\n");
 }
 
-fn print_err_borrow_escape(src: string, tgt: string) {
+pub fn print_err_borrow_escape(src: string, tgt: string) {
     print_str_raw("error: borrowed argument '");
     print_str_raw(src);
     print_str_raw("' does not live long enough (escapes into '");
@@ -40,7 +45,7 @@ fn print_err_borrow_escape(src: string, tgt: string) {
     print_str_raw("')\n");
 }
 
-fn print_err_cross_arena(arena: string, tgt: string) {
+pub fn print_err_cross_arena(arena: string, tgt: string) {
     print_str_raw("error: cross-arena escape: pointer borrowed from arena '");
     print_str_raw(arena);
     print_str_raw("' escapes into longer-lived target '");
@@ -48,19 +53,19 @@ fn print_err_cross_arena(arena: string, tgt: string) {
     print_str_raw("'\n");
 }
 
-fn print_err_ret_local(src: string) {
+pub fn print_err_ret_local(src: string) {
     print_str_raw("error: cannot return reference to local stack variable '");
     print_str_raw(src);
     print_str_raw("'\n");
 }
 
-fn print_err_ret_arena(arena: string) {
+pub fn print_err_ret_arena(arena: string) {
     print_str_raw("error: cannot return reference to locally allocated arena '");
     print_str_raw(arena);
     print_str_raw("'\n");
 }
 
-struct VarInfo {
+pub struct VarInfo {
     name: string,
     type_name: string,
     scope_depth: u32,
@@ -68,7 +73,7 @@ struct VarInfo {
     is_mut: bool,
 }
 
-struct Validator {
+pub struct Validator {
     fx: *mut FnEffects,
     program: *mut AstNode,
     ret_type: string, // declared return type of the function being checked
@@ -89,7 +94,7 @@ struct Validator {
 }
 
 
-fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: Token) -> bool {
+pub fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: Token) -> bool {
     let mut checked: bool = str_eq(s_name, "string");
     if validator_is_struct_type(v, s_name) { checked = true; }
     if !checked { return true; }
@@ -105,7 +110,7 @@ fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at: To
 }
 
 // `x.f`, `p.f`, `a[i].f`, ...: the field must exist (native would otherwise pick another one).
-fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
+pub fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
     let base: string = strip_ptr_type(validator_value_type(v, expr.left));
     if base.len == 0 { // fail closed: native would read whatever the value is
         print_src_loc(v.srcmap, expr.tok);
@@ -134,7 +139,7 @@ fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
     return validator_has_field(v, base, expr.tok.slice, expr.tok);
 }
 
-fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> string {
+pub fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> string {
     if str_eq(s_name, "string") { // the built-in fat slice
         if str_eq(f_name, "len") { return "usize"; }
         if str_eq(f_name, "ptr") { return "*u8"; }
@@ -153,7 +158,7 @@ fn validator_field_type(v: *mut Validator, s_name: string, f_name: string) -> st
 // Type of `expr` when it names storage held by value inside a local variable's stack slot:
 // `buf`, `msg.body`, `grid[1]`, ... Returns "" for anything else, in particular for anything
 // reached through a pointer or a string, whose target is not this stack frame.
-fn validator_stack_place_type(v: *mut Validator, expr: *mut AstNode) -> string {
+pub fn validator_stack_place_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_IDENT {
         let idx: i32 = validator_find_var(v, expr.tok.slice);
@@ -183,7 +188,7 @@ fn validator_stack_place_type(v: *mut Validator, expr: *mut AstNode) -> string {
 }
 
 // "*T", "*mut T", "&T", "&mut T" -> "T"; anything else unchanged.
-fn strip_ptr_type(t: string) -> string {
+pub fn strip_ptr_type(t: string) -> string {
     if t.len < 2 { return t; }
     let mut is_ptr: bool = t[0] == 42;
     if t[0] == 38 { is_ptr = true; }
@@ -195,7 +200,7 @@ fn strip_ptr_type(t: string) -> string {
 }
 
 // First declaration (`fn` or `extern fn`) of function `name` in the program, or null.
-fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
+pub fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
     let mut decl: *mut AstNode = program.left;
     while decl != (0).as(*mut AstNode) {
         if decl.tag == NODE_FN {
@@ -208,7 +213,7 @@ fn program_find_fn(program: *mut AstNode, name: string) -> *mut AstNode {
 
 // The first top-level declaration `name` with tag `tag`, through the program's index once
 // it is built (#160).
-fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNode {
+pub fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNode {
     if v.gen == (0).as(*Generics) {
         let none: DeclIndex = decl_index_empty();
         return find_decl(none, v.program, name, tag);
@@ -216,29 +221,29 @@ fn validator_find_decl(v: *mut Validator, name: string, tag: u32) -> *mut AstNod
     return find_decl(v.gen.decls, v.program, name, tag);
 }
 
-fn validator_find_fn(v: *mut Validator, name: string) -> *mut AstNode {
+pub fn validator_find_fn(v: *mut Validator, name: string) -> *mut AstNode {
     return validator_find_decl(v, name, NODE_FN);
 }
 
-fn validator_find_fn_def(v: *mut Validator, name: string) -> *mut AstNode {
+pub fn validator_find_fn_def(v: *mut Validator, name: string) -> *mut AstNode {
     let mut ix: DeclIndex = decl_index_empty();
     if v.fx != (0).as(*mut FnEffects) { ix = v.fx.decls; }
     return find_fn_def(ix, v.program, name);
 }
 
-fn is_ptr_type_name(t: string) -> bool {
+pub fn is_ptr_type_name(t: string) -> bool {
     if t.len < 2 { return false; }
     return t[0] == 42 || t[0] == 38;
 }
 
-fn is_mut_ptr_type_name(t: string) -> bool {
+pub fn is_mut_ptr_type_name(t: string) -> bool {
     if t.len <= 5 { return false; }
     if t[0] != 42 && t[0] != 38 { return false; }
     return str_eq(t[1..5], "mut ");
 }
 
 // Raw pointer whose indexing is unchecked (not a fixed-array pointer `*[N]T`).
-fn is_raw_index_target(t: string) -> bool {
+pub fn is_raw_index_target(t: string) -> bool {
     if !is_ptr_type_name(t) { return false; }
     let pt: string = strip_ptr_type(t);
     if pt.len > 1 && pt[0] == 91 && pt[1] != 93 { return false; } // *[N]T is bounds-checked
@@ -247,14 +252,14 @@ fn is_raw_index_target(t: string) -> bool {
 
 // Built-in memory-carrying structs whose raw pointer/length or backing-buffer invariants cannot
 // be checked if constructed or mutated field-by-field in safe code.
-fn is_raw_mem_struct(name: string) -> bool {
+pub fn is_raw_mem_struct(name: string) -> bool {
     if str_eq(name, "string") { return true; }
     if str_eq(name, "MutBytes") { return true; }
     if str_eq(name, "Arena") { return true; }
     return starts_with(name, "__Slice");
 }
 
-fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
+pub fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
     if v.unsafe_depth > 0 { return true; }
     print_src_loc(v.srcmap, tok);
     print_str_raw("error: ");
@@ -264,7 +269,7 @@ fn validator_need_unsafe(v: *mut Validator, tok: Token, msg: string) -> bool {
     return false;
 }
 
-fn validator_need_unsafe_call(v: *mut Validator, tok: Token, kind: string, name: string, hint: string) -> bool {
+pub fn validator_need_unsafe_call(v: *mut Validator, tok: Token, kind: string, name: string, hint: string) -> bool {
     if v.unsafe_depth > 0 { return true; }
     print_src_loc(v.srcmap, tok);
     print_str_raw("error: calling ");
@@ -301,7 +306,7 @@ fn is_hex_char(c: u8) -> bool {
     return false;
 }
 
-fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
+pub fn check_string_escapes(m: *SourceMap, node: *mut AstNode) -> bool {
     let mut ok: bool = true;
     let mut n: *mut AstNode = node;
     while n != (0).as(*mut AstNode) {
@@ -388,7 +393,7 @@ fn same_signature(a: *mut AstNode, b: *mut AstNode) -> bool {
 // reported against the first. The names seen so far are hashed (#160).
 // A forward declaration has the types of the definition: calls follow whichever comes first, and
 // native code would pass an i32 parameter a pointer.
-fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
+pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
     while d != (0).as(*mut AstNode) {
@@ -504,7 +509,7 @@ fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: st
 
 // Every type written in the program (struct fields, parameters, results, `let`, `.as(T)`,
 // struct literals) must exist: the C compiler would reject it, and native would guess.
-fn check_program_types(program: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
+pub fn check_program_types(program: *mut AstNode, m: *SourceMap, g: *Generics) -> bool {
     let mut ok: bool = true;
     let mut d: *mut AstNode = program.left;
     while d != (0).as(*mut AstNode) {
@@ -576,7 +581,7 @@ fn check_node_types(program: *mut AstNode, m: *SourceMap, g: *Generics, inst: i3
 // Every call must name a function declared in the program (`fn` or `extern fn`) or a
 // built-in. Otherwise the C backend would let the C compiler resolve any libc symbol
 // implicitly, and the two backends would disagree. Reports every undefined call.
-fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, node: *mut AstNode) -> bool {
+pub fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, node: *mut AstNode) -> bool {
     let mut ok: bool = true;
     let mut n: *mut AstNode = node;
     while n != (0).as(*mut AstNode) {
@@ -600,7 +605,7 @@ fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap, nod
 
 // Best-effort static type of an expression ("" when unknown). The validator is not a full
 // type checker; this is enough to tell floats from integers.
-fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
+pub fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return ""; }
     if expr.resolved_type.len > 0 && expr.tag != NODE_UNARY {
         if !(expr.tag == NODE_BINARY && is_shift_tok(expr.tok.tag)) { return expr.resolved_type; }
@@ -715,7 +720,7 @@ fn validator_expr_type(v: *mut Validator, expr: *mut AstNode) -> string {
 
 // Stamp canonical `resolved_type` and `var_id` onto an already-validated expression node so
 // both backends read one frontend-authoritative type instead of re-deriving types independently.
-fn stamp_expr(v: *mut Validator, expr: *mut AstNode) {
+pub fn stamp_expr(v: *mut Validator, expr: *mut AstNode) {
     if expr == (0).as(*mut AstNode) { return; }
     if expr.tag == NODE_IDENT {
         let idx: i32 = validator_find_var(v, expr.tok.slice);
@@ -742,7 +747,7 @@ fn stamp_expr(v: *mut Validator, expr: *mut AstNode) {
 }
 
 // Stamp an assignment LHS place chain bottom-up (direct stack places skip `check_expr_use`).
-fn stamp_place(v: *mut Validator, expr: *mut AstNode) {
+pub fn stamp_place(v: *mut Validator, expr: *mut AstNode) {
     if expr == (0).as(*mut AstNode) { return; }
     if expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF || expr.tag == NODE_CAST {
         stamp_place(v, expr.left);
@@ -750,7 +755,7 @@ fn stamp_place(v: *mut Validator, expr: *mut AstNode) {
     stamp_expr(v, expr);
 }
 
-fn is_int_literal(expr: *mut AstNode) -> bool {
+pub fn is_int_literal(expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_UNARY {
         if expr.tok.tag == TOK_MINUS { return is_int_literal(expr.left); }
@@ -762,7 +767,7 @@ fn is_int_literal(expr: *mut AstNode) -> bool {
 // A float literal, or arithmetic on literals such as 1.0 / 3.0, whose type the context has
 // not fixed yet. It takes the type of the float it is combined with or assigned to, so
 // `x * 0.5` with x: f32 is an f32 operation; alone it is an f64.
-fn is_untyped_float(expr: *mut AstNode) -> bool {
+pub fn is_untyped_float(expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_FLOAT { return expr.type_name.len == 0; }
     if expr.tag == NODE_UNARY {
@@ -807,7 +812,7 @@ fn bind_float_literals(expr: *mut AstNode, t: string) {
 }
 
 // Untyped float literals in `value` become f32 when they flow into an f32 place.
-fn bind_to_target(target: string, value: *mut AstNode) {
+pub fn bind_to_target(target: string, value: *mut AstNode) {
     if !str_eq(target, "f32") { return; }
     if is_untyped_float(value) { bind_float_literals(value, "f32"); }
 }
@@ -847,7 +852,7 @@ fn validator_print_instance(v: *mut Validator) {
 // Operators work on numbers, bools and pointers. A struct or a string operand used to reach
 // the C compiler (and produce garbage on the native backend); generics make it easy to
 // write by accident (min<Arena>), so it is an error here, at the operator.
-fn validator_check_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
+pub fn validator_check_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
     let lt: string = validator_expr_type(v, expr.left);
     let rt: string = validator_expr_type(v, expr.right);
     let mut bad: string = "";
@@ -868,7 +873,7 @@ fn validator_check_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
     return false;
 }
 
-fn validator_is_float(v: *mut Validator, expr: *mut AstNode) -> bool {
+pub fn validator_is_float(v: *mut Validator, expr: *mut AstNode) -> bool {
     return is_float_type_name(validator_expr_type(v, expr));
 }
 
@@ -935,7 +940,7 @@ fn int_literal_converts_exactly(text: string, bits: u64) -> bool {
 // An integer becomes a float, or an f64 an f32, implicitly only when no information can be
 // lost; otherwise it has to be written as .as(T), which rounds to the nearest value.
 // Float literals are exempt: `let k: f32 = 0.1;` means the f32 nearest to 0.1.
-fn validator_check_lossless_to_float(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+pub fn validator_check_lossless_to_float(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
     if !is_float_type_name(target) { return true; }
     if value == (0).as(*mut AstNode) { return true; }
     let mut lit: *mut AstNode = value;
@@ -987,7 +992,7 @@ fn validator_check_lossless_to_float(v: *mut Validator, target: string, value: *
 }
 
 // Element type of an array type "[N]T" ("" for anything else).
-fn array_elem_type(t: string) -> string {
+pub fn array_elem_type(t: string) -> string {
     if !starts_with(t, "[") { return ""; }
     let mut i: usize = 1;
     while i < t.len {
@@ -1022,7 +1027,7 @@ fn type_contains_arena_d(ix: DeclIndex, program: *mut AstNode, t: string, depth:
     return false;
 }
 
-fn type_contains_arena(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
+pub fn type_contains_arena(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
     return type_contains_arena_d(ix, program, t, 0);
 }
 
@@ -1030,7 +1035,7 @@ fn type_contains_arena(ix: DeclIndex, program: *mut AstNode, t: string) -> bool 
 // linear resource and cannot be copied by value from an existing place (variable, field, deref,
 // or index). Fresh constructors (calls, struct/array literals whose inputs are themselves fresh)
 // and single-use compiler temporaries from try/catch/match/defer lowering do not copy an owner.
-fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+pub fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
     if value == (0).as(*mut AstNode) { return true; }
     let vt: string = validator_expr_type(v, value);
     let t_has: bool = type_contains_arena(v.gen.decls, v.program, target);
@@ -1070,7 +1075,7 @@ fn validator_check_arena_copy(v: *mut Validator, target: string, value: *mut Ast
 
 // All implicit-conversion rules for `value` going into a place of type `target`, including
 // the elements of an array literal.
-fn validator_check_conversion(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
+pub fn validator_check_conversion(v: *mut Validator, target: string, value: *mut AstNode, place: string) -> bool {
     if value == (0).as(*mut AstNode) { return true; }
     bind_to_target(target, value);
     if value.tag == NODE_ARRAY_INIT {
@@ -1121,7 +1126,7 @@ fn validator_check_conversion(v: *mut Validator, target: string, value: *mut Ast
 
 // The kind of a type for the checks below: "int", "float", "bool", "string", "ptr", or ""
 // (a struct, an array or a type the validator cannot see; not compared).
-fn type_kind(t: string) -> string {
+pub fn type_kind(t: string) -> string {
     if is_int_type_name(t) { return "int"; }
     if is_float_type_name(t) { return "float"; }
     if str_eq(t, "bool") { return "bool"; }
@@ -1143,7 +1148,7 @@ fn validator_value_type(v: *mut Validator, value: *mut AstNode) -> string {
 // bools and 64-bit integers. Everything else has only its own type: native took the bits as they were, and
 // n.as(string) was a string at any address. `cast` is the .as(), or the __oc_enum call that one to
 // an enum has become.
-fn validator_check_cast(v: *mut Validator, cast: *mut AstNode) -> bool {
+pub fn validator_check_cast(v: *mut Validator, cast: *mut AstNode) -> bool {
     let mut to: string = "an enum";
     let mut tk: string = "enum";
     if cast.tag == NODE_CAST {
@@ -1225,7 +1230,7 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     return false;
 }
 
-fn node_list_len(n: *mut AstNode) -> usize {
+pub fn node_list_len(n: *mut AstNode) -> usize {
     let mut k: usize = 0;
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
@@ -1244,7 +1249,7 @@ fn array_prefix_of(short: string, long: string) -> bool {
 }
 
 // A type as the program wrote it: __Slice__T is []T; with `lowered`, *[N]T is [N]T.
-fn print_type_as_written(t: string, lowered: bool) {
+pub fn print_type_as_written(t: string, lowered: bool) {
     let mut u: string = t;
     if lowered && starts_with(u, "*[") { u = u[1..u.len]; }
     if starts_with(u, "__Slice__") {
@@ -1266,7 +1271,7 @@ fn int_type_fits(from: string, to: string) -> bool {
     return false;             // a signed value can be negative
 }
 
-fn int_type_bits(t: string) -> i32 {
+pub fn int_type_bits(t: string) -> i32 {
     if str_eq(t, "i8") { return 8; }
     if str_eq(t, "u8") { return 8; }
     if str_eq(t, "i16") { return 16; }
@@ -1300,7 +1305,7 @@ fn validator_check_int_narrowing(v: *mut Validator, target: string, value: *mut 
 }
 
 // Whether the literal `text` (negated when `negative`) is a value of integer type t.
-fn int_literal_fits(text: string, negative: bool, t: string) -> bool {
+pub fn int_literal_fits(text: string, negative: bool, t: string) -> bool {
     let mut mag: u64 = 0;
     if !int_literal_mag(text, &mut mag) { return false; }
     let bits: i32 = int_type_bits(t);
@@ -1316,7 +1321,7 @@ fn int_literal_fits(text: string, negative: bool, t: string) -> bool {
 
 // Gives the literals of an untyped integer expression type t (both backends compute it in
 // t), and the type of each ~, - and shift in it. Each literal must be a value of t.
-fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: string) -> bool {
+pub fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: string) -> bool {
     if expr == (0).as(*mut AstNode) { return true; }
     let mut lit: *mut AstNode = (0).as(*mut AstNode);
     let mut negative: bool = false;
@@ -1384,7 +1389,7 @@ fn bind_int_literals(v: *mut Validator, expr: *mut AstNode, t: string, place: st
 // Result type of an operation on integer types a and b: the wider one; at equal width the
 // unsigned one. Both backends compute in it and check overflow at its width. A side with no
 // type yet (a literal) takes the other side's.
-fn int_rank_type(a: string, b: string) -> string {
+pub fn int_rank_type(a: string, b: string) -> string {
     if !is_int_type_name(a) { return b; }
     if !is_int_type_name(b) { return a; }
     let ab: i32 = int_type_bits(a);
@@ -1399,7 +1404,7 @@ fn int_rank_type(a: string, b: string) -> string {
 // Type of wrapping_add/sub/mul(a, b) on operand types lt, rt (both backends use this): a
 // narrow (< 32-bit) operand decides the width, then 64-bit beats 32-bit and unsigned beats
 // signed. A side with no type (a literal) does not decide; with none at all it is i64.
-fn wrapping_result_type(lt: string, rt: string) -> string {
+pub fn wrapping_result_type(lt: string, rt: string) -> string {
     if is_int_type_name(lt) { if int_type_bits(lt) < 32 { return lt; } }
     if is_int_type_name(rt) { if int_type_bits(rt) < 32 { return rt; } }
     if !is_int_type_name(lt) {
@@ -1418,7 +1423,7 @@ fn wrapping_result_type(lt: string, rt: string) -> string {
 }
 
 // Type of an integer literal no context has typed: i64, or u64 above the i64 maximum.
-fn int_literal_default_type(text: string) -> string {
+pub fn int_literal_default_type(text: string) -> string {
     let mut mag: u64 = 0;
     if !int_literal_mag(text, &mut mag) { return "u64"; }
     if mag > 9223372036854775807 { return "u64"; }
@@ -1429,7 +1434,7 @@ fn int_literal_default_type(text: string) -> string {
 // The type an unannotated let gets for integer arithmetic whose literals the checker has already
 // typed (a shift or ~ of a literal records i64, which both backends compute in): `let t = 1 << 3`
 // is an i64 (#129). "" if `e` is not integer arithmetic.
-fn int_expr_default_type(v: *mut Validator, e: *mut AstNode) -> string {
+pub fn int_expr_default_type(v: *mut Validator, e: *mut AstNode) -> string {
     if e == (0).as(*mut AstNode) { return ""; }
     let t: string = validator_expr_type(v, e);
     if is_int_type_name(t) { return t; }
@@ -1449,7 +1454,7 @@ fn int_expr_default_type(v: *mut Validator, e: *mut AstNode) -> string {
     return int_rank_type(l, r);
 }
 
-fn untyped_int_type(expr: *mut AstNode) -> string {
+pub fn untyped_int_type(expr: *mut AstNode) -> string {
     if expr == (0).as(*mut AstNode) { return "i64"; }
     if is_wrapping_call(expr) { return int_rank_type(untyped_int_type(expr.left), untyped_int_type(expr.left.next)); }
     if expr.tag == NODE_INT { return int_literal_default_type(expr.tok.slice); }

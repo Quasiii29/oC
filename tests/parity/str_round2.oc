@@ -2,6 +2,7 @@
 // function. Views of a reset arena are rejected: tests/probes/probe_str2_*.oc.
 import "std/str.oc";
 import "std/fmt.oc";
+import "std/mem.oc";
 
 fn show(parts: []string) {
     print_u64(parts.len);

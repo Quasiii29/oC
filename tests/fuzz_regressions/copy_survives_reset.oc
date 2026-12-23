@@ -2,6 +2,7 @@
 // A copy is not a view: str_concat into another arena stays usable after the first one
 // is reset (no false positive from the view tracking).
 import "std/str.oc";
+import "std/mem.oc";
 
 fn first(s: string) -> string { return s[0..1]; }
 

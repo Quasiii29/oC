@@ -6,7 +6,7 @@ if exists("b:current_syntax")
 endif
 
 syn keyword ocControl if else while for in return break continue match try catch defer
-syn keyword ocKeyword fn let mut struct packed enum extern import as print
+syn keyword ocKeyword fn let mut struct packed enum extern import pub as print
 syn keyword ocUnsafe  unsafe
 syn keyword ocBool    true false
 syn keyword ocType    i8 i16 i32 i64 u8 u16 u32 u64 usize f32 f64 bool string void

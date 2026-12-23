@@ -1,5 +1,6 @@
 // The slice str_lines returns lives in its arena: not usable after that arena is reset (#79).
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

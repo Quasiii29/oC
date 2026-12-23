@@ -361,7 +361,7 @@ fn nm_decl(nm: *mut Names, top: *mut AstNode) {
 
 // `root_file` is the file being built: its main is the program's. src_len bytes of source hold less
 // than half as many locals. False after reporting an error.
-fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file: u32, src_len: usize) -> bool {
+pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file: u32, src_len: usize) -> bool {
     let mut n: usize = 0;
     let mut top: *mut AstNode = prog.left;
     while top != (0).as(*mut AstNode) {

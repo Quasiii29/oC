@@ -3,8 +3,9 @@
 // the shape: in a row, 1 is a lit pixel and the leftmost bit is the leftmost pixel.
 // Rows 0-6 hold capitals and digits; descenders (g j p q y , _) reach into row 7.
 import "draw.oc";
+import "canvas.oc";
 
-let FONT_ADVANCE: i32 = 6;     // horizontal step per character, in font pixels
+pub let FONT_ADVANCE: i32 = 6;     // horizontal step per character, in font pixels
 let FONT_LINE_HEIGHT: i32 = 9; // vertical step per line, in font pixels
 
 // The bitmap of `ch`; bytes outside printable ASCII get a hollow box.
@@ -109,7 +110,7 @@ fn glyph(ch: u8) -> u64 {
 
 // Draws `text` with its top-left corner at (x, y); each font pixel becomes a
 // `scale` x `scale` block. "\n" starts a new line below the first one.
-fn draw_text(c: *mut Canvas, x: i32, y: i32, text: string, scale: i32, color: u32) {
+pub fn draw_text(c: *mut Canvas, x: i32, y: i32, text: string, scale: i32, color: u32) {
     let mut pen_x: i32 = x;
     let mut pen_y: i32 = y;
     for ch in text {

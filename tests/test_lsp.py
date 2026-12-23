@@ -97,7 +97,7 @@ def main():
 def run(work):
     d = work / "my project"  # a space: occ refuses such paths, the server must still work
     d.mkdir()
-    (d / "lib.oc").write_text("fn twice(a: i32) -> i32 {\n    return a * 2;\n}\nfn broken() {\n    print(w);\n}\n")
+    (d / "lib.oc").write_text("pub fn twice(a: i32) -> i32 {\n    return a * 2;\n}\nfn broken() {\n    print(w);\n}\n")
     app, uni, user = d / "app.oc", d / "uni.oc", d / "user.oc"
     for p in (app, uni, user):
         p.write_text("fn main() {\n    print(1);\n}\n")
@@ -174,18 +174,18 @@ def run(work):
     print("%d LSP checks passed" % PASS)
 
 
-GEO = """struct Point {
+GEO = """pub struct Point {
     x: i32,
     y: i32,
 }
-enum Shape { Dot, Line }
-fn make(x: i32) -> Point {
+pub enum Shape { Dot, Line }
+pub fn make(x: i32) -> Point {
     return Point { x: x, y: 2 };
 }
-fn add(a: i32, b: i32) -> i32 {
+pub fn add(a: i32, b: i32) -> i32 {
     return a + b;
 }
-struct Seg { from: Point, to: Point }
+pub struct Seg { from: Point, to: Point }
 """
 NAV = """import "geo.oc";
 struct Box { w: i32 }
@@ -218,11 +218,11 @@ def navigation(c, d):
           == [("Box", 23, ["w"]), ("main", 12, [])], outline)
 
     cases = [
-        ("definition of a function in an imported file", (3, 19), ("geo.oc", 5, 3)),
-        ("definition of a struct named in a type", (3, 11), ("geo.oc", 0, 7)),
+        ("definition of a function in an imported file", (3, 19), ("geo.oc", 5, 7)),
+        ("definition of a struct named in a type", (3, 11), ("geo.oc", 0, 11)),
         ("definition of a local", (5, 10), ("nav.oc", 3, 8)),
         ("definition of a field through a variable's type", (5, 12), ("geo.oc", 1, 4)),
-        ("definition of an enum variant", (4, 25), ("geo.oc", 4, 13)),
+        ("definition of an enum variant", (4, 25), ("geo.oc", 4, 17)),
     ]
     for name, (line, ch), want in cases:
         loc = c.request("textDocument/definition", at(nav, line, ch))
@@ -245,7 +245,7 @@ def navigation(c, d):
     check("a parse error is reported", len(c.diagnostics(nav)) == 1, "diagnostics")
     loc = c.request("textDocument/definition", at(nav, 3, 19))
     check("navigation keeps the last index while the text does not parse",
-          loc is not None and place(loc) == ("geo.oc", 5, 3), loc)
+          loc is not None and place(loc) == ("geo.oc", 5, 7), loc)
 
 
 def labels(items):

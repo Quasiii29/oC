@@ -16,7 +16,7 @@ fn hspan(c: *mut Canvas, x0: i64, x1: i64, y: i64, color: u32) {
 }
 
 // Bresenham line from (x0, y0) to (x1, y1), both ends included.
-fn draw_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
+pub fn draw_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
     let dx: i64 = abs<i64>(x1.as(i64) - x0.as(i64));
     let dy: i64 = -abs<i64>(y1.as(i64) - y0.as(i64));
     let mut sx: i32 = 1;
@@ -42,7 +42,7 @@ fn draw_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: u32) {
 }
 
 // Axis-aligned rectangle with its top-left corner at (x, y).
-fn fill_rect(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
+pub fn fill_rect(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
     let mut row: i64 = max<i64>(y, 0);
     let end: i64 = min<i64>(y.as(i64) + h.as(i64), c.h);
     while row < end {
@@ -66,7 +66,7 @@ fn edge_bias(ax: i64, ay: i64, bx: i64, by: i64) -> i64 {
 
 // Filled triangle, either winding. A pixel (x, y) is covered when the point (x, y) is
 // inside; pixels on an edge shared by two triangles go to exactly one of them.
-fn fill_triangle(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, color: u32) {
+pub fn fill_triangle(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2: i32, color: u32) {
     let ax: i64 = x0;
     let ay: i64 = y0;
     let mut bx: i64 = x1;
@@ -108,7 +108,7 @@ fn fill_triangle(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32, y2
 }
 
 // Filled disc: every pixel (x, y) with (x - cx)^2 + (y - cy)^2 <= r^2.
-fn fill_circle(c: *mut Canvas, cx: i32, cy: i32, r: i32, color: u32) {
+pub fn fill_circle(c: *mut Canvas, cx: i32, cy: i32, r: i32, color: u32) {
     if r < 0 { return; }
     let r2: i64 = r.as(i64) * r.as(i64);
     let mut dx: i64 = r;

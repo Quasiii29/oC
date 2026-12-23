@@ -2,6 +2,7 @@
 // and by copying after another allocation, and the views it hands out.
 // Both backends must print str_builder.expected exactly.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(65536);

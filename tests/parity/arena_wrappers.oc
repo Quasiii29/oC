@@ -1,5 +1,6 @@
 // #176 positive cases: fresh Arena ownership in structs, local returns, error unions, and StrBuf pointer holders.
 import "std/str.oc";
+import "std/mem.oc";
 
 struct ArenaHolder {
     a: Arena,

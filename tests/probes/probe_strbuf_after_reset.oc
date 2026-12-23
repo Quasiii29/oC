@@ -1,5 +1,6 @@
 // A StrBuf lives in its arena: using it after arena_reset is rejected at compile time.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

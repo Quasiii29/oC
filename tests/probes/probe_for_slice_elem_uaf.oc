@@ -1,4 +1,5 @@
 import "std/str.oc";
+import "std/mem.oc";
 
 fn try_split(a: *mut Arena) -> []string {
     return str_split(a, "a,b", ",");

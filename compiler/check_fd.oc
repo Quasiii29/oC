@@ -1,8 +1,11 @@
 import "std/mem.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
 import "compiler/cfg.oc";
+import "compiler/lexer.oc";
+import "compiler/typecheck.oc";
 
 // -------------------------------------------------------------
 // CFG Dataflow Linear File Descriptor Checker (CWE-404/415/416/775)
@@ -898,7 +901,7 @@ fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap
     return !ctx.has_error;
 }
 
-fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, scratch: *mut Arena, emit: bool) -> bool {
+pub fn check_fd_cfg(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, scratch: *mut Arena, emit: bool) -> bool {
     if !cfg_has_fd_ops(cfg, fx) { return true; }
     let n: usize = cfg.block_count;
     if n == 0 { return true; }
