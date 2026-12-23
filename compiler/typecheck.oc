@@ -474,6 +474,7 @@ fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
         else if starts_with(base, "[") {
             let close: i64 = find(base, "]");
             if close < 0 { return false; }
+            if close > 1 && !is_digit(base[1]) { return false; } // [N]T, and N is not a parameter here
             base = base[close.as(usize) + 1..base.len];
             peeling = true;
         }
@@ -506,6 +507,11 @@ fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: st
     print_src_loc(m, tok);
     print_str_raw("error: unknown type '");
     print_str_raw(t);
+    let open: i64 = find(t, "[");
+    if open >= 0 && open.as(usize) + 1 < t.len && is_ident_start(t[open.as(usize) + 1]) {
+        print_str_raw("': the length of an array must be a number\n");
+        return;
+    }
     print_str_raw("'\n");
 }
 

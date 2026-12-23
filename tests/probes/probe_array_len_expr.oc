@@ -1,0 +1,7 @@
+// The C backend made this 4 elements long and the checks 106, so f could write past its end.
+fn f(p: *mut [20]i64, i: usize) { p[i] = 255; }
+
+fn main() {
+    let mut a: [10 - 6]i64 = [0];
+    f(&mut a, 5);
+}

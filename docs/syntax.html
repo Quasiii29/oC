@@ -472,7 +472,7 @@ All three radices equal 42 decimal!</code></pre>
               <td>N * sizeof(T)</td>
               <td>align(T)</td>
               <td>—</td>
-              <td>Inline flat buffer: <code>T arr[N]</code></td>
+              <td>Inline flat buffer: <code>T arr[N]</code>. <code>N</code> is one number, or a <code>const N</code> parameter of a generic; a constant or a calculation (<code>[2 * 8]u8</code>) is a compile error</td>
             </tr>
             <tr>
               <td><code>string</code> / <code>[]T</code></td>
