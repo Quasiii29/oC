@@ -1244,6 +1244,8 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
             parser_advance(p);
             if p.current.tag == TOK_STRING {
                 parser_advance(p);
+            } else {
+                parser_error(p, p.current, "parse error: the name of a file in quotes must follow 'import', not");
             }
             if p.current.tag == TOK_AS {
                 if is_pub { parser_error(p, p.current, "parse error: `pub import` passes the names on as they are, without"); }
