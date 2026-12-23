@@ -46,6 +46,11 @@ flow: functions with nested loops, match, defer, early returns, try, catch, name
   and generics (tools/fuzz/flow.py). An interpreter says what a program prints and whether it
   panics; both backends must agree with it.
 
+wrong: programs of tests/parity and examples with an unknown name put somewhere into them
+  (tools/fuzz/wrong.py). Only checked, not run.
+    accepted                -> hole
+    the compiler panics     -> crash
+
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
 found. Seeds are deterministic: program i of a run uses seed S + i.
@@ -72,6 +77,7 @@ import syscount    # noqa: E402
 import stack       # noqa: E402
 import taint       # noqa: E402
 import unsafe_check  # noqa: E402
+import wrong       # noqa: E402
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 EXE = ".exe" if os.name == "nt" else ""
@@ -519,9 +525,26 @@ def flow_minimize(prog, category, work):
 
 
 # ---------------------------------------------------------------------------------------
+# wrong mode
+# ---------------------------------------------------------------------------------------
+
+def wrong_job(args):
+    seed, = args
+    with tempfile.TemporaryDirectory() as work:
+        path = os.path.join(work, "wrong.oc")
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(wrong.generate(seed))
+        p = subprocess.run([OCC, "check", path], capture_output=True, text=True, cwd=ROOT, timeout=60)
+    msg = p.stdout + p.stderr
+    cat = "hole" if p.returncode == 0 else "crash" if p.returncode != 1 or "panic: " in msg or "error" not in msg else None
+    return {"mode": "wrong", "seed": seed, "label": "wrong", "accepted": p.returncode == 0, "category": cat,
+            "details": "exit %s %s" % (p.returncode, msg.strip()[-200:].replace("\n", " "))}
+
+
+# ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job}
+         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -589,6 +612,8 @@ def main():
                 elif mode == "stack":
                     fns, depth, _, _ = stack.generate(r["seed"])
                     src = stack.render(fns, depth)   # small already: one chain
+                elif mode == "wrong":
+                    src = wrong.generate(r["seed"])
                 elif mode == "flow":
                     src = flow.render(flow_minimize(flow.generate(r["seed"]), cat, work))
                 elif mode == "order":
