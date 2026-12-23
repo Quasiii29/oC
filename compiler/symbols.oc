@@ -8,6 +8,7 @@ import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";
 import "compiler/resolve.oc";
+import "compiler/desugar.oc";
 import "compiler/codegen.oc";
 
 let SK_FN: i8 = 1;
@@ -356,9 +357,14 @@ fn sx_type(sx: *mut SymIndex, e: *mut AstNode) -> string {
     }
     if e.tag == NODE_STRUCT_INIT { return e.tok.slice; }
     if e.tag == NODE_CAST { return e.type_name; }
-    // an element, a dereference, an address, a slice or `try x`: the same struct as x
-    if e.tag == NODE_INDEX || e.tag == NODE_DEREF || e.tag == NODE_ADDRESS_OF || e.tag == NODE_SLICE || e.tag == NODE_TRY || e.tag == NODE_CATCH {
+    // an element, a dereference, an address, a slice or a step (p + 1): the same struct as x
+    if e.tag == NODE_INDEX || e.tag == NODE_DEREF || e.tag == NODE_ADDRESS_OF || e.tag == NODE_SLICE || (e.tag == NODE_BINARY && (e.tok.tag == TOK_PLUS || e.tok.tag == TOK_MINUS)) {
         return sx_type(sx, e.left);
+    }
+    if e.tag == NODE_TRY || e.tag == NODE_CATCH {
+        let t: string = sx_type(sx, e.left);
+        if dz_bang(t) >= 0 { return dz_ok_type(t); }
+        return t;
     }
     return "";
 }
@@ -510,7 +516,8 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
         sx.depth = mark;
     } else if tag == NODE_MATCH {
         sx_expr(sx, s.left);
-        let of: i32 = sx_type_name(sx, sx_type(sx, s.left), NK_ENUM);
+        let t: string = sx_type(sx, s.left);
+        let of: i32 = sx_type_name(sx, t, NK_ENUM);
         let mut arm: *mut AstNode = s.right;
         while arm != (0).as(*mut AstNode) {
             let mark: usize = sx.depth;
@@ -525,7 +532,11 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
             if arm.type_name.len > 0 { // Ok(v) / Err(e): v is in scope in the arm
                 let mut arm_end: usize = end;
                 if body != (0).as(*mut AstNode) && body.tag == NODE_BLOCK { arm_end = sx_block_end(sx, body.tok.slice); }
-                sx_add_local(sx, arm.type_name, SK_LOCAL, "", fn_sym, arm_end);
+                let mut vt: string = "";
+                if dz_bang(t) >= 0 {
+                    if str_eq(arm.tok.slice, "Ok") { vt = dz_ok_type(t); } else { vt = dz_err_type(t); }
+                }
+                sx_add_local(sx, arm.type_name, SK_LOCAL, vt, fn_sym, arm_end);
             }
             if body != (0).as(*mut AstNode) {
                 if body.tag == NODE_BLOCK { sx_block(sx, body, fn_sym); } else { sx_stmt(sx, body, fn_sym, end); }
