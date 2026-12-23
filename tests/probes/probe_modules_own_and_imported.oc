@@ -1,0 +1,5 @@
+import "modules/one.oc";
+
+fn open_it() -> i32 { return 3; }
+
+fn main() { print(open_it()); }

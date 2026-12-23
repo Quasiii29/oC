@@ -1,0 +1,46 @@
+import "std/str.oc";
+
+let LIMIT: i32 = 3;
+enum Kind { Small, Large }
+enum Fail { Bad }
+struct Item { size: i32 }
+struct Box<T> { v: T }
+
+extern fn total(n: i32) -> i32; // defined below
+
+fn kind_of(i: *Item) -> Kind {
+    if i.size > LIMIT { return Kind.Large; }
+    return Kind.Small;
+}
+
+fn name(k: Kind) -> string {
+    match k {
+        Kind.Small => { return "small"; }
+        Kind.Large => { return "large"; }
+    }
+}
+
+fn wrap<T>(v: T) -> Box<T> { return Box<T> { v: v }; }
+
+fn check(n: i32) -> Item!Fail {
+    if n < 0 { return Err(Fail.Bad); }
+    return Ok(Item { size: n });
+}
+
+pub fn left_run() {
+    let items: [2]Item = [Item { size: 1 }, Item { size: 9 }];
+    for i in items { print(name(kind_of(&i))); }
+    let b: Box<Item> = wrap(items[1]);
+    print(b.v.size);
+    match check(-1) { Ok(i) => print(i.size), Err(e) => print(e.as(i32)) }
+    print(total(LIMIT));
+    print(trim("  left  "));
+}
+
+fn total(n: i32) -> i32 {
+    let mut s: i32 = 0;
+    for i in 0..n { s = s + i; }
+    return s;
+}
+
+fn main() { print("not the program's main"); }

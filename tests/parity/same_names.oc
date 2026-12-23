@@ -1,0 +1,14 @@
+// left.oc and right.oc declare the same names for different things (#205). Each means its own.
+import "modules/left.oc";
+import "modules/right.oc";
+import "modules/front.oc";
+
+// also in std/str.oc, which left.oc imports and this file does not
+fn trim(x: i32) -> i32 { return x - 1; }
+
+fn main() {
+    left_run();
+    right_run();
+    print(label());   // back.oc, passed on by front.oc; right.oc uses the one in hidden.oc
+    print(trim(8));
+}

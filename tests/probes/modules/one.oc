@@ -1,0 +1,2 @@
+// The names that the probes about imports share.
+pub fn open_it() -> i32 { return 1; }

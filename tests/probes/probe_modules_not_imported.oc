@@ -1,0 +1,4 @@
+// both.oc imports the two files, but does not pass their names on.
+import "modules/both.oc";
+
+fn main() { print(open_it()); }

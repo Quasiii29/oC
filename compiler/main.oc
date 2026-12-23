@@ -14,6 +14,7 @@ import "compiler/check_mem.oc";
 import "compiler/validate.oc";
 import "compiler/generics.oc";
 import "compiler/desugar.oc";
+import "compiler/resolve.oc";
 import "compiler/codegen.oc";
 import "compiler/elf.oc";
 import "compiler/symbols.oc";
@@ -65,6 +66,7 @@ struct FileId { exists: bool, dev: u64, num: u64 }
 struct ModuleLoader {
     visited: [8192]FileId, // every file loaded so far
     visited_count: usize,
+    last: u32,       // the file that was loaded, or found loaded, last: an index into visited
     depth: usize,    // files being loaded now, each imported by the one before
     file_buf: MutBytes, // every module is read here, then copied at its real size
     map: SourceMap,  // which file each line of the combined source came from
@@ -257,12 +259,18 @@ fn load_module_recursive(
             id = file_id(cand);
             let mut i: usize = 0;
             while id.num != 0 && i < loader.visited_count {
-                if loader.visited[i].num == id.num && loader.visited[i].dev == id.dev { return true; }
+                if loader.visited[i].num == id.num && loader.visited[i].dev == id.dev {
+                    loader.last = i.as(u32);
+                    return true;
+                }
                 i = i + 1;
             }
             // that text again, imported by another module and not saved to its file yet
             if !from_mem && !id.exists && loader.main_path.len > 0 {
-                if str_eq(plain_path(arena, cand), plain_path(arena, loader.main_path)) { return true; }
+                if str_eq(plain_path(arena, cand), plain_path(arena, loader.main_path)) {
+                    loader.last = 0;
+                    return true;
+                }
             }
             if from_mem {
                 bytes = loader.main_src.len.as(i64);
@@ -295,6 +303,7 @@ fn load_module_recursive(
         print("error: compiler limit: files that import one another in a chain of more than 1024");
         return false;
     }
+    let me: u32 = loader.visited_count.as(u32);
     loader.visited[loader.visited_count] = id;
     loader.visited_count = loader.visited_count + 1;
 
@@ -318,9 +327,12 @@ fn load_module_recursive(
 
     // Scan top-level imports
     let mut lex: Lexer = lexer_init(src);
+    let mut imports: *mut Import = (0).as(*mut Import);
     let mut scanning: bool = true;
     while scanning {
-        let tok: Token = lexer_next(&mut lex);
+        let mut tok: Token = lexer_next(&mut lex);
+        let is_pub: bool = tok.tag == TOK_IDENT && str_eq(tok.slice, "pub");
+        if is_pub { tok = lexer_next(&mut lex); }
         if tok.tag == TOK_IMPORT {
             let path_tok: Token = lexer_next(&mut lex);
             if path_tok.tag == TOK_STRING {
@@ -348,6 +360,9 @@ fn load_module_recursive(
                 if !ok_sub {
                     return false;
                 }
+                let i: *mut Import = arena_new<Import>(arena);
+                *i = Import { to: loader.last, is_pub: is_pub, next: imports };
+                imports = i;
             }
         } else if tok.tag == TOK_SEMICOLON {
             // Ignore optional semicolon after import
@@ -362,6 +377,8 @@ fn load_module_recursive(
     loader.map.first_line[loader.map.count] = loader.lines + 1;
     loader.map.path[loader.map.count] = arena_dup_str(arena, shown_path);
     loader.map.std[loader.map.count] = is_std_path(arena, resolved_path);
+    loader.map.imports[loader.map.count] = imports;
+    loader.map.loaded[me.as(usize)] = loader.map.count.as(u32);
     loader.map.count = loader.map.count + 1;
     let mut nl: usize = 0;
     while nl < src.len {
@@ -379,6 +396,7 @@ fn load_module_recursive(
     buf_append(out, src);
     buf_append_u8(out, 0); // module boundary, see lexer_next
     buf_append(out, "\n");
+    loader.last = me;
     return true;
 }
 
@@ -1214,9 +1232,10 @@ fn main(argc: i32, argv: **u8) -> i32 {
     let mut loader: ModuleLoader = ModuleLoader {
         visited: [FileId { exists: false, dev: 0, num: 0 }],
         visited_count: 0,
+        last: 0,
         depth: 0,
         file_buf: arena_bytes(&mut arena, 2097151),
-        map: SourceMap { count: 0, first_line: [0], path: [""], std: [false] },
+        map: SourceMap { count: 0, first_line: [0], path: [""], std: [false], imports: [(0).as(*mut Import)], loaded: [0] },
         lines: 0,
         main_path: "",
         main_src: "",
@@ -1323,6 +1342,12 @@ fn main(argc: i32, argv: **u8) -> i32 {
             return 1;
         }
         return 0;
+    }
+
+    if !resolve_names(prog, &mut tree, &loader.map, loader.map.loaded[0], combined_src.len) {
+        buf_deinit(&mut combined_buf);
+        arena_deinit(&mut arena);
+        return 1;
     }
 
     // Active defense: compile-time escape & borrow safety validation
