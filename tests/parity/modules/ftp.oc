@@ -1,0 +1,20 @@
+// http.oc and ftp.oc offer the same names for different things.
+import "std/str.oc" as str;
+
+pub struct Request { path: string, size: usize }
+pub enum Method { Get, Put, Delete }
+pub enum Bad { Empty }
+pub struct Box<T> { v: T }
+pub let LIMIT: i64 = 7;
+pub let NAME: string = "file";
+
+pub fn parse(line: string) -> Request {
+    return Request { path: skip_method(line), size: line.len };
+}
+pub fn check(line: string) -> Request!Bad {
+    if line.len == 0 { return Err(Bad.Empty); }
+    return Ok(parse(line));
+}
+pub fn wrap<T>(v: T) -> Box<T> { return Box<T> { v: v }; }
+
+fn skip_method(line: string) -> string { return str.trim(line[1..]); }

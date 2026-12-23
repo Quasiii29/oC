@@ -81,7 +81,7 @@
         <h2>SYNOPSIS</h2>
         <pre><code>// Grammatical Structure of an oC Compilation Unit
 &lt;source_file&gt;   ::= { [ "pub" ] ( &lt;import_stmt&gt; | &lt;top_let&gt; | &lt;struct_decl&gt; | &lt;enum_decl&gt; | &lt;fn_decl&gt; ) }*
-&lt;import_stmt&gt;   ::= "import" &lt;string_literal&gt; ";"
+&lt;import_stmt&gt;   ::= "import" &lt;string_literal&gt; [ "as" &lt;ident&gt; ] ";"
 &lt;top_let&gt;       ::= "let" &lt;ident&gt; [ ":" &lt;type&gt; ] "=" &lt;expr&gt; ";"
 &lt;struct_decl&gt;   ::= [ "packed" ] "struct" &lt;ident&gt; [ "&lt;" &lt;type_params&gt; "&gt;" ] "{" { &lt;ident&gt; ":" &lt;type&gt; [ "," ] }* "}"
 &lt;enum_decl&gt;     ::= "enum" &lt;ident&gt; "{" &lt;ident&gt; { "," &lt;ident&gt; }* [ "," ] "}"
@@ -1352,10 +1352,27 @@ pub fn area(c: *Circle) -&gt; f64 { return PI * square(c.r); }
 fn square(x: f64) -&gt; f64 { return x * x; } // private to shapes.oc</code></pre>
         <ul>
           <li>A file sees its own names and the public names of the files that it imports itself. It does not see what those files import, unless they pass it on with <code>pub import "x.oc";</code>.</li>
-          <li>Different files may use the same name for different things. If a file sees two declarations of a name, using it is an error; so is defining a name that an imported file offers.</li>
+          <li>Different files may use the same name for different things. If a file sees two declarations of a name, using it is an error; so is defining a name that an imported file offers. A named import solves both.</li>
           <li>The parameters, result, fields and type of a public declaration cannot use a private type of the file, because other files could not write that type.</li>
           <li>The program starts at <code>main</code> of the file being built. A <code>main</code> in an imported file does not count.</li>
         </ul>
+        <h3>Named Imports</h3>
+        <p>
+          <code>import "file.oc" as name;</code> gives the import a name. The public names of that file are then reached only through it, so equal names of different files do not get in each other's way:
+        </p>
+        <pre><code>import "net/http.oc" as http;
+import "net/ftp.oc" as ftp;
+
+fn size(r: *http.Request) -&gt; usize { return r.size; }
+
+fn load() {
+    let r: http.Request = http.parse("GET /index.html");
+    let f: ftp.Request = ftp.parse("GET data.bin");
+    if f.method == ftp.Method.Get { print(size(&amp;r)); }
+}</code></pre>
+        <p>
+          It works for functions, types, constants and enums, also in type arguments (<code>http.Box&lt;ftp.Request&gt;</code>) and in the arms of a <code>match</code>. No space may stand around the dot. Nothing else in the file can have the name of the import: no variable, parameter or declaration.
+        </p>
         <p>
           The compiler reports all errors about names in one run, each name once per file:
         </p>

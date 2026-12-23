@@ -1,0 +1,4 @@
+pub struct Request { path: string }
+pub let LIMIT: i32 = 5;
+pub fn parse(line: string) -> Request { return Request { path: rest(line) }; }
+fn rest(line: string) -> string { return line[4..]; }

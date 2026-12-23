@@ -1,0 +1,14 @@
+// What does not work with a named import, all in one run.
+import "modules/web.oc" as web;
+
+struct S { r: web.Reply }
+
+fn show(web: i32) { print(web); }
+
+fn main() {
+    print(web.rest("GET x"));
+    print(web.pars("GET x"));
+    print(web.Request.path);
+    print(parse("GET x").path);
+    print(web);
+}

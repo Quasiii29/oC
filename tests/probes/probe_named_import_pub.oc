@@ -1,0 +1,2 @@
+pub import "modules/web.oc" as web;
+fn main() { }

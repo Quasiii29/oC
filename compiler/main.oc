@@ -362,8 +362,15 @@ fn load_module_recursive(
                 if !ok_sub {
                     return false;
                 }
+                let mut name: Token = path_tok;
+                name.slice = "";
+                let mut ahead: Lexer = lex;
+                if lexer_next(&mut ahead).tag == TOK_AS {
+                    name = lexer_next(&mut ahead);
+                    lex = ahead;
+                }
                 let i: *mut Import = arena_new<Import>(arena);
-                *i = Import { to: loader.last, is_pub: is_pub, next: imports };
+                *i = Import { to: loader.last, is_pub: is_pub, name: name, next: imports };
                 imports = i;
             }
         } else if tok.tag == TOK_SEMICOLON {
@@ -380,6 +387,10 @@ fn load_module_recursive(
     loader.map.path[loader.map.count] = arena_dup_str(arena, shown_path);
     loader.map.std[loader.map.count] = is_std_path(arena, resolved_path);
     loader.map.imports[loader.map.count] = imports;
+    while imports != (0).as(*mut Import) { // from a line of this file to one of the combined source
+        imports.name.line = imports.name.line + loader.lines;
+        imports = imports.next;
+    }
     loader.map.loaded[me.as(usize)] = loader.map.count.as(u32);
     loader.map.count = loader.map.count + 1;
     let mut nl: usize = 0;
