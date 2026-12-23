@@ -1,0 +1,8 @@
+// The descriptor tracker, too, knows the functions of std under any name.
+import "std/net.oc" as net;
+
+fn main() {
+    let fd: i32 = net.tcp_listen(net.ipv4_addr(127, 0, 0, 1), 0, 1) catch -1;
+    if fd < 0 { return; }
+    print(fd > 2);
+}

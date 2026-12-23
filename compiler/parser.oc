@@ -18,6 +18,7 @@ pub struct Parser {
     too_deep: bool,      // reported; later parse errors would only be its echoes
     err_line: u32,       // where the last parse error was reported: one error per place,
     err_col: u32,        // not the cascade that recovering from it produces there
+    modules: *mut AstNode, // the names that this file gives to imports: import "x.oc" as name;
 }
 
 // The deepest expression accepted (a chain of 1000 operands). Every later pass walks
@@ -81,6 +82,7 @@ pub fn parser_init(source: string, arena: *mut Arena) -> Parser {
         too_deep: false,
         err_line: 0,
         err_col: 0,
+        modules: (0).as(*mut AstNode),
     };
 }
 
@@ -97,8 +99,36 @@ fn parse_deeper(p: *mut Parser) -> bool {
     return false;
 }
 
-fn parser_advance(p: *mut Parser) {
+fn parser_is_module(p: *Parser, name: string) -> bool {
+    let mut m: *mut AstNode = p.modules;
+    while m != (0).as(*mut AstNode) {
+        if str_eq(m.tok.slice, name) { return true; }
+        m = m.next;
+    }
+    return false;
+}
+
+// After `import "net/http.oc" as http;`, http.parse is one name, up to resolve_names. So calls, types
+// and the rest need no rules for it. After a dot, http is a field.
+fn parser_join_name(p: *mut Parser) {
+    let src: string = p.lex.source;
+    let dot: usize = p.lex.index;
+    if dot + 1 >= src.len || src[dot] != 46 || !is_ident_start(src[dot + 1]) || !parser_is_module(p, p.current.slice) { return; }
+    let mut ahead: Lexer = p.lex;
+    let _ = lexer_next(&mut ahead);
+    if lexer_next(&mut ahead).tag != TOK_IDENT { return; } // http.as(...)
+    p.lex = ahead;
+    p.current.slice = src[dot - p.current.slice.len..ahead.index];
+}
+
+fn parser_next(p: *mut Parser) {
+    let field: bool = p.current.tag == TOK_DOT;
     p.current = lexer_next(&mut p.lex);
+    if p.modules != (0).as(*mut AstNode) && !field && p.current.tag == TOK_IDENT { parser_join_name(p); }
+}
+
+fn parser_advance(p: *mut Parser) {
+    parser_next(p);
     if p.current.tag == TOK_ERROR {
         p.has_error = true;
         parser_report_lex_error(p, p.current);
@@ -108,6 +138,8 @@ fn parser_advance(p: *mut Parser) {
 fn parser_expect(p: *mut Parser, expected_tag: u32) -> Token {
     let tok: Token = p.current;
     if tok.tag == expected_tag {
+        // only declarations and fields are expected here
+        if tok.tag == TOK_IDENT && find(tok.slice, ".") >= 0 { parser_error(p, tok, "parse error: a name of this file must stand here, not one of an import:"); }
         parser_advance(p);
     } else {
         parser_error(p, tok, "parse error: unexpected");
@@ -352,7 +384,7 @@ fn parser_try_type_args(p: *mut Parser) -> string {
         if depth < 0 { ok = false; }
         if !ok { scanning = false; }
         if scanning {
-            p.current = lexer_next(&mut p.lex); // no error reporting while guessing
+            parser_next(p); // no error reporting while guessing
             if depth == 0 { scanning = false; }
         }
     }
@@ -738,7 +770,8 @@ fn parse_match_stmt(p: *mut Parser) -> *mut AstNode {
     let mut last: *mut AstNode = (0).as(*mut AstNode);
     while p.current.tag != TOK_RBRACE {
         if p.current.tag == TOK_EOF { break; }
-        let first: Token = parser_expect(p, TOK_IDENT);
+        let first: Token = p.current; // may be http.Method
+        if first.tag == TOK_IDENT { parser_advance(p); } else { let _ = parser_expect(p, TOK_IDENT); }
         let arm: *mut AstNode = ast_alloc_node(p.arena, NODE_ARM, first);
         if p.current.tag == TOK_DOT { // Enum.Variant
             parser_advance(p);
@@ -1166,6 +1199,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
             // unclosed construct is reported at the end of the file that opened it.
             if p.lex.index < p.lex.source.len {
                 p.lex.index = p.lex.index + 1;
+                p.modules = (0).as(*mut AstNode);
                 parser_advance(p);
                 continue;
             }
@@ -1206,6 +1240,16 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
             parser_advance(p);
             if p.current.tag == TOK_STRING {
                 parser_advance(p);
+            }
+            if p.current.tag == TOK_AS {
+                if is_pub { parser_error(p, p.current, "parse error: `pub import` passes the names on as they are, without"); }
+                parser_advance(p);
+                let name: Token = parser_expect(p, TOK_IDENT);
+                parser_check_name(p, name);
+                if parser_is_module(p, name.slice) { parser_error(p, name, "error: two imports have the name"); }
+                let m: *mut AstNode = ast_alloc_node(p.arena, NODE_IDENT, name);
+                m.next = p.modules;
+                p.modules = m;
             }
             if p.current.tag == TOK_SEMICOLON {
                 parser_advance(p);

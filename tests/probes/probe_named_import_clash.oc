@@ -1,0 +1,6 @@
+// The name of an import is one like any other in this file.
+import "modules/web.oc" as open_it;
+import "modules/one.oc";
+import "modules/two.oc" as web;
+fn web() { }
+fn main() { }

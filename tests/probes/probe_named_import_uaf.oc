@@ -1,0 +1,10 @@
+// The checkers know the functions of std under any name.
+import "std/mem.oc" as mem;
+import "std/str.oc" as text;
+
+fn main() {
+    let mut a: mem.Arena = mem.arena_init(4096);
+    let s: string = text.str_concat(&mut a, "a", "b");
+    mem.arena_reset(&mut a);
+    print(s);
+}

@@ -1,0 +1,46 @@
+// import ... as: names of a file are reached only through the name given to the import.
+import "modules/http.oc" as http;
+import "modules/ftp.oc" as ftp;
+import "modules/protocols.oc" as p;
+import "std/str.oc";
+import "std/mem.oc" as mem;
+
+struct Both { a: http.Request, b: [2]ftp.Request }
+struct Request { http: i32 } // a field may have the name of an import
+
+fn size(r: *http.Request) -> usize { return r.size; }
+fn word(m: ftp.Method) -> string {
+    match m {
+        ftp.Method.Get => { return "get"; }
+        ftp.Method.Put => { return "put"; }
+        ftp.Method.Delete => { return "delete"; }
+    }
+}
+fn again(s: string) -> http.Request!http.Bad { return http.check(s); }
+struct Twins<T> { all: [2]http.Box<T> }
+fn twice<T>(b: http.Box<T>) -> Twins<T> { return Twins<T> { all: [b, b] }; }
+
+fn main() {
+    let r: http.Request = http.parse("GET /index.html");
+    let f: ftp.Request = ftp.parse("GET data.bin");
+    print(r.path);
+    print(f.path);
+    let b: Both = Both { a: http.Request { path: "p", size: 3 }, b: [f, ftp.Request { path: "q", size: 4 }] };
+    print(size(&b.a) + b.b[1].size);
+    for i in 0..ftp.LIMIT { if i >= ftp.LIMIT - 2 { print(i + http.LIMIT); } }
+    print(http.NAME);
+    print(ftp.NAME.len);
+    print(word(ftp.Method.Put));
+    print((1).as(http.Method) == http.Method.Post);
+    print(http.wrap<ftp.Request>(f).v.path);
+    print(twice<i64>(http.wrap(5)).all[1].v + ftp.Box<i32> { v: 6 }.v);
+    match again("") { Ok(q) => print(q.path), Err(e) => print(e == http.Bad.Empty) }
+    match http.check("GET ok") { Ok(q) => print(q.path), Err(_) => print("no") }
+    print(p.parse("GET three").path);
+    print(p.count());
+    let own: Request = Request { http: 12 };
+    print(own.http);
+    let mut a: mem.Arena = mem.arena_init(4096);
+    print(str_concat(&mut a, "a", "b"));
+    mem.arena_deinit(&mut a);
+}
