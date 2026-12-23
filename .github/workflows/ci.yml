@@ -260,6 +260,9 @@ jobs:
   vscode-extension:
     name: VS Code extension package (.vsix; attached to the release on v* tags)
     needs: [linux, linux-variants, freebsd, macos, windows]
+    # GitHub cancels a macOS job that gets no machine within 15 minutes, and that must not hold back
+    # a release. A macOS job that ran and failed does.
+    if: ${{ !cancelled() && needs.linux.result == 'success' && needs.linux-variants.result == 'success' && needs.freebsd.result == 'success' && needs.windows.result == 'success' && needs.macos.result != 'failure' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
