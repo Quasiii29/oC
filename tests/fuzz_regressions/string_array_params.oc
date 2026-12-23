@@ -2,6 +2,7 @@
 // Lifetime generator shape (#78): arena strings in a [2]string, passed as a slice, by value
 // and by pointer, before the arena is reset.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn fz_total(ws: []string) -> usize {
     let mut n: usize = 0;

@@ -6,13 +6,13 @@
 
 import "mem.oc";
 
-extern fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64;
+pub extern fn sys_getrandom(buf: *mut u8, len: usize, flags: u32) -> i64;
 
-enum RandError {
+pub enum RandError {
     EntropyFailed,
 }
 
-fn fill_random(dst: MutBytes) -> usize!RandError {
+pub fn fill_random(dst: MutBytes) -> usize!RandError {
     let mut filled: usize = 0;
     while filled < dst.len {
         let rem: MutBytes = bytes_sub(dst, filled, dst.len);
@@ -26,7 +26,7 @@ fn fill_random(dst: MutBytes) -> usize!RandError {
     return Ok(dst.len);
 }
 
-fn random_u64() -> u64!RandError {
+pub fn random_u64() -> u64!RandError {
     let mut buf: [8]u8 = [0];
     let mb: MutBytes = bytes_from_array(&mut buf);
     let _ = try fill_random(mb);
@@ -34,7 +34,7 @@ fn random_u64() -> u64!RandError {
 }
 
 // Rejection-sampled uniform integer in [0, bound); returns 0 if bound <= 1.
-fn random_range(bound: u64) -> u64!RandError {
+pub fn random_range(bound: u64) -> u64!RandError {
     if bound <= 1 {
         return Ok(0);
     }
@@ -52,7 +52,7 @@ fn __sip_rotl(x: u64, b: u32) -> u64 {
     return (x << b) | (x >> (64 - b));
 }
 
-fn siphash24(key0: u64, key1: u64, data: string) -> u64 {
+pub fn siphash24(key0: u64, key1: u64, data: string) -> u64 {
     let mut v0: u64 = 8317987319222330741 ^ key0; // 0x736f6d6570736575
     let mut v1: u64 = 7237128888997146477 ^ key1; // 0x646f72616e646f6d
     let mut v2: u64 = 7816392313619706465 ^ key0; // 0x6c7967656e657261

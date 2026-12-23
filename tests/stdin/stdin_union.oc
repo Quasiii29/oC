@@ -2,6 +2,8 @@
 // with the same input as read_input.oc:
 //   "  Ada \r\n" "-42\n" "7x\n" "-2147483649\n" "abc\r\n" "\n" <100000 x's> "\n" "tail1\ntail2"
 import "std/io.oc";
+import "std/mem.oc";
+import "std/str.oc";
 
 fn why(e: StdinError) -> string {
     match e {

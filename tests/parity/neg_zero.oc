@@ -1,6 +1,7 @@
 // Negative zero keeps its sign in text (issue #67): print, print_f64 and f64_to_str show it
 // like C's %f / %g, and parsing the text back gives -0.0 again. Both backends must match.
 import "std/fmt.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

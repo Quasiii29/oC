@@ -1,6 +1,8 @@
 // std/io.oc input functions (issue #60, phase 3), fed by tests/run_probes.sh with:
 //   "  Ada \r\n" "-42\n" "7x\n" "-2147483649\n" "abc\r\n" "\n" <100000 x's> "\n" "tail1\ntail2"
 import "std/io.oc";
+import "std/mem.oc";
+import "std/str.oc";
 
 fn main() {
     let mut a: Arena = arena_init(1048576);

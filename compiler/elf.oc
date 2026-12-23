@@ -1,8 +1,12 @@
 import "std/fs.oc";
 import "std/mem.oc";
+import "std/os.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/codegen.oc";
+import "compiler/lexer.oc";
+import "compiler/typecheck.oc";
 
 extern fn sys_f64_bits(text: *u8) -> u64;
 extern fn sys_f32_bits(text: *u8) -> u64;
@@ -571,7 +575,7 @@ fn ng_emit_cmp_len(code: *mut CodeBuffer, reg: u8, n: usize) -> usize {
     return 15;
 }
 
-fn ng_parse_array_len(t: string) -> usize {
+pub fn ng_parse_array_len(t: string) -> usize {
     if t.len < 3 { return 0; }
     if t[0] != 91 { return 0; }
     let mut close_idx: usize = 1;
@@ -6244,11 +6248,11 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
     return true;
 }
 
-fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
+pub fn emit_native_elf(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
     return emit_native_image(root, out_file_str, OC_TARGET_LINUX_X86_64, fp_trap, arena_poison, panic_loc, m, src_len);
 }
 
-fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
+pub fn emit_native_pe(root: *mut AstNode, out_file_str: string, fp_trap: bool, arena_poison: bool, panic_loc: bool, m: *SourceMap, src_len: usize) -> bool {
     return emit_native_image(root, out_file_str, OC_TARGET_WINDOWS_X86_64, fp_trap, arena_poison, panic_loc, m, src_len);
 }
 

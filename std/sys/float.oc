@@ -15,7 +15,7 @@
 extern fn __oc_sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
 // Writes the decimal digits of v into buf starting at position n; returns the next position.
-fn __oc_fmt_put_u64(buf: *mut [64]u8, n: usize, v: u64) -> usize {
+pub fn __oc_fmt_put_u64(buf: *mut [64]u8, n: usize, v: u64) -> usize {
     let mut tmp: [20]u8 = [0];
     let mut count: usize = 0;
     let mut x: u64 = v;
@@ -59,7 +59,7 @@ fn __oc_fmt_put_fixed6(buf: *mut [64]u8, n: usize, v: f64) -> usize {
 }
 
 // print's write to stdout: sys_write retries an interrupted write; this also finishes a short one.
-fn __oc_fmt_write_out(s: string) {
+pub fn __oc_fmt_write_out(s: string) {
     let mut done: usize = 0;
     while done < s.len {
         let rem: string = s[done..s.len];

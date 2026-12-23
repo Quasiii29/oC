@@ -6,7 +6,7 @@ import "compiler/lexer.oc";
 import "compiler/ast.oc";
 
 
-struct Parser {
+pub struct Parser {
     lex: Lexer,
     current: Token,
     arena: *mut Arena,
@@ -26,7 +26,7 @@ struct Parser {
 let PARSE_MAX_DEPTH: u32 = 1000;
 
 // A token the lexer could not form: an unterminated string or a stray character.
-fn parser_report_lex_error(p: *mut Parser, tok: Token) {
+pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
     print_src_loc(p.srcmap, tok);
     if tok.slice.len > 0 {
         if tok.slice[0] == 34 {
@@ -62,7 +62,7 @@ fn parser_error(p: *mut Parser, tok: Token, msg: string) {
     print_exact("'\n");
 }
 
-fn parser_init(source: string, arena: *mut Arena) -> Parser {
+pub fn parser_init(source: string, arena: *mut Arena) -> Parser {
     let mut lex: Lexer = lexer_init(source);
     let cur: Token = lexer_next(&mut lex);
     let mut err: bool = false;
@@ -237,7 +237,7 @@ fn parse_type_text(p: *mut Parser) -> string {
 
 // Type text without incidental spaces ("Pair< i32 ,u8 >" -> "Pair<i32,u8>", "* i32" -> "*i32"),
 // so equal types have equal text. "mut" is always followed by one space: "*mut u8", "*mut *u8".
-fn canon_type(arena: *mut Arena, t: string) -> string {
+pub fn canon_type(arena: *mut Arena, t: string) -> string {
     let mut sb: StrBuf = strbuf_init(arena, t.len * 2 + 1);
     let mut i: usize = 0;
     let mut in_len: bool = false;
@@ -1155,7 +1155,7 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
 }
 
 
-fn parse_program(p: *mut Parser) -> *mut AstNode {
+pub fn parse_program(p: *mut Parser) -> *mut AstNode {
     let prog_node: *mut AstNode = ast_alloc_node(p.arena, NODE_PROGRAM, p.current);
     let mut first_decl: *mut AstNode = (0).as(*mut AstNode);
     let mut last_decl: *mut AstNode = (0).as(*mut AstNode);

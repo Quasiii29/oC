@@ -4,6 +4,10 @@ import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/typecheck.oc";
 import "compiler/validate.oc";
+import "compiler/desugar.oc";
+import "compiler/effects.oc";
+import "compiler/lexer.oc";
+import "compiler/parser.oc";
 
 // -------------------------------------------------------------
 // Generics: monomorphization (expand_generics)
@@ -17,7 +21,7 @@ import "compiler/validate.oc";
 // and costs what hand-written code costs.
 // -------------------------------------------------------------
 
-struct Generics {
+pub struct Generics {
     tmpl: *mut AstNode,       // NODE_GENERIC templates, linked by next
     inst_name: []string,      // mangled name of each instantiation
     inst_tmpl: []string,      // template it came from
@@ -37,14 +41,14 @@ struct Generics {
     decls: DeclIndex,
 }
 
-struct GArgs {
+pub struct GArgs {
     n: usize,
     items: [8]string,
 }
 
 // The text of a finished StrBuf. (Taking it by value: the validator cannot tell that
 // strbuf_to_string(&sb) points into the arena rather than into the local sb.)
-fn gx_done(sb: StrBuf) -> string {
+pub fn gx_done(sb: StrBuf) -> string {
     return bytes_view(bytes_sub(sb.buf, 0, sb.len));
 }
 
@@ -58,7 +62,7 @@ fn gx_err(g: *mut Generics, tok: Token, msg: string, name: string) {
 }
 
 // The row of the instantiation with mangled name `name`, -1 if it is not one.
-fn gx_find_inst(g: *Generics, name: string) -> i32 {
+pub fn gx_find_inst(g: *Generics, name: string) -> i32 {
     return row_index_find(&g.inst_index, g.inst_name, name);
 }
 
@@ -67,7 +71,7 @@ fn gx_canon(g: *mut Generics, t: string) -> string {
 }
 
 // Splits "A, Pair<B,C>, 4" at its top-level commas.
-fn gx_split_arena(arena: *mut Arena, text: string) -> GArgs {
+pub fn gx_split_arena(arena: *mut Arena, text: string) -> GArgs {
     let mut r: GArgs = GArgs { n: 0, items: [""] };
     let mut depth: i32 = 0;
     let mut start: usize = 0;
@@ -159,7 +163,7 @@ fn gx_count(list: *mut AstNode) -> usize {
 }
 
 // Type text with each template parameter name replaced by its argument.
-fn gx_subst_arena(arena: *mut Arena, t: string, params: *mut AstNode, args: GArgs) -> string {
+pub fn gx_subst_arena(arena: *mut Arena, t: string, params: *mut AstNode, args: GArgs) -> string {
     if t.len == 0 { return t; }
     let mut sb: StrBuf = strbuf_init(arena, t.len + 16);
     let mut i: usize = 0;
@@ -685,7 +689,7 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
 }
 
 // Runs before validation. Returns false after reporting errors.
-fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut Generics) -> bool {
+pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *mut Generics) -> bool {
     g.arena = arena;
     g.m = m;
     g.root = root;

@@ -1,5 +1,6 @@
 // A string builder that runs out of arena space panics instead of writing through null.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(16);

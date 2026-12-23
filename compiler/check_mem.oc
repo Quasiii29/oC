@@ -1,5 +1,6 @@
 import "std/mem.oc";
 import "std/io.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
@@ -2534,7 +2535,7 @@ fn check_mem_cfg_in(
     return !ctx.has_error;
 }
 
-fn check_mem_cfg(
+pub fn check_mem_cfg(
     f: *mut AstNode,
     cfg: *Cfg,
     fx: *mut FnEffects,

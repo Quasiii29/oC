@@ -1,6 +1,8 @@
 import "std/io.oc";
 import "std/fs.oc";
 import "std/mem.oc";
+import "std/os.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";

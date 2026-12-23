@@ -3,6 +3,7 @@
 // It walks the AST as parsed, before error handling and generics are lowered, so it also
 // works on a program that a checker rejects; only a parse error stops it.
 import "std/mem.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";
@@ -49,7 +50,7 @@ struct SymIndex {
 }
 
 // JSON text for s: quotes, backslashes and control characters escaped.
-fn buf_append_json_str(b: *mut CodeBuffer, s: string) {
+pub fn buf_append_json_str(b: *mut CodeBuffer, s: string) {
     buf_append_u8(b, 34);
     let mut start: usize = 0;
     let mut i: usize = 0;
@@ -71,7 +72,7 @@ fn buf_append_json_str(b: *mut CodeBuffer, s: string) {
 }
 
 // Writes all of s to standard output (a pipe takes large writes in parts).
-fn write_all_stdout(s: string) {
+pub fn write_all_stdout(s: string) {
     let mut done: usize = 0;
     while done < s.len {
         let rem: string = s[done..s.len];
@@ -514,7 +515,7 @@ fn sx_decl_of(d: *mut AstNode) -> *mut AstNode {
 //                 "scope_end": [file, line, column] (parameters and locals only)}, ...]}
 // A file is an index into files, a symbol an index into symbols, parent -1 or a symbol. Lines
 // and columns count from 1; columns count bytes. False if a table of the index was too small.
-fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
+pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
     let mut arena: Arena = arena_init(33554432);
     let mut nl: usize = 1;
     let mut i: usize = 0;

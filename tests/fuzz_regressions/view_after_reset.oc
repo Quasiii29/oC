@@ -3,6 +3,7 @@
 // (trim, substr, or any user function) gave a result the validator did not tie to the
 // argument's arena, so it was usable after the reset.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

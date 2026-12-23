@@ -36,7 +36,7 @@ IMPORT_PREFIX_RE = re.compile(r'^\s*import\s+"([^"]*)$')
 MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
 TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_]\w*)")
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
-            "if", "import", "in", "let", "match", "mut", "packed", "print", "return", "struct", "true",
+            "if", "import", "in", "let", "match", "mut", "packed", "print", "pub", "return", "struct", "true",
             "try", "unsafe", "while"]
 KEYWORD_DOCS = {
     "unsafe": (

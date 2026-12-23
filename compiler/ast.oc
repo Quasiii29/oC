@@ -1,51 +1,52 @@
 import "std/mem.oc";
 import "std/str.oc";
 import "compiler/token.oc";
+import "compiler/lexer.oc";
 
-let NODE_PROGRAM: u32 = 1;
-let NODE_FN: u32 = 2;
-let NODE_PARAM: u32 = 3;
-let NODE_LET: u32 = 4;
-let NODE_RETURN: u32 = 5;
-let NODE_IF: u32 = 6;
-let NODE_WHILE: u32 = 7;
-let NODE_PRINT: u32 = 8;
-let NODE_ASSIGN: u32 = 9;
-let NODE_CALL: u32 = 10;
-let NODE_BINARY: u32 = 11;
-let NODE_IDENT: u32 = 12;
-let NODE_INT: u32 = 13;
-let NODE_STRING: u32 = 14;
-let NODE_BLOCK: u32 = 15;
-let NODE_BOOL: u32 = 16;
-let NODE_ADDRESS_OF: u32 = 17;
-let NODE_DEREF: u32 = 18;
-let NODE_CAST: u32 = 19;
-let NODE_INDEX: u32 = 20;
-let NODE_SLICE: u32 = 21;
-let NODE_FIELD_ACCESS: u32 = 22;
-let NODE_STRUCT_INIT: u32 = 23;
-let NODE_ARRAY_INIT: u32 = 24;
-let NODE_STRUCT_DECL: u32 = 25;
-let NODE_UNARY: u32 = 26;
-let NODE_BREAK: u32 = 27;
-let NODE_CONTINUE: u32 = 28;
-let NODE_FLOAT: u32 = 29;
+pub let NODE_PROGRAM: u32 = 1;
+pub let NODE_FN: u32 = 2;
+pub let NODE_PARAM: u32 = 3;
+pub let NODE_LET: u32 = 4;
+pub let NODE_RETURN: u32 = 5;
+pub let NODE_IF: u32 = 6;
+pub let NODE_WHILE: u32 = 7;
+pub let NODE_PRINT: u32 = 8;
+pub let NODE_ASSIGN: u32 = 9;
+pub let NODE_CALL: u32 = 10;
+pub let NODE_BINARY: u32 = 11;
+pub let NODE_IDENT: u32 = 12;
+pub let NODE_INT: u32 = 13;
+pub let NODE_STRING: u32 = 14;
+pub let NODE_BLOCK: u32 = 15;
+pub let NODE_BOOL: u32 = 16;
+pub let NODE_ADDRESS_OF: u32 = 17;
+pub let NODE_DEREF: u32 = 18;
+pub let NODE_CAST: u32 = 19;
+pub let NODE_INDEX: u32 = 20;
+pub let NODE_SLICE: u32 = 21;
+pub let NODE_FIELD_ACCESS: u32 = 22;
+pub let NODE_STRUCT_INIT: u32 = 23;
+pub let NODE_ARRAY_INIT: u32 = 24;
+pub let NODE_STRUCT_DECL: u32 = 25;
+pub let NODE_UNARY: u32 = 26;
+pub let NODE_BREAK: u32 = 27;
+pub let NODE_CONTINUE: u32 = 28;
+pub let NODE_FLOAT: u32 = 29;
 // A generic fn or struct template: left = its type parameters (NODE_PARAM; type_name is ""
 // for a type parameter, the declared type for `const N: usize`), right = the NODE_FN or
 // NODE_STRUCT_DECL. expand_generics replaces templates by their instantiations.
-let NODE_GENERIC: u32 = 30;
+pub let NODE_GENERIC: u32 = 30;
 // Error handling (issue #70); lowered to ordinary code by desugar_errors before generics.
-let NODE_ENUM: u32 = 31;   // enum Name { A, B }: left = variants (NODE_PARAM)
-let NODE_MATCH: u32 = 32;  // match x { arms }: left = scrutinee, right = arms (NODE_ARM)
-let NODE_ARM: u32 = 33;    // pattern => body: tok = pattern (Ok, Err, _, Variant), type_name =
+pub let NODE_ENUM: u32 = 31;   // enum Name { A, B }: left = variants (NODE_PARAM)
+pub let NODE_MATCH: u32 = 32;  // match x { arms }: left = scrutinee, right = arms (NODE_ARM)
+pub let NODE_ARM: u32 = 33;    // pattern => body: tok = pattern (Ok, Err, _, Variant), type_name =
                            // binding name, left = body; right = qualifier (Enum in Enum.Variant)
-let NODE_TRY: u32 = 34;    // try expr: left = expr
-let NODE_CATCH: u32 = 35;  // expr catch default: left = expr, right = default
-let NODE_DEFER: u32 = 36;  // defer { ... }: left = NODE_BLOCK
-let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
+pub let NODE_TRY: u32 = 34;    // try expr: left = expr
+pub let NODE_CATCH: u32 = 35;  // expr catch default: left = expr, right = default
+pub let NODE_DEFER: u32 = 36;  // defer { ... }: left = NODE_BLOCK
+pub let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
 
-struct AstNode {
+pub struct AstNode {
     tag: u32,
     is_unsafe: bool,
     var_id: u16,          // 1-based validator binding slot stamped during validation (0 = unstamped)
@@ -60,9 +61,9 @@ struct AstNode {
 // The driver parses one combined source: every imported file, dependencies first. A token's
 // line is a line of that combined text; this map turns it back into a file and a line in it.
 // A file that another one imports: the to-th file loaded.
-struct Import { to: u32, is_pub: bool, next: *mut Import }
+pub struct Import { to: u32, is_pub: bool, next: *mut Import }
 
-struct SourceMap {
+pub struct SourceMap {
     count: usize,
     first_line: [8192]u32, // line of the combined source where file i starts
     path: [8192]string,
@@ -72,7 +73,7 @@ struct SourceMap {
 }
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.
-fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
+pub fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
     if m == (0).as(*SourceMap) { return -1; }
     let mut i: usize = m.count;
     while i > 0 {
@@ -82,7 +83,7 @@ fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
     return -1;
 }
 
-fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
+pub fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
     let node: *mut AstNode = arena_try_new<AstNode>(arena) catch (0).as(*mut AstNode);
     if node == (0).as(*mut AstNode) { // never a silent exit (#158)
         print("error: compiler limit: the program's syntax tree does not fit the compiler's arena (64 MiB and 64 bytes per byte of source)");
@@ -105,12 +106,12 @@ fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
 // compile time grow with the square of the number of functions. Open addressing with linear
 // probing over cap > 2 * declarations slots; declarations that share a name sit along one
 // probe sequence in program order, so a lookup finds the first. cap 0: no index.
-struct DeclIndex {
+pub struct DeclIndex {
     slots: []*mut AstNode, // null = empty
     cap: usize,
 }
 
-fn decl_index_empty() -> DeclIndex {
+pub fn decl_index_empty() -> DeclIndex {
     // Empty slice has len 0 and null ptr.
     unsafe {
         let empty: []*mut AstNode = __Slice<*mut AstNode> { ptr: (0).as(*mut *mut AstNode), len: 0 };
@@ -118,7 +119,7 @@ fn decl_index_empty() -> DeclIndex {
     }
 }
 
-fn decl_slot(name: string, cap: usize) -> usize {
+pub fn decl_slot(name: string, cap: usize) -> usize {
     let mut h: u64 = 14695981039346656037; // FNV-1a
     let mut i: usize = 0;
     while i < name.len {
@@ -129,7 +130,7 @@ fn decl_slot(name: string, cap: usize) -> usize {
 }
 
 // An empty index for up to n declarations; no index (cap 0) if `a` has no room for it.
-fn decl_index_init(a: *mut Arena, n: usize) -> DeclIndex {
+pub fn decl_index_init(a: *mut Arena, n: usize) -> DeclIndex {
     let cap: usize = n * 2 + 1;
     match arena_try_slice<*mut AstNode>(a, cap) {
         Ok(slots) => {
@@ -143,7 +144,7 @@ fn decl_index_init(a: *mut Arena, n: usize) -> DeclIndex {
 }
 
 // Adds d under its name. The index must have room: at most the n it was made for.
-fn decl_index_add(ix: *mut DeclIndex, d: *mut AstNode) {
+pub fn decl_index_add(ix: *mut DeclIndex, d: *mut AstNode) {
     if ix.cap == 0 { return; }
     let mut h: usize = decl_slot(d.tok.slice, ix.cap);
     while ix.slots[h] != (0).as(*mut AstNode) { h = (h + 1) % ix.cap; }
@@ -151,7 +152,7 @@ fn decl_index_add(ix: *mut DeclIndex, d: *mut AstNode) {
 }
 
 // Every top-level declaration of `root`.
-fn decl_index_build(a: *mut Arena, root: *mut AstNode) -> DeclIndex {
+pub fn decl_index_build(a: *mut Arena, root: *mut AstNode) -> DeclIndex {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
     while d != (0).as(*mut AstNode) {
@@ -169,7 +170,7 @@ fn decl_index_build(a: *mut Arena, root: *mut AstNode) -> DeclIndex {
 
 // The first top-level declaration named `name` with tag `tag` (any tag when 0), or null:
 // through the index when it has one, else by walking the declarations of `root`.
-fn find_decl(ix: DeclIndex, root: *mut AstNode, name: string, tag: u32) -> *mut AstNode {
+pub fn find_decl(ix: DeclIndex, root: *mut AstNode, name: string, tag: u32) -> *mut AstNode {
     if ix.cap == 0 {
         let mut d: *mut AstNode = root.left;
         while d != (0).as(*mut AstNode) {
@@ -189,24 +190,24 @@ fn find_decl(ix: DeclIndex, root: *mut AstNode, name: string, tag: u32) -> *mut 
 
 // The rows of a table by name: 1 + row in open addressing, 0 = empty. Rows that share a name lie
 // along one probe sequence in the order they were added.
-struct RowIndex {
+pub struct RowIndex {
     slots: []u32,
     cap: usize,
 }
 
 // An empty index for up to n rows.
-fn row_index_init(a: *mut Arena, n: usize) -> RowIndex {
+pub fn row_index_init(a: *mut Arena, n: usize) -> RowIndex {
     return RowIndex { slots: arena_slice<u32>(a, n * 2 + 1), cap: n * 2 + 1 };
 }
 
-fn row_index_add(ix: *mut RowIndex, name: string, row: usize) {
+pub fn row_index_add(ix: *mut RowIndex, name: string, row: usize) {
     let mut h: usize = decl_slot(name, ix.cap);
     while ix.slots[h] != 0 { h = (h + 1) % ix.cap; }
     ix.slots[h] = (row + 1).as(u32);
 }
 
 // The first row named `name`, where names[row] is the name of a row; -1 if none.
-fn row_index_find(ix: *RowIndex, names: []string, name: string) -> i32 {
+pub fn row_index_find(ix: *RowIndex, names: []string, name: string) -> i32 {
     let mut h: usize = decl_slot(name, ix.cap);
     while ix.slots[h] != 0 {
         let r: u32 = ix.slots[h] - 1;
@@ -217,7 +218,7 @@ fn row_index_find(ix: *RowIndex, names: []string, name: string) -> i32 {
 }
 
 // The first function definition (NODE_FN with a body) named `name`, or null.
-fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode {
+pub fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode {
     if ix.cap == 0 {
         let mut d: *mut AstNode = root.left;
         while d != (0).as(*mut AstNode) {
@@ -235,15 +236,15 @@ fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode 
     return (0).as(*mut AstNode);
 }
 
-extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
+pub extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
-fn print_exact(s: string) {
+pub fn print_exact(s: string) {
     // s.ptr is valid for s.len bytes; fd 1 is stdout.
     unsafe { sys_write(1, s.ptr, s.len); }
 }
 
 // Diagnostics show the names that the program has: `init` for `init$m3` (resolve_names).
-fn print_str_raw(s: string) {
+pub fn print_str_raw(s: string) {
     let mut from: usize = 0;
     let mut i: usize = 0;
     while i < s.len {
@@ -259,7 +260,7 @@ fn print_str_raw(s: string) {
     print_exact(s[from..s.len]);
 }
 
-fn print_u32_raw(n: u32) {
+pub fn print_u32_raw(n: u32) {
     let mut digits: [10]u8 = [0];
     let mut pos: usize = 10;
     let mut v: u32 = n;
@@ -273,7 +274,7 @@ fn print_u32_raw(n: u32) {
 }
 
 // "file:line:col" for a token.
-fn print_src_pos(m: *SourceMap, tok: Token) {
+pub fn print_src_pos(m: *SourceMap, tok: Token) {
     let f: i32 = srcmap_file(m, tok.line);
     if f >= 0 {
         print_exact(m.path[f.as(usize)]);
@@ -287,7 +288,7 @@ fn print_src_pos(m: *SourceMap, tok: Token) {
 }
 
 // "file:line:col: " for a token, so a diagnostic points into the user's file.
-fn print_src_loc(m: *SourceMap, tok: Token) {
+pub fn print_src_loc(m: *SourceMap, tok: Token) {
     let f: i32 = srcmap_file(m, tok.line);
     if f >= 0 {
         print_exact(m.path[f.as(usize)]);
@@ -303,14 +304,14 @@ fn print_src_loc(m: *SourceMap, tok: Token) {
 
 // Whether `tok` is in a module of the standard library (std/..., or .../std/... when it was
 // found next to the compiler).
-fn in_std_module(m: *SourceMap, tok: Token) -> bool {
+pub fn in_std_module(m: *SourceMap, tok: Token) -> bool {
     let f: i32 = srcmap_file(m, tok.line);
     return f >= 0 && m.std[f.as(usize)];
 }
 
 // Explicit modular arithmetic: wrapping_add / wrapping_sub / wrapping_mul(a, b) wrap at the
 // width of their operands instead of trapping (hashes, checksums, PRNGs). "" if not one of them.
-fn wrapping_op(fn_name: string) -> string {
+pub fn wrapping_op(fn_name: string) -> string {
     if str_eq(fn_name, "wrapping_add") { return "add"; }
     if str_eq(fn_name, "wrapping_sub") { return "sub"; }
     if str_eq(fn_name, "wrapping_mul") { return "mul"; }
@@ -318,12 +319,12 @@ fn wrapping_op(fn_name: string) -> string {
 }
 
 // && and ||: bool operands, a bool result, and the right side runs only when it decides it.
-fn is_logical_tok(tag: u32) -> bool {
+pub fn is_logical_tok(tag: u32) -> bool {
     if tag == TOK_ANDAND { return true; }
     return tag == TOK_OROR;
 }
 
-fn is_comparison_tok(tag: u32) -> bool {
+pub fn is_comparison_tok(tag: u32) -> bool {
     if tag == TOK_EQEQ { return true; }
     if tag == TOK_NEQ { return true; }
     if tag == TOK_LT { return true; }
@@ -334,17 +335,17 @@ fn is_comparison_tok(tag: u32) -> bool {
 }
 
 // Operators whose result is a bool: comparisons and && / ||.
-fn is_bool_op_tok(tag: u32) -> bool {
+pub fn is_bool_op_tok(tag: u32) -> bool {
     if is_logical_tok(tag) { return true; }
     return is_comparison_tok(tag);
 }
 
-fn is_shift_tok(tag: u32) -> bool {
+pub fn is_shift_tok(tag: u32) -> bool {
     if tag == TOK_SHL { return true; }
     return tag == TOK_SHR;
 }
 
-fn is_scalar_value_type(t: string) -> bool {
+pub fn is_scalar_value_type(t: string) -> bool {
     if str_eq(t, "i32") { return true; }
     if str_eq(t, "i64") { return true; }
     if str_eq(t, "u64") { return true; }
@@ -358,18 +359,18 @@ fn is_scalar_value_type(t: string) -> bool {
     return false;
 }
 
-fn is_float_type_name(t: string) -> bool {
+pub fn is_float_type_name(t: string) -> bool {
     if str_eq(t, "f64") { return true; }
     return str_eq(t, "f32");
 }
 
-fn is_int_type_name(t: string) -> bool {
+pub fn is_int_type_name(t: string) -> bool {
     if !is_scalar_value_type(t) { return false; }
     return !str_eq(t, "bool");
 }
 
 // The value of an integer literal ("1_000", "0xff", "0b101"); false if it exceeds u64.
-fn int_literal_mag(text: string, out: *mut u64) -> bool {
+pub fn int_literal_mag(text: string, out: *mut u64) -> bool {
     let mut base: u64 = 10;
     let mut i: usize = 0;
     if text.len > 1 {
@@ -394,14 +395,14 @@ fn int_literal_mag(text: string, out: *mut u64) -> bool {
     return true;
 }
 
-fn is_wrapping_call(e: *mut AstNode) -> bool {
+pub fn is_wrapping_call(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) || e.tag != NODE_CALL { return false; }
     if wrapping_op(e.tok.slice).len == 0 { return false; }
     return e.left != (0).as(*mut AstNode) && e.left.next != (0).as(*mut AstNode);
 }
 
 // An integer literal, or arithmetic on literals only: it takes the type of its place.
-fn is_untyped_int(expr: *mut AstNode) -> bool {
+pub fn is_untyped_int(expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_INT { return expr.type_name.len == 0; }
     if expr.tag == NODE_UNARY {

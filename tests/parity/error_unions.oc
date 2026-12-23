@@ -1,6 +1,7 @@
 // Enums, exhaustive match, error unions (T!E), try and catch (issue #70), on both backends.
 import "std/io.oc";
 import "std/str.oc";
+import "std/mem.oc";
 
 enum Color { Red, Green, Blue }
 

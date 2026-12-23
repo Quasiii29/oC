@@ -1,6 +1,7 @@
 // std/str.oc phase 1: views, ASCII classification and arena-built strings (issue #60).
 // Both backends must print str_basics.expected exactly.
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(65536);

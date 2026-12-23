@@ -4,6 +4,7 @@ import "std/io.oc";
 import "std/fs.oc";
 import "std/fmt.oc";
 import "std/os.oc";
+import "std/str.oc";
 
 fn why(e: NumError) -> string {
     match e {

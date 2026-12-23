@@ -1,4 +1,5 @@
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() -> i32 {
     let mut a: Arena = arena_init(4096);

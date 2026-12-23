@@ -90,7 +90,7 @@ async function main() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "oc vscode ")); // a space, as in many home folders
   try {
     fs.writeFileSync(path.join(dir, "geo.oc"),
-      "struct Point {\n    x: i32,\n    y: i32,\n}\nfn make(x: i32) -> Point {\n    return Point { x: x, y: 2 };\n}\n");
+      "pub struct Point {\n    x: i32,\n    y: i32,\n}\npub fn make(x: i32) -> Point {\n    return Point { x: x, y: 2 };\n}\n");
     const text = 'import "geo.oc";\nfn main() {\n    let p: Point = make(3);\n    print(p.x + nope);\n}\n';
     const doc = document(path.join(dir, "app.oc"), text);
     const uri = doc.uri.toString();
@@ -118,7 +118,7 @@ async function main() {
     const hover = await providers.hover.provideHover(doc, pos(2, 20));
     check("hover: the signature", hover && hover.contents.value.includes("fn make(x: i32) -> Point"), hover);
     const def = await providers.definition.provideDefinition(doc, pos(2, 20));
-    check("go to definition: into the imported file", def && JSON.stringify(where(def)) === JSON.stringify(["geo.oc", 4, 3]), def && where(def));
+    check("go to definition: into the imported file", def && JSON.stringify(where(def)) === JSON.stringify(["geo.oc", 4, 7]), def && where(def));
     const refs = await providers.references.provideReferences(doc, pos(3, 12), { includeDeclaration: true });
     check("references: declaration and uses", refs.map(where).length === 3, refs.map(where));
     const syms = await providers.symbols.provideDocumentSymbols(doc);

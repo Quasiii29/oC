@@ -1,6 +1,9 @@
 import "std/mem.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
+import "compiler/typecheck.oc";
+import "compiler/validate.oc";
 
 // -------------------------------------------------------------
 // Interprocedural Call & Effect Summaries (FnEffects)
@@ -8,7 +11,7 @@ import "compiler/ast.oc";
 
 // Call summaries: effect of each function on the arena behind its pointer parameters
 // (0 = none, 1 = may reset, 2 = may deinit). 16 parameter slots per function.
-struct FnEffects {
+pub struct FnEffects {
     // A row per function with a body (16 entries per row for the per-parameter tables), in
     // arrays sized to the program: cap rows (#155).
     cap: usize,
@@ -122,14 +125,14 @@ struct FnEffects {
 
 // `name`, or "" if the program defines this function itself: what the checkers know about a
 // built-in or a std function (it opens a file, it returns no reference) is not true of that one.
-fn fx_builtin(fx: *mut FnEffects, name: string) -> string {
+pub fn fx_builtin(fx: *mut FnEffects, name: string) -> string {
     if fx == (0).as(*mut FnEffects) { return name; }
     let f: i32 = fx_lookup(fx, name);
     if f >= 0 && fx.own[f.as(usize)] { return ""; }
     return name;
 }
 
-fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
+pub fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
     if idx == 0 {
         let known: string = fx_builtin(fx, fn_name);
         if str_eq(known, "arena_deinit") { return 2; }
@@ -142,7 +145,7 @@ fn fx_param_effect(fx: *mut FnEffects, fn_name: string, idx: usize) -> u8 {
 }
 
 // True if the value returned by `fn_name` may point into the arena passed as argument `idx`.
-fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+pub fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx == 0 {
         if str_eq(fx_builtin(fx, fn_name), "arena_alloc") { return true; }
     }
@@ -152,7 +155,7 @@ fn fx_param_borrows(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return fx.borrows[f.as(usize) * 16 + idx];
 }
 
-fn fx_hash(name: string, cap: usize) -> usize {
+pub fn fx_hash(name: string, cap: usize) -> usize {
     let mut h: u64 = 14695981039346656037; // FNV-1a
     let mut i: usize = 0;
     while i < name.len {
@@ -162,7 +165,7 @@ fn fx_hash(name: string, cap: usize) -> usize {
     return (h % cap.as(u64)).as(usize);
 }
 
-fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
+pub fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
     if fx == (0).as(*mut FnEffects) { return -1; }
     let mut h: usize = fx_hash(fn_name, fx.index_cap);
     while fx.index[h] != 0 {
@@ -174,21 +177,21 @@ fn fx_lookup(fx: *mut FnEffects, fn_name: string) -> i32 {
 }
 
 // True if the value returned by `fn_name` may be a view of its argument `idx`.
-fn fx_param_views(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+pub fn fx_param_views(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx >= 16 { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return false; }
     return fx.views[f.as(usize) * 16 + idx];
 }
 
-fn fx_param_views_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+pub fn fx_param_views_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx >= 16 { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return false; }
     return fx.views_addr[f.as(usize) * 16 + idx];
 }
 
-fn fx_param_outs_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+pub fn fx_param_outs_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
@@ -197,28 +200,28 @@ fn fx_param_outs_addr(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
 
 // The arguments (bit n: argument n) of which `fn_name` stores a view into what argument `idx`
 // points to.
-fn fx_param_outs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+pub fn fx_param_outs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
     return fx.outs[f.as(usize) * 16 + idx];
 }
 
-fn fx_param_deep_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+pub fn fx_param_deep_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
     return fx.deep_allocs[f.as(usize) * 16 + idx];
 }
 
-fn fx_param_out_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
+pub fn fx_param_out_allocs(fx: *mut FnEffects, fn_name: string, idx: usize) -> u32 {
     if idx >= 16 { return 0; }
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return 0; }
     return fx.out_allocs[f.as(usize) * 16 + idx];
 }
 
-fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
+pub fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
     let known: string = fx_builtin(fx, fn_name);
     if str_eq(known, "sys_open") { return true; }
     if str_eq(known, "sys_socket") { return true; }
@@ -232,7 +235,7 @@ fn fx_fd_returns(fx: *mut FnEffects, fn_name: string) -> bool {
     return fx.fd_returns[f.as(usize)];
 }
 
-fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
+pub fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     if idx == 0 {
         let known: string = fx_builtin(fx, fn_name);
         if str_eq(known, "sys_close") { return true; }
@@ -306,7 +309,7 @@ fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string) -> bool {
 // True if the statements from `first` close parameter p on every path: a closing statement
 // at this level comes before any return (a return before it is a path without the close).
 // Conservative: a close inside an if or a loop does not count.
-fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
+pub fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
     let mut cur: *mut AstNode = first;
     while cur != (0).as(*mut AstNode) {
         if fx_stmt_closes(fx, cur, p) { return true; }
@@ -316,7 +319,7 @@ fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
     return false;
 }
 
-fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
+pub fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
     if is_taint_source(fx_builtin(fx, fn_name)) { return true; }
     if fx == (0).as(*mut FnEffects) { return false; }
     let f: i32 = fx_lookup(fx, fn_name);
@@ -324,7 +327,7 @@ fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
     return fx.ret_tainted[f.as(usize)];
 }
 
-fn is_taint_source(fn_name: string) -> bool {
+pub fn is_taint_source(fn_name: string) -> bool {
     if str_eq(fn_name, "getenv") || str_eq(fn_name, "__oc_getenv") { return true; }
     if str_eq(fn_name, "sys_argv") { return true; }
     if str_eq(fn_name, "stdin_line") { return true; }
@@ -339,11 +342,11 @@ fn is_taint_source(fn_name: string) -> bool {
     return false;
 }
 
-fn taint_bit(k: usize) -> u32 { return (1).as(u32) << (k + 1).as(u32); }
+pub fn taint_bit(k: usize) -> u32 { return (1).as(u32) << (k + 1).as(u32); }
 
 // Arenas hold allocator state, not data: storing a size derived from input does not make
 // what is allocated from them tainted.
-fn taint_carrier(t: string) -> bool {
+pub fn taint_carrier(t: string) -> bool {
     if str_eq(t, "Arena") { return false; }
     if str_eq(t, "*mut Arena") { return false; }
     if str_eq(t, "*Arena") { return false; }
@@ -351,14 +354,14 @@ fn taint_carrier(t: string) -> bool {
 }
 
 // The checked summary slot of the function a call names, -1 if it has none (yet).
-fn taint_summary_slot(fx: *mut FnEffects, fn_name: string) -> i32 {
+pub fn taint_summary_slot(fx: *mut FnEffects, fn_name: string) -> i32 {
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 { return -1; }
     if !fx.checked[f.as(usize)] { return -1; }
     return f;
 }
 
-fn fn_has_call_named(n: *mut AstNode, target: string) -> bool {
+pub fn fn_has_call_named(n: *mut AstNode, target: string) -> bool {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_CALL {
@@ -373,7 +376,7 @@ fn fn_has_call_named(n: *mut AstNode, target: string) -> bool {
 
 // A parameter whose value can point to memory: not a number or bool, and not an arena
 // (whose memory is tracked by allocation instead).
-fn fx_can_point(t: string) -> bool {
+pub fn fx_can_point(t: string) -> bool {
     if is_scalar_value_type(t) { return false; }
     if is_float_type_name(t) { return false; }
     if str_eq(t, "Arena") { return false; }
@@ -382,7 +385,7 @@ fn fx_can_point(t: string) -> bool {
     return t.len > 0;
 }
 
-fn is_arena_ptr_type(t: string) -> bool {
+pub fn is_arena_ptr_type(t: string) -> bool {
     return str_eq(t, "*mut Arena") || str_eq(t, "*Arena") || str_eq(t, "&mut Arena") || str_eq(t, "&Arena");
 }
 
@@ -701,7 +704,7 @@ fn fx_type_leads(fx: *mut FnEffects, t: string, mem: string, seen: *mut [64]stri
     return false;
 }
 
-fn fx_leads(fx: *mut FnEffects, t: string, mem: string) -> bool {
+pub fn fx_leads(fx: *mut FnEffects, t: string, mem: string) -> bool {
     let mut h: usize = (fx_hash(t, 4096) * 31 + fx_hash(mem, 4096)) & 4094; // the last bit: what is asked
     if fx.reach { h = h + 1; }
     if fx.lc_val[h] != 0 && str_eq(fx.lc_t[h], t) && str_eq(fx.lc_mem[h], mem) { return fx.lc_val[h] == 2; }
@@ -731,7 +734,7 @@ fn fx_may_hold(fx: *mut FnEffects, t: string, list: usize) -> bool {
 }
 
 // Whether function fn_name reinterprets a view of its parameter n with an unsafe cast.
-fn fx_recasts(fx: *mut FnEffects, fn_name: string, n: usize) -> bool {
+pub fn fx_recasts(fx: *mut FnEffects, fn_name: string, n: usize) -> bool {
     let f: i32 = fx_lookup(fx, fn_name);
     if f < 0 || n >= 16 { return true; }
     return ((fx.recasts[f.as(usize)] >> n.as(u32)) & 1) != 0;
@@ -750,7 +753,7 @@ fn fx_load_type(fx: *mut FnEffects, e: *mut AstNode) -> string {
     return t;
 }
 
-let ET_ANY: u32 = 4294967295;
+pub let ET_ANY: u32 = 4294967295;
 
 // Adds type t to list `key` of fx.kept. (The loose summary records types, the address one asks.)
 fn fx_keep_type(fx: *mut FnEffects, key: usize, t: string) {
@@ -855,7 +858,7 @@ fn fx_call_stores(fx: *mut FnEffects, f: usize, to: usize, arg: *mut AstNode, n:
 
 // e if it is not a slice literal __Slice__T { ptr: &a + lo, len } (a lowered a[lo..hi]), else the
 // address it starts from: &a, or s.ptr for a slice of a slice.
-fn fx_slice_base(e: *mut AstNode) -> *mut AstNode {
+pub fn fx_slice_base(e: *mut AstNode) -> *mut AstNode {
     if e == (0).as(*mut AstNode) || e.tag != NODE_STRUCT_INIT || !starts_with(e.tok.slice, "__Slice__") { return e; }
     if e.left == (0).as(*mut AstNode) { return e; }
     let mut p: *mut AstNode = e.left.left;
@@ -1348,7 +1351,7 @@ fn fx_reached_by(fx: *mut FnEffects, f: usize, i: usize, e: *mut AstNode) {
 }
 
 // Whether function f (slot) may write, through its argument number i, to memory of type t it leads to.
-fn fx_writes_in(fx: *mut FnEffects, f: usize, i: usize, t: string) -> bool {
+pub fn fx_writes_in(fx: *mut FnEffects, f: usize, i: usize, t: string) -> bool {
     let first: u32 = fx.kept[(fx.cap * 2 + f) * 16 + i];
     if first == ET_ANY || first == 0 { return true; }
     let mut k: usize = first.as(usize);
@@ -1573,7 +1576,7 @@ fn fx_fill_names(fx: *mut FnEffects, f: *mut AstNode, n: usize, mode: usize) {
 }
 
 // The variable at the root of a place: out.head, *p, p[i], &mut kv -> out, p, p, kv.
-fn fx_root_name(e: *mut AstNode) -> string {
+pub fn fx_root_name(e: *mut AstNode) -> string {
     let mut cur: *mut AstNode = e;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_IDENT { return cur.tok.slice; }
@@ -1652,14 +1655,14 @@ fn fx_param_name(f: *mut AstNode, n: usize) -> string {
 }
 
 // Whether a value of type t can lead to an arena to allocate from.
-fn fx_has_arena(fx: *mut FnEffects, t: string) -> bool {
+pub fn fx_has_arena(fx: *mut FnEffects, t: string) -> bool {
     return type_contains_arena(fx.decls, fx.program, strip_ptr_type(t)) || fx_leads(fx, t, "Arena");
 }
 
 // The views/outs summary of function f (slot): for each parameter that can point to
 // memory, the names holding a view of it, and whether one is returned or stored through
 // another pointer parameter. True if the summary grew.
-fn fx_views(fx: *mut FnEffects, slot: usize, f: *mut AstNode, ret_ptr: bool) -> bool {
+pub fn fx_views(fx: *mut FnEffects, slot: usize, f: *mut AstNode, ret_ptr: bool) -> bool {
     let mut changed: bool = false;
     fx.scalar_count = 0;
     fx.ptr_count = 0;
@@ -1737,7 +1740,7 @@ fn get_arena_arg_name(arg: *mut AstNode) -> string {
 // affected argument is one of its own parameters. Returns true if the summary grew.
 // `ret_ptr` says the function returns something that can hold a pointer (not a scalar, not
 // void): then allocating from a parameter's arena makes the return value borrow from it.
-fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool, allow_ret_taint: bool, n: *mut AstNode) -> bool {
+pub fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: bool, allow_ret_taint: bool, n: *mut AstNode) -> bool {
     let mut changed: bool = false;
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
@@ -1887,7 +1890,7 @@ fn fx_is_fd_value(fx: *mut FnEffects, e: *mut AstNode, depth: usize) -> bool {
 // Arena a call result points into: arena_alloc(&mut a, n) directly, or any function whose
 
 // Appends slot `s` to `order` after every function it calls (depth first, post-order).
-fn callee_first_order(fx: *mut FnEffects, by_slot: []*mut AstNode, s: usize, seen: []bool, order: []usize, order_n: *mut usize) {
+pub fn callee_first_order(fx: *mut FnEffects, by_slot: []*mut AstNode, s: usize, seen: []bool, order: []usize, order_n: *mut usize) {
     if seen[s] { return; }
     seen[s] = true;
     callee_first_calls(fx, by_slot, by_slot[s].right, seen, order, order_n);
@@ -1909,7 +1912,7 @@ fn callee_first_calls(fx: *mut FnEffects, by_slot: []*mut AstNode, n: *mut AstNo
 }
 
 // Whether the summary of a function called under n changed at step `since` or later.
-fn callee_grown(fx: *mut FnEffects, n: *mut AstNode, grown: []u32, since: u32) -> bool {
+pub fn callee_grown(fx: *mut FnEffects, n: *mut AstNode, grown: []u32, since: u32) -> bool {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.tag == NODE_CALL {

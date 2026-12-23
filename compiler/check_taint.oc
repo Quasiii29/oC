@@ -1,10 +1,12 @@
 import "std/mem.oc";
 import "std/io.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
 import "compiler/cfg.oc";
 import "compiler/points.oc";
+import "compiler/lexer.oc";
 
 // -------------------------------------------------------------
 // CFG Dataflow Static Taint Checker (CWE-20 / CWE-78)
@@ -16,7 +18,7 @@ import "compiler/points.oc";
 // once on converged block entry states to report sinks and compute interprocedural summaries
 // (Phase 2).
 
-struct TaintSummary {
+pub struct TaintSummary {
     ret_cmd: u32,
     ret_path: u32,
     sink_cmd: u32,
@@ -45,7 +47,7 @@ struct TaintCtx {
     sum: TaintSummary,
 }
 
-fn taint_summary_empty() -> TaintSummary {
+pub fn taint_summary_empty() -> TaintSummary {
     return TaintSummary {
         ret_cmd: 0,
         ret_path: 0,
@@ -776,7 +778,7 @@ fn check_taint_cfg_in(
     return !ctx.has_error;
 }
 
-fn check_taint_cfg(
+pub fn check_taint_cfg(
     f: *mut AstNode,
     cfg: *Cfg,
     fx: *mut FnEffects,

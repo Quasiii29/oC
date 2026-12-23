@@ -3,6 +3,7 @@ import "std/fs.oc";
 import "std/mem.oc";
 import "compiler/parser.oc";
 import "compiler/codegen.oc";
+import "compiler/ast.oc";
 
 extern fn system(cmd: *u8) -> i32;
 

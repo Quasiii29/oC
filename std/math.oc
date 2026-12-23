@@ -4,8 +4,8 @@
 // Behaviour that deliberately differs is spelled out in the name (sat_* saturates, the
 // checksums wrap). min, max, clamp, abs and sign are generic; the rest name their type.
 
-extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
-extern fn sys_exit(code: i32);
+pub extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
+pub extern fn sys_exit(code: i32);
 
 // Stops the program for an argument outside a function's domain, e.g. ilog2_u64(0).
 fn math_domain_error(what: string) {
@@ -21,37 +21,37 @@ fn math_domain_error(what: string) {
 // Integer limits
 // ---------------------------------------------------------------------------------------
 
-let I8_MIN: i8 = -128;
-let I8_MAX: i8 = 127;
-let I16_MIN: i16 = -32768;
-let I16_MAX: i16 = 32767;
-let I32_MIN: i32 = -2147483648;
-let I32_MAX: i32 = 2147483647;
-let I64_MIN: i64 = -9223372036854775808;
-let I64_MAX: i64 = 9223372036854775807;
-let U8_MAX: u8 = 255;
-let U16_MAX: u16 = 65535;
-let U32_MAX: u32 = 4294967295;
-let U64_MAX: u64 = 18446744073709551615;
-let USIZE_MAX: usize = 18446744073709551615; // usize is 64 bits on every target oC supports
+pub let I8_MIN: i8 = -128;
+pub let I8_MAX: i8 = 127;
+pub let I16_MIN: i16 = -32768;
+pub let I16_MAX: i16 = 32767;
+pub let I32_MIN: i32 = -2147483648;
+pub let I32_MAX: i32 = 2147483647;
+pub let I64_MIN: i64 = -9223372036854775808;
+pub let I64_MAX: i64 = 9223372036854775807;
+pub let U8_MAX: u8 = 255;
+pub let U16_MAX: u16 = 65535;
+pub let U32_MAX: u32 = 4294967295;
+pub let U64_MAX: u64 = 18446744073709551615;
+pub let USIZE_MAX: usize = 18446744073709551615; // usize is 64 bits on every target oC supports
 
 // ---------------------------------------------------------------------------------------
 // min / max / clamp / abs / sign
 // ---------------------------------------------------------------------------------------
 
 // Generic versions; T is any number type (min, max, clamp also take f32 / f64).
-fn min<T>(a: T, b: T) -> T {
+pub fn min<T>(a: T, b: T) -> T {
     if a < b { return a; }
     return b;
 }
 
-fn max<T>(a: T, b: T) -> T {
+pub fn max<T>(a: T, b: T) -> T {
     if a > b { return a; }
     return b;
 }
 
 // x limited to [lo, hi]. lo must not exceed hi.
-fn clamp<T>(x: T, lo: T, hi: T) -> T {
+pub fn clamp<T>(x: T, lo: T, hi: T) -> T {
     if lo > hi { math_domain_error("clamp: lo > hi"); }
     if x < lo { return lo; }
     if x > hi { return hi; }
@@ -60,45 +60,45 @@ fn clamp<T>(x: T, lo: T, hi: T) -> T {
 
 // |x|. For a signed integer type the most negative value has no positive counterpart, so
 // abs of it panics with "integer overflow".
-fn abs<T>(x: T) -> T {
+pub fn abs<T>(x: T) -> T {
     if x < 0 { return -x; }
     return x;
 }
 
 // -1, 0 or 1.
-fn sign<T>(x: T) -> i32 {
+pub fn sign<T>(x: T) -> i32 {
     if x < 0 { return -1; }
     if x > 0 { return 1; }
     return 0;
 }
 
 // The per-type names that predate generics, kept for existing code.
-fn min_i32(a: i32, b: i32) -> i32 { return min<i32>(a, b); }
-fn max_i32(a: i32, b: i32) -> i32 { return max<i32>(a, b); }
-fn min_i64(a: i64, b: i64) -> i64 { return min<i64>(a, b); }
-fn max_i64(a: i64, b: i64) -> i64 { return max<i64>(a, b); }
-fn min_u32(a: u32, b: u32) -> u32 { return min<u32>(a, b); }
-fn max_u32(a: u32, b: u32) -> u32 { return max<u32>(a, b); }
-fn min_u64(a: u64, b: u64) -> u64 { return min<u64>(a, b); }
-fn max_u64(a: u64, b: u64) -> u64 { return max<u64>(a, b); }
-fn min_usize(a: usize, b: usize) -> usize { return min<usize>(a, b); }
-fn max_usize(a: usize, b: usize) -> usize { return max<usize>(a, b); }
-fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 { return clamp<i32>(x, lo, hi); }
-fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 { return clamp<i64>(x, lo, hi); }
-fn clamp_u32(x: u32, lo: u32, hi: u32) -> u32 { return clamp<u32>(x, lo, hi); }
-fn clamp_u64(x: u64, lo: u64, hi: u64) -> u64 { return clamp<u64>(x, lo, hi); }
-fn clamp_usize(x: usize, lo: usize, hi: usize) -> usize { return clamp<usize>(x, lo, hi); }
-fn abs_i32(x: i32) -> i32 { return abs<i32>(x); }
-fn abs_i64(x: i64) -> i64 { return abs<i64>(x); }
-fn sign_i32(x: i32) -> i32 { return sign<i32>(x); }
-fn sign_i64(x: i64) -> i32 { return sign<i64>(x); }
+pub fn min_i32(a: i32, b: i32) -> i32 { return min<i32>(a, b); }
+pub fn max_i32(a: i32, b: i32) -> i32 { return max<i32>(a, b); }
+pub fn min_i64(a: i64, b: i64) -> i64 { return min<i64>(a, b); }
+pub fn max_i64(a: i64, b: i64) -> i64 { return max<i64>(a, b); }
+pub fn min_u32(a: u32, b: u32) -> u32 { return min<u32>(a, b); }
+pub fn max_u32(a: u32, b: u32) -> u32 { return max<u32>(a, b); }
+pub fn min_u64(a: u64, b: u64) -> u64 { return min<u64>(a, b); }
+pub fn max_u64(a: u64, b: u64) -> u64 { return max<u64>(a, b); }
+pub fn min_usize(a: usize, b: usize) -> usize { return min<usize>(a, b); }
+pub fn max_usize(a: usize, b: usize) -> usize { return max<usize>(a, b); }
+pub fn clamp_i32(x: i32, lo: i32, hi: i32) -> i32 { return clamp<i32>(x, lo, hi); }
+pub fn clamp_i64(x: i64, lo: i64, hi: i64) -> i64 { return clamp<i64>(x, lo, hi); }
+pub fn clamp_u32(x: u32, lo: u32, hi: u32) -> u32 { return clamp<u32>(x, lo, hi); }
+pub fn clamp_u64(x: u64, lo: u64, hi: u64) -> u64 { return clamp<u64>(x, lo, hi); }
+pub fn clamp_usize(x: usize, lo: usize, hi: usize) -> usize { return clamp<usize>(x, lo, hi); }
+pub fn abs_i32(x: i32) -> i32 { return abs<i32>(x); }
+pub fn abs_i64(x: i64) -> i64 { return abs<i64>(x); }
+pub fn sign_i32(x: i32) -> i32 { return sign<i32>(x); }
+pub fn sign_i64(x: i64) -> i32 { return sign<i64>(x); }
 
 // ---------------------------------------------------------------------------------------
 // Number theory and powers
 // ---------------------------------------------------------------------------------------
 
 // Greatest common divisor (Euclid). gcd_u64(0, 0) is 0.
-fn gcd_u64(a: u64, b: u64) -> u64 {
+pub fn gcd_u64(a: u64, b: u64) -> u64 {
     let mut x: u64 = a;
     let mut y: u64 = b;
     while y != 0 {
@@ -110,14 +110,14 @@ fn gcd_u64(a: u64, b: u64) -> u64 {
 }
 
 // Least common multiple; panics if it does not fit in u64. lcm_u64(0, n) is 0.
-fn lcm_u64(a: u64, b: u64) -> u64 {
+pub fn lcm_u64(a: u64, b: u64) -> u64 {
     if a == 0 { return 0; }
     if b == 0 { return 0; }
     return (a / gcd_u64(a, b)) * b;
 }
 
 // base^exp by squaring; panics on overflow. pow_u64(0, 0) is 1.
-fn pow_u64(base: u64, exp: u64) -> u64 {
+pub fn pow_u64(base: u64, exp: u64) -> u64 {
     let mut result: u64 = 1;
     let mut b: u64 = base;
     let mut e: u64 = exp;
@@ -134,13 +134,13 @@ fn pow_u64(base: u64, exp: u64) -> u64 {
 }
 
 // (a + b) mod m for a, b < m, without the sum overflowing.
-fn add_mod_u64(a: u64, b: u64, m: u64) -> u64 {
+pub fn add_mod_u64(a: u64, b: u64, m: u64) -> u64 {
     if a >= m - b { return a - (m - b); }
     return a + b;
 }
 
 // (a * b) mod m for any u64 operands (double-and-add, no 128-bit product needed).
-fn mul_mod_u64(a: u64, b: u64, m: u64) -> u64 {
+pub fn mul_mod_u64(a: u64, b: u64, m: u64) -> u64 {
     let mut x: u64 = a % m;
     let mut y: u64 = b % m;
     let mut result: u64 = 0;
@@ -155,7 +155,7 @@ fn mul_mod_u64(a: u64, b: u64, m: u64) -> u64 {
 }
 
 // base^exp mod m. Never overflows; m == 0 panics (division by zero).
-fn pow_mod_u64(base: u64, exp: u64, m: u64) -> u64 {
+pub fn pow_mod_u64(base: u64, exp: u64, m: u64) -> u64 {
     let mut result: u64 = 1 % m;
     let mut b: u64 = base % m;
     let mut e: u64 = exp;
@@ -170,7 +170,7 @@ fn pow_mod_u64(base: u64, exp: u64, m: u64) -> u64 {
 }
 
 // floor(sqrt(n)), exact for every u64 (bit-by-bit method, no rounding involved).
-fn isqrt_u64(n: u64) -> u64 {
+pub fn isqrt_u64(n: u64) -> u64 {
     let mut x: u64 = n;
     let mut result: u64 = 0;
     let mut bit: u64 = 4611686018427387904; // 2^62, the highest power of four in u64
@@ -190,7 +190,7 @@ fn isqrt_u64(n: u64) -> u64 {
 }
 
 // floor(log2(n)); panics for n == 0.
-fn ilog2_u64(n: u64) -> u32 {
+pub fn ilog2_u64(n: u64) -> u32 {
     if n == 0 { math_domain_error("ilog2_u64(0)"); }
     let mut x: u64 = n;
     let mut result: u32 = 0;
@@ -201,13 +201,13 @@ fn ilog2_u64(n: u64) -> u32 {
     return result;
 }
 
-fn is_pow2_u64(n: u64) -> bool {
+pub fn is_pow2_u64(n: u64) -> bool {
     if n == 0 { return false; }
     return (n & (n - 1)) == 0;
 }
 
 // Smallest power of two >= n; panics if that is 2^64. next_pow2_u64(0) is 1.
-fn next_pow2_u64(n: u64) -> u64 {
+pub fn next_pow2_u64(n: u64) -> u64 {
     let mut p: u64 = 1;
     while p < n {
         p = p * 2;
@@ -216,7 +216,7 @@ fn next_pow2_u64(n: u64) -> u64 {
 }
 
 // ceil(a / b); panics for b == 0.
-fn div_ceil_u64(a: u64, b: u64) -> u64 {
+pub fn div_ceil_u64(a: u64, b: u64) -> u64 {
     let q: u64 = a / b;
     if (a % b) != 0 { return q + 1; }
     return q;
@@ -224,13 +224,13 @@ fn div_ceil_u64(a: u64, b: u64) -> u64 {
 
 // Rounds addr up / down to a multiple of alignment (any alignment > 0, not only powers of
 // two). align_up panics if the result does not fit.
-fn align_up(addr: usize, alignment: usize) -> usize {
+pub fn align_up(addr: usize, alignment: usize) -> usize {
     let rem: usize = addr % alignment;
     if rem == 0 { return addr; }
     return addr + (alignment - rem);
 }
 
-fn align_down(addr: usize, alignment: usize) -> usize {
+pub fn align_down(addr: usize, alignment: usize) -> usize {
     return addr - (addr % alignment);
 }
 
@@ -239,7 +239,7 @@ fn align_down(addr: usize, alignment: usize) -> usize {
 // ---------------------------------------------------------------------------------------
 
 // Number of set bits.
-fn popcount_u64(x: u64) -> u32 {
+pub fn popcount_u64(x: u64) -> u32 {
     let mut v: u64 = x;
     let mut count: u32 = 0;
     while v != 0 {
@@ -250,7 +250,7 @@ fn popcount_u64(x: u64) -> u32 {
 }
 
 // Leading / trailing zero bits; 64 for x == 0.
-fn clz_u64(x: u64) -> u32 {
+pub fn clz_u64(x: u64) -> u32 {
     if x == 0 { return 64; }
     let mut v: u64 = x;
     let mut count: u32 = 0;
@@ -261,7 +261,7 @@ fn clz_u64(x: u64) -> u32 {
     return count;
 }
 
-fn ctz_u64(x: u64) -> u32 {
+pub fn ctz_u64(x: u64) -> u32 {
     if x == 0 { return 64; }
     let mut v: u64 = x;
     let mut count: u32 = 0;
@@ -273,26 +273,26 @@ fn ctz_u64(x: u64) -> u32 {
 }
 
 // Rotations; the count is taken modulo the width.
-fn rotl_u64(x: u64, n: u32) -> u64 {
+pub fn rotl_u64(x: u64, n: u32) -> u64 {
     let k: u32 = n % 64;
     if k == 0 { return x; }
     return (x << k) | (x >> (64 - k));
 }
 
-fn rotr_u64(x: u64, n: u32) -> u64 {
+pub fn rotr_u64(x: u64, n: u32) -> u64 {
     let k: u32 = n % 64;
     if k == 0 { return x; }
     return (x >> k) | (x << (64 - k));
 }
 
-fn rotl_u32(x: u32, n: u32) -> u32 {
+pub fn rotl_u32(x: u32, n: u32) -> u32 {
     let k: u32 = n % 32;
     let v: u64 = x.as(u64);
     if k == 0 { return x; }
     return (((v << k) | (v >> (32 - k))) & 0xffffffff).as(u32);
 }
 
-fn rotr_u32(x: u32, n: u32) -> u32 {
+pub fn rotr_u32(x: u32, n: u32) -> u32 {
     let k: u32 = n % 32;
     let v: u64 = x.as(u64);
     if k == 0 { return x; }
@@ -300,43 +300,43 @@ fn rotr_u32(x: u32, n: u32) -> u32 {
 }
 
 // Byte order reversal.
-fn bswap16(x: u16) -> u16 {
+pub fn bswap16(x: u16) -> u16 {
     let v: u32 = x.as(u32);
     return (((v & 0xff) << 8) | (v >> 8)).as(u16);
 }
 
-fn bswap32(x: u32) -> u32 {
+pub fn bswap32(x: u32) -> u32 {
     let v: u64 = x.as(u64);
     let r: u64 = ((v & 0xff) << 24) | ((v & 0xff00) << 8) | ((v >> 8) & 0xff00) | (v >> 24);
     return r.as(u32);
 }
 
-fn bswap64(x: u64) -> u64 {
+pub fn bswap64(x: u64) -> u64 {
     let lo: u64 = bswap32((x & 0xffffffff).as(u32)).as(u64);
     let hi: u64 = bswap32((x >> 32).as(u32)).as(u64);
     return (lo << 32) | hi;
 }
 
 // Single bits; bit 0 is the least significant. n must be below 64.
-fn bit_get(x: u64, n: u32) -> bool {
+pub fn bit_get(x: u64, n: u32) -> bool {
     if n >= 64 { math_domain_error("bit_get: bit index >= 64"); }
     return ((x >> n) & 1) == 1;
 }
 
-fn bit_set(x: u64, n: u32) -> u64 {
+pub fn bit_set(x: u64, n: u32) -> u64 {
     if n >= 64 { math_domain_error("bit_set: bit index >= 64"); }
     let one: u64 = 1;
     return x | (one << n);
 }
 
-fn bit_clear(x: u64, n: u32) -> u64 {
+pub fn bit_clear(x: u64, n: u32) -> u64 {
     if n >= 64 { math_domain_error("bit_clear: bit index >= 64"); }
     let one: u64 = 1;
     return x & ~(one << n);
 }
 
 // The `width` bits of x starting at bit `lo`, moved down to bit 0. lo + width must be <= 64.
-fn bits_extract(x: u64, lo: u32, width: u32) -> u64 {
+pub fn bits_extract(x: u64, lo: u32, width: u32) -> u64 {
     if lo + width > 64 { math_domain_error("bits_extract: lo + width > 64"); }
     if width == 0 { return 0; }
     if width == 64 { return x; }
@@ -348,21 +348,21 @@ fn bits_extract(x: u64, lo: u32, width: u32) -> u64 {
 // Saturating arithmetic: the result is clipped to the type's range instead of panicking.
 // ---------------------------------------------------------------------------------------
 
-fn sat_add_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) + b.as(i64), -32768, 32767).as(i16); }
-fn sat_sub_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) - b.as(i64), -32768, 32767).as(i16); }
-fn sat_mul_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) * b.as(i64), -32768, 32767).as(i16); }
+pub fn sat_add_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) + b.as(i64), -32768, 32767).as(i16); }
+pub fn sat_sub_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) - b.as(i64), -32768, 32767).as(i16); }
+pub fn sat_mul_i16(a: i16, b: i16) -> i16 { return clamp_i64(a.as(i64) * b.as(i64), -32768, 32767).as(i16); }
 
-fn sat_add_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) + b.as(i64), -2147483648, 2147483647).as(i32); }
-fn sat_sub_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) - b.as(i64), -2147483648, 2147483647).as(i32); }
-fn sat_mul_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) * b.as(i64), -2147483648, 2147483647).as(i32); }
+pub fn sat_add_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) + b.as(i64), -2147483648, 2147483647).as(i32); }
+pub fn sat_sub_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) - b.as(i64), -2147483648, 2147483647).as(i32); }
+pub fn sat_mul_i32(a: i32, b: i32) -> i32 { return clamp_i64(a.as(i64) * b.as(i64), -2147483648, 2147483647).as(i32); }
 
-fn sat_add_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) + b.as(i64), 0, 255).as(u8); }
-fn sat_sub_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) - b.as(i64), 0, 255).as(u8); }
-fn sat_mul_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) * b.as(i64), 0, 255).as(u8); }
+pub fn sat_add_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) + b.as(i64), 0, 255).as(u8); }
+pub fn sat_sub_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) - b.as(i64), 0, 255).as(u8); }
+pub fn sat_mul_u8(a: u8, b: u8) -> u8 { return clamp_i64(a.as(i64) * b.as(i64), 0, 255).as(u8); }
 
-fn sat_add_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) + b.as(i64), 0, 65535).as(u16); }
-fn sat_sub_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) - b.as(i64), 0, 65535).as(u16); }
-fn sat_mul_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) * b.as(i64), 0, 65535).as(u16); }
+pub fn sat_add_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) + b.as(i64), 0, 65535).as(u16); }
+pub fn sat_sub_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) - b.as(i64), 0, 65535).as(u16); }
+pub fn sat_mul_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) * b.as(i64), 0, 65535).as(u16); }
 
 // ---------------------------------------------------------------------------------------
 // Fixed point. Q15 is an i16 holding value * 2^15, so it covers [-1, 1) in steps of
@@ -371,22 +371,22 @@ fn sat_mul_u16(a: u16, b: u16) -> u16 { return clamp_i64(a.as(i64) * b.as(i64), 
 // ---------------------------------------------------------------------------------------
 
 // Raw conversions: saturate a wider intermediate into Q15, and widen a Q15 value.
-fn q15_from_i32(x: i32) -> i16 { return clamp_i64(x.as(i64), -32768, 32767).as(i16); }
-fn q15_to_i32(q: i16) -> i32 { return q.as(i32); }
+pub fn q15_from_i32(x: i32) -> i16 { return clamp_i64(x.as(i64), -32768, 32767).as(i16); }
+pub fn q15_to_i32(q: i16) -> i32 { return q.as(i32); }
 
-fn q15_add(a: i16, b: i16) -> i16 { return sat_add_i16(a, b); }
+pub fn q15_add(a: i16, b: i16) -> i16 { return sat_add_i16(a, b); }
 
 // Product, truncated toward minus infinity.
-fn q15_mul(a: i16, b: i16) -> i16 {
+pub fn q15_mul(a: i16, b: i16) -> i16 {
     return clamp_i64((a.as(i64) * b.as(i64)) >> 15, -32768, 32767).as(i16);
 }
 
 // Product, rounded to nearest (adds half an output step before the shift).
-fn q15_mul_round(a: i16, b: i16) -> i16 {
+pub fn q15_mul_round(a: i16, b: i16) -> i16 {
     return clamp_i64(((a.as(i64) * b.as(i64)) + 16384) >> 15, -32768, 32767).as(i16);
 }
 
-fn q31_mul(a: i32, b: i32) -> i32 {
+pub fn q31_mul(a: i32, b: i32) -> i32 {
     return clamp_i64((a.as(i64) * b.as(i64)) >> 31, -2147483648, 2147483647).as(i32);
 }
 
@@ -462,8 +462,8 @@ fn cordic_q15(angle: u16, want_cos: bool) -> i16 {
     return clamp_i64((v + 16384) >> 15, -32768, 32767).as(i16);
 }
 
-fn sin_q15(angle: u16) -> i16 { return cordic_q15(angle, false); }
-fn cos_q15(angle: u16) -> i16 { return cordic_q15(angle, true); }
+pub fn sin_q15(angle: u16) -> i16 { return cordic_q15(angle, false); }
+pub fn cos_q15(angle: u16) -> i16 { return cordic_q15(angle, true); }
 
 // ---------------------------------------------------------------------------------------
 // Checksums and hashes (modular arithmetic by design).
@@ -471,7 +471,7 @@ fn cos_q15(angle: u16) -> i16 { return cordic_q15(angle, true); }
 
 // CRC-16/CCITT-FALSE: polynomial 0x1021, initial value 0xFFFF, no reflection.
 // crc16_ccitt("123456789") == 0x29B1.
-fn crc16_ccitt(data: string) -> u16 {
+pub fn crc16_ccitt(data: string) -> u16 {
     let mut crc: u32 = 0xffff;
     let mut i: usize = 0;
     while i < data.len {
@@ -492,7 +492,7 @@ fn crc16_ccitt(data: string) -> u16 {
 
 // CRC-32 (IEEE 802.3, as used by zip and PNG): reflected polynomial 0xEDB88320.
 // crc32("123456789") == 0xCBF43926.
-fn crc32(data: string) -> u32 {
+pub fn crc32(data: string) -> u32 {
     let mut crc: u32 = 0xffffffff;
     let mut i: usize = 0;
     while i < data.len {
@@ -512,7 +512,7 @@ fn crc32(data: string) -> u32 {
 }
 
 // FNV-1a, 64-bit.
-fn fnv1a_64(data: string) -> u64 {
+pub fn fnv1a_64(data: string) -> u64 {
     let mut hash: u64 = 14695981039346656037;
     let mut i: usize = 0;
     while i < data.len {
@@ -532,43 +532,43 @@ fn fnv1a_64(data: string) -> u64 {
 // nothing here panics, and NaN or infinity in gives NaN or infinity out.
 // ---------------------------------------------------------------------------------------
 
-let PI: f64 = 3.141592653589793;
-let TAU: f64 = 6.283185307179586;
-let E: f64 = 2.718281828459045;
-let SQRT2: f64 = 1.4142135623730951;
-let LN2: f64 = 0.6931471805599453;
+pub let PI: f64 = 3.141592653589793;
+pub let TAU: f64 = 6.283185307179586;
+pub let E: f64 = 2.718281828459045;
+pub let SQRT2: f64 = 1.4142135623730951;
+pub let LN2: f64 = 0.6931471805599453;
 
 // Classification. NaN is the only value that is not <= itself.
-fn is_nan(x: f64) -> bool { return !(x <= x); }
+pub fn is_nan(x: f64) -> bool { return !(x <= x); }
 
-fn is_inf(x: f64) -> bool {
+pub fn is_inf(x: f64) -> bool {
     if x > 1.7976931348623157e308 { return true; }
     return x < -1.7976931348623157e308;
 }
 
-fn is_finite(x: f64) -> bool {
+pub fn is_finite(x: f64) -> bool {
     if x > 1.7976931348623157e308 { return false; }
     return x >= -1.7976931348623157e308; // false for NaN as well
 }
 
 // |a - b| <= eps: the way to compare floats, since == is not allowed on them.
-fn approx_eq(a: f64, b: f64, eps: f64) -> bool {
+pub fn approx_eq(a: f64, b: f64, eps: f64) -> bool {
     return fabs_f64(a - b) <= eps;
 }
 
-fn fabs_f64(x: f64) -> f64 {
+pub fn fabs_f64(x: f64) -> f64 {
     if x < 0.0 { return -x; }
     return x;
 }
 
-fn fmin_f64(a: f64, b: f64) -> f64 {
+pub fn fmin_f64(a: f64, b: f64) -> f64 {
     if is_nan(a) { return b; }
     if is_nan(b) { return a; }
     if a < b { return a; }
     return b;
 }
 
-fn fmax_f64(a: f64, b: f64) -> f64 {
+pub fn fmax_f64(a: f64, b: f64) -> f64 {
     if is_nan(a) { return b; }
     if is_nan(b) { return a; }
     if a > b { return a; }
@@ -576,7 +576,7 @@ fn fmax_f64(a: f64, b: f64) -> f64 {
 }
 
 // Magnitude of x with the sign of y. A negative zero y counts as positive.
-fn copysign_f64(x: f64, y: f64) -> f64 {
+pub fn copysign_f64(x: f64, y: f64) -> f64 {
     let mag: f64 = fabs_f64(x);
     if y < 0.0 { return -mag; }
     return mag;
@@ -584,27 +584,27 @@ fn copysign_f64(x: f64, y: f64) -> f64 {
 
 // Rounding to an integral value. From 2^52 up every double is already integral, and the
 // comparison is false for NaN, so those (and infinities) are returned unchanged.
-fn trunc_f64(x: f64) -> f64 {
+pub fn trunc_f64(x: f64) -> f64 {
     if fabs_f64(x) < 4503599627370496.0 {
         return x.as(i64).as(f64);
     }
     return x;
 }
 
-fn floor_f64(x: f64) -> f64 {
+pub fn floor_f64(x: f64) -> f64 {
     let t: f64 = trunc_f64(x);
     if t > x { return t - 1.0; }
     return t;
 }
 
-fn ceil_f64(x: f64) -> f64 {
+pub fn ceil_f64(x: f64) -> f64 {
     let t: f64 = trunc_f64(x);
     if t < x { return t + 1.0; }
     return t;
 }
 
 // Nearest integer, halves away from zero.
-fn round_f64(x: f64) -> f64 {
+pub fn round_f64(x: f64) -> f64 {
     let t: f64 = trunc_f64(x);
     let d: f64 = x - t;
     if d >= 0.5 { return t + 1.0; }
@@ -613,7 +613,7 @@ fn round_f64(x: f64) -> f64 {
 }
 
 // 2^n for |n| <= 1023, exact.
-fn pow2_f64(n: i64) -> f64 {
+pub fn pow2_f64(n: i64) -> f64 {
     let mut p: f64 = 1.0;
     let mut b: f64 = 2.0;
     let mut k: i64 = n;
@@ -685,11 +685,11 @@ fn sincos_f64(x: f64, shift: i64) -> f64 {
     return -kcos_f64(y0, y1);
 }
 
-fn sin_f64(x: f64) -> f64 { return sincos_f64(x, 0); }
-fn cos_f64(x: f64) -> f64 { return sincos_f64(x, 1); }
-fn tan_f64(x: f64) -> f64 { return sin_f64(x) / cos_f64(x); }
+pub fn sin_f64(x: f64) -> f64 { return sincos_f64(x, 0); }
+pub fn cos_f64(x: f64) -> f64 { return sincos_f64(x, 1); }
+pub fn tan_f64(x: f64) -> f64 { return sin_f64(x) / cos_f64(x); }
 
-fn atan_f64(x: f64) -> f64 {
+pub fn atan_f64(x: f64) -> f64 {
     if is_nan(x) { return x; }
     let ax: f64 = fabs_f64(x);
     let mut hi: f64 = 0.0;
@@ -732,7 +732,7 @@ fn atan_f64(x: f64) -> f64 {
 }
 
 // Angle of the point (x, y), in (-pi, pi].
-fn atan2_f64(y: f64, x: f64) -> f64 {
+pub fn atan2_f64(y: f64, x: f64) -> f64 {
     if is_nan(x) { return x; }
     if is_nan(y) { return y; }
     let mut x_zero: bool = false;
@@ -773,7 +773,7 @@ fn atan2_f64(y: f64, x: f64) -> f64 {
     return 3.141592653589793 - (z - 1.2246467991473532e-16);
 }
 
-fn exp_f64(x: f64) -> f64 {
+pub fn exp_f64(x: f64) -> f64 {
     if is_nan(x) { return x; }
     if x > 709.782712893384 { return 1.0e300 * 1.0e300; } // overflow: +inf
     if x < -745.1332191019411 { return 0.0; }
@@ -802,7 +802,7 @@ fn exp_f64(x: f64) -> f64 {
 }
 
 // Natural logarithm. log of a negative number is NaN; log of zero is -inf.
-fn log_f64(x: f64) -> f64 {
+pub fn log_f64(x: f64) -> f64 {
     if is_nan(x) { return x; }
     if x < 0.0 { return 0.0 / 0.0; }
     if x <= 0.0 { return -1.0 / 0.0; }
@@ -845,7 +845,7 @@ fn log_f64(x: f64) -> f64 {
     return ((((s * (hfsq + (t2 + t1))) + (dk * 1.90821492927058770002e-10)) - hfsq) + f) + (dk * 6.93147180369123816490e-01);
 }
 
-fn log10_f64(x: f64) -> f64 {
+pub fn log10_f64(x: f64) -> f64 {
     return log_f64(x) * 0.4342944819032518; // 1 / ln(10)
 }
 
@@ -868,7 +868,7 @@ fn powi_f64(x: f64, n: i64) -> f64 {
 // is exact whenever the result is (2^10 is exactly 1024). Other exponents use
 // exp(y * log(x)), accurate to about 1e-13 relative. A negative base with a non-integer
 // exponent gives NaN; anything to the power 0 is 1.
-fn pow_f64(x: f64, y: f64) -> f64 {
+pub fn pow_f64(x: f64, y: f64) -> f64 {
     let mut y_zero: bool = false;
     if y >= 0.0 { y_zero = y <= 0.0; }
     if y_zero { return 1.0; }
@@ -899,7 +899,7 @@ fn pow_f64(x: f64, y: f64) -> f64 {
 }
 
 // sqrt(x^2 + y^2) without overflowing when x or y is large.
-fn hypot_f64(x: f64, y: f64) -> f64 {
+pub fn hypot_f64(x: f64, y: f64) -> f64 {
     let ax: f64 = fabs_f64(x);
     let ay: f64 = fabs_f64(y);
     if is_inf(ax) { return ax; }

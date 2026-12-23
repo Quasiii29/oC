@@ -59,7 +59,7 @@ fn __fb_sub(a: []u32, b: []u32) {
 }
 
 // Safety: text must point to a valid NUL-terminated decimal float string.
-unsafe fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
+pub unsafe fn __fb_parse_ieee(text: *u8, single: bool) -> u64 {
     let mut i: usize = 0;
     let mut neg: bool = false;
     let mut c0: u8 = 0;

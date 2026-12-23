@@ -4,40 +4,40 @@ import "mem.oc";
 // the C backend preamble translates them to the host's native flags (macOS, BSD, Windows).
 let OC_PROT_READ: i32 = 1;
 let OC_PROT_WRITE: i32 = 2;
-let OC_PROT_RW: i32 = 3;
-let OC_MAP_PRIVATE_ANON: i32 = 34;
+pub let OC_PROT_RW: i32 = 3;
+pub let OC_MAP_PRIVATE_ANON: i32 = 34;
 
 let OC_O_RDONLY: i32 = 0;
-let OC_O_SAFE_READ: i32 = 655360;
-let OC_O_SAFE_WRITE_TRUNC: i32 = 655937;
+pub let OC_O_SAFE_READ: i32 = 655360;
+pub let OC_O_SAFE_WRITE_TRUNC: i32 = 655937;
 
-let OC_MODE_FILE: u32 = 420;
-let OC_MODE_EXEC: u32 = 493;
+pub let OC_MODE_FILE: u32 = 420;
+pub let OC_MODE_EXEC: u32 = 493;
 
-let OC_AF_INET: i32 = 2;
-let OC_SOCK_STREAM: i32 = 1;
+pub let OC_AF_INET: i32 = 2;
+pub let OC_SOCK_STREAM: i32 = 1;
 
 // Target identifiers (occ --target) and the value of sys_host_target(): the platform the running
 // binary was built for. OC_TARGET_OTHER is a POSIX host with no named target (BSD, linux-aarch64).
-let OC_TARGET_OTHER: i32 = 0;
-let OC_TARGET_LINUX_X86_64: i32 = 1;
-let OC_TARGET_WINDOWS_X86_64: i32 = 2;
-let OC_TARGET_MACOS_X86_64: i32 = 3;
-let OC_TARGET_MACOS_AARCH64: i32 = 4;
+pub let OC_TARGET_OTHER: i32 = 0;
+pub let OC_TARGET_LINUX_X86_64: i32 = 1;
+pub let OC_TARGET_WINDOWS_X86_64: i32 = 2;
+pub let OC_TARGET_MACOS_X86_64: i32 = 3;
+pub let OC_TARGET_MACOS_AARCH64: i32 = 4;
 
-extern fn sys_host_target() -> i32;
+pub extern fn sys_host_target() -> i32;
 extern fn sys_argc() -> i32;
 extern fn sys_argv(idx: i32) -> *u8;
 extern fn __oc_getenv(name: *u8) -> *u8; // getenv, under a name that no program defines
 
-fn arg_count() -> usize {
+pub fn arg_count() -> usize {
     let mut n: i32 = 0;
     unsafe { n = sys_argc(); } // runtime argc syscall/accessor
     if n <= 0 { return 0; }
     return n.as(usize);
 }
 
-fn arg_at(idx: usize) -> string {
+pub fn arg_at(idx: usize) -> string {
     if idx >= arg_count() { return ""; }
     let mut p: *u8 = (0).as(*u8);
     let mut n: usize = 0;
@@ -51,7 +51,7 @@ fn arg_at(idx: usize) -> string {
     }
 }
 
-fn args_slice(arena: *mut Arena) -> []string!MemError {
+pub fn args_slice(arena: *mut Arena) -> []string!MemError {
     let count: usize = arg_count();
     let out: []string = try arena_try_slice<string>(arena, count);
     let mut i: usize = 0;
@@ -62,7 +62,7 @@ fn args_slice(arena: *mut Arena) -> []string!MemError {
     return Ok(out);
 }
 
-fn env_get(arena: *mut Arena, key: string) -> string {
+pub fn env_get(arena: *mut Arena, key: string) -> string {
     if key.len == 0 { return ""; }
     if key.len >= 4096 { return ""; }
     let mut kbuf: [4096]u8 = [0];

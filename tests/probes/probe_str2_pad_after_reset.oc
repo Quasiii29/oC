@@ -1,6 +1,7 @@
 // pad_left returns s itself when it is already wide enough, so the result also borrows
 // s's arena (#79).
 import "std/str.oc";
+import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);

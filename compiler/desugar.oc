@@ -4,6 +4,8 @@ import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/typecheck.oc";
 import "compiler/validate.oc";
+import "compiler/generics.oc";
+import "compiler/lexer.oc";
 
 // -------------------------------------------------------------
 // Error unions, enums and match (desugar_errors)
@@ -58,7 +60,7 @@ fn dz_enum(e: *mut Errs, name: string) -> *mut AstNode {
 
 // x.as(E) keeps its type E, but checks that the value is one of E's variants. In a generic, .as(T)
 // is one only once T is known (gx_fill).
-fn enum_cast_check(a: *mut Arena, x: *mut AstNode, en: *mut AstNode) {
+pub fn enum_cast_check(a: *mut Arena, x: *mut AstNode, en: *mut AstNode) {
     if x.left == (0).as(*mut AstNode) || (x.left.tag == NODE_CALL && str_eq(x.left.tok.slice, "__oc_enum")) { return; }
     let mut count: u64 = 0;
     let mut v: *mut AstNode = en.left;
@@ -1469,7 +1471,7 @@ fn dz_type(e: *mut Errs, t: string) -> string {
 }
 
 // Type text with every enum name -> u32.
-fn enum_to_u32(a: *mut Arena, ix: DeclIndex, root: *mut AstNode, t: string) -> string {
+pub fn enum_to_u32(a: *mut Arena, ix: DeclIndex, root: *mut AstNode, t: string) -> string {
     let mut sb: StrBuf = strbuf_init(a, t.len + 24);
     let mut i: usize = 0;
     while i < t.len {
@@ -1497,7 +1499,7 @@ fn enum_to_u32(a: *mut Arena, ix: DeclIndex, root: *mut AstNode, t: string) -> s
 // generic instance such as __Slice__i64 is appended after its first use, but both backends lay
 // a struct out, and C defines it, from the ones before it (#125). The other declarations keep
 // their places; the structs take the places structs had.
-fn order_structs(root: *mut AstNode, arena: *mut Arena) {
+pub fn order_structs(root: *mut AstNode, arena: *mut Arena) {
     let mut total: usize = 0;
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -1868,7 +1870,7 @@ fn dz_find_fn(e: *mut Errs, name: string) -> *mut AstNode {
 }
 
 // A fixed-size array type "[N]T" (not a slice "[]T").
-fn dz_is_array_type(t: string) -> bool {
+pub fn dz_is_array_type(t: string) -> bool {
     if t.len < 3 { return false; }
     if t[0] != 91 { return false; }
     return t[1] != 93;
@@ -2013,7 +2015,7 @@ fn dz_fn(e: *mut Errs, f: *mut AstNode) {
     df_expand_fn(e, f);
 }
 
-fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
+pub fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
     let mut e: Errs = Errs {
         enums: (0).as(*mut AstNode),
         arena: arena,

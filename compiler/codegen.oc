@@ -1,12 +1,15 @@
 import "std/mem.oc";
 import "std/fs.oc";
+import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/ast.oc";
+import "compiler/lexer.oc";
+import "compiler/typecheck.oc";
 
 extern fn sys_mmap(addr: usize, len: usize, prot: i32, flags: i32, fd: i32, off: usize) -> *mut void;
 extern fn sys_munmap(addr: *mut void, len: usize) -> i32;
 
-struct CodeBuffer {
+pub struct CodeBuffer {
     buffer: MutBytes,
     len: usize,
     capacity: usize,
@@ -50,7 +53,7 @@ fn buf_map(capacity: usize) -> MutBytes {
 }
 
 // A buffer that starts with room for `capacity` bytes and doubles when it is full.
-fn buf_init(capacity: usize) -> CodeBuffer {
+pub fn buf_init(capacity: usize) -> CodeBuffer {
     return CodeBuffer {
         buffer: buf_map(capacity),
         len: 0,
@@ -93,7 +96,7 @@ fn buf_grow(buf: *mut CodeBuffer) -> bool {
     return true;
 }
 
-fn buf_append_u8(buf: *mut CodeBuffer, byte: u8) {
+pub fn buf_append_u8(buf: *mut CodeBuffer, byte: u8) {
     if buf.len >= buf.capacity {
         if !buf_grow(buf) {
             buf.overflow = true;
@@ -104,7 +107,7 @@ fn buf_append_u8(buf: *mut CodeBuffer, byte: u8) {
     buf.len = buf.len + 1;
 }
 
-fn buf_append(buf: *mut CodeBuffer, text: string) {
+pub fn buf_append(buf: *mut CodeBuffer, text: string) {
     let mut i: usize = 0;
     while i < text.len {
         buf_append_u8(buf, text[i]);
@@ -112,7 +115,7 @@ fn buf_append(buf: *mut CodeBuffer, text: string) {
     }
 }
 
-fn buf_append_u32(buf: *mut CodeBuffer, v: u32) {
+pub fn buf_append_u32(buf: *mut CodeBuffer, v: u32) {
     let mut digits: [10]u8 = [0];
     let mut n: usize = 0;
     let mut x: u32 = v;
@@ -130,7 +133,7 @@ fn buf_append_u32(buf: *mut CodeBuffer, v: u32) {
 
 // Appends "file:line:col" for a token (see SourceMap in ast.oc). With `c_escape` the file
 // name is escaped for a C string literal (Windows paths contain backslashes).
-fn buf_append_src_loc(buf: *mut CodeBuffer, m: *SourceMap, tok: Token, c_escape: bool) {
+pub fn buf_append_src_loc(buf: *mut CodeBuffer, m: *SourceMap, tok: Token, c_escape: bool) {
     let f: i32 = srcmap_file(m, tok.line);
     if f >= 0 {
         let path: string = m.path[f.as(usize)];
@@ -163,7 +166,7 @@ fn cg_fchk_close(out: *mut CodeBuffer, tok: Token) {
 // function, struct or constant the program defines keeps its oC name in C (#132, #190): `kill`,
 // `stat` or `index` would clash. Each becomes name__oc, wherever the generated C names it. main
 // keeps its name, and so does std: the C runtime provides some of its functions by name.
-fn cg_top_index(root: *mut AstNode, m: *SourceMap, a: *mut Arena) -> DeclIndex {
+pub fn cg_top_index(root: *mut AstNode, m: *SourceMap, a: *mut Arena) -> DeclIndex {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
     while d != (0).as(*mut AstNode) {
@@ -226,7 +229,7 @@ fn buf_append_field(out: *mut CodeBuffer, name: string) {
 // One byte of a string literal's text (the part between the quotes) starting at raw[k], with
 // escapes decoded: \n \t \r \0 \\ \" and \xNN. The validator has already rejected any other
 // escape. Both backends decode through this, so a literal means the same bytes on both.
-struct LitByte {
+pub struct LitByte {
     b: u8,
     next: usize,
 }
@@ -238,7 +241,7 @@ fn hex_digit_value(c: u8) -> u8 {
     return 255;
 }
 
-fn lit_next_byte(raw: string, k: usize) -> LitByte {
+pub fn lit_next_byte(raw: string, k: usize) -> LitByte {
     let c: u8 = raw[k];
     if c != 92 { return LitByte { b: c, next: k + 1 }; }
     if k + 1 >= raw.len { return LitByte { b: c, next: k + 1 }; }
@@ -289,11 +292,11 @@ fn buf_append_c_literal(out: *mut CodeBuffer, tok_text: string) {
     buf_append_u8(out, 34);
 }
 
-fn buf_to_string(buf: *mut CodeBuffer) -> string {
+pub fn buf_to_string(buf: *mut CodeBuffer) -> string {
     return bytes_view(buf.buffer)[0..buf.len];
 }
 
-fn buf_deinit(buf: *mut CodeBuffer) {
+pub fn buf_deinit(buf: *mut CodeBuffer) {
     if buf.capacity > 0 {
         // buf.buffer.ptr and buf.capacity came from sys_mmap in buf_init.
         unsafe { sys_munmap(buf.buffer.ptr.as(*mut void), buf.capacity); }
@@ -556,7 +559,7 @@ fn is_expr_pointer(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     return false;
 }
 
-fn is_float_type(t: string) -> bool {
+pub fn is_float_type(t: string) -> bool {
     if str_eq(t, "f64") { return true; }
     return str_eq(t, "f32");
 }
@@ -1634,7 +1637,7 @@ fn cg_var_type(out: *mut CodeBuffer, name: string) -> string {
     return "";
 }
 
-fn is_u8_array_type(t: string) -> bool {
+pub fn is_u8_array_type(t: string) -> bool {
     if t.len < 4 { return false; }
     if t[0] != 91 { return false; }           // '['
     if t[t.len - 3] != 93 { return false; }   // ']'
@@ -2021,7 +2024,7 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     return false;
 }
 
-let CG_PARTS: u32 = 4; // shortcut: as many as most machines have processors, not as this one has
+pub let CG_PARTS: u32 = 4; // shortcut: as many as most machines have processors, not as this one has
 
 // In front of each function: the next group of functions once this one has 64 KiB. The groups go
 // to the parts in turn; compiled without __OC_PART, the text is the whole program.
@@ -2035,7 +2038,7 @@ fn cg_part(out: *mut CodeBuffer) {
     out.part_at = out.len;
 }
 
-fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
+pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     out.program = root;
     // 1. Emit C preamble
     buf_append(out, "#ifdef __clang__\n#pragma clang diagnostic ignored \"-Wunknown-warning-option\"\n#pragma clang diagnostic ignored \"-Wreturn-type\"\n#endif\n");

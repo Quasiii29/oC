@@ -3,6 +3,7 @@
 import "canvas.oc";
 import "std/math.oc";
 import "std/str.oc";
+import "std/mem.oc";
 
 // Little-endian stores into `b`; each returns the index just past what it wrote.
 fn put_u16le(b: MutBytes, at: usize, v: u32) -> usize {
@@ -34,7 +35,7 @@ fn put_crc(b: MutBytes, start: usize, end: usize) -> usize {
 }
 
 // 24-bit uncompressed BMP with a BITMAPINFOHEADER, the variant every viewer opens.
-fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
+pub fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
     let w: u32 = c.w.as(u32);
     let h: u32 = c.h.as(u32);
     let stride: u32 = (w * 3 + 3) / 4 * 4; // each row is padded to a multiple of 4 bytes
@@ -69,7 +70,7 @@ fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
 }
 
 // Binary PPM (P6): the header "P6\n<w> <h>\n255\n", then RGB bytes, top row first.
-fn encode_ppm(arena: *mut Arena, c: *Canvas) -> string {
+pub fn encode_ppm(arena: *mut Arena, c: *Canvas) -> string {
     let mut head: StrBuf = strbuf_init(arena, 32);
     strbuf_push_str(&mut head, "P6\n");
     strbuf_push_i64(&mut head, c.w);
@@ -90,7 +91,7 @@ fn encode_ppm(arena: *mut Arena, c: *Canvas) -> string {
 
 // 8-bit RGBA PNG. The pixel data is a zlib stream of "stored" (uncompressed) deflate
 // blocks: bigger than a compressed PNG, but valid for every reader.
-fn encode_png(arena: *mut Arena, c: *Canvas) -> string {
+pub fn encode_png(arena: *mut Arena, c: *Canvas) -> string {
     let w: usize = c.w.as(usize);
     let row_len: usize = 1 + w * 4; // a filter-type byte, then R, G, B, A per pixel
     let raw_len: usize = row_len * c.h.as(usize);

@@ -7,8 +7,12 @@
 // meet, Bresenham lines, the bitmap font, and the PNG encoder that writes the file.
 import "raster/font.oc";
 import "raster/image.oc";
+import "raster/canvas.oc";
+import "raster/draw.oc";
 import "std/fs.oc";
 import "std/os.oc";
+import "std/mem.oc";
+import "std/str.oc";
 
 let W: i32 = 640;
 let H: i32 = 400;

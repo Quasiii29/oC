@@ -10,19 +10,19 @@ import "compiler/ast.oc";
 // diagnostics keep exact source tokens without duplicating expression lowering.
 // Iterative on `if` / `else if` spines so arbitrarily long `match` chains use O(1) stack.
 
-let CFG_OP_STMT: u8 = 1;         // statement: NODE_LET, NODE_ASSIGN, NODE_PRINT, expr-stmt
-let CFG_OP_EVAL: u8 = 2;         // predicate / short-circuit operand evaluation
-let CFG_OP_REFINE_TRUE: u8 = 3;  // branch refinement when predicate `node` is true
-let CFG_OP_REFINE_FALSE: u8 = 4; // branch refinement when predicate `node` is false
-let CFG_OP_SCOPE_EXIT: u8 = 5;   // leaving scope: check/kill var slots [lo..hi)
-let CFG_OP_RETURN: u8 = 6;       // function return (node = NODE_RETURN, live slots [0..hi))
+pub let CFG_OP_STMT: u8 = 1;         // statement: NODE_LET, NODE_ASSIGN, NODE_PRINT, expr-stmt
+pub let CFG_OP_EVAL: u8 = 2;         // predicate / short-circuit operand evaluation
+pub let CFG_OP_REFINE_TRUE: u8 = 3;  // branch refinement when predicate `node` is true
+pub let CFG_OP_REFINE_FALSE: u8 = 4; // branch refinement when predicate `node` is false
+pub let CFG_OP_SCOPE_EXIT: u8 = 5;   // leaving scope: check/kill var slots [lo..hi)
+pub let CFG_OP_RETURN: u8 = 6;       // function return (node = NODE_RETURN, live slots [0..hi))
 
-let CFG_FLAG_RHS_SPLIT: u8 = 1;  // RHS/initializer short-circuit calls already ran on prior blocks
+pub let CFG_FLAG_RHS_SPLIT: u8 = 1;  // RHS/initializer short-circuit calls already ran on prior blocks
 
 let CFG_EXIT_BLOCK: u8 = 0;      // normal block exit ("at end of scope")
-let CFG_EXIT_BREAK: u8 = 1;      // loop break ("across loop break")
-let CFG_EXIT_CONTINUE: u8 = 2;   // loop continue ("across loop continue")
-let CFG_EXIT_FN: u8 = 3;         // function fallthrough exit ("at end of scope")
+pub let CFG_EXIT_BREAK: u8 = 1;      // loop break ("across loop break")
+pub let CFG_EXIT_CONTINUE: u8 = 2;   // loop continue ("across loop continue")
+pub let CFG_EXIT_FN: u8 = 3;         // function fallthrough exit ("at end of scope")
 
 let CFG_TERM_NONE: u8 = 0;
 let CFG_TERM_JUMP: u8 = 1;
@@ -30,9 +30,9 @@ let CFG_TERM_BRANCH: u8 = 2;
 let CFG_TERM_RETURN: u8 = 3;
 
 let CFG_BLK_LOOP_HEAD: u8 = 1;
-let CFG_BLK_REACHABLE: u8 = 2;
+pub let CFG_BLK_REACHABLE: u8 = 2;
 
-struct CfgOp {
+pub struct CfgOp {
     kind: u8,
     flags: u8,
     lo: u16,
@@ -40,7 +40,7 @@ struct CfgOp {
     node: *mut AstNode,
 }
 
-struct CfgBlock {
+pub struct CfgBlock {
     op_start: u32,
     op_count: u32,
     succ0: i32,
@@ -50,7 +50,7 @@ struct CfgBlock {
     scope_depth: u16,
 }
 
-struct Cfg {
+pub struct Cfg {
     blocks: []CfgBlock,
     block_count: usize,
     ops: []CfgOp,
@@ -475,7 +475,7 @@ fn cfg_build_stmt(b: *mut CfgBuilder, stmt: *mut AstNode) {
     }
 }
 
-fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
+pub fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
     let mut param_count: usize = 0;
     let mut p: *mut AstNode = f.left;
     while p != (0).as(*mut AstNode) {
@@ -561,7 +561,7 @@ fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
 }
 
 // Verify all structural CFG invariants and mark CFG_BLK_REACHABLE via iterative BFS.
-fn cfg_verify(cfg: *mut Cfg, scratch: *mut Arena) -> bool {
+pub fn cfg_verify(cfg: *mut Cfg, scratch: *mut Arena) -> bool {
     if cfg.overflow { return false; }
     if cfg.block_count == 0 || cfg.block_count > cfg.blocks.len { return false; }
     if cfg.op_count > cfg.ops.len { return false; }

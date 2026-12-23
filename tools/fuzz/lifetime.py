@@ -358,7 +358,7 @@ def render(body):
             used.add("fz_bump")
         if isinstance(s, LetHolder):
             holder = True
-    out = ['import "std/str.oc";', ""]
+    out = ['import "std/mem.oc";', 'import "std/str.oc";', ""]
     if "fz_say" in used or any(isinstance(s, LetCtx) for s in walk(body)):
         out += ["struct FzCtx {", "    a: *mut Arena,", "    n: i32,", "}", ""]
     if "fz_box" in used:
