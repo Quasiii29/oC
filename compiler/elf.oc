@@ -3535,6 +3535,12 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             ng_emit_float_to_int(ng, code, src, dst);
             return;
         }
+        if str_eq(dst, "bool") { // != 0, as in C
+            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192); // test %rax, %rax
+            buf_append_u8(code, 15); buf_append_u8(code, 149); buf_append_u8(code, 192); // setne %al
+            buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+            return;
+        }
         if dst.len > 0 {
             if dst[0] == 42 { return; }
             if dst[0] == 38 { return; }

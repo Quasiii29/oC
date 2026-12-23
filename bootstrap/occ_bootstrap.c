@@ -29717,6 +29717,18 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     ng_emit_float_to_int__oc(ng__0, code__0, src__0, dst__0);
     return;
     }
+    if (str_eq(dst__0, (oc_string){ .ptr = (const uint8_t*)("bool"), .len = sizeof("bool") - 1 })) {
+    buf_append_u8__oc(code__0, ((uint8_t)72));
+    buf_append_u8__oc(code__0, ((uint8_t)133));
+    buf_append_u8__oc(code__0, ((uint8_t)192));
+    buf_append_u8__oc(code__0, ((uint8_t)15));
+    buf_append_u8__oc(code__0, ((uint8_t)149));
+    buf_append_u8__oc(code__0, ((uint8_t)192));
+    buf_append_u8__oc(code__0, ((uint8_t)15));
+    buf_append_u8__oc(code__0, ((uint8_t)182));
+    buf_append_u8__oc(code__0, ((uint8_t)192));
+    return;
+    }
     if (__OC_SEQ(((dst__0).len), >, ((size_t)0))) {
     if (__OC_SEQ(__oc_index_str(dst__0, 0), ==, ((uint8_t)42))) {
     return;
@@ -34331,7 +34343,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err80__0).code__0), !=, ((uint64_t)0))) {
     __err81__0 = ((size_t)0);
     }
-    size_t __oc_discard_27158_25 = __err81__0;
+    size_t __oc_discard_27164_25 = __err81__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34642,7 +34654,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err83__0 = ((size_t)0);
     }
     size_t n__0 = __err83__0;
-    bool __oc_discard_27424_9 = unlink_file(out_path__0);
+    bool __oc_discard_27430_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg1429_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg1429_1 = (shown__0); print_diags_json__oc(__oc_arg1429_0, __oc_arg1429_1); });
     arena_deinit((&(arena__0)));
@@ -34775,8 +34787,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27557_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27558_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27563_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27564_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34853,7 +34865,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27633_13 = unlink_file(vsix__0);
+    bool __oc_discard_27639_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
