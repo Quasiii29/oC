@@ -1,0 +1,4 @@
+// 8 on the C backend, 10 on native.
+fn main() {
+    print(010);
+}
