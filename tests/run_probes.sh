@@ -1327,6 +1327,56 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
+echo "=== Operands in order: one that prints or panics goes before the next that does ==="
+WORK="$(mktemp -d)"
+# Run with k arguments, the program does the k-th line. C orders none of these operands.
+python3 -c '
+import sys
+cases = [("t = two(a[n], 7 / z);", "", "b"), ("t = two(7 / z, a[n]);", "", "d"), ("m[n] = say(5);", "5 ", "b"),
+         ("m[n] = 7 / z;", "", "d"), ("g[n].v[ix(1)] = say(5);", "5 ", "b"), ("g[1].v[n] = say(5);", "5 ", "b"),
+         ("w[n] = say(5);", "5 ", "b"), ("t = g[n].v[ix(1)];", "", "b"), ("t = g[ix(1)].v[n];", "1 ", "b"),
+         ("t = mk(1).v[n];", "1 ", "b"), ("t = str(s[n..2], say(5));", "", "b"), ("t = s[ix(1)..n].len.as(i32) + say(5);", "1 ", "b")]
+panics = {"b": "slice index out of bounds", "d": "division by zero"}
+with open(sys.argv[1] + "/order.oc", "w") as f:
+    f.write("""struct R { v: [4]i32, k: i32 }
+fn say(x: i32) -> i32 { print(x); return x; }
+fn ix(x: usize) -> usize { print(x); return x; }
+fn mk(x: i32) -> R { print(x); return R { v: [1, 2, 3, 4], k: x }; }
+fn two(a: i32, b: i32) -> i32 { return a + b; }
+fn str(s: string, b: i32) -> i32 { return b; }
+fn main(argc: i32, argv: **u8) {
+    let a: [4]i32 = [1, 2, 3, 4];
+    let mut m: [4]i32 = [1, 2, 3, 4];
+    let mut g: [2]R = [R { v: [1, 2, 3, 4], k: 1 }, R { v: [1, 2, 3, 4], k: 1 }];
+    let s: string = "abcdef";
+    let w: []i32 = m[0..4];
+    let z: i32 = argc / 100;
+    let n: usize = 9 + z.as(usize);
+    let mut t: i32 = 0;
+""" + "".join("    if argc == %d { %s }\n" % (i + 2, c[0]) for i, c in enumerate(cases)) + "    print(t);\n}\n")
+with open(sys.argv[1] + "/want", "w") as f: f.write("".join("%spanic: %s \n" % (c[1], panics[c[2]]) for c in cases))
+' "$WORK"
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  "$OCC" build "$WORK/order.oc" -o "$WORK/order" --backend "$backend"
+  args=""
+  : > "$WORK/got"
+  while read -r _; do
+    args="$args x"
+    { "$WORK/order" $args 2>&1 || true; } | tr -d '\r' | tr '\n' ' ' >> "$WORK/got"
+    echo >> "$WORK/got"
+  done < "$WORK/want"
+  if cmp -s "$WORK/want" "$WORK/got"; then
+    echo "  [PASS] $(wc -l < "$WORK/want" | tr -d ' ') pairs of operands ($backend)"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] operands ($backend), expected and got:"
+    diff "$WORK/want" "$WORK/got" || true
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== Running out of stack panics; a large frame cannot skip into another mapping (#143) ==="
 WORK="$(mktemp -d)"
 # "exit code|output on one line" of a program in $WORK, on an 8 MiB stack without core dumps.
