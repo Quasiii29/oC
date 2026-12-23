@@ -432,7 +432,9 @@ fn parse_primary(p: *mut Parser) -> *mut AstNode {
         while p.current.tag != TOK_RBRACKET {
             if p.current.tag == TOK_EOF { break; }
             let elem: *mut AstNode = parse_expr(p, 0);
-            if first_elem == (0).as(*mut AstNode) {
+            if elem == (0).as(*mut AstNode) {
+                // a parse error, reported
+            } else if first_elem == (0).as(*mut AstNode) {
                 first_elem = elem;
                 last_elem = elem;
             } else {
@@ -528,7 +530,9 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
             while p.current.tag != TOK_RPAREN {
                 if p.current.tag == TOK_EOF { break; }
                 let arg: *mut AstNode = parse_expr(p, 0);
-                if first_arg == (0).as(*mut AstNode) {
+                if arg == (0).as(*mut AstNode) {
+                    // a parse error, reported
+                } else if first_arg == (0).as(*mut AstNode) {
                     first_arg = arg;
                     last_arg = arg;
                 } else {
