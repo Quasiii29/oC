@@ -119,7 +119,16 @@ fn dz_sym(e: *mut Errs, name: string) -> string {
         i = i - 1;
         if str_eq(e.syms[i], name) { return e.sym_types[i]; }
     }
-    return "";
+    let c: *mut AstNode = find_decl(e.decls, e.root, name, NODE_LET); // a top-level constant
+    if c == (0).as(*mut AstNode) { return ""; }
+    if c.type_name.len == 0 {
+        if c.left.tag == NODE_STRING { return "string"; }
+        if c.left.tag == NODE_INT { return "i64"; }
+        return "";
+    }
+    // 0..K counts in i32 for these: K's own type would overflow in the loop's arithmetic
+    if str_eq(c.type_name, "u8") || str_eq(c.type_name, "i8") || str_eq(c.type_name, "u16") || str_eq(c.type_name, "i16") { return ""; }
+    return c.type_name;
 }
 
 // Declared type of an expression, as far as the error constructs need it: variables,
