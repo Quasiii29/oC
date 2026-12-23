@@ -1,0 +1,30 @@
+// An index into what a returned struct holds: the call goes before the index, and an array in the
+// struct has no address in C, unlike one that the struct points to.
+struct In { w: [3]i32, k: i32 }
+struct A { v: [2]In, p: *[3]i32, s: string, t: [2]string, m: []i32, n: *In, r: [2]*i32 }
+
+fn mk(p: *[3]i32, n: *In, l: []i32) -> A {
+    print(100);
+    let a: In = In { w: [1, 2, 3], k: 4 };
+    return A { v: [a, a], p: p, s: "abc", t: ["def", "ghi"], m: l, n: n, r: [&(*p)[0], &(*p)[1]] };
+}
+
+fn say(x: usize) -> usize { print(x); return x; }
+
+fn main() {
+    let mut z: [3]i32 = [7, 8, 9];
+    let n: In = In { w: [4, 5, 6], k: 0 };
+    let i: usize = say(1);
+    print(mk(&z, &n, z[0..3]).v[i].w[i]);
+    print(mk(&z, &n, z[0..3]).v[0].w[say(2)]);
+    print(mk(&z, &n, z[0..3]).p[i]);
+    print(mk(&z, &n, z[0..3]).p[say(2)]);
+    print(mk(&z, &n, z[0..3]).s[i]);
+    print(mk(&z, &n, z[0..3]).t[i][i]);
+    print(mk(&z, &n, z[0..3]).m[i]);
+    print(mk(&z, &n, z[0..3]).n.w[i]);
+    unsafe { print(mk(&z, &n, z[0..3]).r[0][say(2)]); }
+    let mut k: i32 = 0;
+    while mk(&z, &n, z[0..3]).p[i] > k { k = k + 5; }
+    print(k);
+}
