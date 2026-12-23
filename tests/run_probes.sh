@@ -502,9 +502,17 @@ print(sum(5001 if 2500 < i else 2 for i in range(n)) % 9973)
 ' "$WORK")"
 start=$(date +%s)
 got="$({ "$OCC" check "$WORK/large.oc" && "$OCC" run "$WORK/large.oc" --backend native --panic-loc; } 2>&1 || true)"
+if [ "$(uname -s | cut -c1-5)" != "MINGW" ] && [ "$(uname -s | cut -c1-4)" != "MSYS" ]; then
+  # The C text alone, with a C compiler that does nothing: a real one takes 15 s and more.
+  mkdir "$WORK/stub"
+  printf '#!/bin/sh\nexit 1\n' > "$WORK/stub/cc"
+  chmod +x "$WORK/stub/cc"
+  PATH="$WORK/stub:$PATH" "$OCC" build "$WORK/large.oc" -o "$WORK/x" --backend c --emit-c "$WORK/large.c" > /dev/null 2>&1 || true
+  grep -q "^int32_t run4999" "$WORK/large.c" || got="no C text"
+fi
 took=$(( $(date +%s) - start ))
 if [ "$got" = "$want" ] && [ "$took" -le 30 ]; then
-  echo "  [PASS] 150,000 lines checked, built and run in ${took}s"
+  echo "  [PASS] 150,000 lines checked, built and run, and written as C, in ${took}s"
   PASS=$((PASS + 1))
 else
   echo "  [FAIL] 150,000 lines took ${took}s (limit 30s) and printed: ${got:0:500} (want $want)"

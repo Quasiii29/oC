@@ -23,6 +23,7 @@ struct CodeBuffer {
     arena_poison: bool, // --arena-poison: sys_arena_poison() returns true
     srcmap: *SourceMap, // source locations for --fp-trap panics (null: line:col only)
     program: *mut AstNode, // for struct field types
+    decls: DeclIndex, // all its declarations by name
     top: DeclIndex, // the program's own functions, structs and constants, renamed in C (cg_top_index)
     lit64: bool, // inside arithmetic on untyped literals only: they are i64
     in_main: bool, // emitting main, which is `int main` in C: a bare `return;` exits with 0
@@ -71,6 +72,7 @@ fn buf_init(capacity: usize) -> CodeBuffer {
         arena_poison: false,
         srcmap: (0).as(*SourceMap),
         program: (0).as(*mut AstNode),
+        decls: decl_index_empty(),
         top: decl_index_empty(),
         lit64: false,
         in_main: false,
@@ -482,16 +484,11 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
         }
         return "";
     }
-    let mut d: *mut AstNode = (0).as(*mut AstNode);
-    if out.program != (0).as(*mut AstNode) { d = out.program.left; }
+    if out.program == (0).as(*mut AstNode) { return ""; }
     if expr.tag == NODE_CALL {
-        while d != (0).as(*mut AstNode) {
-            if d.tag == NODE_FN {
-                if str_eq(d.tok.slice, expr.tok.slice) { return d.type_name; }
-            }
-            d = d.next;
-        }
-        return "";
+        let f: *mut AstNode = find_decl(out.decls, out.program, expr.tok.slice, NODE_FN);
+        if f == (0).as(*mut AstNode) { return ""; }
+        return f.type_name;
     }
     if expr.tag == NODE_FIELD_ACCESS {
         let mut st: string = cg_expr_type(expr.left, out);
@@ -503,18 +500,12 @@ fn cg_expr_type(expr: *mut AstNode, out: *mut CodeBuffer) -> string {
             if str_eq(expr.tok.slice, "ptr") { return "*u8"; }
             return "";
         }
-        while d != (0).as(*mut AstNode) {
-            if d.tag == NODE_STRUCT_DECL {
-                if str_eq(d.tok.slice, st) {
-                    let mut f: *mut AstNode = d.left;
-                    while f != (0).as(*mut AstNode) {
-                        if str_eq(f.tok.slice, expr.tok.slice) { return f.type_name; }
-                        f = f.next;
-                    }
-                    return "";
-                }
-            }
-            d = d.next;
+        let d: *mut AstNode = find_decl(out.decls, out.program, st, NODE_STRUCT_DECL);
+        if d == (0).as(*mut AstNode) { return ""; }
+        let mut f: *mut AstNode = d.left;
+        while f != (0).as(*mut AstNode) {
+            if str_eq(f.tok.slice, expr.tok.slice) { return f.type_name; }
+            f = f.next;
         }
     }
     return "";
@@ -1317,13 +1308,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
     if expr.tag == NODE_STRUCT_INIT {
         let mut has_arr_copy: bool = false;
         let mut sd: *mut AstNode = (0).as(*mut AstNode);
-        if out.program != (0).as(*mut AstNode) {
-            let mut d: *mut AstNode = out.program.left;
-            while d != (0).as(*mut AstNode) {
-                if d.tag == NODE_STRUCT_DECL && str_eq(d.tok.slice, expr.tok.slice) { sd = d; break; }
-                d = d.next;
-            }
-        }
+        if out.program != (0).as(*mut AstNode) { sd = find_decl(out.decls, out.program, expr.tok.slice, NODE_STRUCT_DECL); }
         if sd != (0).as(*mut AstNode) {
             let mut fc: *mut AstNode = expr.left;
             while fc != (0).as(*mut AstNode) {

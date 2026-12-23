@@ -1440,6 +1440,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         // could not inline across parts. The text does not depend on the machine it is made on.
         out.in_parts = opt_flag.len == 0 && combined_src.len > 65536;
         out.srcmap = &loader.map;
+        out.decls = decl_index_build(&mut tree, prog);
         out.top = cg_top_index(prog, &loader.map, &mut tree);
         codegen_program(prog, &mut out);
         buf_deinit(&mut combined_buf);
