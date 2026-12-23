@@ -1,0 +1,6 @@
+struct P { k: i32 }
+
+fn main() {
+    let p: P = P<i64> { k: 5 };
+    print(p.k);
+}

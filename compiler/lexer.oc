@@ -198,8 +198,10 @@ fn lexer_next(lex: *mut Lexer) -> Token {
                         }
                     }
                     let slice: string = lex.source[start_idx..lex.index];
+                    let mut num_tag: u32 = TOK_INT;
+                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
                     return Token {
-                        tag: TOK_INT,
+                        tag: num_tag,
                         slice: slice,
                         line: tok_line,
                         col: tok_col,
@@ -217,8 +219,10 @@ fn lexer_next(lex: *mut Lexer) -> Token {
                         }
                     }
                     let slice: string = lex.source[start_idx..lex.index];
+                    let mut num_tag: u32 = TOK_INT;
+                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
                     return Token {
-                        tag: TOK_INT,
+                        tag: num_tag,
                         slice: slice,
                         line: tok_line,
                         col: tok_col,
@@ -242,8 +246,10 @@ fn lexer_next(lex: *mut Lexer) -> Token {
                         }
                     }
                     let slice: string = lex.source[start_idx..lex.index];
+                    let mut num_tag: u32 = TOK_INT;
+                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
                     return Token {
-                        tag: TOK_INT,
+                        tag: num_tag,
                         slice: slice,
                         line: tok_line,
                         col: tok_col,
@@ -305,6 +311,7 @@ fn lexer_next(lex: *mut Lexer) -> Token {
         let slice: string = lex.source[start_idx..lex.index];
         let mut num_tag: u32 = TOK_INT;
         if is_float { num_tag = TOK_FLOAT; }
+        else if slice.len > 1 && c == 48 { num_tag = TOK_ERROR; } // 010: reported by the parser
         return Token {
             tag: num_tag,
             slice: slice,

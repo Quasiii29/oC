@@ -302,8 +302,8 @@ fn dz_expect(e: *mut Errs, x: *mut AstNode, expected: string) {
                 return;
             }
             let arg: *mut AstNode = x.left;
-            if arg == (0).as(*mut AstNode) {
-                dz_err(e, x.tok, x.tok.slice, "(...) takes one value", "");
+            if arg == (0).as(*mut AstNode) || arg.next != (0).as(*mut AstNode) || x.type_name.len > 0 {
+                dz_err(e, x.tok, x.tok.slice, "(...) takes one value and no type arguments", "");
                 return;
             }
             let mut lit: *mut AstNode = (0).as(*mut AstNode);
@@ -707,6 +707,9 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
         let mut a: *mut AstNode = s.right;
         while a != (0).as(*mut AstNode) {
+            if a.right != (0).as(*mut AstNode) {
+                dz_err(e, a.tok, "a match on an error union has Ok(..) and Err(..) arms, not ", str_concat(e.arena, a.right.tok.slice, "."), a.tok.slice);
+            }
             if str_eq(a.tok.slice, "Ok") {
                 if ok_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "Ok is matched twice", "", ""); }
                 ok_arm = a;
@@ -776,7 +779,8 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     let mut chain_tail: *mut AstNode = (0).as(*mut AstNode);
     let mut a: *mut AstNode = s.right;
     while a != (0).as(*mut AstNode) {
-        if str_eq(a.tok.slice, "_") {
+        if a.type_name.len > 0 { dz_err(e, a.tok, "an enum variant holds no value: ", a.tok.slice, str_concat(e.arena, str_concat(e.arena, "(", a.type_name), ")")); }
+        if str_eq(a.tok.slice, "_") && a.right == (0).as(*mut AstNode) {
             any_arm = a;
         } else {
             if a.right != (0).as(*mut AstNode) {

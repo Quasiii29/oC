@@ -654,6 +654,9 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
                     if name.len > 0 { cur.tok.slice = name; }
                 }
                 cur.type_name = "";
+            } else if cur.type_name.len > 0 {
+                gx_err(g, cur.tok, "type arguments given to a struct that is not generic: ", cur.tok.slice);
+                cur.type_name = "";
             }
         }
         if cur.tag == NODE_LET {

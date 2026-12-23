@@ -34,7 +34,11 @@ fn parser_report_lex_error(p: *mut Parser, tok: Token) {
             return;
         }
     }
-    print_str_raw("error: unexpected character '");
+    if tok.slice.len > 1 && is_digit(tok.slice[0]) {
+        print_str_raw("error: a whole number cannot start with 0 (C reads 010 as 8), and 0x and 0b need digits: '");
+    } else {
+        print_str_raw("error: unexpected character '");
+    }
     print_str_raw(tok.slice);
     print_str_raw("'\n");
 }
@@ -286,7 +290,12 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
         let node: *mut AstNode = ast_alloc_node(p.arena, NODE_PARAM, name);
         if is_const {
             parser_expect(p, TOK_COLON);
+            let at: Token = p.current;
             node.type_name = parse_type(p);
+            if !is_int_type_name(node.type_name) {
+                parser_error(p, at, "error: a const parameter must be an integer, not one with a type that starts with");
+                p.has_error = true;
+            }
         }
         if first == (0).as(*mut AstNode) { first = node; } else { last.next = node; }
         last = node;
@@ -1113,6 +1122,10 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
         }
         fn_node.left = first_param;
         fn_node.right = (0).as(*mut AstNode);
+        if gparams != (0).as(*mut AstNode) {
+            parser_error(p, name_tok, "error: an extern fn cannot have type parameters:");
+            p.has_error = true;
+        }
         return fn_node;
     }
 
@@ -1127,6 +1140,10 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
     fn_node.left = first_param;
     fn_node.right = body;
     if gparams != (0).as(*mut AstNode) {
+        if str_eq(name_tok.slice, "main") {
+            parser_error(p, name_tok, "error: the program's start cannot have type parameters:");
+            p.has_error = true;
+        }
         let g: *mut AstNode = ast_alloc_node(p.arena, NODE_GENERIC, name_tok);
         g.left = gparams;
         g.right = fn_node;

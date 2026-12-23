@@ -1,0 +1,10 @@
+enum E { A }
+
+fn f() -> i32!E { return Ok(1); }
+
+fn main() {
+    match f() {
+        Ok(v) => print(v),
+        zz.Err(e) => print(2),
+    }
+}

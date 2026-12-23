@@ -1101,6 +1101,14 @@ fn validator_check_conversion(v: *mut Validator, target: string, value: *mut Ast
             return false;
         }
         let elem: string = array_elem_type(target);
+        if elem.len > 0 && node_list_len(value.left) > ng_parse_array_len(target) {
+            print_src_loc(v.srcmap, value.tok); // both backends dropped the rest
+            print_str_raw("error: this array literal has more elements than ");
+            print_type_as_written(target, false);
+            print_str_raw("\n");
+            v.has_error = true;
+            return false;
+        }
         if elem.len > 0 {
             let mut el: *mut AstNode = value.left;
             while el != (0).as(*mut AstNode) {

@@ -1,0 +1,9 @@
+enum E { A, B }
+
+fn main() {
+    let e: E = E.B;
+    match e {
+        E.A(x) => print(1),
+        E.B => print(2),
+    }
+}
