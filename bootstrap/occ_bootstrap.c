@@ -515,7 +515,7 @@ static const size_t SX_CAP__oc = 131072;
 static const size_t SX_HASH__oc = 262144;
 static const size_t SX_SCOPE__oc = 4096;
 static const size_t SX_NEST__oc = 4096;
-static const oc_string OC_VERSION__oc = (oc_string){ .ptr = (const uint8_t*)("1.1.9"), .len = sizeof("1.1.9") - 1 };
+static const oc_string OC_VERSION__oc = (oc_string){ .ptr = (const uint8_t*)("1.1.10"), .len = sizeof("1.1.10") - 1 };
 
 typedef struct Arena Arena;
 typedef struct MutBytes MutBytes;
