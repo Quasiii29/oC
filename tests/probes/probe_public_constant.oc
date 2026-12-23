@@ -1,0 +1,9 @@
+// Constants without a written type have the type of their value.
+struct Request { path: string }
+enum Problem { Empty }
+
+pub let NOTHING = (0).as(*Request);
+pub let FIRST = Problem.Empty;
+pub let COUNT = Problem.Empty.as(i32); // an i32
+
+fn main() { }
