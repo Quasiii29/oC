@@ -658,6 +658,12 @@ class Server:
         return None
 
     # --- rename ------------------------------------------------------------------------------
+    def ask_occ(self, path, text, mode):
+        try:
+            return self.run_occ(path, text, mode)
+        except (OSError, subprocess.TimeoutExpired) as e:
+            raise Refused("occ check could not run (%s): %s" % (self.occ, e))
+
     def rename_target(self, params):
         """(index of the document as it is now, its text, the symbol at the position)."""
         uri, pos = params["textDocument"]["uri"], params["position"]
@@ -666,7 +672,7 @@ class Server:
         if text is None:
             raise Refused("this file is not open")
         path = uri_to_path(uri)
-        cwd, status, out = self.run_occ(path, text, "--symbols")
+        cwd, status, out = self.ask_occ(path, text, "--symbols")
         if status != 0:
             raise Refused("the file has a syntax error; fix that first")
         index = Index(json.loads(out), cwd)
@@ -708,15 +714,29 @@ class Server:
             lines[line - 1] = (raw[:col - 1] + new.encode("utf-8") + raw[col - 1 + len(old.encode("utf-8")):]).decode("utf-8")
         # The compiler reads the program with the new name: every name must mean what it did.
         path, changed = uri_to_path(uri), "\n".join(lines)
-        _, status, out = self.run_occ(path, changed, "--symbols")
+        _, status, out = self.ask_occ(path, changed, "--symbols")
         shape = lambda data: ([r[0] for r in data["refs"]], [(x["kind"], x["parent"]) for x in data["symbols"]])
         if status != 0 or shape(json.loads(out)) != shape(index.raw):
             raise Refused("'%s' has another meaning somewhere in this file" % new)
         for t, why in ((text, "the program has an error, which could hide a use of the name; fix that first"),
                        (changed, "the program would not compile with the name '%s'" % new)):
-            if any(d.get("severity") != "warning" for d in json.loads(self.run_occ(path, t, "--diagnostics=json")[2])):
+            if any(d.get("severity") != "warning" for d in json.loads(self.ask_occ(path, t, "--diagnostics=json")[2])):
                 raise Refused(why)
+        with self.cv:
+            if self.docs.get(uri) is not text:
+                raise Refused("the file changed in the meantime; try again")
         return {"changes": {uri: edits}}
+
+
+def answer(server, msg):
+    try:
+        server.handle(msg)
+    except Refused as e:
+        server.send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32803, "message": str(e)}})
+    except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
+        if "id" in msg:
+            server.send({"jsonrpc": "2.0", "id": msg["id"],
+                         "error": {"code": -32602, "message": "invalid params: %s" % e}})
 
 
 def main():
@@ -731,14 +751,11 @@ def main():
         elif not isinstance(msg, dict):
             server.send({"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "invalid request"}})
         elif msg:
-            try:
-                server.handle(msg)
-            except Refused as e:
-                server.send({"jsonrpc": "2.0", "id": msg["id"], "error": {"code": -32803, "message": str(e)}})
-            except (KeyError, TypeError, AttributeError, ValueError, IndexError) as e:
-                if "id" in msg:
-                    server.send({"jsonrpc": "2.0", "id": msg["id"],
-                                 "error": {"code": -32602, "message": "invalid params: %s" % e}})
+            if msg.get("method") in ("textDocument/prepareRename", "textDocument/rename"):
+                # these run the compiler: other requests need not wait for it
+                threading.Thread(target=answer, args=(server, msg), daemon=True).start()
+            else:
+                answer(server, msg)
 
 
 if __name__ == "__main__":

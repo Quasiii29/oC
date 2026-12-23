@@ -22,9 +22,9 @@ PASS = 0
 
 
 class Client:
-    def __init__(self):
-        cmd = [sys.executable, str(ROOT / "tools" / "lsp" / "occ_lsp.py"), "--occ", OCC]
-        if VIA_OCC_LSP:
+    def __init__(self, occ=None):
+        cmd = [sys.executable, str(ROOT / "tools" / "lsp" / "occ_lsp.py"), "--occ", occ or OCC]
+        if VIA_OCC_LSP and not occ:
             cmd = [OCC, "lsp"]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
         self.inbox = queue.Queue()
@@ -470,6 +470,18 @@ def rename(c, d):
     c.send({"id": c.next_id, "method": "textDocument/prepareRename", "params": at(web, 3, 8)})
     got = c.wait(lambda m: m.get("id") == c.next_id, "prepareRename")
     check("rename refuses a public name in its own file", "is public" in got.get("error", {}).get("message", ""), got)
+
+    # During `occ update`, say, there is no compiler for a moment.
+    lone = Client(str(d / "no-occ"))
+    lone.request("initialize", {"processId": os.getpid(), "rootUri": d.as_uri(), "capabilities": {}})
+    lone.notify("textDocument/didOpen", {"textDocument": {"uri": app, "languageId": "oc", "version": 1, "text": APP}})
+    lone.send({"id": 100, "method": "textDocument/rename", "params": dict(at(app, 7, 45), newName="assist")})
+    got = lone.wait(lambda m: m.get("id") == 100, "rename")
+    check("rename without a compiler: refused, with the reason", "could not run" in got.get("error", {}).get("message", ""), got)
+    check("and the server goes on", lone.request("textDocument/documentSymbol", {"textDocument": {"uri": app}}) == [], "no answer")
+    lone.request("shutdown", None)
+    lone.notify("exit", None)
+    lone.proc.wait(timeout=TIMEOUT)
 
 
 if __name__ == "__main__":
