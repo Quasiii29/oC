@@ -43,7 +43,7 @@ fn parser_report_lex_error(p: *mut Parser, tok: Token) {
     print_str_raw("'\n");
 }
 
-// "file:line:col: <msg> 'token'". Skipped for a token the lexer could not form: that
+// "file:line:col: <msg> 'token'", and the program is wrong. Skipped for a token the lexer could not form: that
 // was already reported, and what follows it is usually noise.
 fn parser_error(p: *mut Parser, tok: Token, msg: string) {
     if tok.tag == TOK_ERROR { return; }
@@ -52,6 +52,7 @@ fn parser_error(p: *mut Parser, tok: Token, msg: string) {
         if p.has_error { return; } // running off the end after an earlier error
     }
     if tok.line == p.err_line && tok.col == p.err_col { return; }
+    p.has_error = true;
     p.err_line = tok.line;
     p.err_col = tok.col;
     print_src_loc(p.srcmap, tok);
@@ -110,7 +111,6 @@ fn parser_expect(p: *mut Parser, expected_tag: u32) -> Token {
         parser_advance(p);
     } else {
         parser_error(p, tok, "parse error: unexpected");
-        p.has_error = true;
     }
     return tok;
 }
@@ -145,20 +145,17 @@ fn parse_array_len(p: *mut Parser) {
     if n.tag == TOK_INT {
         if !int_literal_mag(n.slice, &mut len) {
             parser_error(p, n, "error: the length of an array must fit a usize:");
-            p.has_error = true;
         }
     }
     if n.tag == TOK_INT || n.tag == TOK_IDENT { parser_advance(p); }
     if p.current.tag == TOK_RBRACKET { return; }
     parser_error(p, p.current, "parse error: the length of an array must be a single number, found");
-    p.has_error = true;
     while p.current.tag != TOK_RBRACKET && p.current.tag != TOK_EOF { parser_advance(p); }
 }
 
 fn parse_type_text(p: *mut Parser) -> string {
     if p.current.tag == TOK_EOF {
         parser_error(p, p.current, "parse error: expected a type, found");
-        p.has_error = true;
         return "";
     }
     let base: usize = p.lex.source.ptr.as(usize);
@@ -196,7 +193,6 @@ fn parse_type_text(p: *mut Parser) -> string {
 
     if p.current.tag != TOK_IDENT { // `-> {`, `-> ;`, or nothing at the end of the file (#136)
         parser_error(p, p.current, "parse error: expected a type, found");
-        p.has_error = true;
         return "";
     }
     end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
@@ -268,7 +264,6 @@ extern fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode;
 fn parser_check_name(p: *mut Parser, name: Token) {
     if !starts_with(name.slice, "__") || in_std_module(p.srcmap, name) { return; }
     parser_error(p, name, "error: names starting with __ are reserved for the compiler:");
-    p.has_error = true;
 }
 
 // `<T, U, const N: usize>` after a fn or struct name: a list of NODE_PARAM.
@@ -294,7 +289,6 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
             node.type_name = parse_type(p);
             if !is_int_type_name(node.type_name) {
                 parser_error(p, at, "error: a const parameter must be an integer, not one with a type that starts with");
-                p.has_error = true;
             }
         }
         if first == (0).as(*mut AstNode) { first = node; } else { last.next = node; }
@@ -459,7 +453,6 @@ fn parse_primary(p: *mut Parser) -> *mut AstNode {
         return inner;
     }
     parser_error(p, tok, "parse error: unexpected in an expression:");
-    p.has_error = true;
     parser_advance(p);
     return (0).as(*mut AstNode);
 }
@@ -475,10 +468,8 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
                 call_tok = expr.tok;
                 if expr.tag == NODE_FIELD_ACCESS { // `x.f(1)` would call f and drop x
                     parser_error(p, call_tok, "parse error: oC has no methods: pass the value before the '.' as an argument of");
-                    p.has_error = true;
                 } else if expr.tag != NODE_IDENT { // `f(1)(2)` would call f(2)
                     parser_error(p, p.current, "parse error: the name of a function must come before");
-                    p.has_error = true;
                 }
             }
             parser_advance(p);
@@ -536,7 +527,6 @@ fn parse_postfix(p: *mut Parser) -> *mut AstNode {
                 }
             } else { // `s.` with no field name (it would silently mean `s`)
                 parser_error(p, p.current, "parse error: a field name must follow '.', not");
-                p.has_error = true;
                 running = false;
             }
         } else if p.current.tag == TOK_AS {
@@ -1124,7 +1114,6 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
         fn_node.right = (0).as(*mut AstNode);
         if gparams != (0).as(*mut AstNode) {
             parser_error(p, name_tok, "error: an extern fn cannot have type parameters:");
-            p.has_error = true;
         }
         return fn_node;
     }
@@ -1142,7 +1131,6 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
     if gparams != (0).as(*mut AstNode) {
         if str_eq(name_tok.slice, "main") {
             parser_error(p, name_tok, "error: the program's start cannot have type parameters:");
-            p.has_error = true;
         }
         let g: *mut AstNode = ast_alloc_node(p.arena, NODE_GENERIC, name_tok);
         g.left = gparams;
@@ -1204,7 +1192,6 @@ fn parse_program(p: *mut Parser) -> *mut AstNode {
             parser_advance(p);
         } else {
             parser_error(p, p.current, "parse error: unexpected at top level:");
-            p.has_error = true;
             parser_advance(p);
         }
 
