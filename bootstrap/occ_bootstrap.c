@@ -33488,7 +33488,7 @@ void nm_expr__oc(Names__oc* nm__0, AstNode__oc* first__0) {
     { __auto_type _oc_v = (nm_type__oc(nm__0, ((__oc_notnull(e__0))->type_name__0), ((__oc_notnull(e__0))->tok__0))); ((__oc_notnull(e__0))->type_name__0) = _oc_v; }
     }
     if (((__OC_SEQ(((__oc_notnull(e__0))->tag__0), ==, NODE_FIELD_ACCESS__oc) && __OC_SEQ(((__oc_notnull(((__oc_notnull(e__0))->left__0)))->tag__0), ==, NODE_IDENT__oc)) && (!nm_is_local__oc(nm__0, ((((__oc_notnull(((__oc_notnull(e__0))->left__0)))->tok__0)).slice__0))))) {
-    nm_use__oc(nm__0, ((__oc_notnull(e__0))->left__0), NK_ENUM__oc);
+    nm_use__oc(nm__0, ((__oc_notnull(e__0))->left__0), __OC_BIT(NK_ENUM__oc, |, NK_LET__oc));
     return;
     }
     AstNode__oc* a__0 = ((__oc_notnull(e__0))->left__0);

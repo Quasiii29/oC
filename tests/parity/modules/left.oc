@@ -1,6 +1,7 @@
 import "std/str.oc";
 
 let LIMIT: i32 = 3;
+let NAME: string = "left.oc";
 enum Kind { Small, Large }
 enum Fail { Bad }
 struct Item { size: i32 }
@@ -35,6 +36,7 @@ pub fn left_run() {
     match check(-1) { Ok(i) => print(i.size), Err(e) => print(e.as(i32)) }
     print(total(LIMIT));
     print(trim("  left  "));
+    print(NAME.len);
 }
 
 fn total(n: i32) -> i32 {

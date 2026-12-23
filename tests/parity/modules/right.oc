@@ -1,6 +1,7 @@
 import "hidden.oc";
 
 let LIMIT: i64 = 5000000000;
+let NAME: string = "the right one";
 enum Kind { None, Some, Large }
 enum Fail { No, Bad }
 struct Item { name: string, size: i64 }
@@ -43,6 +44,7 @@ pub fn right_run() {
     print(same<i32>(4) + (T { k: 5 }).k);
     print(local(7));
     print(label());
+    print(NAME.len);
 }
 
 fn total(n: i64) -> i64 { return n * 2; }
