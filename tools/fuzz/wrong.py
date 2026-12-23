@@ -38,4 +38,6 @@ def generate(seed):
             continue # one more variant
         if form == "<zz>" and re.search(r"\b(fn|struct)\s+\w+\s*$", src[:at]):
             continue # generic, and right if nothing uses it
+        if form == "as zz" and re.search(r'^import\s+"[^"]*"\s*$', src[:at], re.M):
+            continue # a named import, and right if nothing uses that file
         return src[:at] + " " + form + " " + src[at:]
