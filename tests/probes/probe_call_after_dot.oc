@@ -1,0 +1,8 @@
+// `x.parse(4)` must not call this file's parse and ignore x, which does not even exist here.
+fn parse(x: i32) -> i32 {
+    return x + 1;
+}
+
+fn main() {
+    print(x.parse(4));
+}

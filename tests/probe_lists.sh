@@ -140,6 +140,8 @@ COMPILE_REJECT=(
   "probe_print_ptr.oc|probe_print_ptr.oc:2:37: error: print cannot show a value of type *u8"
   "probe_missing_return_type.oc|probe_missing_return_type.oc:1:22: parse error: expected a type, found 'end of input'"
   "probe_return_type_not_a_type.oc|probe_return_type_not_a_type.oc:1:17: parse error: expected a type, found ';'"
+  "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
+  "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
   "probe_dot_no_field.oc|probe_dot_no_field.oc:5:20: parse error: a field name must follow '.', not ';'"
   "probe_literal_dup_field.oc|probe_literal_dup_field.oc:4:26: error: field 'a' is given twice in this S literal"
   "probe_union_unknown_error.oc|probe_union_unknown_error.oc:2:4: error: unknown error type 'Nope': the type after ! must be an enum"
