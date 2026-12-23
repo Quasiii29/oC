@@ -1,0 +1,8 @@
+// Box and Kind are enums here, structs in structs.oc and in generic.oc.
+enum Box { Open, Closed }
+enum Kind { Small, Large }
+pub fn enums_run() {
+    let b: Box = Box.Closed;
+    match b { Box.Open => { print("open"); } Box.Closed => { print("closed"); } }
+    print(Kind.Large.as(i32));
+}
