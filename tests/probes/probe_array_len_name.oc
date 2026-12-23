@@ -1,0 +1,7 @@
+// Native took the length for 0 and checked no index.
+let SIZE: usize = 64;
+
+fn main() {
+    let mut a: [SIZE]u8 = [0];
+    a[5] = 1;
+}
