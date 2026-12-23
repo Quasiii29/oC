@@ -2038,6 +2038,7 @@ fn cg_part(out: *mut CodeBuffer) {
 fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     out.program = root;
     // 1. Emit C preamble
+    buf_append(out, "#ifdef __clang__\n#pragma clang diagnostic ignored \"-Wunknown-warning-option\"\n#pragma clang diagnostic ignored \"-Wreturn-type\"\n#endif\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wmain\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wdiscarded-qualifiers\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wpointer-sign\"\n");
