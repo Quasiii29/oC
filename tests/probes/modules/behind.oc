@@ -1,0 +1,2 @@
+import "secret.oc";
+pub fn behind() -> i32 { return open_secret(); }

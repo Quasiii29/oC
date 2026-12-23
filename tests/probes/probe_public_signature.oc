@@ -1,0 +1,10 @@
+// Callers in other files could not write these types.
+struct Request { path: string }
+enum Problem { Empty }
+struct Pair<A> { a: A }
+
+pub struct Client { last: *Request }
+pub fn parse(line: string) -> i32!Problem { return Ok(line.len.as(i32)); }
+pub fn both(x: i32) -> Pair<i32> { return Pair<i32> { a: x }; }
+
+fn main() { }

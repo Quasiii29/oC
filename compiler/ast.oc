@@ -49,6 +49,7 @@ pub let NODE_FOR: u32 = 37;    // for [idx,] x in range_or_coll { ... }
 pub struct AstNode {
     tag: u32,
     is_unsafe: bool,
+    is_pub: bool,         // a top-level declaration that other files see
     var_id: u16,          // 1-based validator binding slot stamped during validation (0 = unstamped)
     tok: Token,
     type_name: string,
@@ -92,6 +93,7 @@ pub fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {
     }
     node.tag = tag;
     node.is_unsafe = false;
+    node.is_pub = false;
     node.var_id = 0;
     node.tok = tok;
     node.type_name = "";

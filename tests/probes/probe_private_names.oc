@@ -1,0 +1,15 @@
+// Every error about names is reported in one run, once for each name.
+import "modules/secret.oc";
+
+fn show(m: Mode) -> i32 { return m.as(i32); }
+
+fn main() {
+    print(helper() + helper());
+    unsafe {
+        print(raw());
+        print(getppid());
+    }
+    let b: Box<i32> = Box<i32> { v: 1 };
+    print(b.v + show(Mode.On));
+    print(NAME.len);
+}

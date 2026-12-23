@@ -1,10 +1,7 @@
-// std/os.oc declares sys_argv and trusts the C string it returns. A program may define the name,
-// but not together with a std module that calls it.
-import "std/os.oc";
+// std/net.oc offers sys_close to programs. A file that imports it cannot have another function with
+// that name.
+import "std/net.oc";
 
-fn sys_argv(idx: i32) -> *u8 {
-    let s: string = "not an argument";
-    return s.ptr;
-}
+fn sys_close(fd: i32) -> i32 { return 0; }
 
-fn main() { print(arg_at(0)); }
+fn main() { print(sys_close(3)); }
