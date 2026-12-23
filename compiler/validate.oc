@@ -761,6 +761,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 v.has_error = true;
                 return false;
             }
+            if lhs_idx < 0 { return check_expr_use(v, stmt.left); } // undefined
             if lhs_idx >= 0 {
                 if !v.vars[lhs_idx.as(usize)].is_mut {
                     print_src_loc(v.srcmap, stmt.tok);
