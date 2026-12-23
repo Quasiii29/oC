@@ -129,7 +129,7 @@ jobs:
           export PATH="$HOME/.local/bin:$PATH"
           cd "$(mktemp -d)"
           printf 'import "std/mem.oc";\nfn main() {\n    let mut a: Arena = arena_init(4096);\n    arena_deinit(&mut a);\n    print("std ok");\n}\n' > t.oc
-          test "$(occ run t.oc)" = "std ok"
+          test "$(occ run t.oc 2>&1)" = "std ok" # and no warning from clang about the generated C
 
       - name: Language server, scripted LSP client (directly, then through the installed occ lsp)
         run: |
