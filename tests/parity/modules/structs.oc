@@ -1,0 +1,8 @@
+struct Box { k: i32 }
+struct Kind { k: i32 }
+fn get(b: *Box) -> i32 { return b.k; }
+pub fn structs_run() {
+    let b: Box = Box { k: 5 };
+    let k: Kind = Kind { k: 6 };
+    print(get(&b) + k.k);
+}

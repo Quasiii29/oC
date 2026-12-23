@@ -1,0 +1,3 @@
+import "one.oc";
+extern fn open_it() -> i32;
+pub fn forward() -> i32 { return open_it(); }

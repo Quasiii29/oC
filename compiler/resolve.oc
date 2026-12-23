@@ -8,13 +8,21 @@ import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";
 
+// What a name stands for. Each use looks for the kinds it can mean.
+let NK_FN: u32 = 1;
+let NK_LET: u32 = 2;
+let NK_STRUCT: u32 = 4;
+let NK_ENUM: u32 = 8;
+
 struct Names {
     arena: *mut Arena,
     m: *SourceMap,
     decl: []*mut AstNode, // the named declarations (a generic's fn or struct)
     file: []u32,
+    kind: []u32,
     first: []u32,         // the first row with the same name
-    twice: []i32,         // of such a first row: another row that is a different declaration, or -1
+    more: []u32,          // 1 + the next row with the same name; 0 ends the list from the first one
+    twice: []bool,        // of a first row: two files declare the name
     id: []u32,            // 0 if it keeps its name in the whole program, else it is name$m<id>
     count: usize,
     by_name: []u32,       // 1 + first row of a name ...
@@ -30,8 +38,20 @@ struct Names {
     ok: bool,
 }
 
-// Functions, structs and constants share one set of names, enums have another.
-fn nm_is_enum(d: *mut AstNode) -> bool { return d.tag == NODE_ENUM; }
+fn nm_kind(d: *mut AstNode) -> u32 {
+    if d.tag == NODE_FN { return NK_FN; }
+    if d.tag == NODE_LET { return NK_LET; }
+    if d.tag == NODE_ENUM { return NK_ENUM; }
+    return NK_STRUCT;
+}
+
+// The kinds that cannot have the same name as one of kind k: a function or constant and an enum
+// can, since no use can mean both.
+fn nm_clash(k: u32) -> u32 {
+    if k == NK_ENUM { return NK_ENUM | NK_STRUCT; }
+    if k == NK_STRUCT { return NK_FN | NK_LET | NK_STRUCT | NK_ENUM; }
+    return NK_FN | NK_LET | NK_STRUCT;
+}
 
 fn nm_named(d: *mut AstNode) -> *mut AstNode {
     if d.tag == NODE_GENERIC { return d.right; }
@@ -43,38 +63,36 @@ fn nm_is_extern(nm: *Names, r: usize) -> bool {
     return nm.decl[r].tag == NODE_FN && nm.decl[r].right == (0).as(*mut AstNode) && !nm.m.std[nm.file[r].as(usize)];
 }
 
-fn nm_slot(nm: *Names, name: string, is_enum: bool, file: u32) -> usize {
-    let mut key: u64 = file.as(u64) * 2;
-    if is_enum { key = key + 1; }
-    return (wrapping_add(decl_slot(name, 4294967291).as(u64), wrapping_mul(key, 11400714819323198485)) % nm.by_name.len.as(u64)).as(usize);
+fn nm_slot(nm: *Names, name: string, file: u32) -> usize {
+    return (wrapping_add(decl_slot(name, 4294967291).as(u64), wrapping_mul(file.as(u64), 11400714819323198485)) % nm.by_name.len.as(u64)).as(usize);
 }
 
 // The first row called name, or -1.
-fn nm_first(nm: *Names, name: string, is_enum: bool) -> i32 {
-    let mut h: usize = nm_slot(nm, name, is_enum, 0);
+fn nm_first(nm: *Names, name: string) -> i32 {
+    let mut h: usize = nm_slot(nm, name, 0);
     while nm.by_name[h] != 0 {
         let r: usize = (nm.by_name[h] - 1).as(usize);
-        if nm_is_enum(nm.decl[r]) == is_enum && str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
+        if str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
         h = (h + 1) % nm.by_name.len;
     }
     return -1;
 }
 
-// The row called name in `file`, for a name that is declared twice, or -1.
-fn nm_in_file(nm: *Names, name: string, is_enum: bool, file: u32) -> i32 {
-    let mut h: usize = nm_slot(nm, name, is_enum, file);
+// The row called name, of one of the kinds, in `file`, for a name that two files declare; or -1.
+fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32) -> i32 {
+    let mut h: usize = nm_slot(nm, name, file);
     while nm.by_file[h] != 0 {
         let r: usize = (nm.by_file[h] - 1).as(usize);
-        if nm.file[r] == file && nm_is_enum(nm.decl[r]) == is_enum && str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
+        if nm.file[r] == file && (nm.kind[r] & kinds) != 0 && str_eq(nm.decl[r].tok.slice, name) { return r.as(i32); }
         h = (h + 1) % nm.by_file.len;
     }
     return -1;
 }
 
 fn nm_add_in_file(nm: *mut Names, r: usize) {
-    let d: *mut AstNode = nm.decl[r];
-    if nm_in_file(nm, d.tok.slice, nm_is_enum(d), nm.file[r]) >= 0 { return; }
-    let mut h: usize = nm_slot(nm, d.tok.slice, nm_is_enum(d), nm.file[r]);
+    let name: string = nm.decl[r].tok.slice;
+    if nm_in_file(nm, name, nm.kind[r], nm.file[r]) >= 0 { return; }
+    let mut h: usize = nm_slot(nm, name, nm.file[r]);
     while nm.by_file[h] != 0 { h = (h + 1) % nm.by_file.len; }
     nm.by_file[h] = (r + 1).as(u32);
 }
@@ -124,16 +142,17 @@ fn nm_error_two(nm: *mut Names, at: Token, name: string, what: string, a: usize,
     nm.ok = false;
 }
 
-// The declaration that name means in the current file, or -1 if it is not one of several.
-fn nm_find(nm: *mut Names, name: string, is_enum: bool, at: Token) -> i32 {
-    let first: i32 = nm_first(nm, name, is_enum);
-    if first < 0 || nm.twice[first.as(usize)] < 0 { return -1; }
-    let own: i32 = nm_in_file(nm, name, is_enum, nm.cur);
+// The declaration that name means in the current file, where it stands for one of the kinds; -1 if
+// two files do not declare it.
+fn nm_find(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
+    let first: i32 = nm_first(nm, name);
+    if first < 0 || !nm.twice[first.as(usize)] { return -1; }
+    let own: i32 = nm_in_file(nm, name, kinds, nm.cur);
     if own >= 0 { return own; }
     let mut found: i32 = -1;
     let mut k: usize = 0;
     while k < nm.sees_count {
-        let r: i32 = nm_in_file(nm, name, is_enum, nm.sees[k]);
+        let r: i32 = nm_in_file(nm, name, kinds, nm.sees[k]);
         if r >= 0 {
             if found >= 0 && nm.id[found.as(usize)] != nm.id[r.as(usize)] {
                 nm_error_two(nm, at, name, "' can mean two declarations here: ", found.as(usize), r.as(usize), "\n");
@@ -145,12 +164,23 @@ fn nm_find(nm: *mut Names, name: string, is_enum: bool, at: Token) -> i32 {
     }
     if found >= 0 { return found; }
     if nm.m.std[nm.cur.as(usize)] { return -1; } // std means its own, which keeps its name
-    nm_error_two(nm, at, name, "' is declared at ", first.as(usize), nm.twice[first.as(usize)].as(usize), "; import the file you mean\n");
-    return -1;
+    let mut i: u32 = first.as(u32) + 1; // not imported: fine if there is only one
+    while i != 0 {
+        let r: usize = (i - 1).as(usize);
+        if (nm.kind[r] & kinds) != 0 {
+            if found >= 0 && nm.id[found.as(usize)] != nm.id[r] {
+                nm_error_two(nm, at, name, "' is declared at ", found.as(usize), r, "; import the file you mean\n");
+                return -1;
+            }
+            found = r.as(i32);
+        }
+        i = nm.more[r];
+    }
+    return found;
 }
 
-fn nm_use(nm: *mut Names, n: *mut AstNode, is_enum: bool) {
-    let r: i32 = nm_find(nm, n.tok.slice, is_enum, n.tok);
+fn nm_use(nm: *mut Names, n: *mut AstNode, kinds: u32) {
+    let r: i32 = nm_find(nm, n.tok.slice, kinds, n.tok);
     if r >= 0 { n.tok.slice = nm_name(nm, r.as(usize)); }
 }
 
@@ -170,7 +200,7 @@ fn nm_type(nm: *mut Names, t: string, at: Token) -> string {
         let mut p: *mut AstNode = nm.tparams;
         while p != (0).as(*mut AstNode) && !str_eq(p.tok.slice, name) { p = p.next; }
         if p != (0).as(*mut AstNode) { continue; }
-        let r: i32 = nm_find(nm, name, nm_first(nm, name, true) >= 0, at);
+        let r: i32 = nm_find(nm, name, NK_STRUCT | NK_ENUM, at);
         if r < 0 || nm.id[r.as(usize)] == 0 { continue; }
         if done == 0 { sb = strbuf_init(nm.arena, t.len + 16); }
         strbuf_push_str(&mut sb, t[done..start]);
@@ -214,12 +244,12 @@ fn nm_expr(nm: *mut Names, first: *mut AstNode) {
         e = e.left;
     }
     if e == (0).as(*mut AstNode) { return; }
-    if e.tag == NODE_IDENT && !nm_is_local(nm, e.tok.slice) { nm_use(nm, e, false); }
-    if e.tag == NODE_CALL { nm_use(nm, e, false); }
-    if e.tag == NODE_STRUCT_INIT { nm_use(nm, e, false); }
+    if e.tag == NODE_IDENT && !nm_is_local(nm, e.tok.slice) { nm_use(nm, e, NK_LET); }
+    if e.tag == NODE_CALL { nm_use(nm, e, NK_FN); }
+    if e.tag == NODE_STRUCT_INIT { nm_use(nm, e, NK_STRUCT); }
     if e.type_name.len > 0 && e.tag != NODE_ADDRESS_OF { e.type_name = nm_type(nm, e.type_name, e.tok); }
-    if e.tag == NODE_FIELD_ACCESS && e.left.tag == NODE_IDENT && !nm_is_local(nm, e.left.tok.slice) && nm_first(nm, e.left.tok.slice, true) >= 0 {
-        nm_use(nm, e.left, true); // Color.Red
+    if e.tag == NODE_FIELD_ACCESS && e.left.tag == NODE_IDENT && !nm_is_local(nm, e.left.tok.slice) {
+        nm_use(nm, e.left, NK_ENUM); // Color.Red: a constant has no fields
         return;
     }
     let mut a: *mut AstNode = e.left; // operands, arguments, elements or fields
@@ -283,7 +313,7 @@ fn nm_stmt(nm: *mut Names, s: *mut AstNode) {
         nm_expr(nm, s.left);
         let mut arm: *mut AstNode = s.right;
         while arm != (0).as(*mut AstNode) {
-            if arm.right != (0).as(*mut AstNode) { nm_use(nm, arm.right, true); }
+            if arm.right != (0).as(*mut AstNode) { nm_use(nm, arm.right, NK_ENUM); }
             let depth: usize = nm.depth;
             if arm.type_name.len > 0 { nm_add_local(nm, arm.type_name); }
             if arm.left != (0).as(*mut AstNode) { nm_stmt(nm, arm.left); }
@@ -343,8 +373,10 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
         m: m,
         decl: arena_slice<*mut AstNode>(arena, n),
         file: arena_slice<u32>(arena, n),
+        kind: arena_slice<u32>(arena, n),
         first: arena_slice<u32>(arena, n),
-        twice: arena_slice<i32>(arena, n),
+        more: arena_slice<u32>(arena, n),
+        twice: arena_slice<bool>(arena, n),
         id: arena_slice<u32>(arena, n),
         count: n,
         by_name: arena_slice<u32>(arena, n * 2 + 1),
@@ -359,7 +391,8 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
         depth: 0,
         ok: true,
     };
-    // The rows, and which names are declared by more than one file. The declarations in std are one.
+    // The rows, and which names two files declare. The files of std count as one.
+    let seen: []u32 = arena_slice<u32>(arena, n * 9); // of a first row, by kind: 1 + the first file
     let mut any: bool = false;
     let mut r: usize = 0;
     let mut file: usize = 0;
@@ -369,24 +402,32 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
         while file + 1 < m.count && m.first_line[file + 1] <= d.tok.line { file = file + 1; }
         nm.decl[r] = d;
         nm.file[r] = file.as(u32);
-        nm.twice[r] = -1;
+        nm.kind[r] = nm_kind(d);
         nm.first[r] = r.as(u32);
         if !nm_is_extern(&nm, r) {
-            let is_enum: bool = nm_is_enum(d);
-            let first: i32 = nm_first(&nm, d.tok.slice, is_enum);
+            let first: i32 = nm_first(&nm, d.tok.slice);
             if first < 0 {
-                let mut h: usize = nm_slot(&nm, d.tok.slice, is_enum, 0);
+                let mut h: usize = nm_slot(&nm, d.tok.slice, 0);
                 while nm.by_name[h] != 0 { h = (h + 1) % nm.by_name.len; }
                 nm.by_name[h] = (r + 1).as(u32);
             } else {
-                let f: usize = first.as(usize);
                 nm.first[r] = first.as(u32);
-                let both_std: bool = m.std[nm.file[r].as(usize)] && m.std[nm.file[f].as(usize)];
-                if nm.file[r] != nm.file[f] && !both_std {
-                    nm.twice[f] = r.as(i32);
+                nm.more[r] = nm.more[first.as(usize)];
+                nm.more[first.as(usize)] = (r + 1).as(u32);
+            }
+            let f: usize = nm.first[r].as(usize);
+            let mut from: u32 = file.as(u32) + 1;
+            if m.std[file] { from = m.count.as(u32) + 1; }
+            let mut k: u32 = 1;
+            while k <= NK_ENUM {
+                let other: u32 = seen[f * 9 + k.as(usize)];
+                if (nm_clash(nm.kind[r]) & k) != 0 && other != 0 && other != from {
+                    nm.twice[f] = true;
                     any = true;
                 }
+                k = k * 2;
             }
+            if seen[f * 9 + nm.kind[r].as(usize)] == 0 { seen[f * 9 + nm.kind[r].as(usize)] = from; }
         }
         r = r + 1;
         top = top.next;
@@ -409,7 +450,7 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
     r = 0;
     while r < n {
         let f: usize = nm.first[r].as(usize);
-        if nm.twice[f] >= 0 {
+        if nm.twice[f] {
             let other_main: bool = nm.file[r] != root_file && str_eq(nm.decl[r].tok.slice, "main");
             if !m.std[nm.file[r].as(usize)] && (nm.file[r] != nm.file[keeper[f].as(usize)] || other_main) {
                 nm.id[r] = nm.file[r] + 1;
@@ -424,12 +465,12 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
     r = 0;
     while r < n {
         let name: string = nm.decl[r].tok.slice;
-        let f: i32 = nm_first(&nm, name, false);
-        if nm_is_extern(&nm, r) && f >= 0 && nm.twice[f.as(usize)] >= 0 {
+        let f: i32 = nm_first(&nm, name);
+        if nm_is_extern(&nm, r) && f >= 0 && nm.twice[f.as(usize)] {
             let in_std: bool = m.std[nm.file[keeper[f.as(usize)].as(usize)].as(usize)];
-            if !in_std || nm_in_file(&nm, name, false, nm.file[r]) >= 0 {
+            if !in_std || nm_in_file(&nm, name, NK_FN, nm.file[r]) >= 0 {
                 nm_enter(&mut nm, nm.file[r]);
-                let target: i32 = nm_find(&mut nm, name, false, nm.decl[r].tok);
+                let target: i32 = nm_find(&mut nm, name, NK_FN, nm.decl[r].tok);
                 if target >= 0 { nm.id[r] = nm.id[target.as(usize)]; }
             }
             nm_add_in_file(&mut nm, r);
@@ -443,15 +484,15 @@ fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file
         if r == 0 || nm.file[r] != nm.cur { nm_enter(&mut nm, nm.file[r]); }
         let d: *mut AstNode = nm.decl[r];
         // A name that the file declares and imports as well. `main` is no name for others.
-        if nm.twice[nm.first[r].as(usize)] >= 0 && !nm_is_extern(&nm, r) && !m.std[nm.cur.as(usize)] && !str_eq(d.tok.slice, "main") {
+        if nm.twice[nm.first[r].as(usize)] && !nm_is_extern(&nm, r) && !m.std[nm.cur.as(usize)] && !str_eq(d.tok.slice, "main") {
             let mut k: usize = 0;
             while k < nm.sees_count {
-                let o: i32 = nm_in_file(&nm, d.tok.slice, nm_is_enum(d), nm.sees[k]);
+                let o: i32 = nm_in_file(&nm, d.tok.slice, nm_clash(nm.kind[r]), nm.sees[k]);
                 if o >= 0 && nm.id[o.as(usize)] != nm.id[r] {
                     print_src_loc(m, d.tok);
                     print_str_raw("error: '");
                     print_str_raw(d.tok.slice);
-                    let std_calls: bool = nm.decl[o.as(usize)].tag == NODE_FN && nm.decl[o.as(usize)].right == (0).as(*mut AstNode);
+                    let std_calls: bool = m.std[nm.sees[k].as(usize)] && nm.kind[o.as(usize)] == NK_FN && nm.decl[o.as(usize)].right == (0).as(*mut AstNode);
                     if std_calls { print_str_raw("' is a function that std calls (declared at "); } else { print_str_raw("' is already defined at "); }
                     print_src_pos(m, nm.decl[o.as(usize)].tok);
                     if std_calls { print_str_raw("); give this one another name\n"); } else { print_str_raw("\n"); }

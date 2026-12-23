@@ -2,6 +2,9 @@
 import "modules/left.oc";
 import "modules/right.oc";
 import "modules/front.oc";
+import "modules/enums.oc";
+import "modules/structs.oc";
+import "modules/generic.oc";
 
 // also in std/str.oc, which left.oc imports and this file does not
 fn trim(x: i32) -> i32 { return x - 1; }
@@ -11,4 +14,7 @@ fn main() {
     right_run();
     print(label());   // back.oc, passed on by front.oc; right.oc uses the one in hidden.oc
     print(trim(8));
+    enums_run();     // the same names for an enum, a struct, a generic struct and a constant
+    structs_run();
+    generic_run();
 }

@@ -1,0 +1,4 @@
+// A forward declaration of the program's own function: the message must not say that std calls it.
+import "modules/forward.oc";
+fn open_it() -> i32 { return 3; }
+fn main() { print(open_it()); }

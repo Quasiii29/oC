@@ -160,6 +160,7 @@ COMPILE_REJECT=(
   "probe_modules_two.oc|probe_modules_two.oc:4:19: error: 'open_it' can mean two declarations here: "
   "probe_modules_own_and_imported.oc|probe_modules_own_and_imported.oc:3:4: error: 'open_it' is already defined at "
   "probe_modules_not_imported.oc|probe_modules_not_imported.oc:4:19: error: 'open_it' is declared at "
+  "probe_modules_not_std.oc|probe_modules_not_std.oc:3:4: error: 'open_it' is already defined at "
   "probe_pub_alone.oc|probe_pub_alone.oc:1:5: parse error: a declaration or an import must follow 'pub', not 'print'"
   "probe_call_after_dot.oc|probe_call_after_dot.oc:7:13: parse error: oC has no methods: pass the value before the '.' as an argument of 'parse'"
   "probe_call_of_result.oc|probe_call_of_result.oc:5:19: parse error: the name of a function must come before '('"
