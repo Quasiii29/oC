@@ -284,14 +284,14 @@ fn load_module_recursive(
     }
 
     if too_large || bytes >= 2097152 {
-        print_str_raw("error: source file '");
-        print_str_raw(path);
+        print_exact("error: source file '");
+        print_exact(path);
         print("' exceeds the 2 MiB module limit");
         return false;
     }
     if bytes < 0 {
-        print_str_raw("error: failed to read file '");
-        print_str_raw(path);
+        print_exact("error: failed to read file '");
+        print_exact(path);
         print("'");
         return false;
     }
@@ -384,8 +384,8 @@ fn load_module_recursive(
     while nl < src.len {
         if src[nl] == 10 { loader.lines = loader.lines + 1; }
         if src[nl] == 0 {
-            print_str_raw("error: source file '");
-            print_str_raw(shown_path);
+            print_exact("error: source file '");
+            print_exact(shown_path);
             print("' contains a NUL byte");
             return false;
         }
@@ -503,7 +503,7 @@ fn source_uses_floats(src: string) -> bool {
 let OC_VERSION: string = "1.1.11";
 
 fn print_version() {
-    print_str_raw("oC ");
+    print_exact("oC ");
     print(OC_VERSION);
 }
 
@@ -1120,8 +1120,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
     if target_explicit {
         target = parse_target_name(target_name);
         if target < 0 {
-            print_str_raw("error: unknown --target '");
-            print_str_raw(target_name);
+            print_exact("error: unknown --target '");
+            print_exact(target_name);
             print("' (expected linux-x86_64, windows-x86_64, macos-x86_64 or macos-aarch64)");
             return 1;
         }
@@ -1134,8 +1134,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
         if target != OC_TARGET_WINDOWS_X86_64 {
             if target != OC_TARGET_LINUX_X86_64 {
                 if target_explicit {
-                    print_str_raw("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target '");
-                    print_str_raw(target_name);
+                    print_exact("error: --backend native emits linux-x86_64 (ELF64) or windows-x86_64 (PE32+); use --backend c for target '");
+                    print_exact(target_name);
                     print("'");
                     return 1;
                 }
@@ -1258,8 +1258,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
                     loader.main_src = arena_copy(&mut arena, bytes_view(bytes_sub(loader.file_buf, 0, n)));
                 }
                 Err(_) => {
-                    print_str_raw("error: failed to read file '");
-                    print_str_raw(in_file_str);
+                    print_exact("error: failed to read file '");
+                    print_exact(in_file_str);
                     print("'");
                     arena_deinit(&mut arena);
                     return 1;
@@ -1395,8 +1395,8 @@ fn main(argc: i32, argv: **u8) -> i32 {
     let main_fn: *mut AstNode = program_find_fn(prog, "main");
     let has_main: bool = main_fn != (0).as(*mut AstNode) && main_fn.right != (0).as(*mut AstNode);
     if !has_main && !is_check {
-        print_str_raw("error: '");
-        print_str_raw(in_file_str);
+        print_exact("error: '");
+        print_exact(in_file_str);
         print("' has no 'main' function: occ build and occ run start a program at fn main()");
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);

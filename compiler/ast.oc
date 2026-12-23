@@ -237,6 +237,11 @@ fn find_fn_def(ix: DeclIndex, root: *mut AstNode, name: string) -> *mut AstNode 
 
 extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 
+fn print_exact(s: string) {
+    // s.ptr is valid for s.len bytes; fd 1 is stdout.
+    unsafe { sys_write(1, s.ptr, s.len); }
+}
+
 // Diagnostics show the names that the program has: `init` for `init$m3` (resolve_names).
 fn print_str_raw(s: string) {
     let mut from: usize = 0;
@@ -245,17 +250,13 @@ fn print_str_raw(s: string) {
         let mut j: usize = i + 1;
         if s[i] == 36 && j + 1 < s.len && s[j] == 109 && is_digit(s[j + 1]) {
             while j + 1 < s.len && is_digit(s[j + 1]) { j = j + 1; }
-            let part: string = s[from..i];
-            // part.ptr is valid for part.len bytes; fd 1 is stdout.
-            unsafe { sys_write(1, part.ptr, part.len); }
+            print_exact(s[from..i]);
             j = j + 1;
             from = j;
         }
         i = j;
     }
-    let rest: string = s[from..s.len];
-    // rest.ptr is valid for rest.len bytes; fd 1 is stdout.
-    unsafe { sys_write(1, rest.ptr, rest.len); }
+    print_exact(s[from..s.len]);
 }
 
 fn print_u32_raw(n: u32) {
@@ -275,7 +276,7 @@ fn print_u32_raw(n: u32) {
 fn print_src_pos(m: *SourceMap, tok: Token) {
     let f: i32 = srcmap_file(m, tok.line);
     if f >= 0 {
-        print_str_raw(m.path[f.as(usize)]);
+        print_exact(m.path[f.as(usize)]);
         print_str_raw(":");
         print_u32_raw(tok.line - m.first_line[f.as(usize)] + 1);
     } else {
@@ -289,7 +290,7 @@ fn print_src_pos(m: *SourceMap, tok: Token) {
 fn print_src_loc(m: *SourceMap, tok: Token) {
     let f: i32 = srcmap_file(m, tok.line);
     if f >= 0 {
-        print_str_raw(m.path[f.as(usize)]);
+        print_exact(m.path[f.as(usize)]);
         print_str_raw(":");
         print_u32_raw(tok.line - m.first_line[f.as(usize)] + 1);
     } else {
