@@ -133,7 +133,7 @@ struct NativeGen {
     var_types: []string,
     var_active: []bool,
     var_scope: []i32,
-    var_arr_len: []usize,
+    var_is_arr: []bool,
     var_reg: []i8, // 12-15: the local lives in %r12-%r15 (see ng_ra_choose), 0: in its slot
     param_in_reg: []bool, // a parameter moved from its argument register into var_reg directly
     var_count: usize,
@@ -1059,7 +1059,7 @@ fn ng_inline_alias(ng: *mut NativeGen, a: *mut AstNode, p: *mut AstNode, body: *
     let idx: i32 = ng_find_var_idx(ng, a.left.tok.slice);
     if idx < 0 { return 0; }
     let u: usize = idx.as(usize);
-    if ng.var_is_slice[u] || ng.var_arr_len[u] > 0 || ng.var_reg[u] != 0 { return 0; }
+    if ng.var_is_slice[u] || ng.var_is_arr[u] || ng.var_reg[u] != 0 { return 0; }
     let t: string = ng.var_types[u];
     if p.type_name.len == 0 || p.type_name[0] != 42 || !str_eq(ng_strip_ptr_type(p.type_name), t) { return 0; }
     if ng_find_struct_size(ng, t) <= 0 || !ng_only_field_base(body, p.tok.slice) { return 0; }
@@ -1104,7 +1104,7 @@ fn ng_emit_inline(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
             if alias[k] { ng.var_types[ng.var_count] = ng_strip_ptr_type(p.type_name); }
             ng.var_active[ng.var_count] = true;
             ng.var_scope[ng.var_count] = ng.scope_depth;
-            ng.var_arr_len[ng.var_count] = 0;
+            ng.var_is_arr[ng.var_count] = false;
             ng.var_reg[ng.var_count] = 0;
             ng.var_count = ng.var_count + 1;
         } else {
@@ -1365,7 +1365,7 @@ fn ng_local_string_off(ng: *mut NativeGen, e: *mut AstNode) -> i32 {
     let idx: i32 = ng_find_var_idx(ng, e.tok.slice);
     if idx < 0 { return 0; }
     let u: usize = idx.as(usize);
-    if !ng.var_is_slice[u] || ng.var_arr_len[u] > 0 || ng_addr_taken(ng, e.tok.slice) { return 0; }
+    if !ng.var_is_slice[u] || ng.var_is_arr[u] || ng_addr_taken(ng, e.tok.slice) { return 0; }
     return ng.var_offsets[u];
 }
 
@@ -1375,7 +1375,7 @@ fn ng_local_field_off(ng: *mut NativeGen, e: *mut AstNode) -> i32 {
     let idx: i32 = ng_find_var_idx(ng, e.left.tok.slice);
     if idx < 0 { return 0; }
     let u: usize = idx.as(usize);
-    if ng.var_is_slice[u] || ng.var_arr_len[u] > 0 || ng.var_reg[u] != 0 { return 0; }
+    if ng.var_is_slice[u] || ng.var_is_arr[u] || ng.var_reg[u] != 0 { return 0; }
     let t: string = ng.var_types[u];
     if t.len == 0 || t[0] == 42 || t[0] == 38 || ng_find_struct_size(ng, t) <= 0 { return 0; }
     let fi: i32 = ng_find_field_idx(ng, t, e.tok.slice);
@@ -1407,7 +1407,7 @@ fn ng_mem_operand(ng: *mut NativeGen, e: *mut AstNode) -> i32 {
     let idx: i32 = ng_find_var_idx(ng, v.tok.slice);
     if idx < 0 { return 0; }
     let u: usize = idx.as(usize);
-    if ng.var_arr_len[u] > 0 || ng.var_reg[u] != 0 { return 0; }
+    if ng.var_is_arr[u] || ng.var_reg[u] != 0 { return 0; }
     if word > 0 {
         if !ng.var_is_slice[u] { return 0; }
         if word == 2 { return ng.var_offsets[u] + 8; }
@@ -2352,10 +2352,12 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
     if expr.tag == NODE_INDEX {
         let mut lt: string = ng_expr_type(ng, expr.left);
         let mut arr_len: usize = 0;
+        let mut is_arr: bool = false; // checked against arr_len, which can be 0
         let mut elem_t: string = "i64";
         if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
             let inner_t: string = ng_expr_type(ng, expr.left.left);
             if inner_t.len > 0 && inner_t[0] == 91 {
+                is_arr = true;
                 arr_len = ng_parse_array_len(inner_t);
                 elem_t = ng_parse_array_elem(inner_t);
             } else if inner_t.len > 0 {
@@ -2364,6 +2366,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
             ng_emit_ptr_checked(ng, code, data, expr.left);
         } else if lt.len > 0 {
             if lt[0] == 91 {
+                is_arr = true;
                 arr_len = ng_parse_array_len(lt);
                 elem_t = ng_parse_array_elem(lt);
                 ng_emit_lvalue_addr(ng, code, data, expr.left);
@@ -2371,6 +2374,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
                 elem_t = ng_strip_ptr_type(lt);
                 if elem_t.len > 0 {
                     if elem_t[0] == 91 { // p: *[N]T indexes the array it points to, checked against N
+                        is_arr = true;
                         arr_len = ng_parse_array_len(elem_t);
                         elem_t = ng_parse_array_elem(elem_t);
                     }
@@ -2388,7 +2392,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
             ng_emit_expr(ng, code, data, expr.right); // %rax = index
             buf_append_u8(code, 89); // pop %rcx (base)
         }
-        if arr_len > 0 {
+        if is_arr {
             let _ = ng_emit_cmp_len(code, 0, arr_len); // index < N
             ng_add_fixup(ng, code.len, "__trap_slice_bounds", true);
             buf_append_u8(code, 15);
@@ -2477,7 +2481,7 @@ fn ng_emit_simple(ng: *mut NativeGen, code: *mut CodeBuffer, e: *mut AstNode, re
         return true;
     }
     let u: usize = idx.as(usize);
-    if ng.var_arr_len[u] > 0 { return false; }
+    if ng.var_is_arr[u] { return false; }
     if word == 0 && ng.var_reg[u] != 0 {
         if code != (0).as(*mut CodeBuffer) { ng_emit_mov_from_r(code, ng.var_reg[u].as(u8), reg); }
         return true;
@@ -2559,7 +2563,7 @@ fn ng_arg2_late(ng: *mut NativeGen, a: *mut AstNode) -> bool {
     let idx: i32 = ng_find_var_idx(ng, a.tok.slice);
     if idx < 0 { return false; }
     let u: usize = idx.as(usize);
-    return ng.var_is_slice[u] && ng.var_arr_len[u] == 0 && ng.var_reg[u] == 0 && !ng_addr_taken(ng, a.tok.slice);
+    return ng.var_is_slice[u] && !ng.var_is_arr[u] && ng.var_reg[u] == 0 && !ng_addr_taken(ng, a.tok.slice);
 }
 
 // Whether argument `a` (parameter i of call c) is loaded late on the mixed path.
@@ -3332,7 +3336,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             }
             let off: i32 = ng.var_offsets[u_idx];
             let vt: string = ng.var_types[u_idx];
-            if ng.var_arr_len[u_idx] > 0 {
+            if ng.var_is_arr[u_idx] {
                 ng_emit_disp_lea_rax(code, off);
                 return;
             }
@@ -4462,7 +4466,7 @@ fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                     ng.var_types[ng.var_count] = t_name;
                     ng.var_active[ng.var_count] = true;
                     ng.var_scope[ng.var_count] = ng.scope_depth;
-                    ng.var_arr_len[ng.var_count] = arr_len;
+                    ng.var_is_arr[ng.var_count] = true;
                     ng.var_reg[ng.var_count] = 0;
                     ng.var_count = ng.var_count + 1;
                 } else {
@@ -4517,7 +4521,7 @@ fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                 ng.var_types[ng.var_count] = t_name;
                 ng.var_active[ng.var_count] = true;
                 ng.var_scope[ng.var_count] = ng.scope_depth;
-                ng.var_arr_len[ng.var_count] = 0;
+                ng.var_is_arr[ng.var_count] = false;
                 ng.var_reg[ng.var_count] = 0;
                 ng.var_count = ng.var_count + 1;
             } else {
@@ -4563,7 +4567,7 @@ fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             ng.var_types[ng.var_count] = t_name;
             ng.var_active[ng.var_count] = true;
             ng.var_scope[ng.var_count] = ng.scope_depth;
-            ng.var_arr_len[ng.var_count] = 0;
+            ng.var_is_arr[ng.var_count] = false;
             ng.var_reg[ng.var_count] = reg.as(i8);
             ng.var_count = ng.var_count + 1;
         } else {
@@ -5529,7 +5533,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         var_types: arena_slice<string>(&mut ng_arena, NG_VAR_CAP),
         var_active: arena_slice<bool>(&mut ng_arena, NG_VAR_CAP),
         var_scope: arena_slice<i32>(&mut ng_arena, NG_VAR_CAP),
-        var_arr_len: arena_slice<usize>(&mut ng_arena, NG_VAR_CAP),
+        var_is_arr: arena_slice<bool>(&mut ng_arena, NG_VAR_CAP),
         var_reg: arena_slice<i8>(&mut ng_arena, NG_VAR_CAP),
         param_in_reg: arena_slice<bool>(&mut ng_arena, NG_VAR_CAP),
         ra_keys: arena_slice<string>(&mut ng_arena, NG_RA_SLOTS),
@@ -5777,7 +5781,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
                         ng.var_types[ng.var_count] = p.type_name;
                         ng.var_active[ng.var_count] = true;
                         ng.var_scope[ng.var_count] = 0;
-                        ng.var_arr_len[ng.var_count] = 0;
+                        ng.var_is_arr[ng.var_count] = false;
                         ng.var_reg[ng.var_count] = 0;
                         ng.var_count = ng.var_count + 1;
                         if is_slice { // { ptr, len }: its base is the lower address

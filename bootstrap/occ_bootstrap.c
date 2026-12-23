@@ -1205,7 +1205,7 @@ struct NativeGen__oc {
     __Slice__string var_types__0;
     __Slice__bool var_active__0;
     __Slice__i32 var_scope__0;
-    __Slice__usize var_arr_len__0;
+    __Slice__bool var_is_arr__0;
     __Slice__i8 var_reg__0;
     __Slice__bool param_in_reg__0;
     size_t var_count__0;
@@ -24266,7 +24266,12 @@ void codegen_stmt__oc(AstNode__oc* stmt__0, CodeBuffer__oc* out__0) {
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)(");\012"), .len = sizeof(");\012") - 1 });
     }
     else if (use_zero_init__0) {
+    if (str_eq(sz_str__0, (oc_string){ .ptr = (const uint8_t*)("0"), .len = sizeof("0") - 1 })) {
+    buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("] = {};\012"), .len = sizeof("] = {};\012") - 1 });
+    }
+    else {
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("] = {0};\012"), .len = sizeof("] = {0};\012") - 1 });
+    }
     }
     else {
     buf_append__oc(out__0, (oc_string){ .ptr = (const uint8_t*)("] = "), .len = sizeof("] = ") - 1 });
@@ -26323,7 +26328,7 @@ int32_t ng_inline_alias__oc(NativeGen__oc* ng__0, AstNode__oc* a__0, AstNode__oc
     return ((int32_t)0);
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    if ((((*({ __auto_type __oc_arg1027 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1027), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) || __OC_SEQ((*({ __auto_type __oc_arg1028 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1028), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0))) || __OC_SEQ((*({ __auto_type __oc_arg1029 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1029), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
+    if ((((*({ __auto_type __oc_arg1027 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1027), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) || (*({ __auto_type __oc_arg1028 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1028), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); }))) || __OC_SEQ((*({ __auto_type __oc_arg1029 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1029), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
     return ((int32_t)0);
     }
     oc_string t__0 = (*({ __auto_type __oc_arg1030 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1030), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_types__0)).len)))); }));
@@ -26374,7 +26379,7 @@ void ng_emit_inline__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBuffe
     }
     (*({ __auto_type __oc_arg1038 = (((((__oc_notnull(ng__0))->var_active__0)).ptr)); &__OC_AT((__oc_arg1038), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_active__0)).len)))); })) = true;
     { __auto_type _oc_v = (((__oc_notnull(ng__0))->scope_depth__0)); (*({ __auto_type __oc_arg1039 = (((((__oc_notnull(ng__0))->var_scope__0)).ptr)); &__OC_AT((__oc_arg1039), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_scope__0)).len)))); })) = _oc_v; }
-    (*({ __auto_type __oc_arg1040 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1040), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })) = ((size_t)0);
+    (*({ __auto_type __oc_arg1040 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1040), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) = false;
     (*({ __auto_type __oc_arg1041 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1041), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })) = ((int8_t)0);
     { __auto_type _oc_v = (__OC_ADD(((__oc_notnull(ng__0))->var_count__0), ((size_t)1))); ((__oc_notnull(ng__0))->var_count__0) = _oc_v; }
     }
@@ -26677,7 +26682,7 @@ int32_t ng_local_string_off__oc(NativeGen__oc* ng__0, AstNode__oc* e__0) {
     return ((int32_t)0);
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    if ((((!(*({ __auto_type __oc_arg1066 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1066), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); }))) || __OC_SEQ((*({ __auto_type __oc_arg1067 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1067), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0))) || ng_addr_taken__oc(ng__0, ((((__oc_notnull(e__0))->tok__0)).slice__0)))) {
+    if ((((!(*({ __auto_type __oc_arg1066 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1066), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); }))) || (*({ __auto_type __oc_arg1067 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1067), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); }))) || ng_addr_taken__oc(ng__0, ((((__oc_notnull(e__0))->tok__0)).slice__0)))) {
     return ((int32_t)0);
     }
     return (*({ __auto_type __oc_arg1068 = (((((__oc_notnull(ng__0))->var_offsets__0)).ptr)); &__OC_AT((__oc_arg1068), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_offsets__0)).len)))); }));
@@ -26692,7 +26697,7 @@ int32_t ng_local_field_off__oc(NativeGen__oc* ng__0, AstNode__oc* e__0) {
     return ((int32_t)0);
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    if ((((*({ __auto_type __oc_arg1069 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1069), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) || __OC_SEQ((*({ __auto_type __oc_arg1070 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1070), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0))) || __OC_SEQ((*({ __auto_type __oc_arg1071 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1071), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
+    if ((((*({ __auto_type __oc_arg1069 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1069), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) || (*({ __auto_type __oc_arg1070 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1070), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); }))) || __OC_SEQ((*({ __auto_type __oc_arg1071 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1071), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
     return ((int32_t)0);
     }
     oc_string t__0 = (*({ __auto_type __oc_arg1072 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1072), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_types__0)).len)))); }));
@@ -26745,7 +26750,7 @@ int32_t ng_mem_operand__oc(NativeGen__oc* ng__0, AstNode__oc* e__0) {
     return ((int32_t)0);
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    if ((__OC_SEQ((*({ __auto_type __oc_arg1076 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1076), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0)) || __OC_SEQ((*({ __auto_type __oc_arg1077 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1077), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
+    if (((*({ __auto_type __oc_arg1076 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1076), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) || __OC_SEQ((*({ __auto_type __oc_arg1077 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1077), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
     return ((int32_t)0);
     }
     if (__OC_SEQ(word__0, >, ((int32_t)0))) {
@@ -28014,10 +28019,12 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     if (__OC_SEQ(((__oc_notnull(expr__0))->tag__0), ==, NODE_INDEX__oc)) {
     oc_string lt__0 = ng_expr_type__oc(ng__0, ((__oc_notnull(expr__0))->left__0));
     size_t arr_len__0 = ((size_t)0);
+    bool is_arr__0 = false;
     oc_string elem_t__0 = (oc_string){ .ptr = (const uint8_t*)("i64"), .len = sizeof("i64") - 1 };
     if ((__OC_SEQ(((__oc_notnull(expr__0))->left__0), !=, ((AstNode__oc*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(expr__0))->left__0)))->tag__0), ==, NODE_ADDRESS_OF__oc))) {
     oc_string inner_t__0 = ng_expr_type__oc(ng__0, ((__oc_notnull(((__oc_notnull(expr__0))->left__0)))->left__0));
     if ((__OC_SEQ(((inner_t__0).len), >, ((size_t)0)) && __OC_SEQ(__oc_index_str(inner_t__0, 0), ==, ((uint8_t)91)))) {
+    is_arr__0 = true;
     arr_len__0 = ng_parse_array_len__oc(inner_t__0);
     elem_t__0 = ng_parse_array_elem__oc(inner_t__0);
     }
@@ -28028,6 +28035,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     }
     else if (__OC_SEQ(((lt__0).len), >, ((size_t)0))) {
     if (__OC_SEQ(__oc_index_str(lt__0, 0), ==, ((uint8_t)91))) {
+    is_arr__0 = true;
     arr_len__0 = ng_parse_array_len__oc(lt__0);
     elem_t__0 = ng_parse_array_elem__oc(lt__0);
     ng_emit_lvalue_addr__oc(ng__0, code__0, data__0, ((__oc_notnull(expr__0))->left__0));
@@ -28036,6 +28044,7 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     elem_t__0 = ng_strip_ptr_type__oc(lt__0);
     if (__OC_SEQ(((elem_t__0).len), >, ((size_t)0))) {
     if (__OC_SEQ(__oc_index_str(elem_t__0, 0), ==, ((uint8_t)91))) {
+    is_arr__0 = true;
     arr_len__0 = ng_parse_array_len__oc(elem_t__0);
     elem_t__0 = ng_parse_array_elem__oc(elem_t__0);
     }
@@ -28057,8 +28066,8 @@ void ng_emit_lvalue_addr__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, Code
     ng_emit_expr__oc(ng__0, code__0, data__0, ((__oc_notnull(expr__0))->right__0));
     buf_append_u8__oc(code__0, ((uint8_t)89));
     }
-    if (__OC_SEQ(arr_len__0, >, ((size_t)0))) {
-    __auto_type __oc_discard_22027_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
+    if (is_arr__0) {
+    __auto_type __oc_discard_22031_17 = ng_emit_cmp_len__oc(code__0, ((uint8_t)0), arr_len__0);
     ng_add_fixup__oc(ng__0, ((__oc_notnull(code__0))->len), (oc_string){ .ptr = (const uint8_t*)("__trap_slice_bounds"), .len = sizeof("__trap_slice_bounds") - 1 }, true);
     buf_append_u8__oc(code__0, ((uint8_t)15));
     buf_append_u8__oc(code__0, ((uint8_t)131));
@@ -28173,7 +28182,7 @@ bool ng_emit_simple__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, AstNode__
     return true;
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    if (__OC_SEQ((*({ __auto_type __oc_arg1147 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1147), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0))) {
+    if ((*({ __auto_type __oc_arg1147 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1147), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); }))) {
     return false;
     }
     if ((__OC_SEQ(word__0, ==, ((int32_t)0)) && __OC_SEQ((*({ __auto_type __oc_arg1148 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1148), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), !=, ((int8_t)0)))) {
@@ -28279,7 +28288,7 @@ bool ng_arg2_late__oc(NativeGen__oc* ng__0, AstNode__oc* a__0) {
     return false;
     }
     size_t u__0 = ({ __auto_type _v = (idx__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
-    return ((((*({ __auto_type __oc_arg1155 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1155), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) && __OC_SEQ((*({ __auto_type __oc_arg1156 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1156), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), ==, ((size_t)0))) && __OC_SEQ((*({ __auto_type __oc_arg1157 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1157), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), ==, ((int8_t)0))) && (!ng_addr_taken__oc(ng__0, ((((__oc_notnull(a__0))->tok__0)).slice__0))));
+    return ((((*({ __auto_type __oc_arg1155 = (((((__oc_notnull(ng__0))->var_is_slice__0)).ptr)); &__OC_AT((__oc_arg1155), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_slice__0)).len)))); })) && (!(*({ __auto_type __oc_arg1156 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1156), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })))) && __OC_SEQ((*({ __auto_type __oc_arg1157 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1157), (__oc_bound(u__0, ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })), ==, ((int8_t)0))) && (!ng_addr_taken__oc(ng__0, ((((__oc_notnull(a__0))->tok__0)).slice__0))));
 }
 
 bool ng_mixed_late__oc(NativeGen__oc* ng__0, AstNode__oc* c__0, AstNode__oc* a__0, size_t i__0) {
@@ -29352,7 +29361,7 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     }
     int32_t off__0 = (*({ __auto_type __oc_arg1174 = (((((__oc_notnull(ng__0))->var_offsets__0)).ptr)); &__OC_AT((__oc_arg1174), (__oc_bound(u_idx__0, ((((__oc_notnull(ng__0))->var_offsets__0)).len)))); }));
     oc_string vt__0 = (*({ __auto_type __oc_arg1175 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1175), (__oc_bound(u_idx__0, ((((__oc_notnull(ng__0))->var_types__0)).len)))); }));
-    if (__OC_SEQ((*({ __auto_type __oc_arg1176 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1176), (__oc_bound(u_idx__0, ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })), >, ((size_t)0))) {
+    if ((*({ __auto_type __oc_arg1176 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1176), (__oc_bound(u_idx__0, ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); }))) {
     ng_emit_disp_lea_rax__oc(code__0, off__0);
     return;
     }
@@ -30809,7 +30818,7 @@ void ng_emit_stmt_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     (*({ __auto_type __oc_arg1207 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1207), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_types__0)).len)))); })) = t_name__0;
     (*({ __auto_type __oc_arg1208 = (((((__oc_notnull(ng__0))->var_active__0)).ptr)); &__OC_AT((__oc_arg1208), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_active__0)).len)))); })) = true;
     { __auto_type _oc_v = (((__oc_notnull(ng__0))->scope_depth__0)); (*({ __auto_type __oc_arg1209 = (((((__oc_notnull(ng__0))->var_scope__0)).ptr)); &__OC_AT((__oc_arg1209), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_scope__0)).len)))); })) = _oc_v; }
-    (*({ __auto_type __oc_arg1210 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1210), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })) = arr_len__0;
+    (*({ __auto_type __oc_arg1210 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1210), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) = true;
     (*({ __auto_type __oc_arg1211 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1211), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })) = ((int8_t)0);
     { __auto_type _oc_v = (__OC_ADD(((__oc_notnull(ng__0))->var_count__0), ((size_t)1))); ((__oc_notnull(ng__0))->var_count__0) = _oc_v; }
     }
@@ -30865,7 +30874,7 @@ void ng_emit_stmt_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     (*({ __auto_type __oc_arg1215 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1215), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_types__0)).len)))); })) = t_name__0;
     (*({ __auto_type __oc_arg1216 = (((((__oc_notnull(ng__0))->var_active__0)).ptr)); &__OC_AT((__oc_arg1216), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_active__0)).len)))); })) = true;
     { __auto_type _oc_v = (((__oc_notnull(ng__0))->scope_depth__0)); (*({ __auto_type __oc_arg1217 = (((((__oc_notnull(ng__0))->var_scope__0)).ptr)); &__OC_AT((__oc_arg1217), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_scope__0)).len)))); })) = _oc_v; }
-    (*({ __auto_type __oc_arg1218 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1218), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })) = ((size_t)0);
+    (*({ __auto_type __oc_arg1218 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1218), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) = false;
     (*({ __auto_type __oc_arg1219 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1219), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })) = ((int8_t)0);
     { __auto_type _oc_v = (__OC_ADD(((__oc_notnull(ng__0))->var_count__0), ((size_t)1))); ((__oc_notnull(ng__0))->var_count__0) = _oc_v; }
     }
@@ -30919,7 +30928,7 @@ void ng_emit_stmt_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     (*({ __auto_type __oc_arg1224 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1224), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_types__0)).len)))); })) = t_name__0;
     (*({ __auto_type __oc_arg1225 = (((((__oc_notnull(ng__0))->var_active__0)).ptr)); &__OC_AT((__oc_arg1225), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_active__0)).len)))); })) = true;
     { __auto_type _oc_v = (((__oc_notnull(ng__0))->scope_depth__0)); (*({ __auto_type __oc_arg1226 = (((((__oc_notnull(ng__0))->var_scope__0)).ptr)); &__OC_AT((__oc_arg1226), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_scope__0)).len)))); })) = _oc_v; }
-    (*({ __auto_type __oc_arg1227 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1227), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })) = ((size_t)0);
+    (*({ __auto_type __oc_arg1227 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1227), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) = false;
     { __auto_type _oc_v = (({ __auto_type _v = (reg__0); if ((_v < 0 && (int64_t)_v < -128LL) || (!(_v < 0) && (uint64_t)_v > 127ULL)) __oc_die("invalid signed cast"); (int8_t)_v; })); (*({ __auto_type __oc_arg1228 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1228), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })) = _oc_v; }
     { __auto_type _oc_v = (__OC_ADD(((__oc_notnull(ng__0))->var_count__0), ((size_t)1))); ((__oc_notnull(ng__0))->var_count__0) = _oc_v; }
     }
@@ -32027,7 +32036,7 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     count__0 = ((__oc_notnull(count__0))->next__0);
     }
     Arena ng_arena__0 = arena_init(__OC_ADD(__OC_ADD(__OC_ADD(((size_t)33554432), __OC_MUL(__OC_ADD(__OC_ADD(__OC_ADD(fn_cap__0, n_structs__0), n_fields__0), n_consts__0), ((size_t)64))), __OC_MUL(n_decls__0, ((size_t)16))), ((size_t)256)));
-    NativeGen__oc ng_state__0 = (NativeGen__oc){ .fn_names__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_offsets__0 = arena_slice__usize((&(ng_arena__0)), fn_cap__0), .fn_ret_types__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_has_offset__0 = arena_slice__bool((&(ng_arena__0)), fn_cap__0), .fn_count__0 = ((size_t)0), .fn_cap__0 = fn_cap__0, .fn_index__0 = row_index_init__oc((&(ng_arena__0)), fn_cap__0), .decls__0 = decl_index_build__oc((&(ng_arena__0)), root__0), .jump_if__0 = false, .jump_when__0 = false, .jump_patch__0 = ((size_t)0), .fix_arena__0 = (&(fix_arena__0)), .fixup_offsets__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .fixup_names__0 = arena_slice__string((&(fix_arena__0)), fix_cap__0), .fixup_is_6byte__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .fixup_count__0 = ((size_t)0), .fixup_cap__0 = fix_cap__0, .data_reloc_code__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_data__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_is_bss__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .data_reloc_count__0 = ((size_t)0), .data_reloc_cap__0 = fix_cap__0, .var_names__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_offsets__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_is_slice__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_types__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_active__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_scope__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_arr_len__0 = arena_slice__usize((&(ng_arena__0)), NG_VAR_CAP__oc), .var_reg__0 = arena_slice__i8((&(ng_arena__0)), NG_VAR_CAP__oc), .param_in_reg__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .ra_keys__0 = arena_slice__string((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_uses__0 = arena_slice__u64((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_decls__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_addr__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_ok__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_filled__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_fill_count__0 = ((size_t)0), .ra_full__0 = false, .ra_names__0 = arena_slice__string((&(ng_arena__0)), NG_RA_REGS__oc), .ra_regs__0 = arena_slice__i8((&(ng_arena__0)), NG_RA_REGS__oc), .ra_save__0 = arena_slice__i32((&(ng_arena__0)), NG_RA_REGS__oc), .ra_count__0 = ((size_t)0), .ra_leaf__0 = true, .var_floor__0 = ((size_t)0), .inline_depth__0 = ((size_t)0), .inline_rets__0 = arena_slice__usize((&(ng_arena__0)), NG_INLINE_RETS__oc), .inline_ret_count__0 = ((size_t)0), .nn_names__0 = arena_slice__string((&(ng_arena__0)), NG_NN_CAP__oc), .nn_alive__0 = arena_slice__bool((&(ng_arena__0)), NG_NN_CAP__oc), .nn_count__0 = ((size_t)0), .nn_floor__0 = ((size_t)0), .bc_ok__0 = false, .bc_idx__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .bc_str__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .var_count__0 = ((size_t)0), .curr_off__0 = ((int32_t)0), .low_off__0 = ((int32_t)0), .stmt_off__0 = ((int32_t)0), .scope_depth__0 = ((int32_t)0), .sret_off__0 = ((int32_t)0), .struct_names__0 = arena_slice__string((&(ng_arena__0)), n_structs__0), .struct_sizes__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_aligns__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_first__0 = arena_slice__usize((&(ng_arena__0)), n_structs__0), .struct_count__0 = ((size_t)0), .struct_index__0 = row_index_init__oc((&(ng_arena__0)), n_structs__0), .field_names__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_offsets__0 = arena_slice__i32((&(ng_arena__0)), n_fields__0), .field_types__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_count__0 = ((size_t)0), .root__0 = root__0, .fp_trap__0 = fp_trap__0, .panic_loc__0 = panic_loc__0, .loc_fn__0 = false, .loc_save_off__0 = ((int32_t)0), .arena_poison__0 = arena_poison__0, .srcmap__0 = m__0, .cur_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt__0 = ((AstNode__oc*)(0)), .const_types__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_names__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_vals__0 = arena_slice__u64((&(ng_arena__0)), n_consts__0), .const_inits__0 = arena_slice__PmutAstNode((&(ng_arena__0)), n_consts__0), .const_count__0 = ((size_t)0), .const_index__0 = row_index_init__oc((&(ng_arena__0)), n_consts__0), .loop_depth__0 = ((int32_t)0), .break_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .break_count__0 = ((size_t)0), .cont_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .cont_count__0 = ((size_t)0), .target__0 = target__0, .has_error__0 = false, .iat_fix_code__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_slot__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_count__0 = ((size_t)0) };
+    NativeGen__oc ng_state__0 = (NativeGen__oc){ .fn_names__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_offsets__0 = arena_slice__usize((&(ng_arena__0)), fn_cap__0), .fn_ret_types__0 = arena_slice__string((&(ng_arena__0)), fn_cap__0), .fn_has_offset__0 = arena_slice__bool((&(ng_arena__0)), fn_cap__0), .fn_count__0 = ((size_t)0), .fn_cap__0 = fn_cap__0, .fn_index__0 = row_index_init__oc((&(ng_arena__0)), fn_cap__0), .decls__0 = decl_index_build__oc((&(ng_arena__0)), root__0), .jump_if__0 = false, .jump_when__0 = false, .jump_patch__0 = ((size_t)0), .fix_arena__0 = (&(fix_arena__0)), .fixup_offsets__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .fixup_names__0 = arena_slice__string((&(fix_arena__0)), fix_cap__0), .fixup_is_6byte__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .fixup_count__0 = ((size_t)0), .fixup_cap__0 = fix_cap__0, .data_reloc_code__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_data__0 = arena_slice__usize((&(fix_arena__0)), fix_cap__0), .data_reloc_is_bss__0 = arena_slice__bool((&(fix_arena__0)), fix_cap__0), .data_reloc_count__0 = ((size_t)0), .data_reloc_cap__0 = fix_cap__0, .var_names__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_offsets__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_is_slice__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_types__0 = arena_slice__string((&(ng_arena__0)), NG_VAR_CAP__oc), .var_active__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_scope__0 = arena_slice__i32((&(ng_arena__0)), NG_VAR_CAP__oc), .var_is_arr__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .var_reg__0 = arena_slice__i8((&(ng_arena__0)), NG_VAR_CAP__oc), .param_in_reg__0 = arena_slice__bool((&(ng_arena__0)), NG_VAR_CAP__oc), .ra_keys__0 = arena_slice__string((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_uses__0 = arena_slice__u64((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_decls__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_addr__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_ok__0 = arena_slice__bool((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_filled__0 = arena_slice__u32((&(ng_arena__0)), NG_RA_SLOTS__oc), .ra_fill_count__0 = ((size_t)0), .ra_full__0 = false, .ra_names__0 = arena_slice__string((&(ng_arena__0)), NG_RA_REGS__oc), .ra_regs__0 = arena_slice__i8((&(ng_arena__0)), NG_RA_REGS__oc), .ra_save__0 = arena_slice__i32((&(ng_arena__0)), NG_RA_REGS__oc), .ra_count__0 = ((size_t)0), .ra_leaf__0 = true, .var_floor__0 = ((size_t)0), .inline_depth__0 = ((size_t)0), .inline_rets__0 = arena_slice__usize((&(ng_arena__0)), NG_INLINE_RETS__oc), .inline_ret_count__0 = ((size_t)0), .nn_names__0 = arena_slice__string((&(ng_arena__0)), NG_NN_CAP__oc), .nn_alive__0 = arena_slice__bool((&(ng_arena__0)), NG_NN_CAP__oc), .nn_count__0 = ((size_t)0), .nn_floor__0 = ((size_t)0), .bc_ok__0 = false, .bc_idx__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .bc_str__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .var_count__0 = ((size_t)0), .curr_off__0 = ((int32_t)0), .low_off__0 = ((int32_t)0), .stmt_off__0 = ((int32_t)0), .scope_depth__0 = ((int32_t)0), .sret_off__0 = ((int32_t)0), .struct_names__0 = arena_slice__string((&(ng_arena__0)), n_structs__0), .struct_sizes__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_aligns__0 = arena_slice__i32((&(ng_arena__0)), n_structs__0), .struct_first__0 = arena_slice__usize((&(ng_arena__0)), n_structs__0), .struct_count__0 = ((size_t)0), .struct_index__0 = row_index_init__oc((&(ng_arena__0)), n_structs__0), .field_names__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_offsets__0 = arena_slice__i32((&(ng_arena__0)), n_fields__0), .field_types__0 = arena_slice__string((&(ng_arena__0)), n_fields__0), .field_count__0 = ((size_t)0), .root__0 = root__0, .fp_trap__0 = fp_trap__0, .panic_loc__0 = panic_loc__0, .loc_fn__0 = false, .loc_save_off__0 = ((int32_t)0), .arena_poison__0 = arena_poison__0, .srcmap__0 = m__0, .cur_ret__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 }, .cur_stmt__0 = ((AstNode__oc*)(0)), .const_types__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_names__0 = arena_slice__string((&(ng_arena__0)), n_consts__0), .const_vals__0 = arena_slice__u64((&(ng_arena__0)), n_consts__0), .const_inits__0 = arena_slice__PmutAstNode((&(ng_arena__0)), n_consts__0), .const_count__0 = ((size_t)0), .const_index__0 = row_index_init__oc((&(ng_arena__0)), n_consts__0), .loop_depth__0 = ((int32_t)0), .break_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .break_count__0 = ((size_t)0), .cont_patches__0 = arena_slice__usize((&(ng_arena__0)), NG_BREAK_CAP__oc), .cont_count__0 = ((size_t)0), .target__0 = target__0, .has_error__0 = false, .iat_fix_code__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_slot__0 = arena_slice__usize((&(ng_arena__0)), NG_IAT_CAP__oc), .iat_fix_count__0 = ((size_t)0) };
     NativeGen__oc* ng__0 = (&(ng_state__0));
     bool is_win__0 = __OC_SEQ(target__0, ==, OC_TARGET_WINDOWS_X86_64);
     AstNode__oc* scan__0 = ((__oc_notnull(root__0))->left__0);
@@ -32248,7 +32257,7 @@ bool emit_native_image__oc(AstNode__oc* root__0, oc_string out_file_str__0, int3
     { __auto_type _oc_v = (((__oc_notnull(p__0))->type_name__0)); (*({ __auto_type __oc_arg1313 = (((((__oc_notnull(ng__0))->var_types__0)).ptr)); &__OC_AT((__oc_arg1313), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_types__0)).len)))); })) = _oc_v; }
     (*({ __auto_type __oc_arg1314 = (((((__oc_notnull(ng__0))->var_active__0)).ptr)); &__OC_AT((__oc_arg1314), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_active__0)).len)))); })) = true;
     (*({ __auto_type __oc_arg1315 = (((((__oc_notnull(ng__0))->var_scope__0)).ptr)); &__OC_AT((__oc_arg1315), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_scope__0)).len)))); })) = ((int32_t)0);
-    (*({ __auto_type __oc_arg1316 = (((((__oc_notnull(ng__0))->var_arr_len__0)).ptr)); &__OC_AT((__oc_arg1316), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_arr_len__0)).len)))); })) = ((size_t)0);
+    (*({ __auto_type __oc_arg1316 = (((((__oc_notnull(ng__0))->var_is_arr__0)).ptr)); &__OC_AT((__oc_arg1316), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_is_arr__0)).len)))); })) = false;
     (*({ __auto_type __oc_arg1317 = (((((__oc_notnull(ng__0))->var_reg__0)).ptr)); &__OC_AT((__oc_arg1317), (__oc_bound(((__oc_notnull(ng__0))->var_count__0), ((((__oc_notnull(ng__0))->var_reg__0)).len)))); })) = ((int8_t)0);
     { __auto_type _oc_v = (__OC_ADD(((__oc_notnull(ng__0))->var_count__0), ((size_t)1))); ((__oc_notnull(ng__0))->var_count__0) = _oc_v; }
     if (is_slice__0) {
@@ -34208,7 +34217,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err76__0).code__0), !=, ((uint64_t)0))) {
     __err77__0 = ((size_t)0);
     }
-    size_t __oc_discard_27080_25 = __err77__0;
+    size_t __oc_discard_27084_25 = __err77__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -34519,7 +34528,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err79__0 = ((size_t)0);
     }
     size_t n__0 = __err79__0;
-    bool __oc_discard_27346_9 = unlink_file(out_path__0);
+    bool __oc_discard_27350_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg1425_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg1425_1 = (shown__0); print_diags_json__oc(__oc_arg1425_0, __oc_arg1425_1); });
     arena_deinit((&(arena__0)));
@@ -34652,8 +34661,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_27479_9 = stderr_write(s__0);
-    __auto_type __oc_discard_27480_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_27483_9 = stderr_write(s__0);
+    __auto_type __oc_discard_27484_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -34730,7 +34739,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_27555_13 = unlink_file(vsix__0);
+    bool __oc_discard_27559_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));

@@ -1,0 +1,24 @@
+// An array of length 0 has bounds too: native checked no index into one.
+struct S { a: [0]i64, k: i64 }
+
+fn read(p: *[0]i64, i: usize) -> i64 { return p[i]; }
+
+fn count(s: []i64) -> usize { return s.len; }
+
+fn main(argc: i32, argv: **u8) {
+    let n: usize = argc.as(usize);
+    let before: [2]i64 = [1, 2];
+    let mut a: [0]i64 = [];
+    let b: [0]i64 = [];
+    a = b;
+    for x in a { print(x); }
+    print(count(a[..]));
+    print(a[0..0].len);
+    let s: S = S { a: a, k: 77 };
+    print(s.k);
+    print(count(s.a[..]));
+    print(before[0] + before[1]);
+    if n == 99 { print(read(&a, n) + s.a[n]); }
+    a[n - 1] = 5;
+    print(before[0] + before[1]);
+}
