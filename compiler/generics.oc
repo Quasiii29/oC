@@ -322,6 +322,17 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
     let struct_kind: string = copy.type_name; // struct: "packed" or ""
     gx_fill(g, copy, t.left, args);
     if copy.tag == NODE_STRUCT_DECL { copy.type_name = struct_kind; }
+    // Arrays by value are passed as an address, which desugar decides before T is known.
+    let mut by_value: bool = copy.tag == NODE_FN && dz_is_array_type(copy.type_name);
+    let mut prm: *mut AstNode = copy.left;
+    while copy.tag == NODE_FN && prm != (0).as(*mut AstNode) {
+        if dz_is_array_type(prm.type_name) { by_value = true; }
+        prm = prm.next;
+    }
+    if by_value {
+        gx_err(g, site, "a value of a type parameter cannot be an array; pass a slice or a pointer, or a struct that holds it: ", t.tok.slice);
+        return "";
+    }
     gx_append(g, copy);
     return name;
 }

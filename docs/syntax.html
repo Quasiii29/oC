@@ -620,6 +620,7 @@ fn main() {
         <ul>
           <li><strong>Type arguments</strong> are written after the name, <code>min&lt;i32&gt;(…)</code>, or inferred from the argument types. An untyped integer literal alone makes <code>T</code> an <code>i64</code>, a float literal an <code>f64</code>. A generic struct always takes its arguments: <code>Pair&lt;i32, u8&gt; { … }</code>.</li>
           <li><strong>No constraints to declare:</strong> each instantiation is checked on its own, so a type without an operator the body uses is an error at that operator, naming the instantiation: <code>'&lt;' is not defined for Arena (in min&lt;Arena&gt;, instantiated at prog.oc:9:20)</code>.</li>
+          <li><strong>A type parameter is not an array by value:</strong> <code>fn f&lt;T&gt;(x: T)</code> does not take an array. Write <code>x: [N]T</code> with <code>const N: usize</code>, or take a slice or a pointer.</li>
           <li><strong>Everything else is unchanged:</strong> arithmetic in <code>T</code> code traps on overflow for the instantiated type, <code>==</code> on floats is still an error when <code>T</code> is <code>f64</code>, and a pointer a generic returns from an arena is tracked like any other.</li>
           <li><strong>Not supported:</strong> traits or interfaces, specialization, and generic types at run time.</li>
         </ul>
