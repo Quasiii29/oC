@@ -1345,10 +1345,15 @@ import sys
 cases = [("t = two(a[n], 7 / z);", "", "b"), ("t = two(7 / z, a[n]);", "", "d"), ("m[n] = say(5);", "5 ", "b"),
          ("m[n] = 7 / z;", "", "d"), ("g[n].v[ix(1)] = say(5);", "5 ", "b"), ("g[1].v[n] = say(5);", "5 ", "b"),
          ("w[n] = say(5);", "5 ", "b"), ("t = g[n].v[ix(1)];", "", "b"), ("t = g[ix(1)].v[n];", "1 ", "b"),
-         ("t = mk(1).v[n];", "1 ", "b"), ("t = str(s[n..2], say(5));", "", "b"), ("t = s[ix(1)..n].len.as(i32) + say(5);", "1 ", "b")]
-panics = {"b": "slice index out of bounds", "d": "division by zero"}
+         ("t = mk(1).v[n];", "1 ", "b"), ("t = str(s[n..2], say(5));", "", "b"), ("t = s[ix(1)..n].len.as(i32) + say(5);", "1 ", "b"),
+         ("casts<u8, i8>(h.as(u8), h.as(i8));", "", "cu"), ("casts<i8, u8>(h.as(i8), h.as(u8));", "", "cs"),
+         ("casts<u8, E>(h.as(u8), h.as(E));", "", "cu"), ("casts<E, i8>(h.as(E), h.as(i8));", "", "ce")]
+panics = {"b": "slice index out of bounds", "d": "division by zero", "cu": "invalid unsigned cast",
+          "cs": "invalid signed cast", "ce": "invalid enum value"}
 with open(sys.argv[1] + "/order.oc", "w") as f:
     f.write("""struct R { v: [4]i32, k: i32 }
+enum E { A, B }
+fn casts<T, U>(a: T, b: U) { print(0); }
 fn say(x: i32) -> i32 { print(x); return x; }
 fn ix(x: usize) -> usize { print(x); return x; }
 fn mk(x: i32) -> R { print(x); return R { v: [1, 2, 3, 4], k: x }; }
@@ -1362,6 +1367,7 @@ fn main(argc: i32, argv: **u8) {
     let w: []i32 = m[0..4];
     let z: i32 = argc / 100;
     let n: usize = 9 + z.as(usize);
+    let h: i32 = 300 + z;
     let mut t: i32 = 0;
 """ + "".join("    if argc == %d { %s }\n" % (i + 2, c[0]) for i, c in enumerate(cases)) + "    print(t);\n}\n")
 with open(sys.argv[1] + "/want", "w") as f: f.write("".join("%spanic: %s \n" % (c[1], panics[c[2]]) for c in cases))

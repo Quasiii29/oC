@@ -1507,14 +1507,16 @@ let CG_NULL: u32 = 4;
 let CG_OVERFLOW: u32 = 8;
 let CG_DIV: u32 = 16;
 let CG_SHIFT: u32 = 32;
-let CG_CAST: u32 = 64;
-let CG_FP: u32 = 384; // two bits: the message names the operation (--fp-trap)
+let CG_CAST_SIGNED: u32 = 64;
+let CG_CAST_UNSIGNED: u32 = 128;
+let CG_CAST_ENUM: u32 = 256;
+let CG_FP: u32 = 1536; // two bits: the message names the operation (--fp-trap)
 
 fn cg_effects(e: *mut AstNode, out: *mut CodeBuffer) -> u32 {
     if e == (0).as(*mut AstNode) { return 0; }
     let mut own: u32 = 0;
     if e.tag == NODE_CALL && !starts_with(e.tok.slice, "__oc_") { return CG_CALLS; }
-    if e.tag == NODE_CALL { if str_eq(e.tok.slice, "__oc_enum") { own = CG_CAST; } else { own = CG_BOUNDS; } }
+    if e.tag == NODE_CALL { if str_eq(e.tok.slice, "__oc_enum") { own = CG_CAST_ENUM; } else { own = CG_BOUNDS; } }
     if e.tag == NODE_SLICE { own = CG_BOUNDS; }
     if e.tag == NODE_INDEX {
         own = CG_BOUNDS;
@@ -1522,7 +1524,10 @@ fn cg_effects(e: *mut AstNode, out: *mut CodeBuffer) -> u32 {
     }
     if e.tag == NODE_DEREF { own = CG_NULL; }
     if e.tag == NODE_FIELD_ACCESS { if is_expr_pointer(e.left, out) { own = CG_NULL; } }
-    if e.tag == NODE_CAST { own = CG_CAST; }
+    if e.tag == NODE_CAST { // one to a pointer, a float or bool cannot fail
+        if starts_with(e.type_name, "u") { own = CG_CAST_UNSIGNED; }
+        if starts_with(e.type_name, "i") { own = CG_CAST_SIGNED; }
+    }
     if e.tag == NODE_UNARY { if e.tok.tag == TOK_MINUS { own = CG_OVERFLOW; } }
     if e.tag == NODE_BINARY && !is_bool_op_tok(e.tok.tag) {
         if is_shift_tok(e.tok.tag) { own = CG_SHIFT; }
