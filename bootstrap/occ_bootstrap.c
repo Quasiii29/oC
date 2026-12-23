@@ -30020,7 +30020,7 @@ void ng_emit_expr_node__oc(NativeGen__oc* ng__0, CodeBuffer__oc* code__0, CodeBu
     buf_append_u8__oc(code__0, ((uint8_t)0));
     return;
     }
-    if (__OC_SEQ(ng_find_struct_size__oc(ng__0, elem_t__0), >, ((int32_t)32))) {
+    if ((__OC_SEQ(ng_find_struct_size__oc(ng__0, elem_t__0), >, ((int32_t)32)) || starts_with(elem_t__0, (oc_string){ .ptr = (const uint8_t*)("["), .len = sizeof("[") - 1 }))) {
     return;
     }
     if (ng_emit_load_struct_at_rax__oc(ng__0, code__0, elem_t__0)) {

@@ -3758,7 +3758,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             buf_append_u8(code, 72); buf_append_u8(code, 139); buf_append_u8(code, 0);
             return;
         }
-        if ng_find_struct_size(ng, elem_t) > 32 { return; }
+        if ng_find_struct_size(ng, elem_t) > 32 || starts_with(elem_t, "[") { return; } // its address
         if ng_emit_load_struct_at_rax(ng, code, elem_t) { return; }
         ng_emit_load_at_rax(code, elem_t, ng_scalar_width(elem_t));
         return;
