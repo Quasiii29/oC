@@ -18,6 +18,7 @@ pub struct Parser {
     too_deep: bool,      // reported; later parse errors would only be its echoes
     err_line: u32,       // where the last parse error was reported: one error per place,
     err_col: u32,        // not the cascade that recovering from it produces there
+    raw_types: bool,       // for the symbol index: types as written, not in canonical spelling
     modules: *mut AstNode, // the names that this file gives to imports: import "x.oc" as name;
 }
 
@@ -82,6 +83,7 @@ pub fn parser_init(source: string, arena: *mut Arena) -> Parser {
         too_deep: false,
         err_line: 0,
         err_col: 0,
+        raw_types: false,
         modules: (0).as(*mut AstNode),
     };
 }
@@ -300,7 +302,7 @@ fn parse_type(p: *mut Parser) -> string {
     let t: string = parse_type_text(p);
     let mut i: usize = 0;
     while i < t.len && !is_space(t[i]) && t[i] != 95 && !starts_with(t[i..t.len], "[0") && !starts_with(t[i..t.len], "mut") { i = i + 1; }
-    if i == t.len { return t; }
+    if i == t.len || p.raw_types { return t; }
     return canon_type(p.arena, t);
 }
 
@@ -399,6 +401,7 @@ fn parser_try_type_args(p: *mut Parser) -> string {
     p.current = saved_cur;
     if !ok { return ""; }
     let _ = parse_type_args(p); // the same tokens again, checked
+    if p.raw_types { return p.lex.source[start_off..end_off]; }
     return canon_type(p.arena, p.lex.source[start_off..end_off]);
 }
 

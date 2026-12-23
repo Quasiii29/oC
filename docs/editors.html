@@ -67,9 +67,10 @@
         <h2>DESCRIPTION</h2>
         <p><code>occ lsp</code> talks LSP over standard input and output; editors start it themselves. It runs <code>tools/lsp/occ_lsp.py</code> from the checkout <code>occ</code> belongs to, with Python 3 (<code>python3</code>, or <code>python</code> on Windows; standard library only). The server it has no parser of its own and asks <code>occ</code> for everything, so the editor shows exactly what <code>occ build</code> would.</p>
         <ul>
-          <li><strong>Diagnostics:</strong> each open file is checked when it is opened, saved, and 0.3 s after you stop typing. The unsaved text is checked (<code>occ check - --assume-path</code>), imports resolve as for a build, and an error in an imported file is shown on that file. The compiler stops at its first error, so there is at most one diagnostic at a time.</li>
-          <li><strong>Navigation:</strong> the outline of a file, go to definition (also from an <code>import</code> line to the file), find references and hover with the declared type or the function's signature. They use the compiler's symbol index (<code>occ check --symbols</code>), which resolves names by the compiler's own scope rules: <code>p.x</code> goes to the field <code>x</code> of the struct <code>p</code> has.</li>
-          <li><strong>Completion:</strong> the keywords and the names in scope at the cursor; after <code>x.</code> the fields of its struct (also <code>x.y.</code>); after <code>Enum.</code> its variants; in an <code>import</code> the <code>std/</code> modules and the <code>.oc</code> files next to yours. <strong>Signature help</strong> shows the parameters of the call you are typing.</li>
+          <li><strong>Diagnostics:</strong> each open file is checked when it is opened, saved, and 0.3 s after you stop typing. The unsaved text is checked (<code>occ check - --assume-path</code>), imports resolve as for a build, and an error in an imported file is shown on that file. Errors about names of other files are shown together; otherwise the compiler stops at its first error.</li>
+          <li><strong>Navigation:</strong> the outline of a file, go to definition (also from an <code>import</code> line to the file), find references and hover with the declared type or the function's signature. They use the compiler's symbol index (<code>occ check --symbols</code>), which resolves names by the compiler's own scope rules: <code>p.x</code> goes to the field <code>x</code> of the struct <code>p</code> has, and <code>http.parse</code> to the <code>parse</code> of the file imported <code>as http</code>, also if other files have a <code>parse</code>.</li>
+          <li><strong>Completion:</strong> the keywords and the names in scope at the cursor; after <code>x.</code> the fields of its struct (also <code>x.y.</code>); after <code>Enum.</code> its variants; after <code>http.</code> the public names of the file imported <code>as http</code>; in an <code>import</code> the <code>std/</code> modules and the <code>.oc</code> files next to yours. <strong>Signature help</strong> shows the parameters of the call you are typing. Private names of other files are not offered, as you cannot use them.</li>
+          <li><strong>Rename:</strong> changes a local, a private function, type or constant, a field or variant of a private type, or the name of an import, everywhere in the file. The compiler reads the file with the new name first: if a name would then mean something else, or the program would no longer compile, nothing is changed and you see why.</li>
         </ul>
         <p>While a half-typed line does not parse, navigation and completion use the index of the last text that did.</p>
       </section>
@@ -125,9 +126,9 @@ use_outside_project_dir=true</code></pre>
       <section id="limits">
         <h2>LIMITS</h2>
         <ul>
-          <li>One diagnostic at a time: <code>occ</code> stops at its first error.</li>
+          <li>One diagnostic at a time, except for errors about names of other files: <code>occ</code> stops at its first error.</li>
           <li>Each check runs the whole program through every checker, because the checkers follow values across functions. It takes about 15 ms for a small program, 150 ms for one that imports <code>std/</code>, and 2 s for the ~21,000 lines of the compiler itself, so on a large program diagnostics lag a moment behind typing.</li>
-          <li>References are found in the program of the open file (the file and what it imports), not in other files that import it.</li>
+          <li>References are found in the program of the open file (the file and what it imports), not in other files that import it. Rename therefore refuses a <code>pub</code> name: files that it does not know of may use it.</li>
           <li>Unsaved changes are seen in the file being checked, not in the files it imports: those are read from disk.</li>
           <li>Completion after <code>.</code> follows variables and fields, not the results of calls (<code>make().</code> offers nothing).</li>
         </ul>

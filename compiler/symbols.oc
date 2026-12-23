@@ -7,6 +7,7 @@ import "std/str.oc";
 import "compiler/token.oc";
 import "compiler/lexer.oc";
 import "compiler/ast.oc";
+import "compiler/resolve.oc";
 import "compiler/codegen.oc";
 
 let SK_FN: i8 = 1;
@@ -18,11 +19,11 @@ let SK_CONST: i8 = 6;
 let SK_PARAM: i8 = 7;
 let SK_LOCAL: i8 = 8;
 let SK_TYPE_PARAM: i8 = 9;
+let SK_MODULE: i8 = 10;      // the name of an import
 
-let SX_CAP: usize = 131072;     // symbols
-let SX_HASH: usize = 262144;    // slots of the name table and of the brace table (powers of two)
 let SX_SCOPE: usize = 4096;     // locals visible at one point
 let SX_NEST: usize = 4096;      // nesting of { } in the source
+let SX_FILE: i32 = 1000000000;  // + a file: owner of the names of its imports
 
 struct SymIndex {
     src: string,            // the combined source that every token and type name points into
@@ -34,16 +35,23 @@ struct SymIndex {
     pos: []usize,           // byte offset of the name in src
     typ: []string,          // declared type (inferred from the initializer if none); for a function its result
     parent: []i32,          // struct of a field, enum of a variant, function of a parameter or local; -1
+    is_pub: []bool,
+    is_extern: []bool,
     scope_end: []usize,     // parameter or local: byte offset of the '}' closing its scope; else 0
     is_unsafe: []bool,      // true for `unsafe fn`
     count: usize,
-    hash: []u32,            // 1 + symbol: globals by name, fields and variants by owner and name
+    slots: usize,           // of the name table and of the brace table: a power of two
+    hash: []u32,            // 1 + symbol: fields, variants and names of imports by owner and name
+    names: Names,           // what a name means in each file
+    file: u32,              // the current one
+    row_sym: []i32,         // the symbol of a row of names
     brace_key: []usize,     // 1 + byte offset of a '{' ...
     brace_end: []usize,     // ... and the byte offset of the '}' that closes it
     scope: []u32,           // the locals in scope, innermost last
     depth: usize,
     tparams_from: usize,    // type parameters of the generic being walked: symbols [from, to)
     tparams_to: usize,
+    at: Token,              // some token, for lookups that could report an error
     out: CodeBuffer,
     first_ref: bool,
     overflow: bool,
@@ -93,7 +101,7 @@ fn sx_off(sx: *mut SymIndex, s: string) -> i64 {
     return (p - base).as(i64);
 }
 
-fn sx_hash(name: string, owner: i32) -> usize {
+fn sx_hash(sx: *mut SymIndex, name: string, owner: i32) -> usize {
     let mut h: u32 = 2166136261;
     let mut i: usize = 0;
     while i < name.len {
@@ -101,16 +109,16 @@ fn sx_hash(name: string, owner: i32) -> usize {
         i = i + 1;
     }
     h = wrapping_mul(h ^ (owner + 1).as(u32), 16777619);
-    return h.as(usize) & (SX_HASH - 1);
+    return h.as(usize) & (sx.slots - 1);
 }
 
-// The global (owner -1) or the field or variant of `owner` called name; -1 if none.
+// The field or variant of `owner` called name, or the import of file owner - SX_FILE; -1 if none.
 fn sx_find(sx: *mut SymIndex, name: string, owner: i32) -> i32 {
-    let mut h: usize = sx_hash(name, owner);
+    let mut h: usize = sx_hash(sx, name, owner);
     while sx.hash[h] != 0 {
         let s: usize = (sx.hash[h] - 1).as(usize);
         if sx.parent[s] == owner && str_eq(sx.name[s], name) { return s.as(i32); }
-        h = (h + 1) & (SX_HASH - 1);
+        h = (h + 1) & (sx.slots - 1);
     }
     return -1;
 }
@@ -118,7 +126,7 @@ fn sx_find(sx: *mut SymIndex, name: string, owner: i32) -> i32 {
 fn sx_add(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32) -> i32 {
     let off: i64 = sx_off(sx, name);
     if off < 0 { return -1; }
-    if sx.count >= SX_CAP {
+    if sx.count >= sx.name.len {
         sx.overflow = true;
         return -1;
     }
@@ -129,17 +137,19 @@ fn sx_add(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32) -
     sx.typ[s] = typ;
     sx.parent[s] = parent;
     sx.scope_end[s] = 0;
+    sx.is_pub[s] = false;
+    sx.is_extern[s] = false;
     sx.count = s + 1;
     return s.as(i32);
 }
 
-// A global, field or variant: findable by name.
+// A field, a variant or the name of an import: findable by name.
 fn sx_add_named(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: i32) -> i32 {
     let s: i32 = sx_add(sx, name, kind, typ, parent);
     if s < 0 { return s; }
     if sx_find(sx, name, parent) >= 0 { return s; } // a duplicate: the first one keeps the name
-    let mut h: usize = sx_hash(name, parent);
-    while sx.hash[h] != 0 { h = (h + 1) & (SX_HASH - 1); }
+    let mut h: usize = sx_hash(sx, name, parent);
+    while sx.hash[h] != 0 { h = (h + 1) & (sx.slots - 1); }
     sx.hash[h] = (s + 1).as(u32);
     return s;
 }
@@ -158,16 +168,22 @@ fn sx_add_local(sx: *mut SymIndex, name: string, kind: i8, typ: string, parent: 
     return s;
 }
 
-// `file,line,column` of the byte offset off.
-fn sx_append_place(sx: *mut SymIndex, off: usize) {
+// The combined line, from 0, of the byte offset off.
+fn sx_line(sx: *mut SymIndex, off: usize) -> u32 {
     let mut lo: usize = 0;
     let mut hi: usize = sx.line_count;
     while hi - lo > 1 {
         let mid: usize = (lo + hi) / 2;
         if sx.lines[mid] <= off { lo = mid; } else { hi = mid; }
     }
-    let line: u32 = (lo + 1).as(u32);
-    let col: u32 = (off - sx.lines[lo] + 1).as(u32);
+    return lo.as(u32);
+}
+
+// `file,line,column` of the byte offset off.
+fn sx_append_place(sx: *mut SymIndex, off: usize) {
+    let lo: u32 = sx_line(sx, off);
+    let line: u32 = lo + 1;
+    let col: u32 = (off - sx.lines[lo.as(usize)] + 1).as(u32);
     let f: i32 = srcmap_file(sx.m, line);
     if f >= 0 {
         buf_append_u32(&mut sx.out, f.as(u32));
@@ -181,8 +197,16 @@ fn sx_append_place(sx: *mut SymIndex, off: usize) {
     buf_append_u32(&mut sx.out, col);
 }
 
-// A use of symbol sym, written where name is: [symbol, file, line, column].
+// A use of symbol sym, written where name is: [symbol, file, line, column]. http.parse is a use of the
+// import and one of parse.
 fn sx_ref(sx: *mut SymIndex, sym: i32, name: string) {
+    let dot: i64 = find(name, ".");
+    if dot >= 0 {
+        let module: string = name[0..dot.as(usize)];
+        sx_ref(sx, sx_find(sx, module, SX_FILE + sx.file.as(i32)), module);
+        sx_ref(sx, sym, name[dot.as(usize) + 1..]);
+        return;
+    }
     if sym < 0 { return; }
     let off: i64 = sx_off(sx, name);
     if off < 0 { return; }
@@ -195,8 +219,8 @@ fn sx_ref(sx: *mut SymIndex, sym: i32, name: string) {
     buf_append_u8(&mut sx.out, 93);
 }
 
-fn sx_brace_slot(off: usize) -> usize {
-    return wrapping_mul(off.as(u32) + 1, 2654435761).as(usize) & (SX_HASH - 1);
+fn sx_brace_slot(sx: *mut SymIndex, off: usize) -> usize {
+    return wrapping_mul(off.as(u32) + 1, 2654435761).as(usize) & (sx.slots - 1);
 }
 
 // Pairs every '{' with its '}' in one pass over the tokens of all modules.
@@ -219,8 +243,8 @@ fn sx_scan_braces(sx: *mut SymIndex, arena: *mut Arena) {
         } else if tok.tag == TOK_RBRACE && depth > 0 {
             depth = depth - 1;
             if depth < SX_NEST {
-                let mut h: usize = sx_brace_slot(open[depth]);
-                while sx.brace_key[h] != 0 { h = (h + 1) & (SX_HASH - 1); }
+                let mut h: usize = sx_brace_slot(sx, open[depth]);
+                while sx.brace_key[h] != 0 { h = (h + 1) & (sx.slots - 1); }
                 sx.brace_key[h] = open[depth] + 1;
                 sx.brace_end[h] = sx_off(sx, tok.slice).as(usize);
             }
@@ -232,33 +256,55 @@ fn sx_scan_braces(sx: *mut SymIndex, arena: *mut Arena) {
 fn sx_block_end(sx: *mut SymIndex, lbrace: string) -> usize {
     let off: i64 = sx_off(sx, lbrace);
     if off < 0 { return 0; }
-    let mut h: usize = sx_brace_slot(off.as(usize));
+    let mut h: usize = sx_brace_slot(sx, off.as(usize));
     while sx.brace_key[h] != 0 {
         if sx.brace_key[h] == off.as(usize) + 1 { return sx.brace_end[h]; }
-        h = (h + 1) & (SX_HASH - 1);
+        h = (h + 1) & (sx.slots - 1);
     }
     return 0;
 }
 
+// What name means in the current file: a declaration of one of the kinds; -1 if there is none. In a
+// program with errors also one that the file does not see, so that an editor can go there.
+fn sx_global(sx: *mut SymIndex, name: string, kinds: u32) -> i32 {
+    let dot: i64 = find(name, ".");
+    if dot < 0 { // most names: declared nowhere, or here
+        if nm_first(&sx.names, name) < 0 { return -1; }
+        let own: i32 = nm_in_file(&sx.names, name, kinds, sx.file, false);
+        if own >= 0 { return sx.row_sym[own.as(usize)]; }
+    }
+    if sx.names.cur != sx.file || sx.names.visit == 0 { nm_enter(&mut sx.names, sx.file); }
+    let mut r: i32 = nm_visible(&mut sx.names, name, kinds, sx.at);
+    if r < 0 && dot >= 0 {
+        let i: *mut Import = nm_module(&sx.names, name[0..dot.as(usize)]);
+        r = nm_in_file(&sx.names, name[dot.as(usize) + 1..], kinds, sx.m.loaded[i.to.as(usize)], false);
+    } else if r < 0 {
+        let mut other: i32 = -1;
+        r = nm_hidden(&mut sx.names, name, kinds, &mut other);
+    }
+    if r < 0 { return -1; }
+    return sx.row_sym[r.as(usize)];
+}
+
 // The innermost local called name, else the global; -1 if neither.
-fn sx_lookup(sx: *mut SymIndex, name: string) -> i32 {
+fn sx_lookup(sx: *mut SymIndex, name: string, kinds: u32) -> i32 {
     let mut i: usize = sx.depth;
     while i > 0 {
         i = i - 1;
         let s: usize = sx.scope[i].as(usize);
         if str_eq(sx.name[s], name) { return s.as(i32); }
     }
-    return sx_find(sx, name, -1);
+    i = sx.tparams_from; // `const N` is a value
+    while i < sx.tparams_to {
+        if str_eq(sx.name[i], name) { return i.as(i32); }
+        i = i + 1;
+    }
+    return sx_global(sx, name, kinds);
 }
 
-fn sx_global_of_kind(sx: *mut SymIndex, name: string, kind: i8) -> i32 {
-    let s: i32 = sx_find(sx, name, -1);
-    if s >= 0 && sx.kind[s.as(usize)] == kind { return s; }
-    return -1;
-}
-
-// The struct a type is about, past pointers, references and array brackets: "*mut [4]Foo" -> Foo.
-fn sx_struct_of(sx: *mut SymIndex, t: string) -> i32 {
+// The struct or enum (one of the kinds) that a type is about, past pointers, references and array
+// brackets: "*mut [4]Foo" -> Foo. The type means what it does in the file where it is written.
+fn sx_type_name(sx: *mut SymIndex, t: string, kinds: u32) -> i32 {
     let mut i: usize = 0;
     while i < t.len {
         let c: u8 = t[i];
@@ -275,15 +321,24 @@ fn sx_struct_of(sx: *mut SymIndex, t: string) -> i32 {
     }
     if i >= t.len { return -1; }
     let start: usize = i;
-    while i < t.len && is_ident_char(t[i]) { i = i + 1; }
-    return sx_global_of_kind(sx, t[start..i], SK_STRUCT);
+    while i < t.len && (is_ident_char(t[i]) || t[i] == 46) { i = i + 1; }
+    let off: i64 = sx_off(sx, t[start..i]);
+    if off < 0 { return -1; }
+    if find(t[start..i], ".") < 0 && nm_first(&sx.names, t[start..i]) < 0 { return -1; }
+    let here: u32 = sx.file;
+    sx.file = srcmap_file(sx.m, sx_line(sx, off.as(usize)) + 1).as(u32);
+    let s: i32 = sx_global(sx, t[start..i], kinds);
+    sx.file = here;
+    return s;
 }
+
+fn sx_struct_of(sx: *mut SymIndex, t: string) -> i32 { return sx_type_name(sx, t, NK_STRUCT); }
 
 // The type of an expression, as far as finding the struct behind a field access needs it.
 fn sx_type(sx: *mut SymIndex, e: *mut AstNode) -> string {
     if e == (0).as(*mut AstNode) { return ""; }
     if e.tag == NODE_IDENT {
-        let s: i32 = sx_lookup(sx, e.tok.slice);
+        let s: i32 = sx_lookup(sx, e.tok.slice, NK_LET);
         if s >= 0 { return sx.typ[s.as(usize)]; }
         return "";
     }
@@ -295,7 +350,7 @@ fn sx_type(sx: *mut SymIndex, e: *mut AstNode) -> string {
         return sx.typ[f.as(usize)];
     }
     if e.tag == NODE_CALL {
-        let f: i32 = sx_global_of_kind(sx, e.tok.slice, SK_FN);
+        let f: i32 = sx_global(sx, e.tok.slice, NK_FN);
         if f < 0 { return ""; }
         return sx.typ[f.as(usize)];
     }
@@ -326,7 +381,7 @@ fn sx_type_refs(sx: *mut SymIndex, t: string) {
     while i < t.len {
         if is_ident_start(t[i]) {
             let start: usize = i;
-            while i < t.len && is_ident_char(t[i]) { i = i + 1; }
+            while i < t.len && (is_ident_char(t[i]) || t[i] == 46) { i = i + 1; }
             let name: string = t[start..i];
             let mut s: i32 = -1;
             let mut k: usize = sx.tparams_from;
@@ -334,10 +389,7 @@ fn sx_type_refs(sx: *mut SymIndex, t: string) {
                 if str_eq(sx.name[k], name) { s = k.as(i32); }
                 k = k + 1;
             }
-            if s < 0 {
-                s = sx_find(sx, name, -1);
-                if s >= 0 && sx.kind[s.as(usize)] != SK_STRUCT && sx.kind[s.as(usize)] != SK_ENUM { s = -1; }
-            }
+            if s < 0 { s = sx_global(sx, name, NK_STRUCT | NK_ENUM); }
             sx_ref(sx, s, name);
         } else {
             i = i + 1;
@@ -349,10 +401,10 @@ fn sx_expr(sx: *mut SymIndex, e: *mut AstNode) {
     if e == (0).as(*mut AstNode) { return; }
     let tag: u32 = e.tag;
     if tag == NODE_IDENT {
-        sx_ref(sx, sx_lookup(sx, e.tok.slice), e.tok.slice);
+        sx_ref(sx, sx_lookup(sx, e.tok.slice, NK_LET), e.tok.slice);
         sx_type_refs(sx, e.type_name);
     } else if tag == NODE_CALL {
-        sx_ref(sx, sx_global_of_kind(sx, e.tok.slice, SK_FN), e.tok.slice);
+        sx_ref(sx, sx_global(sx, e.tok.slice, NK_FN), e.tok.slice);
         sx_type_refs(sx, e.type_name);
         let mut a: *mut AstNode = e.left;
         while a != (0).as(*mut AstNode) {
@@ -362,7 +414,7 @@ fn sx_expr(sx: *mut SymIndex, e: *mut AstNode) {
     } else if tag == NODE_FIELD_ACCESS {
         let l: *mut AstNode = e.left;
         if l != (0).as(*mut AstNode) && l.tag == NODE_IDENT {
-            let named: i32 = sx_lookup(sx, l.tok.slice);
+            let named: i32 = sx_lookup(sx, l.tok.slice, NK_ENUM | NK_LET);
             if named >= 0 && sx.kind[named.as(usize)] == SK_ENUM { // Color.Red
                 sx_ref(sx, named, l.tok.slice);
                 sx_ref(sx, sx_find(sx, e.tok.slice, named), e.tok.slice);
@@ -373,7 +425,7 @@ fn sx_expr(sx: *mut SymIndex, e: *mut AstNode) {
         let st: i32 = sx_struct_of(sx, sx_type(sx, l));
         if st >= 0 { sx_ref(sx, sx_find(sx, e.tok.slice, st), e.tok.slice); }
     } else if tag == NODE_STRUCT_INIT {
-        let st: i32 = sx_global_of_kind(sx, e.tok.slice, SK_STRUCT);
+        let st: i32 = sx_global(sx, e.tok.slice, NK_STRUCT);
         sx_ref(sx, st, e.tok.slice);
         sx_type_refs(sx, e.type_name);
         let mut f: *mut AstNode = e.left;
@@ -458,13 +510,16 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
         sx.depth = mark;
     } else if tag == NODE_MATCH {
         sx_expr(sx, s.left);
+        let of: i32 = sx_type_name(sx, sx_type(sx, s.left), NK_ENUM);
         let mut arm: *mut AstNode = s.right;
         while arm != (0).as(*mut AstNode) {
             let mark: usize = sx.depth;
             if arm.right != (0).as(*mut AstNode) { // Enum.Variant =>
-                let en: i32 = sx_global_of_kind(sx, arm.right.tok.slice, SK_ENUM);
+                let en: i32 = sx_global(sx, arm.right.tok.slice, NK_ENUM);
                 sx_ref(sx, en, arm.right.tok.slice);
                 if en >= 0 { sx_ref(sx, sx_find(sx, arm.tok.slice, en), arm.tok.slice); }
+            } else if of >= 0 { // Variant =>
+                sx_ref(sx, sx_find(sx, arm.tok.slice, of), arm.tok.slice);
             }
             let body: *mut AstNode = arm.left;
             if arm.type_name.len > 0 { // Ok(v) / Err(e): v is in scope in the arm
@@ -499,6 +554,7 @@ fn sx_kind_name(k: i8) -> string {
     if k == SK_CONST { return "constant"; }
     if k == SK_PARAM { return "parameter"; }
     if k == SK_LOCAL { return "variable"; }
+    if k == SK_MODULE { return "module"; }
     return "type_parameter";
 }
 
@@ -508,42 +564,74 @@ fn sx_decl_of(d: *mut AstNode) -> *mut AstNode {
     return d;
 }
 
+// The files that sx.names sees, as a JSON array.
+fn sx_append_files(sx: *mut SymIndex) {
+    buf_append_u8(&mut sx.out, 91);
+    let mut i: usize = 0;
+    while i < sx.names.sees_count {
+        if i > 0 { buf_append_u8(&mut sx.out, 44); }
+        buf_append_u32(&mut sx.out, sx.names.sees[i]);
+        i = i + 1;
+    }
+    buf_append_u8(&mut sx.out, 93);
+}
+
 // Prints the index of the program parsed from src as JSON:
 //   {"refs": [[symbol, file, line, column], ...],
 //    "files": [path, ...],
+//    "root": file,               the built one
+//    "sees": [file, ...],        the files whose public names the built file uses without a prefix
 //    "symbols": [{"name", "kind", "at": [file, line, column], "type", "parent",
-//                 "scope_end": [file, line, column] (parameters and locals only)}, ...]}
+//                 "scope_end": [file, line, column] (parameters and locals only),
+//                 "pub": true, "extern": true, "of": symbol (the struct that the type is about),
+//                 "offers": [file, ...] (a "module", the name of an import, of the built file)}, ...]}
 // A file is an index into files, a symbol an index into symbols, parent -1 or a symbol. Lines
 // and columns count from 1; columns count bytes. False if a table of the index was too small.
-pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
-    let mut arena: Arena = arena_init(33554432);
+pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap, root_file: u32) -> bool {
+    let mut arena: Arena = arena_init(33554432 + src.len * 80);
     let mut nl: usize = 1;
     let mut i: usize = 0;
     while i < src.len {
         if src[i] == 10 { nl = nl + 1; }
         i = i + 1;
     }
+    let mut rows: usize = 0;
+    let mut d: *mut AstNode = prog.left;
+    while d != (0).as(*mut AstNode) {
+        rows = rows + 1;
+        d = d.next;
+    }
+    let cap: usize = src.len / 2 + 64; // a symbol or a block takes at least 2 bytes of source
+    let mut slots: usize = 1024;
+    while slots < cap { slots = slots * 2; }
     let mut sx: SymIndex = SymIndex {
         src: src,
         m: m,
         lines: arena_slice<usize>(&mut arena, nl),
         line_count: 1,
-        name: arena_slice<string>(&mut arena, SX_CAP),
-        kind: arena_slice<i8>(&mut arena, SX_CAP),
-        pos: arena_slice<usize>(&mut arena, SX_CAP),
-        typ: arena_slice<string>(&mut arena, SX_CAP),
-        parent: arena_slice<i32>(&mut arena, SX_CAP),
-        scope_end: arena_slice<usize>(&mut arena, SX_CAP),
-        is_unsafe: arena_slice<bool>(&mut arena, SX_CAP),
+        name: arena_slice<string>(&mut arena, cap),
+        kind: arena_slice<i8>(&mut arena, cap),
+        pos: arena_slice<usize>(&mut arena, cap),
+        typ: arena_slice<string>(&mut arena, cap),
+        parent: arena_slice<i32>(&mut arena, cap),
+        scope_end: arena_slice<usize>(&mut arena, cap),
+        is_unsafe: arena_slice<bool>(&mut arena, cap),
+        is_pub: arena_slice<bool>(&mut arena, cap),
+        is_extern: arena_slice<bool>(&mut arena, cap),
+        names: names_open(prog, &mut arena, m, root_file, 0, true),
+        file: root_file,
+        row_sym: arena_slice<i32>(&mut arena, rows + 1),
+        at: prog.tok,
         count: 0,
-        hash: arena_slice<u32>(&mut arena, SX_HASH),
-        brace_key: arena_slice<usize>(&mut arena, SX_HASH),
-        brace_end: arena_slice<usize>(&mut arena, SX_HASH),
+        slots: slots,
+        hash: arena_slice<u32>(&mut arena, slots),
+        brace_key: arena_slice<usize>(&mut arena, slots),
+        brace_end: arena_slice<usize>(&mut arena, slots),
         scope: arena_slice<u32>(&mut arena, SX_SCOPE),
         depth: 0,
         tparams_from: 0,
         tparams_to: 0,
-        out: buf_init(67108864),
+        out: buf_init(67108864 + src.len * 32),
         first_ref: true,
         overflow: false,
     };
@@ -559,38 +647,62 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
     sx_scan_braces(&mut sx, &mut arena);
 
     // Pass 1: the names every function body can see.
-    let mut d: *mut AstNode = prog.left;
+    let mut row: usize = 0;
+    d = prog.left;
     while d != (0).as(*mut AstNode) {
         let n: *mut AstNode = sx_decl_of(d);
+        let mut sym: i32 = -1;
         if n.tag == NODE_FN {
-            let fn_s: i32 = sx_add_named(&mut sx, n.tok.slice, SK_FN, n.type_name, -1);
-            if fn_s >= 0 && n.is_unsafe { sx.is_unsafe[fn_s.as(usize)] = true; }
+            sym = sx_add(&mut sx, n.tok.slice, SK_FN, n.type_name, -1);
+            if sym >= 0 && n.is_unsafe { sx.is_unsafe[sym.as(usize)] = true; }
         } else if n.tag == NODE_STRUCT_DECL {
-            let st: i32 = sx_add_named(&mut sx, n.tok.slice, SK_STRUCT, "", -1);
+            sym = sx_add(&mut sx, n.tok.slice, SK_STRUCT, "", -1);
             let mut f: *mut AstNode = n.left;
-            while f != (0).as(*mut AstNode) && st >= 0 {
-                sx_add_named(&mut sx, f.tok.slice, SK_FIELD, f.type_name, st);
+            while f != (0).as(*mut AstNode) && sym >= 0 {
+                sx_add_named(&mut sx, f.tok.slice, SK_FIELD, f.type_name, sym);
                 f = f.next;
             }
         } else if n.tag == NODE_ENUM {
-            let en: i32 = sx_add_named(&mut sx, n.tok.slice, SK_ENUM, "", -1);
+            sym = sx_add(&mut sx, n.tok.slice, SK_ENUM, "", -1);
             let mut v: *mut AstNode = n.left;
-            while v != (0).as(*mut AstNode) && en >= 0 {
-                sx_add_named(&mut sx, v.tok.slice, SK_VARIANT, "", en);
+            while v != (0).as(*mut AstNode) && sym >= 0 {
+                sx_add_named(&mut sx, v.tok.slice, SK_VARIANT, "", sym);
                 v = v.next;
             }
         } else if n.tag == NODE_LET {
-            sx_add_named(&mut sx, n.tok.slice, SK_CONST, n.type_name, -1);
+            sym = sx_add(&mut sx, n.tok.slice, SK_CONST, n.type_name, -1);
         }
+        if sym >= 0 {
+            sx.is_pub[sym.as(usize)] = n.is_pub;
+            sx.is_extern[sym.as(usize)] = n.tag == NODE_FN && n.right == (0).as(*mut AstNode);
+        }
+        sx.row_sym[row] = sym;
+        row = row + 1;
         d = d.next;
+    }
+    let mut file: usize = 0;
+    while file < m.count {
+        let mut im: *mut Import = m.imports[file];
+        while im != (0).as(*mut Import) {
+            let len: usize = im.name.slice.len;
+            if len > 0 { // the token is one of the file's own text: find it in src
+                let from: usize = sx.lines[(im.name.line - 1).as(usize)] + im.name.col.as(usize) - 1;
+                sx_add_named(&mut sx, src[from..from + len], SK_MODULE, m.path[m.loaded[im.to.as(usize)].as(usize)], SX_FILE + file.as(i32));
+            }
+            im = im.next;
+        }
+        file = file + 1;
     }
 
     // Pass 2: types, parameters and bodies, with every use of a name.
     buf_append(&mut sx.out, "{\"refs\":[");
+    row = 0;
     d = prog.left;
     while d != (0).as(*mut AstNode) {
         let n: *mut AstNode = sx_decl_of(d);
-        let me: i32 = sx_find(&mut sx, n.tok.slice, -1);
+        let me: i32 = sx.row_sym[row];
+        sx.file = sx.names.file[row];
+        row = row + 1;
         sx.tparams_from = sx.count;
         if d.tag == NODE_GENERIC {
             let mut g: *mut AstNode = d.left;
@@ -602,7 +714,12 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         sx.tparams_to = sx.count;
         if n.tag == NODE_FN {
             let mut body_end: usize = 0;
-            if n.right != (0).as(*mut AstNode) { body_end = sx_block_end(&mut sx, n.right.tok.slice); }
+            if n.right != (0).as(*mut AstNode) {
+                body_end = sx_block_end(&mut sx, n.right.tok.slice);
+            } else { // an `extern fn` that announces a function of this file is a use of it
+                let def: i32 = nm_in_file(&sx.names, n.tok.slice, NK_FN, sx.file, false);
+                if def >= 0 && sx.row_sym[def.as(usize)] != me { sx_ref(&mut sx, sx.row_sym[def.as(usize)], n.tok.slice); }
+            }
             let mut p: *mut AstNode = n.left;
             while p != (0).as(*mut AstNode) {
                 sx_type_refs(&mut sx, p.type_name);
@@ -634,7 +751,13 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         buf_append_json_str(&mut sx.out, m.path[i]);
         i = i + 1;
     }
-    buf_append(&mut sx.out, "],\n\"symbols\":[");
+    buf_append(&mut sx.out, "],\n\"root\":");
+    buf_append_u32(&mut sx.out, root_file);
+    buf_append(&mut sx.out, ",\n\"sees\":");
+    sx.file = root_file;
+    nm_enter(&mut sx.names, root_file);
+    sx_append_files(&mut sx);
+    buf_append(&mut sx.out, ",\n\"symbols\":[");
     i = 0;
     while i < sx.count {
         if i > 0 { buf_append(&mut sx.out, ",\n"); }
@@ -647,7 +770,7 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         buf_append(&mut sx.out, "],\"type\":");
         buf_append_json_str(&mut sx.out, sx.typ[i]);
         buf_append(&mut sx.out, ",\"parent\":");
-        if sx.parent[i] < 0 { buf_append(&mut sx.out, "-1"); } else { buf_append_u32(&mut sx.out, sx.parent[i].as(u32)); }
+        if sx.parent[i] < 0 || sx.kind[i] == SK_MODULE { buf_append(&mut sx.out, "-1"); } else { buf_append_u32(&mut sx.out, sx.parent[i].as(u32)); }
         if sx.scope_end[i] > 0 {
             buf_append(&mut sx.out, ",\"scope_end\":[");
             sx_append_place(&mut sx, sx.scope_end[i]);
@@ -655,6 +778,20 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap) -> bool {
         }
         if sx.is_unsafe[i] {
             buf_append(&mut sx.out, ",\"unsafe\":true");
+        }
+        if sx.is_pub[i] { buf_append(&mut sx.out, ",\"pub\":true"); }
+        if sx.is_extern[i] { buf_append(&mut sx.out, ",\"extern\":true"); }
+        let of: i32 = sx_struct_of(&mut sx, sx.typ[i]);
+        if of >= 0 {
+            buf_append(&mut sx.out, ",\"of\":");
+            buf_append_u32(&mut sx.out, of.as(u32));
+        }
+        if sx.kind[i] == SK_MODULE && sx.parent[i] == SX_FILE + root_file.as(i32) {
+            buf_append(&mut sx.out, ",\"offers\":");
+            nm_enter(&mut sx.names, root_file);
+            nm_enter_module(&mut sx.names, m.loaded[nm_module(&sx.names, sx.name[i]).to.as(usize)]);
+            sx_append_files(&mut sx);
+            nm_enter(&mut sx.names, root_file);
         }
         buf_append_u8(&mut sx.out, 125);
         i = i + 1;

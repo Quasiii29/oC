@@ -75,13 +75,14 @@ pub struct SourceMap {
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.
 pub fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
-    if m == (0).as(*SourceMap) { return -1; }
-    let mut i: usize = m.count;
-    while i > 0 {
-        i = i - 1;
-        if m.first_line[i] <= line { return i.as(i32); }
+    if m == (0).as(*SourceMap) || m.count == 0 || line < m.first_line[0] { return -1; }
+    let mut lo: usize = 0;
+    let mut hi: usize = m.count;
+    while hi - lo > 1 {
+        let mid: usize = (lo + hi) / 2;
+        if m.first_line[mid] <= line { lo = mid; } else { hi = mid; }
     }
-    return -1;
+    return lo.as(i32);
 }
 
 pub fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {

@@ -10,12 +10,12 @@ import "compiler/lexer.oc";
 import "compiler/ast.oc";
 
 // What a name stands for. Each use looks for the kinds it can mean.
-let NK_FN: u32 = 1;
-let NK_LET: u32 = 2;
-let NK_STRUCT: u32 = 4;
-let NK_ENUM: u32 = 8;
+pub let NK_FN: u32 = 1;
+pub let NK_LET: u32 = 2;
+pub let NK_STRUCT: u32 = 4;
+pub let NK_ENUM: u32 = 8;
 
-struct Names {
+pub struct Names {
     arena: *mut Arena,
     m: *SourceMap,
     decl: []*mut AstNode, // the named declarations (a generic's fn or struct)
@@ -41,6 +41,7 @@ struct Names {
     locals: []string,     // in scope, innermost last
     depth: usize,
     ok: bool,
+    quiet: bool,          // print no errors
 }
 
 fn nm_kind(d: *mut AstNode) -> u32 {
@@ -73,7 +74,7 @@ fn nm_slot(nm: *Names, name: string, file: u32) -> usize {
 }
 
 // The first row called name, or -1.
-fn nm_first(nm: *Names, name: string) -> i32 {
+pub fn nm_first(nm: *Names, name: string) -> i32 {
     let mut h: usize = nm_slot(nm, name, 0);
     while nm.by_name[h] != 0 {
         let r: usize = (nm.by_name[h] - 1).as(usize);
@@ -95,7 +96,7 @@ fn nm_kinds(nm: *Names, first: usize) -> u32 {
 }
 
 // The row called name, of one of the kinds, in `file`, or -1. Another file sees only a `pub` one.
-fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32, only_pub: bool) -> i32 {
+pub fn nm_in_file(nm: *Names, name: string, kinds: u32, file: u32, only_pub: bool) -> i32 {
     let mut h: usize = nm_slot(nm, name, file);
     while nm.by_file[h] != 0 {
         let r: usize = (nm.by_file[h] - 1).as(usize);
@@ -127,7 +128,7 @@ fn nm_see(nm: *mut Names, imports: *mut Import, only_pub: bool) {
 }
 
 // Makes f the current file: it sees the files it imports, and what those pass on with `pub import`.
-fn nm_enter(nm: *mut Names, f: u32) {
+pub fn nm_enter(nm: *mut Names, f: u32) {
     nm.cur = f;
     nm.sees_count = 0;
     nm.visit = nm.visit + 1;
@@ -140,8 +141,21 @@ fn nm_enter(nm: *mut Names, f: u32) {
     }
 }
 
+// Like nm_enter, for the files whose names a named import of file f offers: f and what it passes on.
+pub fn nm_enter_module(nm: *mut Names, f: u32) {
+    nm.sees[0] = f;
+    nm.sees_count = 1;
+    nm.visit = nm.visit + 1;
+    nm.mark[f.as(usize)] = nm.visit;
+    let mut k: usize = 0;
+    while k < nm.sees_count {
+        nm_see(nm, nm.m.imports[nm.sees[k].as(usize)], true);
+        k = k + 1;
+    }
+}
+
 // The import that the current file calls `name`, or null.
-fn nm_module(nm: *Names, name: string) -> *mut Import {
+pub fn nm_module(nm: *Names, name: string) -> *mut Import {
     let mut i: *mut Import = nm.m.imports[nm.cur.as(usize)];
     while i != (0).as(*mut Import) && !(name.len > 0 && str_eq(i.name.slice, name)) { i = i.next; }
     return i;
@@ -175,7 +189,7 @@ fn nm_error_two(nm: *mut Names, at: Token, name: string, what: string, a: usize,
         y = a;
     }
     nm.ok = false;
-    if nm.told[x] == nm.cur + 1 { return; }
+    if nm.quiet || nm.told[x] == nm.cur + 1 { return; }
     nm.told[x] = nm.cur + 1;
     print_src_loc(nm.m, at);
     print_str_raw("error: '");
@@ -197,25 +211,35 @@ fn nm_keyword(nm: *Names, r: usize) -> string {
     return "fn";
 }
 
-// The current file does not see any of the declarations called name. One error per file that is not
-// imported, and one per private name. False if there is no such declaration: the checkers say so.
-fn nm_error_hidden(nm: *mut Names, name: string, kinds: u32, at: Token) -> bool {
-    let dot: i64 = find(name, ".");
-    if dot >= 0 { return nm_error_module(nm, name[0..dot.as(usize)], name[dot.as(usize) + 1..], kinds, at); }
+// The declaration that the current file most likely means by a name that it does not see, or -1: a
+// `pub` one, else one in a file that it imports. `other`: a second one that is `pub`.
+pub fn nm_hidden(nm: *mut Names, name: string, kinds: u32, other: *mut i32) -> i32 {
     let mut found: i32 = -1;
     let mut i: u32 = (nm_first(nm, name) + 1).as(u32);
     while i != 0 {
         let r: usize = (i - 1).as(usize);
         if (nm.kind[r] & kinds) != 0 {
-            // the most likely one: `pub`, else in a file that this one imports
             if found < 0 || (!nm.decl[found.as(usize)].is_pub && (nm.decl[r].is_pub || nm.mark[nm.file[r].as(usize)] == nm.visit)) {
                 found = r.as(i32);
             } else if nm.decl[r].is_pub && nm.id[r] != nm.id[found.as(usize)] {
-                nm_error_two(nm, at, name, "' is declared at ", found.as(usize), r, "; import the file you mean\n");
-                return true;
+                *other = r.as(i32);
             }
         }
         i = nm.more[r];
+    }
+    return found;
+}
+
+// The current file does not see any of the declarations called name. One error per file that is not
+// imported, and one per private name. False if there is no such declaration: the checkers say so.
+fn nm_error_hidden(nm: *mut Names, name: string, kinds: u32, at: Token) -> bool {
+    let dot: i64 = find(name, ".");
+    if dot >= 0 { return nm_error_module(nm, name[0..dot.as(usize)], name[dot.as(usize) + 1..], kinds, at); }
+    let mut other: i32 = -1;
+    let found: i32 = nm_hidden(nm, name, kinds, &mut other);
+    if other >= 0 {
+        nm_error_two(nm, at, name, "' is declared at ", found.as(usize), other.as(usize), "; import the file you mean\n");
+        return true;
     }
     if found < 0 {
         if nm_module(nm, name) == (0).as(*mut Import) { return false; }
@@ -290,7 +314,7 @@ fn nm_error_module(nm: *mut Names, module: string, name: string, kinds: u32, at:
 }
 
 // The declaration of one of the kinds that name means in the current file; -1 if it sees none.
-fn nm_visible(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
+pub fn nm_visible(nm: *mut Names, name: string, kinds: u32, at: Token) -> i32 {
     let dot: i64 = find(name, ".");
     if dot >= 0 {
         nm.round = nm.round + 1;
@@ -538,9 +562,10 @@ fn nm_decl(nm: *mut Names, top: *mut AstNode) {
     if d.tag == NODE_FN { nm_block(nm, d.right); }
 }
 
-// `root_file` is the file being built: its main is the program's. src_len bytes of source hold less
-// than half as many locals. False after reporting an error.
-pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file: u32, src_len: usize) -> bool {
+// The names of the program: rows, and which of them keep their name. `root_file` is the file being
+// built: its main is the program's. src_len bytes of source hold less than half as many locals.
+// `quiet`: for the symbol index, which wants an answer for a wrong program as well.
+pub fn names_open(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file: u32, src_len: usize, quiet: bool) -> Names {
     let mut n: usize = 0;
     let mut top: *mut AstNode = prog.left;
     while top != (0).as(*mut AstNode) {
@@ -573,6 +598,7 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         locals: arena_slice<string>(arena, src_len / 2 + 1),
         depth: 0,
         ok: true,
+        quiet: quiet,
     };
     let mut r: usize = 0;
     let mut file: usize = 0;
@@ -668,7 +694,7 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
             }
             if def >= 0 {
                 nm.id[r] = nm.id[def.as(usize)];
-            } else if hidden >= 0 {
+            } else if hidden >= 0 && !quiet {
                 print_src_loc(m, nm.decl[r].tok);
                 print_str_raw("error: '");
                 print_str_raw(name);
@@ -685,9 +711,14 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         nm_add_in_file(&mut nm, r); // the extern fns
         r = r + 1;
     }
+    return nm;
+}
 
-    r = 0;
-    top = prog.left;
+// False after reporting an error.
+pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_file: u32, src_len: usize) -> bool {
+    let mut nm: Names = names_open(prog, arena, m, root_file, src_len, false);
+    let mut top: *mut AstNode = prog.left;
+    let mut r: usize = 0;
     while top != (0).as(*mut AstNode) {
         if r == 0 || nm.file[r] != nm.cur {
             nm_enter(&mut nm, nm.file[r]);
