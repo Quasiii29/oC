@@ -1,0 +1,6 @@
+// NAME.len could be the length of the text or the variant of the enum.
+import "modules/labels.oc";
+
+let NAME: string = "abcdef";
+
+fn main() { print(NAME.len.as(i64)); }

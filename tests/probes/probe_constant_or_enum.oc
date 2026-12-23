@@ -1,0 +1,5 @@
+// The same with both of them imported.
+import "modules/labels.oc";
+import "modules/title.oc";
+
+fn main() { print(NAME.len.as(i64)); }

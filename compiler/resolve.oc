@@ -47,12 +47,12 @@ fn nm_kind(d: *mut AstNode) -> u32 {
     return NK_STRUCT;
 }
 
-// The kinds that cannot have the same name as one of kind k: a function or constant and an enum
-// can, since no use can mean both.
+// The kinds that a file cannot declare if it imports one of kind k with the same name. No use can mean
+// both a function and an enum; before a dot, a constant and an enum look the same.
 fn nm_clash(k: u32) -> u32 {
-    if k == NK_ENUM { return NK_ENUM | NK_STRUCT; }
-    if k == NK_STRUCT { return NK_FN | NK_LET | NK_STRUCT | NK_ENUM; }
-    return NK_FN | NK_LET | NK_STRUCT;
+    if k == NK_FN { return NK_FN | NK_LET | NK_STRUCT; }
+    if k == NK_ENUM { return NK_LET | NK_STRUCT | NK_ENUM; }
+    return NK_FN | NK_LET | NK_STRUCT | NK_ENUM;
 }
 
 fn nm_named(d: *mut AstNode) -> *mut AstNode {
@@ -78,6 +78,17 @@ fn nm_first(nm: *Names, name: string) -> i32 {
         h = (h + 1) % nm.by_name.len;
     }
     return -1;
+}
+
+// The kinds of all declarations with the name of row `first`, the first one.
+fn nm_kinds(nm: *Names, first: usize) -> u32 {
+    let mut kinds: u32 = 0;
+    let mut i: u32 = first.as(u32) + 1;
+    while i != 0 {
+        kinds = kinds | nm.kind[(i - 1).as(usize)];
+        i = nm.more[(i - 1).as(usize)];
+    }
+    return kinds;
 }
 
 // The row called name, of one of the kinds, in `file`, or -1. Another file sees only a `pub` one.
@@ -330,8 +341,7 @@ fn nm_expr(nm: *mut Names, first: *mut AstNode) {
     if e.type_name.len > 0 && e.tag != NODE_ADDRESS_OF { e.type_name = nm_type(nm, e.type_name, e.tok); }
     if e.tag == NODE_FIELD_ACCESS && e.left.tag == NODE_IDENT && !nm_is_local(nm, e.left.tok.slice) {
         let at: Token = e.left.tok; // Color.Red, or NAME.len of a string constant
-        let mut r: i32 = nm_visible(nm, at.slice, NK_ENUM, at);
-        if r < 0 { r = nm_visible(nm, at.slice, NK_LET, at); }
+        let r: i32 = nm_visible(nm, at.slice, NK_ENUM | NK_LET, at);
         if r >= 0 { e.left.tok.slice = nm_name(nm, r.as(usize)); }
         else if !nm_error_hidden(nm, at.slice, NK_ENUM, at) { let _ = nm_error_hidden(nm, at.slice, NK_LET, at); }
         return;
@@ -422,6 +432,15 @@ fn nm_decl(nm: *mut Names, top: *mut AstNode) {
     nm.tparams = (0).as(*mut AstNode);
     if top.tag == NODE_GENERIC { nm.tparams = top.left; }
     nm.depth = 0;
+    if d.tag == NODE_LET && d.is_pub && d.type_name.len == 0 { // the type is that of the value
+        nm.public = d;
+        if d.left.tag == NODE_CAST { let _ = nm_type(nm, d.left.type_name, d.tok); }
+        if d.left.tag == NODE_FIELD_ACCESS && d.left.left.tag == NODE_IDENT {
+            let en: i32 = nm_in_file(nm, d.left.left.tok.slice, NK_ENUM, nm.cur, false);
+            if en >= 0 && !nm.decl[en.as(usize)].is_pub { nm_error_signature(nm, en.as(usize), d.tok); }
+        }
+        nm.public = (0).as(*mut AstNode);
+    }
     if d.tag == NODE_LET { nm_expr(nm, d.left); }
     if d.is_pub { nm.public = d; }
     if d.tag == NODE_LET || d.tag == NODE_FN { d.type_name = nm_type(nm, d.type_name, d.tok); }
@@ -502,8 +521,8 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
     }
 
     // One file keeps a name that several declare: std, else the file being built, else the first one.
-    // None does if a generic has a type parameter with that name, or for a type or constant with the
-    // name of a C function.
+    // None does for an enum if a generic has a type parameter with that name, or for a type or constant
+    // with the name of a C function.
     let keeper: []u32 = arena_slice<u32>(arena, n); // of a first row: 1 + a row of that file
     r = 0;
     while r < n {
@@ -520,12 +539,12 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
         if top.tag == NODE_GENERIC { p = top.left; }
         while p != (0).as(*mut AstNode) {
             let f: i32 = nm_first(&nm, p.tok.slice);
-            if f >= 0 { keeper[f.as(usize)] = 0; }
+            if f >= 0 && (nm_kinds(&nm, f.as(usize)) & NK_ENUM) != 0 { keeper[f.as(usize)] = 0; }
             p = p.next;
         }
         if nm_is_extern(&nm, r) {
             let f: usize = nm.first[r].as(usize);
-            if keeper[f] != 0 && nm.kind[(keeper[f] - 1).as(usize)] != NK_FN { keeper[f] = 0; }
+            if (nm_kinds(&nm, f) & (NK_LET | NK_STRUCT | NK_ENUM)) != 0 { keeper[f] = 0; }
         }
         r = r + 1;
         top = top.next;
