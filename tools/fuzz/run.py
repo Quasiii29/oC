@@ -491,7 +491,7 @@ def flow_verdict(prog, work):
         path = os.path.join(work, "w_" + backend)
         ok, msg = build(src, path, backend)
         if not ok:
-            if "defer" in first_error(msg): # a documented restriction, not modeled
+            if "shadows a name used by a pending defer" in first_error(msg): # documented, not modeled
                 return None, "", "defer and names", False
             return "false-positive", "%s: %s" % (backend, first_error(msg)), "valid", False
         rc, out, err = execute(path)
