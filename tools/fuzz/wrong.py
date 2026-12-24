@@ -34,7 +34,7 @@ def generate(seed):
         src = rnd.choice(PROGRAMS)
         at = rnd.choice([m.start() for m in TOKEN.finditer(src) if not m[0].startswith("//")])
         form = rnd.choice(FORMS)
-        if form == ", zz" and re.search(r"\benum\s+\w+\s*\{[^}]*$", src[:at]):
+        if form in ("zz", ", zz") and re.search(r"\benum\s+\w+\s*\{[^}]*$", src[:at]):
             continue # one more variant
         if form == "<zz>" and re.search(r"\b(fn|struct)\s+\w+\s*$", src[:at]):
             continue # generic, and right if nothing uses it
