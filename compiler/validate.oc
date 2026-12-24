@@ -150,7 +150,7 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
 // take its bytes for an address. A []T still here, or a slice of a [N]T other than bytes, is one
 // whose type desugar could not know, so it did not get its bounds check.
 fn check_has_elements(v: *mut Validator, expr: *mut AstNode) -> bool {
-    let t: string = validator_addr_type(v, expr.left);
+    let t: string = validator_expr_type(v, expr.left);
     if str_eq(t, "string") { return true; }
     if expr.tag == NODE_INDEX && (starts_with(t, "[") || is_ptr_type_name(t)) { return true; }
     if starts_with(t, "[") && str_eq(array_elem_type(t), "u8") { return true; }
@@ -181,7 +181,7 @@ fn check_has_elements(v: *mut Validator, expr: *mut AstNode) -> bool {
 
 // *x needs a pointer x: native took the bytes of anything else for an address.
 fn check_deref_type(v: *mut Validator, expr: *mut AstNode) -> bool {
-    let t: string = validator_addr_type(v, expr.left);
+    let t: string = validator_expr_type(v, expr.left);
     if is_ptr_type_name(t) { return true; }
     print_src_loc(v.srcmap, expr.tok);
     if t.len == 0 {

@@ -527,7 +527,7 @@ fn gx_infer(g: *mut Generics, v: *mut Validator, t: *mut AstNode, call: *mut Ast
     while prm != (0).as(*mut AstNode) {
         if arg == (0).as(*mut AstNode) { break; }
         pat = gx_canon(g, prm.type_name);
-        con = gx_canon(g, validator_addr_type(v, arg));
+        con = gx_canon(g, validator_expr_type(v, arg));
         if is_untyped_float(arg) {
             // Like an integer literal: 0.5 takes T from another argument (scale(f32_var, 0.5)),
             // and is an f64 only if nothing else decides T.
