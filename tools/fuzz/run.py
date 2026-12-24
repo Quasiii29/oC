@@ -589,7 +589,7 @@ def kinds_verdict(src, work):
 def kinds_job(args):
     seed, = args
     with tempfile.TemporaryDirectory() as work:
-        for attempt in range(20): # until one is accepted
+        for attempt in range(100): # until one is accepted
             src = kinds.generate(seed, attempt)
             cat, details, ok = kinds_verdict(src, work)
             if cat or ok:
