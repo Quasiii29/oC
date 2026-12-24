@@ -495,17 +495,6 @@ fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b:
     return str_eq(pat, con);
 }
 
-// Type of a call argument, including `&x` / `&mut x` (which the validator leaves untyped).
-fn gx_arg_type(g: *mut Generics, v: *mut Validator, arg: *mut AstNode) -> string {
-    if arg.tag == NODE_ADDRESS_OF {
-        let inner: string = validator_expr_type(v, arg.left);
-        if inner.len == 0 { return ""; }
-        if str_eq(arg.type_name, "mut") { return str_concat(g.arena, "*mut ", inner); }
-        return str_concat(g.arena, "*", inner);
-    }
-    return validator_expr_type(v, arg);
-}
-
 // Type arguments of a call to template `t` without explicit ones, from its argument types.
 // An untyped integer literal only decides a parameter nothing else decides (then i64), and
 // an untyped float literal likewise (then f64).
@@ -522,7 +511,7 @@ fn gx_infer(g: *mut Generics, v: *mut Validator, t: *mut AstNode, call: *mut Ast
     while prm != (0).as(*mut AstNode) {
         if arg == (0).as(*mut AstNode) { break; }
         pat = gx_canon(g, prm.type_name);
-        con = gx_canon(g, gx_arg_type(g, v, arg));
+        con = gx_canon(g, validator_addr_type(v, arg));
         if is_untyped_float(arg) {
             // Like an integer literal: 0.5 takes T from another argument (scale(f32_var, 0.5)),
             // and is an f64 only if nothing else decides T.

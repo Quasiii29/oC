@@ -134,9 +134,58 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
     return true;
 }
 
+// x[i] and x[lo..hi] need an x with elements: an integer or a struct has none, and native would
+// take its bytes for an address. A []T still here is one whose type desugar could not know, so it
+// did not get its bounds check.
+fn check_has_elements(v: *mut Validator, expr: *mut AstNode) -> bool {
+    let t: string = validator_addr_type(v, expr.left);
+    if str_eq(t, "string") || starts_with(t, "[") { return true; }
+    if expr.tag == NODE_INDEX && is_ptr_type_name(t) { return true; }
+    print_src_loc(v.srcmap, expr.tok);
+    if expr.tag == NODE_SLICE { print_str_raw("error: cannot slice "); } else { print_str_raw("error: cannot index "); }
+    if is_ptr_type_name(t) {
+        print_str_raw("a raw pointer (");
+        print_str_raw(t);
+        print_str_raw("): it has no length (slice a string or a [N]T array)\n");
+    } else if t.len == 0 {
+        print_str_raw("a value whose type is not known here; store it in a variable with a declared type\n");
+    } else if starts_with(t, "__Slice__") {
+        print_str_raw("a slice from a call without type arguments: write them, as in f<i32>(...), or declare the variable's type, ");
+        print_type_as_written(t, false);
+        print_str_raw("\n");
+    } else {
+        print_str_raw("a value of type ");
+        print_type_as_written(t, false);
+        if str_eq(t, "MutBytes") {
+            print_str_raw(": use bytes_view, bytes_sub, bytes_get or bytes_set\n");
+        } else {
+            print_str_raw(": only strings, arrays and slices have elements\n");
+        }
+    }
+    v.has_error = true;
+    return false;
+}
+
+// *x needs a pointer x: native took the bytes of anything else for an address.
+fn check_deref_type(v: *mut Validator, expr: *mut AstNode) -> bool {
+    let t: string = validator_addr_type(v, expr.left);
+    if is_ptr_type_name(t) { return true; }
+    print_src_loc(v.srcmap, expr.tok);
+    if t.len == 0 {
+        print_str_raw("error: cannot read through a value whose type is not known here; store it in a variable with a declared type\n");
+    } else {
+        print_str_raw("error: '*' needs a pointer, not ");
+        print_type_as_written(t, false);
+        print_str_raw("\n");
+    }
+    v.has_error = true;
+    return false;
+}
+
 // x[i], read or written: i must be an integer (#111, #115). A struct, string, array or
 // pointer index reached gcc on C, and native used its bits as a number.
 fn check_index_type(v: *mut Validator, expr: *mut AstNode) -> bool {
+    if !check_has_elements(v, expr) { return false; }
     let mut idx: *mut AstNode = expr.right; // a slice index is __oc_bound(i, len) by now
     if idx != (0).as(*mut AstNode) && idx.tag == NODE_CALL {
         if str_eq(idx.tok.slice, "__oc_bound") { idx = idx.left; }
@@ -435,25 +484,8 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         return check_expr_use(v, expr.left);
     }
     if expr.tag == NODE_SLICE {
-        if expr.left != (0).as(*mut AstNode) {
-            if expr.left.tag == NODE_IDENT {
-                let s_idx: i32 = validator_find_var(v, expr.left.tok.slice);
-                if s_idx >= 0 {
-                    let s_type: string = v.vars[s_idx.as(usize)].type_name;
-                    let mut is_raw_ptr: bool = starts_with(s_type, "*");
-                    if starts_with(s_type, "&") { is_raw_ptr = true; }
-                    if is_raw_ptr {
-                        print_src_loc(v.srcmap, expr.left.tok);
-                        print_str_raw("error: cannot slice raw pointer '");
-                        print_str_raw(expr.left.tok.slice);
-                        print_str_raw("': it has no length (slice a string or a [N]T array)\n");
-                        v.has_error = true;
-                        return false;
-                    }
-                }
-            }
-        }
         if !check_expr_use(v, expr.left) { return false; }
+        if !check_has_elements(v, expr) { return false; }
         if expr.right != (0).as(*mut AstNode) {
             if !check_bound_type(v, expr.right.left, expr.tok) { return false; }
             if !check_bound_type(v, expr.right.right, expr.tok) { return false; }
@@ -497,7 +529,10 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
         }
         return true;
     }
-    if expr.tag == NODE_DEREF { return check_expr_use(v, expr.left); }
+    if expr.tag == NODE_DEREF {
+        if !check_expr_use(v, expr.left) { return false; }
+        return check_deref_type(v, expr);
+    }
     if expr.tag == NODE_CAST {
         bind_to_target(expr.type_name, expr.left); // (0.1).as(f32) is the f32 nearest to 0.1
         if !validator_check_cast(v, expr) { return false; }

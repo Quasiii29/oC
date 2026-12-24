@@ -198,6 +198,7 @@ fn dz_written_type(e: *mut Errs, x: *mut AstNode) -> string {
         }
     }
     if x.tag == NODE_CAST { return x.type_name; }
+    if x.tag == NODE_DEREF { return strip_ptr_type(dz_type_of(e, x.left)); }
     if x.tag == NODE_INDEX { return dz_elem_type(dz_type_of(e, x.left)); }
     if x.tag == NODE_SLICE {
         let bt: string = dz_type_of(e, x.left);
@@ -1682,17 +1683,18 @@ fn dz_array_len(t: string) -> string {
 }
 
 // An expression with no effects that can be evaluated twice: a variable, a literal, or a
-// field of one.
+// field of one, or what a pointer among them points to.
 fn dz_pure(x: *mut AstNode) -> bool {
     if x == (0).as(*mut AstNode) { return false; }
     if x.tag == NODE_IDENT { return true; }
     if x.tag == NODE_INT { return true; }
-    if x.tag == NODE_FIELD_ACCESS { return dz_pure(x.left); }
+    if x.tag == NODE_FIELD_ACCESS || x.tag == NODE_DEREF { return dz_pure(x.left); }
     return false;
 }
 
 fn dz_copy(e: *mut Errs, x: *mut AstNode) -> *mut AstNode {
     if x.tag == NODE_FIELD_ACCESS { return dz_field(e, dz_copy(e, x.left), x.tok.slice, x.tok); }
+    if x.tag == NODE_DEREF { return dz_deref(e, dz_copy(e, x.left), x.tok); }
     let c: *mut AstNode = ast_alloc_node(e.arena, x.tag, x.tok);
     c.is_unsafe = x.is_unsafe;
     c.type_name = x.type_name;
@@ -1752,6 +1754,12 @@ fn dz_len_expr(e: *mut Errs, n: string, at: Token) -> *mut AstNode {
         if is_digit(n[0]) { return dz_int(e, n, at); }
     }
     return dz_ident(e, n, at);
+}
+
+fn dz_deref(e: *mut Errs, p: *mut AstNode, at: Token) -> *mut AstNode {
+    let d: *mut AstNode = ast_alloc_node(e.arena, NODE_DEREF, at);
+    d.left = p;
+    return d;
 }
 
 // s[i] on a slice s: []T is s.ptr[__oc_bound(i, s.len)].
@@ -1820,10 +1828,8 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
         first.is_unsafe = true; // compiler-generated array-to-element slice base
         first.type_name = str_concat(e.arena, "*mut ", elem);
         if is_ptr {
-            let dr: *mut AstNode = ast_alloc_node(e.arena, NODE_DEREF, at);
-            dr.left = base;
             let addr: *mut AstNode = ast_alloc_node(e.arena, NODE_ADDRESS_OF, dz_tok(at, TOK_AMP, "&"));
-            addr.left = dr;
+            addr.left = dz_deref(e, base, at);
             first.left = addr;
         } else {
             let addr: *mut AstNode = ast_alloc_node(e.arena, NODE_ADDRESS_OF, dz_tok(at, TOK_AMP, "&"));

@@ -1004,7 +1004,7 @@ fn main() {
 
         <h3>Index Bounds Verification</h3>
         <p>
-          The index <code>i</code> of <code>s[i]</code> must be an integer, when reading and when writing; a <code>bool</code>, float, struct, string, array or pointer is a compile error. Reading or writing an array (<code>[N]T</code>), array pointer (<code>*[N]T</code>), or slice (<code>string</code>, <code>[]T</code>) element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write).
+          The index <code>i</code> of <code>s[i]</code> must be an integer, when reading and when writing; a <code>bool</code>, float, struct, string, array or pointer is a compile error. So is <code>s[i]</code> or <code>s[a..b]</code> on a value without elements, such as a number or a struct, and <code>*x</code> on anything but a pointer. Reading or writing an array (<code>[N]T</code>), array pointer (<code>*[N]T</code>), or slice (<code>string</code>, <code>[]T</code>) element <code>s[i]</code> automatically verifies that <code>i &lt; s.len</code>. If the index is equal to or exceeds the length, execution immediately halts via <code>__trap_slice_bounds</code> (preventing CWE-125 Out-of-bounds Read and CWE-787 Out-of-bounds Write).
         </p>
         <p>
           <strong>Raw pointers are not bounds-checked:</strong> a raw pointer (<code>*T</code> or <code>*mut T</code>) carries no length, so raw-pointer indexing (<code>p[i]</code>), pointer arithmetic (<code>p + n</code>, <code>p - n</code>), integer-to-pointer casts (<code>n.as(*mut u8)</code>), and reinterpreting pointer casts (<code>p.as(*mut U)</code>) are not checked on either backend (only null dereference on <code>*p</code> and <code>p.field</code> is checked). Ordinary code should use the safe memory API in <a href="stdlib.html#std-mem"><code>std/mem.oc</code></a>: <code>arena_new&lt;T&gt;</code> for single values, <code>arena_slice&lt;T&gt;</code> for typed arrays, <code>arena_bytes</code> / <code>MutBytes</code> for mutable byte buffers, sub-slicing <code>s[i..]</code> in place of pointer arithmetic, and <code>read_u{16,32,64}_{le,be}</code> / <code>write_u{16,32,64}_{le,be}</code> in place of pointer casts.
@@ -1580,7 +1580,7 @@ Arena allocated bytes:
           <li>Creating a null pointer with the literal <code>(0).as(*T)</code> or <code>(0).as(*mut T)</code>.</li>
           <li>Casting a pointer to an integer (<code>p.as(usize)</code>) or restricting mutability with the same pointee type (<code>*mut T</code> to <code>*T</code>).</li>
           <li>Dereferencing a typed pointer or reference (<code>*p</code>, <code>p.field</code>), which keeps an explicit null comparison check before every access on both backends.</li>
-          <li>Indexing fixed arrays (<code>[N]T</code>), fixed-array pointers (<code>*[N]T</code>), slices (<code>[]T</code>), <code>string</code>, and <code>MutBytes</code>, which keep bounds checks.</li>
+          <li>Indexing fixed arrays (<code>[N]T</code>), fixed-array pointers (<code>*[N]T</code>), slices (<code>[]T</code>) and <code>string</code>, or a <code>MutBytes</code> with <code>bytes_get</code> and <code>bytes_set</code>, which keep bounds checks.</li>
         </ul>
 
         <h3>Lexical Scoping &amp; <code>unsafe fn</code></h3>
