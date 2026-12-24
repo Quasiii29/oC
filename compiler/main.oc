@@ -984,6 +984,8 @@ fn cc_with_flags(cmd: *mut CodeBuffer, cc_cmd: string, opt_flag: string, host: i
         // MinGW ld stamps the link time into the PE header; without it identical input
         // gives a byte-identical .exe (reproducible builds, stage2 == stage3 by plain hash).
         buf_append(cmd, " -Wl,--no-insert-timestamp");
+        // The stack that Linux gives, and the native backend its Windows programs. The default is 2 MiB.
+        buf_append(cmd, " -Wl,--stack,8388608");
     }
 }
 
