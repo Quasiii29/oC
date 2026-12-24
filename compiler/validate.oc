@@ -550,6 +550,12 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_CAST {
         bind_to_target(expr.type_name, expr.left); // (0.1).as(f32) is the f32 nearest to 0.1
         if !validator_check_cast(v, expr) { return false; }
+        if validator_is_struct_type(v, expr.type_name) { // its own type: native passes no cast by value
+            let after: *mut AstNode = expr.next;
+            *expr = *expr.left;
+            expr.next = after;
+            return check_expr_use(v, expr);
+        }
         if !expr.is_unsafe && is_ptr_type_name(expr.type_name) {
             let src_t: string = validator_expr_type(v, expr.left);
             let src_is_ptr: bool = is_ptr_type_name(src_t) || expr.left.tag == NODE_ADDRESS_OF;

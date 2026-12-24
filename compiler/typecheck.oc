@@ -848,7 +848,7 @@ fn is_scalar_load(v: *mut Validator, expr: *mut AstNode) -> bool {
     return is_scalar_value_type(validator_expr_type(v, expr));
 }
 
-fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
+pub fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
     if t.len == 0 { return false; }
     return validator_find_decl(v, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode);
 }
