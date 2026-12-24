@@ -39,6 +39,8 @@ IMPORT_RE = re.compile(r'^\s*import\s+"([^"]*)"')
 IMPORT_PREFIX_RE = re.compile(r'^\s*import\s+"([^"]*)$')
 MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
 CALLEE_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*(?:<[^<>()]*>)?\s*$")
+TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_][\w.]*)")
+WORD_RE = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"(?!__|_\Z)[A-Za-z_]\w*\Z", re.ASCII)
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
             "if", "import", "in", "let", "match", "mut", "packed", "print", "pub", "return", "struct", "true",
@@ -166,6 +168,17 @@ def read_message(stream):
         return PARSE_ERROR
 
 
+def split_args(text):
+    """The type arguments in "Item, Pair<A, B>"."""
+    args, depth, start = [], 0, 0
+    for i, ch in enumerate(text + ","):
+        if ch == "," and depth == 0:
+            args.append(text[start:i].strip())
+            start = i + 1
+        depth += {"<": 1, "[": 1, ">": -1, "]": -1}.get(ch, 0)
+    return args
+
+
 class Index:
     """The output of `occ check --symbols` for one document's program."""
 
@@ -217,6 +230,26 @@ class Index:
             elif file == self.root and (sym["at"][1], sym["at"][2]) < here < (end[1], end[2]):
                 out[sym["name"]] = s
         return out
+
+    def field(self, typ, st, name, names):
+        """(type, struct) of the field called name of struct st, or ("", None). In typ, the type with
+        that struct, are its type arguments: with Box<Item> the T of a field is Item. names: what is
+        visible to the document, where the arguments stand."""
+        f = next((f for f in self.children(st, "field") if self.syms[f]["name"] == name), None) if st is not None else None
+        if f is None:
+            return "", None
+        params = [self.syms[p]["name"] for p in self.children(st, "type_parameter")]
+        args = split_args(typ[typ.find("<") + 1:typ.rfind(">")]) if "<" in typ else []
+        given = dict(zip(params, args))
+        written = WORD_RE.sub(lambda m: given.get(m[0], m[0]), self.syms[f]["type"])
+        if written == self.syms[f]["type"]:
+            return written, self.syms[f].get("of")
+        module, _, base = (TYPE_NAME_RE.match(written) or [""] * 2)[1].rpartition(".")
+        if module:
+            m = names.get(module)
+            names = {self.syms[o]["name"]: o for o in self.offered(m)} if m is not None else {}
+        s = names.get(base)
+        return written, s if s is not None and self.syms[s]["kind"] == "struct" else None
 
     def offered(self, module):
         """What stands after `http.`: the public names of the files behind a named import."""
@@ -611,10 +644,9 @@ class Server:
             return []
         if index.syms[s]["kind"] == "enum":
             return [self.item(index, v) for v in index.children(s, "variant")] if len(chain) == 1 else []
-        st = index.syms[s].get("of")
+        typ, st = index.syms[s]["type"], index.syms[s].get("of")
         for name in chain[1:]:
-            fields = [f for f in index.children(st, "field") if index.syms[f]["name"] == name] if st is not None else []
-            st = index.syms[fields[0]].get("of") if fields else None
+            typ, st = index.field(typ, st, name, visible)
         return [self.item(index, f) for f in index.children(st, "field")] if st is not None else []
 
     def signature_help(self, params):
