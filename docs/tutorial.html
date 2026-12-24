@@ -48,6 +48,7 @@
         <a href="#lesson-8" class="sidebar-link">8. Structs & Packed Wire</a>
         <a href="#lesson-9" class="sidebar-link">9. Pointers & Escape Check</a>
         <a href="#lesson-10" class="sidebar-link">10. Arenas & Native ELF</a>
+        <a href="#lesson-11" class="sidebar-link">11. Several Files</a>
       </div>
       <div class="sidebar-group">
         <div class="sidebar-title">Manual Pages</div>
@@ -748,6 +749,68 @@
               <strong>Zero Allocator Exploit Surface:</strong> Because there are no chunk headers, freelist pointers, or unmapped dangling pointers, heap metadata corruption (CWE-122), use-after-free (CWE-416), and double-free (CWE-415) are architecturally eradicated.
             </div>
           </div>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- LESSON 11 -->
+      <!-- ========================================================= -->
+      <section id="lesson-11" class="man-section">
+        <h2>11. Programs of Several Files</h2>
+        <div class="man-body">
+          <p>
+            Every file is a module. What it declares is <strong>private</strong> to it, and <code>pub</code> makes a name usable in the files that import it. Here <code>half</code> stays inside <code>circle.oc</code>:
+          </p>
+          <pre data-occ-file="circle.oc"><code><span class="cm">// circle.oc</span>
+<span class="kw">pub let</span> PI: <span class="ty">f64</span> = <span class="num">3.14159</span>;
+
+<span class="kw">pub fn</span> <span class="fn">area</span>(width: <span class="ty">f64</span>) -&gt; <span class="ty">f64</span> { <span class="kw">return</span> PI * <span class="fn">half</span>(width) * <span class="fn">half</span>(width); }
+
+<span class="kw">fn</span> <span class="fn">half</span>(x: <span class="ty">f64</span>) -&gt; <span class="ty">f64</span> { <span class="kw">return</span> x / <span class="num">2.0</span>; }</code></pre>
+          <pre data-occ-file="square.oc"><code><span class="cm">// square.oc</span>
+<span class="kw">pub fn</span> <span class="fn">area</span>(width: <span class="ty">f64</span>) -&gt; <span class="ty">f64</span> { <span class="kw">return</span> width * width; }</code></pre>
+          <p>
+            Both files have an <code>area</code>. An import with <code>as</code> gets a name, and that name says which one you mean:
+          </p>
+
+          <div class="example-card">
+            <div class="example-header">
+              <span class="example-title">Example 11: Two Modules with the Same Function Name</span>
+              <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            </div>
+            <div class="example-grid">
+              <div class="code-pane">
+                <div class="pane-label">
+                  <span>SRC: compare.oc</span>
+                </div>
+                <pre data-occ-file="compare.oc"><code><span class="kw">import</span> <span class="str">"circle.oc"</span> <span class="kw">as</span> circle;
+<span class="kw">import</span> <span class="str">"square.oc"</span> <span class="kw">as</span> square;
+
+<span class="kw">fn</span> <span class="fn">main</span>() {
+    <span class="kw">let</span> width: <span class="ty">f64</span> = <span class="num">2.0</span>;
+    <span class="fn">print</span>(circle.<span class="fn">area</span>(width));
+    <span class="fn">print</span>(square.<span class="fn">area</span>(width));
+    <span class="fn">print</span>(circle.PI);
+}</code></pre>
+              </div>
+
+              <div class="output-pane">
+                <div class="pane-label">
+                  <span>TERMINAL</span>
+                </div>
+                <pre><code><span class="term-cmd">$ occ run compare.oc</span>
+<span class="term-out">3.141590</span>
+<span class="term-out">4.000000</span>
+<span class="term-out">3.141590</span></code></pre>
+              </div>
+            </div>
+            <div class="explanation-box">
+              <strong>Try it:</strong> write <code>circle.half(width)</code> in <code>main</code>. The compiler refuses it: <code>'half' is private to circle.oc; write `pub fn` there to use it from other files</code>.
+            </div>
+          </div>
+          <p>
+            Without <code>as</code> the public names are used directly, as with <code>std/mem.oc</code> in lesson 10. That is shorter, and an error as soon as two files offer the same name and you use it. The <a href="syntax.html#modules">reference</a> has the rest: files that stand for a folder, all messages, and how to upgrade a program from oC 1.1.
+          </p>
         </div>
       </section>
 
