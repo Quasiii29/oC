@@ -179,6 +179,8 @@ fn mem_slot_depth(ctx: *MemCtx, st: *MemWork, slot: usize) -> u16 {
     return ctx.decl_meta[d.as(usize)].depth;
 }
 
+// Not for a parameter that is a pointer, string or slice: what it refers to is the caller's. The
+// variable itself is on this function's stack, like every other, so &x is an address in it (#217).
 fn mem_slot_local(ctx: *MemCtx, st: *MemWork, slot: usize) -> bool {
     let d: u32 = mem_decl_of(ctx, st, slot);
     if d == 0 || d.as(usize) >= ctx.decl_count { return false; }
@@ -324,6 +326,15 @@ fn mem_analyze_place(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> MemPlace {
         }
     }
     return MemPlace { via_ptr: (0).as(*mut AstNode), root_slot: -1, has_root_name: false };
+}
+
+// The variable that &x or &x.f is an address in, or -1. &p.f is not in p.
+fn mem_addr_in_slot(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32 {
+    let mut e: *mut AstNode = expr;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e == (0).as(*mut AstNode) || e.tag != NODE_ADDRESS_OF { return -1; }
+    if mem_analyze_place(ctx, st, e.left).via_ptr != (0).as(*mut AstNode) { return -1; }
+    return mem_ident_slot(e.left);
 }
 
 fn mem_min_i64(a: i64, b: i64) -> i64 {
@@ -687,6 +698,7 @@ fn mem_is_stack_address(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> bool {
     if rs < 0 || rs.as(usize) >= ctx.v_cnt { return false; }
     let i: usize = rs.as(usize);
     if mem_bit_get(st.pts_stack, 0, i, ctx.words) { return false; }
+    if a.tag == NODE_ADDRESS_OF && mem_analyze_place(ctx, st, a.left).via_ptr == (0).as(*mut AstNode) { return true; }
     return mem_slot_local(ctx, st, i);
 }
 
@@ -702,9 +714,7 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
         let pl: MemPlace = mem_analyze_place(ctx, st, expr.left);
         if pl.via_ptr != (0).as(*mut AstNode) { return mem_contains_stack_ref(ctx, st, pl.via_ptr); } // &p.f points where p does
         let id: i32 = mem_ident_slot(expr.left);
-        if id >= 0 && id.as(usize) < ctx.v_cnt && mem_slot_local(ctx, st, id.as(usize)) {
-            return id;
-        }
+        if id >= 0 && id.as(usize) < ctx.v_cnt { return id; }
         return -1;
     }
     if expr.tag == NODE_IDENT {
@@ -1779,9 +1789,9 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             mem_expr_arena_borrow(ctx, st, n.left, &mut new_arenas);
 
             let mut pts: bool = false;
-            let src_addr: i32 = mem_addr_of_slot(n.left);
+            let src_addr: i32 = mem_addr_in_slot(ctx, st, n.left);
             if src_addr >= 0 && src_addr.as(usize) < ctx.v_cnt {
-                if mem_slot_local(ctx, st, src_addr.as(usize)) { pts = true; }
+                pts = true;
             } else if n.left != (0).as(*mut AstNode) && n.left.tag == NODE_IDENT {
                 if n.left.var_id > 0 {
                     let id_u: usize = n.left.var_id.as(usize) - 1;
@@ -1871,11 +1881,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     if !mem_check_expr(ctx, st, p) { return false; }
                 }
             }
-            let mut src_s: i32 = mem_addr_of_slot(n.right);
-            if src_s >= 0 && n.right.tag == NODE_ADDRESS_OF {
-                let pl: MemPlace = mem_analyze_place(ctx, st, n.right.left);
-                if pl.via_ptr != (0).as(*mut AstNode) { src_s = -1; } // &p.f is not in p
-            }
+            let mut src_s: i32 = mem_addr_in_slot(ctx, st, n.right);
             if src_s < 0 { src_s = mem_local_array_slice_slot(ctx, st, n.right); }
             let tgt_s: i32 = mem_ident_slot(n.left);
             let mut val_s: i32 = -1;
@@ -2017,7 +2023,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     let tu: usize = tgt_s.as(usize);
                     if ctx.check {
                         let mut esc: bool = mem_slot_depth(ctx, st, tu) < mem_slot_depth(ctx, st, su);
-                        if !esc && !mem_slot_local(ctx, st, tu) && mem_slot_local(ctx, st, su) { esc = true; }
+                        if !esc && !mem_slot_local(ctx, st, tu) { esc = true; }
                         if esc {
                             if ctx.emit {
                                 print_src_loc(ctx.srcmap, n.tok);
@@ -2027,10 +2033,8 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                             return false;
                         }
                     }
-                    if mem_slot_local(ctx, st, su) {
-                        mem_bit_set(st.pts_stack, 0, tu, ctx.words);
-                        if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
-                    }
+                    mem_bit_set(st.pts_stack, 0, tu, ctx.words);
+                    if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
                 }
             } else if val_s >= 0 && val_s.as(usize) < ctx.v_cnt {
                 let vu: usize = val_s.as(usize);
@@ -2057,9 +2061,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     let tu: usize = tgt_s.as(usize);
                     if ctx.check {
                         let mut esc: bool = mem_slot_depth(ctx, st, tu) < mem_slot_depth(ctx, st, su);
-                        if !esc && !mem_slot_local(ctx, st, tu) {
-                            if mem_slot_local(ctx, st, su) || mem_bit_get(st.pts_stack, 0, su, ctx.words) { esc = true; }
-                        }
+                        if !esc && !mem_slot_local(ctx, st, tu) { esc = true; }
                         if esc {
                             if ctx.emit {
                                 print_src_loc(ctx.srcmap, n.tok);
@@ -2069,10 +2071,8 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                             return false;
                         }
                     }
-                    if mem_slot_local(ctx, st, su) {
-                        mem_bit_set(st.pts_stack, 0, tu, ctx.words);
-                        if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
-                    }
+                    mem_bit_set(st.pts_stack, 0, tu, ctx.words);
+                    if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
                 }
             }
             return true;

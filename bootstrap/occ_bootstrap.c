@@ -2053,6 +2053,7 @@ oc_string mem_stack_place_type__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNo
 int32_t mem_local_array_slice_slot__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* expr__0);
 bool mem_place_goes_through__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* e__0);
 MemPlace__oc mem_analyze_place__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* e__0);
+int32_t mem_addr_in_slot__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* expr__0);
 int64_t mem_min_i64__oc(int64_t a__0, int64_t b__0);
 void mem_arena_arg_slots__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* arg__0, __typeof__(uint64_t[8])* out__0);
 bool mem_arena_source_or__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* expr__0, __typeof__(uint64_t[8])* out__0);
@@ -21282,6 +21283,20 @@ MemPlace__oc mem_analyze_place__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNo
     return (MemPlace__oc){ .via_ptr__0 = ((AstNode__oc*)(0)), .root_slot__0 = ((int32_t)(-(int64_t)1)), .has_root_name__0 = false };
 }
 
+int32_t mem_addr_in_slot__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* expr__0) {
+    AstNode__oc* e__0 = expr__0;
+    while ((__OC_SEQ(e__0, !=, ((AstNode__oc*)(0))) && __OC_SEQ(((__oc_notnull(e__0))->tag__0), ==, NODE_CAST__oc))) {
+    e__0 = ((__oc_notnull(e__0))->left__0);
+    }
+    if ((__OC_SEQ(e__0, ==, ((AstNode__oc*)(0))) || __OC_SEQ(((__oc_notnull(e__0))->tag__0), !=, NODE_ADDRESS_OF__oc))) {
+    return ((int32_t)(-(int64_t)1));
+    }
+    if (__OC_SEQ(((mem_analyze_place__oc(ctx__0, st__0, ((__oc_notnull(e__0))->left__0))).via_ptr__0), !=, ((AstNode__oc*)(0)))) {
+    return ((int32_t)(-(int64_t)1));
+    }
+    return mem_ident_slot__oc(((__oc_notnull(e__0))->left__0));
+}
+
 int64_t mem_min_i64__oc(int64_t a__0, int64_t b__0) {
     if ((__OC_SEQ(a__0, ==, ((int64_t)(-(int64_t)1))) || __OC_SEQ(b__0, ==, ((int64_t)(-(int64_t)1))))) {
     return ((int64_t)(-(int64_t)1));
@@ -21397,7 +21412,7 @@ void mem_expr_arena_borrow_or__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNod
     continue;
     }
     if (__OC_SEQ(((__oc_notnull(cur__0))->tag__0), ==, NODE_CALL__oc)) {
-    bool __oc_discard_16344_17 = mem_arena_source_or__oc(ctx__0, st__0, cur__0, out__0);
+    bool __oc_discard_16355_17 = mem_arena_source_or__oc(ctx__0, st__0, cur__0, out__0);
     AstNode__oc* a__0 = ((__oc_notnull(cur__0))->left__0);
     size_t ai__0 = ((size_t)0);
     while (__OC_SEQ(a__0, !=, ((AstNode__oc*)(0)))) {
@@ -21786,6 +21801,9 @@ bool mem_is_stack_address__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__o
     if (mem_bit_get__oc(((__oc_notnull(st__0))->pts_stack__0), ((size_t)0), i__0, ((__oc_notnull(ctx__0))->words__0))) {
     return false;
     }
+    if ((__OC_SEQ(((__oc_notnull(a__0))->tag__0), ==, NODE_ADDRESS_OF__oc) && __OC_SEQ(((mem_analyze_place__oc(ctx__0, st__0, ((__oc_notnull(a__0))->left__0))).via_ptr__0), ==, ((AstNode__oc*)(0))))) {
+    return true;
+    }
     return mem_slot_local__oc(ctx__0, st__0, i__0);
 }
 
@@ -21807,7 +21825,7 @@ int32_t mem_contains_stack_ref__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNo
     return mem_contains_stack_ref__oc(ctx__0, st__0, ((pl__0).via_ptr__0));
     }
     int32_t id__0 = mem_ident_slot__oc(((__oc_notnull(expr__0))->left__0));
-    if (((__OC_SEQ(id__0, >=, ((int32_t)0)) && __OC_SEQ(({ __auto_type _v = (id__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }), <, ((__oc_notnull(ctx__0))->v_cnt__0))) && mem_slot_local__oc(ctx__0, st__0, ({ __auto_type _v = (id__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; })))) {
+    if ((__OC_SEQ(id__0, >=, ((int32_t)0)) && __OC_SEQ(({ __auto_type _v = (id__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }), <, ((__oc_notnull(ctx__0))->v_cnt__0)))) {
     return id__0;
     }
     return ((int32_t)(-(int64_t)1));
@@ -22059,6 +22077,8 @@ uint16_t mem_expr_srk__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* e
     return ((uint16_t)0);
 }
 
+#endif
+#if !defined(__OC_PART) || __OC_PART == 0
 uint16_t mem_call_kinds__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* call__0, AstNode__oc* arg__0, size_t n__0) {
     uint16_t kinds__0 = __OC_BIT(mem_held_kinds__oc(ctx__0, st__0, arg__0), |, mem_expr_srk__oc(ctx__0, st__0, arg__0));
     oc_string t__0 = mem_expr_type__oc(ctx__0, st__0, call__0);
@@ -22080,8 +22100,6 @@ uint16_t mem_call_kinds__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc*
     return held__0;
 }
 
-#endif
-#if !defined(__OC_PART) || __OC_PART == 0
 uint16_t mem_arg_pointee_srk__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, AstNode__oc* arg__0) {
     AstNode__oc* a__0 = arg__0;
     while ((__OC_SEQ(a__0, !=, ((AstNode__oc*)(0))) && __OC_SEQ(((__oc_notnull(a__0))->tag__0), ==, NODE_CAST__oc))) {
@@ -23127,11 +23145,9 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     uint64_t new_arenas__0[8] = {0};
     mem_expr_arena_borrow__oc(ctx__0, st__0, ((__oc_notnull(n__0))->left__0), (&(new_arenas__0)));
     bool pts__0 = false;
-    int32_t src_addr__0 = mem_addr_of_slot__oc(((__oc_notnull(n__0))->left__0));
+    int32_t src_addr__0 = mem_addr_in_slot__oc(ctx__0, st__0, ((__oc_notnull(n__0))->left__0));
     if ((__OC_SEQ(src_addr__0, >=, ((int32_t)0)) && __OC_SEQ(({ __auto_type _v = (src_addr__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }), <, ((__oc_notnull(ctx__0))->v_cnt__0)))) {
-    if (mem_slot_local__oc(ctx__0, st__0, ({ __auto_type _v = (src_addr__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }))) {
     pts__0 = true;
-    }
     }
     else if ((__OC_SEQ(((__oc_notnull(n__0))->left__0), !=, ((AstNode__oc*)(0))) && __OC_SEQ(((__oc_notnull(((__oc_notnull(n__0))->left__0)))->tag__0), ==, NODE_IDENT__oc))) {
     if (__OC_SEQ(((__oc_notnull(((__oc_notnull(n__0))->left__0)))->var_id__0), >, ((uint16_t)0))) {
@@ -23263,13 +23279,7 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     }
     }
     }
-    int32_t src_s__0 = mem_addr_of_slot__oc(((__oc_notnull(n__0))->right__0));
-    if ((__OC_SEQ(src_s__0, >=, ((int32_t)0)) && __OC_SEQ(((__oc_notnull(((__oc_notnull(n__0))->right__0)))->tag__0), ==, NODE_ADDRESS_OF__oc))) {
-    MemPlace__oc pl__0 = mem_analyze_place__oc(ctx__0, st__0, ((__oc_notnull(((__oc_notnull(n__0))->right__0)))->left__0));
-    if (__OC_SEQ(((pl__0).via_ptr__0), !=, ((AstNode__oc*)(0)))) {
-    src_s__0 = ((int32_t)(-(int64_t)1));
-    }
-    }
+    int32_t src_s__0 = mem_addr_in_slot__oc(ctx__0, st__0, ((__oc_notnull(n__0))->right__0));
     if (__OC_SEQ(src_s__0, <, ((int32_t)0))) {
     src_s__0 = mem_local_array_slice_slot__oc(ctx__0, st__0, ((__oc_notnull(n__0))->right__0));
     }
@@ -23431,7 +23441,7 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     size_t tu__0 = ({ __auto_type _v = (tgt_s__0); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; });
     if (((__oc_notnull(ctx__0))->check__0)) {
     bool esc__0 = __OC_SEQ(mem_slot_depth__oc(ctx__0, st__0, tu__0), <, mem_slot_depth__oc(ctx__0, st__0, su__0));
-    if ((((!esc__0) && (!mem_slot_local__oc(ctx__0, st__0, tu__0))) && mem_slot_local__oc(ctx__0, st__0, su__0))) {
+    if (((!esc__0) && (!mem_slot_local__oc(ctx__0, st__0, tu__0)))) {
     esc__0 = true;
     }
     if (esc__0) {
@@ -23443,14 +23453,12 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     return false;
     }
     }
-    if (mem_slot_local__oc(ctx__0, st__0, su__0)) {
     mem_bit_set__oc(((__oc_notnull(st__0))->pts_stack__0), ((size_t)0), tu__0, ((__oc_notnull(ctx__0))->words__0));
     if (__OC_SEQ(rhs_srk__0, ==, ((uint16_t)0))) {
     (*({ __auto_type __oc_arg806 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg806), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })) = ((uint16_t)7);
     }
     else {
     { __auto_type _oc_v = (__OC_BIT((*({ __auto_type __oc_arg807 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg807), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })), |, rhs_srk__0)); (*({ __auto_type __oc_arg808 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg808), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })) = _oc_v; }
-    }
     }
     }
     }
@@ -23488,9 +23496,7 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     if (((__oc_notnull(ctx__0))->check__0)) {
     bool esc__0 = __OC_SEQ(mem_slot_depth__oc(ctx__0, st__0, tu__0), <, mem_slot_depth__oc(ctx__0, st__0, su__0));
     if (((!esc__0) && (!mem_slot_local__oc(ctx__0, st__0, tu__0)))) {
-    if ((mem_slot_local__oc(ctx__0, st__0, su__0) || mem_bit_get__oc(((__oc_notnull(st__0))->pts_stack__0), ((size_t)0), su__0, ((__oc_notnull(ctx__0))->words__0)))) {
     esc__0 = true;
-    }
     }
     if (esc__0) {
     if (((__oc_notnull(ctx__0))->emit__0)) {
@@ -23501,14 +23507,12 @@ bool mem_exec_op__oc(MemCtx__oc* ctx__0, MemWork__oc* st__0, size_t op_idx__0, C
     return false;
     }
     }
-    if (mem_slot_local__oc(ctx__0, st__0, su__0)) {
     mem_bit_set__oc(((__oc_notnull(st__0))->pts_stack__0), ((size_t)0), tu__0, ((__oc_notnull(ctx__0))->words__0));
     if (__OC_SEQ(rhs_srk__0, ==, ((uint16_t)0))) {
     (*({ __auto_type __oc_arg812 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg812), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })) = ((uint16_t)7);
     }
     else {
     { __auto_type _oc_v = (__OC_BIT((*({ __auto_type __oc_arg813 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg813), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })), |, rhs_srk__0)); (*({ __auto_type __oc_arg814 = (((((__oc_notnull(st__0))->srk__0)).ptr)); &__OC_AT((__oc_arg814), (__oc_bound(tu__0, ((((__oc_notnull(st__0))->srk__0)).len)))); })) = _oc_v; }
-    }
     }
     }
     }
