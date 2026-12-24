@@ -51,6 +51,15 @@ wrong: programs of tests/parity and examples with an unknown name put somewhere 
     accepted                -> hole
     the compiler panics     -> crash
 
+modules: programs of up to six files that use names of each other (tools/fuzz/modules.py). The
+  model knows what each file sees.
+    accepted + has errors   -> hole
+    the wrong errors        -> wrong-errors
+    rejected + has none     -> false-positive
+    prints something else than the model on a backend -> wrong-output
+    the index for editors names another declaration   -> wrong-index
+    the compiler panics     -> crash
+
 Each finding is minimized (statements removed while the same finding reproduces) and written
 to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
 found. Seeds are deterministic: program i of a run uses seed S + i.
@@ -72,6 +81,7 @@ import escape      # noqa: E402
 import fd as fdgen # noqa: E402
 import flow        # noqa: E402
 import lifetime    # noqa: E402
+import modules     # noqa: E402
 import order       # noqa: E402
 import syscount    # noqa: E402
 import stack       # noqa: E402
@@ -542,9 +552,71 @@ def wrong_job(args):
 
 
 # ---------------------------------------------------------------------------------------
+# modules mode
+# ---------------------------------------------------------------------------------------
+
+def modules_verdict(files, work):
+    for path, text in modules.render(files).items():
+        path = os.path.join(work, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", newline="\n") as f:
+            f.write(text)
+
+    def occ(*args): # in the program's directory, so that messages have the paths of the model
+        p = subprocess.run([OCC, *args], capture_output=True, text=True, cwd=work, timeout=60, env=dict(os.environ, OC_HOME=ROOT))
+        return p.returncode, p.stdout + p.stderr
+
+    want = modules.errors(files)
+    lab = "errors" if want else "valid"
+    rc, index = occ("check", "app.oc", "--symbols")
+    if rc != 0:
+        return "crash", "--symbols: exit %s %s" % (rc, index.strip()[-200:]), lab, False
+    if want:
+        rc, msg = occ("check", "app.oc")
+        if rc == 0:
+            return "hole", "accepted, expected %s" % sorted(want, key=str), lab, True
+        got, other = modules.reported(files, msg)
+        if rc != 1 or "panic: " in msg:
+            return "crash", "exit %s %s" % (rc, msg.strip()[-200:]), lab, False
+        if other or not modules.same_errors(want, got):
+            return "wrong-errors", "missing %s, too many %s %s" % (sorted(want - got, key=str), sorted(got - want, key=str), other[:2]), lab, False
+        return None, "", lab, False
+    for backend in ("c", "native"):
+        exe = os.path.join(work, "m_" + backend)
+        rc, msg = occ("build", "app.oc", "-o", exe, "--backend", backend)
+        if rc != 0:
+            return "false-positive", "%s: %s" % (backend, first_error(msg)), lab, False
+        rc, out, err = execute(exe)
+        if (rc, out) != (0, modules.output(files)):
+            return "wrong-output", "%s: exit %s, printed %r, expected %r %s" % (backend, rc, out, modules.output(files), err[:120]), lab, True
+    if modules.indexed(files, index) != modules.references(files):
+        return "wrong-index", "differs in %s" % sorted(modules.indexed(files, index) ^ modules.references(files)), lab, True
+    return None, "", lab, True
+
+
+def modules_job(args):
+    seed, = args
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = modules_verdict(modules.generate(seed), work)
+    return {"mode": "modules", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+def modules_minimize(files, category):
+    again = True
+    while again:
+        again = False
+        for less in modules.smaller(files):
+            with tempfile.TemporaryDirectory() as work: # its own: no files of the larger program
+                if modules_verdict(less, work)[0] == category:
+                    files, again = less, True
+                    break
+    return "".join("// --- %s\n%s" % f for f in modules.render(files).items())
+
+
+# ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job}
+         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "modules": modules_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -614,6 +686,8 @@ def main():
                     src = stack.render(fns, depth)   # small already: one chain
                 elif mode == "wrong":
                     src = wrong.generate(r["seed"])
+                elif mode == "modules":
+                    src = modules_minimize(modules.generate(r["seed"]), cat)
                 elif mode == "flow":
                     src = flow.render(flow_minimize(flow.generate(r["seed"]), cat, work))
                 elif mode == "order":

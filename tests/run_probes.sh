@@ -455,14 +455,15 @@ rm -rf "$WORK"
 echo "=== A large program: compile time grows linearly with every kind of declaration ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"
-# 150,000 lines: 5,000 times a constant, structs, an enum, an error type and generics. A second
+# 150,000 lines: 5,000 times a constant, structs, an enum, an error type and generics, with the
+# same names in all five files (only the constants differ: a wrong one changes the sum). A second
 # or two to check, build and run here; when each lookup of a struct, enum, constant or generic
 # walked all of them it took minutes, and the tables held 512 structs, 2,048 constants, 1,024
 # instantiations and 262,144 relocations (--panic-loc adds two for each statement).
 want="$(python3 -c '
 import sys
 unit = """
-let LIMIT@: i32 = @;
+let LIMIT@: i32 = #;
 enum Kind@ { Low, High }
 enum Fault@ { Empty }
 struct Item@ { id: i32, name: string }
@@ -494,10 +495,10 @@ pub fn run@(n: i32) -> i32 {
 n = 5000
 for k in range(5):
     with open(sys.argv[1] + "/part%d.oc" % k, "w") as f:
-        for i in range(k, n, 5): f.write(unit.replace("@", str(i)))
+        for i in range(n // 5): f.write(unit.replace("@", str(i)).replace("#", str(5 * i + k)))
 with open(sys.argv[1] + "/large.oc", "w") as f:
-    f.write("".join("import \"part%d.oc\";\n" % k for k in range(5)))
-    f.write("fn main() {\n    let mut t: i32 = 0;\n" + "".join("    t = (t + run%d(2500)) %% 9973;\n" % i for i in range(n)) + "    print(t);\n}\n")
+    f.write("".join("import \"part%d.oc\" as part%d;\n" % (k, k) for k in range(5)))
+    f.write("fn main() {\n    let mut t: i32 = 0;\n" + "".join("    t = (t + part%d.run%d(2500)) %% 9973;\n" % (i % 5, i // 5) for i in range(n)) + "    print(t);\n}\n")
 print(sum(5001 if 2500 < i else 2 for i in range(n)) % 9973)
 ' "$WORK")"
 start=$(date +%s)
@@ -508,7 +509,7 @@ if [ "$(uname -s | cut -c1-5)" != "MINGW" ] && [ "$(uname -s | cut -c1-4)" != "M
   printf '#!/bin/sh\nexit 1\n' > "$WORK/stub/cc"
   chmod +x "$WORK/stub/cc"
   PATH="$WORK/stub:$PATH" "$OCC" build "$WORK/large.oc" -o "$WORK/x" --backend c --emit-c "$WORK/large.c" > /dev/null 2>&1 || true
-  grep -q "^int32_t run4999" "$WORK/large.c" || got="no C text"
+  grep -q '^int32_t run999\$m5' "$WORK/large.c" || got="no C text"
 fi
 took=$(( $(date +%s) - start ))
 if [ "$got" = "$want" ] && [ "$took" -le 30 ]; then

@@ -1336,48 +1336,174 @@ fn main() {
       <section id="modules">
         <h2>10. Module System &amp; Import Resolution</h2>
         <p>
-          Every file is a module. <code>import "path/to/file.oc";</code> makes the public names of another file usable in this one.
+          Every file is a module. <code>import "path/to/file.oc";</code> makes the public names of another file usable in this one. Imports stand at the top of a file, before its declarations.
         </p>
 
-        <h3>Private and Public Names</h3>
+        <h3 id="public-names">Private and Public Names</h3>
         <p>
-          A top-level <code>fn</code>, <code>struct</code>, <code>enum</code>, <code>let</code> or <code>extern fn</code> can be used only in its own file, unless <code>pub</code> is in front of it:
+          What a file declares can be used only in that file, unless <code>pub</code> is in front of it:
         </p>
-        <pre><code>// shapes.oc
+        <pre data-occ-file="shapes.oc"><code>// shapes.oc
 import "std/math.oc";
 
 pub struct Circle { r: f64 }
 pub fn area(c: *Circle) -&gt; f64 { return PI * square(c.r); }
 
 fn square(x: f64) -&gt; f64 { return x * x; } // private to shapes.oc</code></pre>
-        <ul>
-          <li>A file sees its own names and the public names of the files that it imports itself. It does not see what those files import, unless they pass it on with <code>pub import "x.oc";</code>.</li>
-          <li>Different files may use the same name for different things. If a file sees two declarations of a name, using it is an error; so is defining a name that an imported file offers. A named import solves both.</li>
-          <li>The parameters, result, fields and type of a public declaration cannot use a private type of the file, because other files could not write that type.</li>
-          <li>The program starts at <code>main</code> of the file being built. A <code>main</code> in an imported file does not count.</li>
-        </ul>
-        <h3>Named Imports</h3>
         <p>
-          <code>import "file.oc" as name;</code> gives the import a name. The public names of that file are then reached only through it, so equal names of different files do not get in each other's way:
+          <code>pub</code> goes in front of <code>fn</code>, <code>unsafe fn</code>, <code>extern fn</code>, <code>struct</code>, <code>packed struct</code>, <code>enum</code> and <code>let</code>. The fields of a public struct and the variants of a public enum are public with it.
         </p>
-        <pre><code>import "net/http.oc" as http;
-import "net/ftp.oc" as ftp;
+        <p>
+          A public declaration cannot use a private type of its file as a parameter, result, field or type of a constant: other files would get values whose type they cannot write.
+        </p>
+        <pre data-occ-rejects="the public 'open' uses 'Handle', which is private to this file; write `pub struct Handle`"><code>struct Handle { id: i32 }
+pub fn open() -&gt; Handle { return Handle { id: 1 }; } // error: Handle is private
 
-fn size(r: *http.Request) -&gt; usize { return r.size; }
+fn main() { print(open().id); }</code></pre>
 
-fn load() {
-    let r: http.Request = http.parse("GET /index.html");
-    let f: ftp.Request = ftp.parse("GET data.bin");
-    if f.method == ftp.Method.Get { print(size(&amp;r)); }
+        <h3 id="what-a-file-sees">What a File Sees</h3>
+        <ul>
+          <li>Its own names, and the public names of the files that it imports itself.</li>
+          <li>Not what those files import, unless they <a href="#pub-import">pass it on</a>. So a file that uses <code>Arena</code> imports <code>std/mem.oc</code>, also if it imports <code>std/str.oc</code>, which does so as well.</li>
+          <li>Nothing private to another file. Different files can use one name for different things, and a private helper never gets in the way of anyone else.</li>
+        </ul>
+        <p>
+          If a file could mean two declarations by a name, that is an error and not a guess. It happens in two ways: two imported files offer the same name and the file uses it, or the file declares a name that an imported file offers. (A function and an enum may share a name, as no use can mean both.) Give one of the files a name to solve either.
+        </p>
+
+        <h3 id="named-imports">Named Imports</h3>
+        <p>
+          <code>import "file.oc" as name;</code> gives the import a name. The public names of that file are then reached only through it. These two files both have a <code>make</code>:
+        </p>
+        <pre data-occ-file="store/items.oc"><code>// store/items.oc
+pub enum Size { Small, Large }
+pub struct Item { name: string, cents: i64, size: Size }
+
+pub fn make(name: string, cents: i64) -&gt; Item {
+    return Item { name: name, cents: cents, size: size_of(cents) };
+}
+
+fn size_of(cents: i64) -&gt; Size {
+    if cents &lt; 1000 { return Size.Small; }
+    return Size.Large;
+}</code></pre>
+        <pre data-occ-file="store/orders.oc"><code>// store/orders.oc
+import "items.oc" as items;
+
+pub let MAX_COUNT: i64 = 100;
+pub struct Order { item: items.Item, count: i64 }
+
+pub fn make(item: items.Item, count: i64) -&gt; Order {
+    if count &gt; MAX_COUNT { return Order { item: item, count: MAX_COUNT }; }
+    return Order { item: item, count: count };
+}
+
+pub fn total(o: *Order) -&gt; i64 { return o.item.cents * o.count; }</code></pre>
+        <pre data-occ-file="main.oc"><code>// main.oc
+import "store/items.oc" as items;
+import "store/orders.oc" as orders;
+
+fn main() {
+    let lamp: items.Item = items.make("lamp", 2500);
+    let o: orders.Order = orders.make(lamp, 3);
+    print(orders.total(&amp;o));                          // 7500
+    print(orders.MAX_COUNT);                          // 100
+    match lamp.size {
+        items.Size.Small =&gt; { print("small"); }
+        items.Size.Large =&gt; { print("large"); }       // large
+    }
+}</code></pre>
+        <ul>
+          <li>It works for functions, types, constants and enums, also in type arguments (<code>http.Box&lt;ftp.Request&gt;</code>) and in the arms of a <code>match</code>.</li>
+          <li>No space may stand around the dot.</li>
+          <li>Nothing else in the file can have the name of an import: no variable, parameter or declaration. So <code>items.make</code> always means the file.</li>
+          <li>The name belongs to the file that writes it. Other files can call the same import something else.</li>
+        </ul>
+        <p>
+          When to name an import is up to you. Without a name is short and fits files whose names speak for themselves, such as <code>std/str.oc</code>. With a name the reader sees where <code>orders.make</code> comes from, and a new public name in that file can never clash with yours.
+        </p>
+
+        <h3 id="pub-import">Passing Names On: <code>pub import</code></h3>
+        <p>
+          <code>pub import "file.oc";</code> offers the public names of that file as if they were this file's own. One file can then stand for a folder, and the files that use it do not change when the folder is rearranged:
+        </p>
+        <pre data-occ-file="geometry.oc"><code>// geometry.oc: all that this program knows about geometry
+pub import "shapes.oc";
+pub import "std/math.oc";</code></pre>
+        <pre data-occ-file="area.oc"><code>// area.oc
+import "geometry.oc" as geo;
+
+fn main() {
+    let c: geo.Circle = geo.Circle { r: 1.0 };
+    if geo.area(&amp;c) &gt; 3.0 { print(geo.max_i64(2, 5)); } // 5, of std/math.oc
 }</code></pre>
         <p>
-          It works for functions, types, constants and enums, also in type arguments (<code>http.Box&lt;ftp.Request&gt;</code>) and in the arms of a <code>match</code>. No space may stand around the dot. Nothing else in the file can have the name of the import: no variable, parameter or declaration.
+          Names are passed on as they are: <code>pub import "file.oc" as name;</code> is an error.
         </p>
+
+        <h3 id="main-and-extern"><code>main</code> and <code>extern fn</code></h3>
+        <ul>
+          <li>The program starts at <code>main</code> of the file being built. A <code>main</code> in an imported file does not count, so a module can have one that shows or tests it.</li>
+          <li>An <code>extern fn</code> without a definition in the program is a function of the C library or of the system, and has that one name in every file. It cannot reach a function of another file that this one does not see.</li>
+        </ul>
+
+        <h3 id="module-errors">Errors About Names</h3>
         <p>
-          The compiler reports all errors about names in one run, each name once per file:
+          The compiler reports all errors about names in one run: each name once per file, and a missing import once per file.
         </p>
-        <pre><code>app.oc:7:13: error: 'square' is private to shapes.oc; write `pub fn` there to use it from other files
-app.oc:4:9: error: 'arena_init' is in std/mem.oc, which this file does not import</code></pre>
+        <table>
+          <thead>
+            <tr>
+              <th>Message</th>
+              <th>What to do</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><code>'square' is private to shapes.oc; write `pub fn` there to use it from other files</code></td>
+              <td>Put <code>pub</code> in front of it, or use what the file offers.</td>
+            </tr>
+            <tr>
+              <td><code>'arena_init' is in &hellip;/std/mem.oc, which this file does not import</code></td>
+              <td>Import that file here. That another import does so does not count.</td>
+            </tr>
+            <tr>
+              <td><code>'make' can mean two declarations here: store/items.oc:5:8 and store/orders.oc:7:8</code></td>
+              <td>Import one of the two files with a name, or both.</td>
+            </tr>
+            <tr>
+              <td><code>'make' is already defined at store/items.oc:5:8</code></td>
+              <td>This file declares a name that an import offers. Rename it, or give the import a name.</td>
+            </tr>
+            <tr>
+              <td><code>'make' is a name of an import here; write items.make</code></td>
+              <td>The import has a name, and everything of that file needs it.</td>
+            </tr>
+            <tr>
+              <td><code>'mak' is no public function of store/items.oc</code></td>
+              <td>That file has no such name. A private one gets the first message of this table.</td>
+            </tr>
+            <tr>
+              <td><code>the public 'open' uses 'Handle', which is private to this file</code></td>
+              <td>Make the type public as well, or the function private.</td>
+            </tr>
+            <tr>
+              <td><code>'items' is the name of an import here; give this one another name</code></td>
+              <td>Rename the variable, parameter or declaration, or the import.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <h3 id="upgrade-modules">Upgrading a Program from oC 1.1</h3>
+        <p>
+          Before 1.2.0 every name of every file was visible everywhere. Run <code>occ check</code> on the program: the errors above name each place that needs a change, in all files at once.
+        </p>
+        <ul>
+          <li><strong>A program in one file</strong> mostly compiles as it is. If it uses names of a standard file that it does not import, add the import; most often that is <code>std/mem.oc</code> next to <code>std/str.oc</code>.</li>
+          <li><strong>A program of several files</strong> needs <code>pub</code> on what other files use, and in each file an import for every file whose names it uses.</li>
+          <li><strong>Internal helpers of the standard library</strong> can no longer be called. <a href="stdlib.html">OC-STD(3)</a> lists what it offers.</li>
+          <li><strong>Imports after a declaration</strong> were ignored and are an error now. Move them to the top.</li>
+        </ul>
 
         <h3>Path Resolution Algorithm</h3>
         <p>

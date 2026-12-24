@@ -2,7 +2,8 @@ name: oC nightly fuzz
 
 # The fuzzer (tools/fuzz) with a fresh seed and a larger budget than `make fuzz`, every mode:
 # arena lifetimes, C/native arithmetic, stack escapes, file descriptors (ptrace oracle), taint,
-# stack depth and unsafe gating. A failure uploads the minimized findings; add each one to
+# stack depth, unsafe gating, evaluation order, control flow, wrong programs and programs of
+# several files. A failure uploads the minimized findings; add each one to
 # tests/fuzz_regressions/ once it is fixed. The rules each mode tests: docs/checkers.html.
 on:
   schedule:
