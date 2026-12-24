@@ -1380,6 +1380,7 @@ print(p.b == p.b);|'==' is not defined for [2]i64
 print(f < s.ptr);|'<' is not defined for *u8
 P { a: 1, b: [1, 2] }.a = 7;|cannot write into the result of a call or operation
 n.as(i64) = 7;|cannot write into the result of a call or operation
+p.b[0..][0].as(i64) = 7;|cannot write into the result of a call or operation
 CASES
 echo "  [PASS] $n statements rejected"
 PASS=$((PASS + 1))

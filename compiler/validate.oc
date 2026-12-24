@@ -104,6 +104,14 @@ fn analyze_place(v: *mut Validator, e: *mut AstNode) -> PlaceInfo {
 // A write into a place must reach writable memory (#131): a string (and []u8, the same type)
 // is read-only, and so is what a *T or &T points to; *mut T, &mut T and other slices are not.
 fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
+    let mut own: *mut AstNode = e; // the value that holds the place, or a step through a pointer
+    while (own.tag == NODE_FIELD_ACCESS || own.tag == NODE_INDEX) && !place_goes_through(v, own) { own = own.left; }
+    if own.tag != NODE_IDENT && own.tag != NODE_FIELD_ACCESS && own.tag != NODE_INDEX && own.tag != NODE_DEREF {
+        print_src_loc(v.srcmap, at); // native ignored it, C did not compile it
+        print_str_raw("error: cannot write into the result of a call or operation: store it in a variable first\n");
+        v.has_error = true;
+        return false;
+    }
     let pl: PlaceInfo = analyze_place(v, e);
     if pl.via_ptr != (0).as(*mut AstNode) { // the write lands in what via_ptr points to
         let bt: string = pl.via_type;
@@ -130,12 +138,6 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
     if pl.root_idx >= 0 && !v.vars[pl.root_idx.as(usize)].is_mut {
         print_src_loc(v.srcmap, at);
         print("security error: cannot assign to immutable variable");
-        v.has_error = true;
-        return false;
-    }
-    if pl.root_name.len == 0 || e.tag == NODE_CAST { // native ignored it, C did not compile it
-        print_src_loc(v.srcmap, at);
-        print_str_raw("error: cannot write into the result of a call or operation: store it in a variable first\n");
         v.has_error = true;
         return false;
     }
