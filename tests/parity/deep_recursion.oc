@@ -1,0 +1,8 @@
+// About 5 MiB of stack: a program built through C had only 2 MiB on Windows, a native one 8 MiB.
+fn deep(n: i32) -> i64 {
+    let mut a: [1024]u8 = [0];
+    a[(n & 1023).as(usize)] = 1;
+    if n == 0 { return 0; }
+    return deep(n - 1) + a[(n & 1023).as(usize)].as(i64);
+}
+fn main() { print(deep(4500)); }

@@ -36610,6 +36610,7 @@ void cc_with_flags__oc(CodeBuffer__oc* cmd__0, oc_string cc_cmd__0, oc_string op
     }
     if (__OC_SEQ(out_target__0, ==, OC_TARGET_WINDOWS_X86_64)) {
     buf_append__oc(cmd__0, (oc_string){ .ptr = (const uint8_t*)(" -Wl,--no-insert-timestamp"), .len = sizeof(" -Wl,--no-insert-timestamp") - 1 });
+    buf_append__oc(cmd__0, (oc_string){ .ptr = (const uint8_t*)(" -Wl,--stack,8388608"), .len = sizeof(" -Wl,--stack,8388608") - 1 });
     }
 }
 
