@@ -1,0 +1,14 @@
+1
+50
+4
+19
+18
+50
+1
+2
+3
+4
+Hi!
+2
+panic: slice index out of bounds
+exit 1
