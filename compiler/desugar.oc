@@ -1454,7 +1454,10 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         }
         dz_expect(e, s.left, s.type_name);
         let mut t: string = s.type_name;
-        if t.len == 0 { t = dz_type_of(e, s.left); }
+        if t.len == 0 {
+            t = dz_type_of(e, s.left);
+            if e.params == (0).as(*mut AstNode) { s.resolved_type = t; } // for the summaries (fx_first_type)
+        }
         dz_sym_add(e, s.tok, s.tok.slice, t);
         return s;
     }

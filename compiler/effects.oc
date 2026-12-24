@@ -462,6 +462,16 @@ fn fx_first_type(fx: *mut FnEffects, e: *mut AstNode) -> string {
     return "";
 }
 
+// Whether type t, as the desugar pass wrote it, has the same name now: generic structs and unions have not.
+fn fx_final_name(t: string) -> bool {
+    let mut i: usize = 0;
+    while i < t.len {
+        if t[i] == 60 || t[i] == 33 { return false; } // < !
+        i = i + 1;
+    }
+    return t.len > 0;
+}
+
 fn fx_collect_scalars(fx: *mut FnEffects, n: *mut AstNode) {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
@@ -470,6 +480,7 @@ fn fx_collect_scalars(fx: *mut FnEffects, n: *mut AstNode) {
         if decl {
             let mut t: string = cur.type_name;
             if t.len == 0 { t = fx_first_type(fx, cur.left); }
+            if (t.len == 0 || str_eq(t, "*?")) && fx_final_name(cur.resolved_type) { t = cur.resolved_type; }
             fx_note_type(fx, cur.tok.slice, t);
             if fx_elem_is_number(t) {
                 if fx.scalar_count < 512 {

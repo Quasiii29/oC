@@ -10,11 +10,14 @@ fn names(o: *mut *u8, v: *u8) {
     if *v > 1 { let w = *v + 1; print(w); }
     if *v > 1 { let w = *v > 9; print(w); }
     if *v > 1 { let w = &o; print(***w); }
+    let text: string = "abc";
+    if *v > 1 { let w = text[1..]; print(w); }
     if *v > 1 { let w: *mut *u8 = o; *w = v; }
     if *v > 1 { let w = o; *w = v; }
 }
 fn slot(b: *mut S) -> *mut *u8 { return &mut b.v; }
 fn into(b: *mut S, v: *u8) { let w = slot(b); *w = v; }
+fn field(b: *mut S, v: *u8) { let w = &mut b.v; *w = v; }
 fn fill(l: *mut Node, a: *mut Arena) { let p: *mut u8 = arena_new<u8>(a); *p = 42; l.v = p; }
 fn main() {
     let d: u8 = 1;
@@ -24,7 +27,11 @@ fn main() {
     print(*s.v);                    // 5
     into(&mut s, &s.k[2]);
     print(*s.v);                    // 3
-    names(&mut s.v, &y);            // 6 false 3
+    names(&mut s.v, &y);            // 6 false 3 bc
+    print(*s.v);                    // 5
+    field(&mut s, &s.k[3]);
+    print(*s.v);                    // 4
+    field(&mut s, &y);
     print(*s.v);                    // 5
     if s.n == 2 {
         let x: u8 = 7;
