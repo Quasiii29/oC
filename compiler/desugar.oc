@@ -1728,13 +1728,13 @@ fn dz_hoist(e: *mut Errs, x: *mut AstNode) {
 fn dz_name_temp(e: *mut Errs, place: *mut AstNode) {
     let mut p: *mut AstNode = place;
     while p != (0).as(*mut AstNode) && (p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX) { p = p.left; }
-    if p == (0).as(*mut AstNode) || p.tag == NODE_IDENT || p.tag == NODE_DEREF || p.tag == NODE_ADDRESS_OF { return; }
+    if p == (0).as(*mut AstNode) || p.tag == NODE_IDENT || p.tag == NODE_DEREF || (p.tag == NODE_ADDRESS_OF && p != place) { return; }
     if p.tag == NODE_ARRAY_INIT || is_untyped_int(p) { // the variable would need a type
         dz_err(e, p.tok, "cannot take the address of a literal: store it in a variable first", "", "");
         return;
     }
     let t: string = dz_type_of(e, p);
-    if !starts_with(t, "*") && !starts_with(t, "&") { dz_hoist(e, p); }
+    if p == place || (!starts_with(t, "*") && !starts_with(t, "&")) { dz_hoist(e, p); } // f().x is behind a pointer f() gives
 }
 
 // Hoists `let mut tmp: t = x;` and returns tmp.

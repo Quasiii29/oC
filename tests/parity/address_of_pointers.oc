@@ -1,0 +1,26 @@
+// & of a value that is a pointer itself: it is stored first, like any other value without a place.
+// The native backend gave the pointer itself, so **y took the number in x for an address.
+struct P { a: i64, next: *P }
+fn pass(p: *i64) -> *i64 { return p; }
+fn same<T>(v: T) -> T { return v; }
+fn twice(p: **i64) -> i64 { return **p * 2; }
+fn main() {
+    let x: i64 = 5;
+    let y = &(&x);
+    print(**y);                     // 5
+    let z = &pass(&x);
+    print(**z);                     // 5
+    let c = &(&x).as(*i64);
+    print(**c);                     // 5
+    let s = &same(&x);
+    print(**s);                     // 5
+    print(twice(&(&x)));            // 10
+    let last: P = P { a: 7, next: (0).as(*P) };
+    let first: P = P { a: 6, next: &last };
+    let n = &(&first).next;         // a field behind a pointer has a place
+    print((*n).a);                  // 7
+    let mut m: i64 = 1;
+    let q = &mut (&mut m);
+    **q = 9;
+    print(**q);                     // 9
+}

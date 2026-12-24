@@ -27760,7 +27760,7 @@ void dz_name_temp__oc(Errs__oc* e__0, AstNode__oc* place__0) {
     while ((__OC_SEQ(p__0, !=, ((AstNode__oc*)(0))) && (__OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_FIELD_ACCESS__oc) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_INDEX__oc)))) {
     p__0 = ((__oc_notnull(p__0))->left__0);
     }
-    if ((((__OC_SEQ(p__0, ==, ((AstNode__oc*)(0))) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_IDENT__oc)) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_DEREF__oc)) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_ADDRESS_OF__oc))) {
+    if ((((__OC_SEQ(p__0, ==, ((AstNode__oc*)(0))) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_IDENT__oc)) || __OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_DEREF__oc)) || (__OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_ADDRESS_OF__oc) && __OC_SEQ(p__0, !=, place__0)))) {
     return;
     }
     if ((__OC_SEQ(((__oc_notnull(p__0))->tag__0), ==, NODE_ARRAY_INIT__oc) || is_untyped_int__oc(p__0))) {
@@ -27768,7 +27768,7 @@ void dz_name_temp__oc(Errs__oc* e__0, AstNode__oc* place__0) {
     return;
     }
     oc_string t__0 = dz_type_of__oc(e__0, p__0);
-    if (((!starts_with(t__0, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) && (!starts_with(t__0, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 })))) {
+    if ((__OC_SEQ(p__0, ==, place__0) || ((!starts_with(t__0, (oc_string){ .ptr = (const uint8_t*)("*"), .len = sizeof("*") - 1 })) && (!starts_with(t__0, (oc_string){ .ptr = (const uint8_t*)("&"), .len = sizeof("&") - 1 }))))) {
     dz_hoist__oc(e__0, p__0);
     }
 }
