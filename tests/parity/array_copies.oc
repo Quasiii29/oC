@@ -1,0 +1,30 @@
+// let z = x copies an array, wherever it comes from, and z keeps its length. On the C backend z
+// was a pointer to x: writes went to both, and no index was checked.
+struct H { a: [4]i32, n: i32 }
+fn make() -> H { return H { a: [1, 2, 3, 4], n: 99 }; }
+fn behind(p: *[4]i32) -> i32 { let mut z = *p; z[0] = 9; return p[0] * 10 + z[0]; }
+fn passed(a: [4]i32) -> i32 { let mut z = a; z[0] = 8; return a[0] * 10 + z[0]; }
+fn first<T>(h: *mut [4]T, v: T) -> T { let mut z = *h; z[0] = v; return h[0]; }
+fn main() {
+    let x: [4]i32 = [1, 2, 3, 4];
+    let mut z = x;
+    z[0] = 50;
+    print(x[0]);            // 1
+    print(z[0]);            // 50
+    let mut h = make();
+    let mut f = h.a;
+    f[3] = 40;
+    print(h.a[3]);          // 4
+    print(behind(&x));      // 19
+    print(passed(x));       // 18
+    print(first(&mut z, 7)); // 50
+    let r = make().a;
+    for v in r { print(v); } // 1 2 3 4
+    let b: [3]u8 = [72, 105, 33];
+    let c = b;
+    print(c[..]);           // Hi!
+    print(c[1..].len);      // 2
+    let i: usize = 4;
+    f[i] = 7;               // panics; it used to write to h.n
+    print(h.n);
+}

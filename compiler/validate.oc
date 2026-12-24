@@ -734,8 +734,9 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     if is_untyped_int(stmt.left) { inferred_type = untyped_int_type(stmt.left); }
                     else { inferred_type = validator_expr_type(v, stmt.left); }
                     if inferred_type.len == 0 { inferred_type = int_expr_default_type(v, stmt.left); }
-                    // `let d = x < 2` is a bool: say so, or C's __auto_type makes it an int (#132)
-                    if str_eq(inferred_type, "bool") { stmt.type_name = inferred_type; }
+                    // `let d = x < 2` is a bool: say so, or C's __auto_type makes it an int (#132), and
+                    // an array a pointer to the original, without its length
+                    if str_eq(inferred_type, "bool") || (starts_with(inferred_type, "[") && !starts_with(inferred_type, "[]")) { stmt.type_name = inferred_type; }
                 }
             }
         }
