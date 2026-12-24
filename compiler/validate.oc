@@ -1322,7 +1322,8 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.out_path = arena_slice<u32>(fa, n_fns * 16);
     fx.esc_addr = arena_slice<u32>(fa, n_fns);
     fx.recasts = arena_slice<u32>(fa, n_fns);
-    fx.kept = arena_slice<u32>(fa, n_fns * 48);
+    fx.kept = arena_slice<u32>(fa, n_fns * 64);
+    fx.writes = arena_slice<u32>(fa, n_fns);
     fx.kept_to = arena_slice<u32>(fa, n_fns * 16);
     fx.et_name = arena_slice<string>(fa, n_fns * 16 + 64);
     fx.et_next = arena_slice<u32>(fa, n_fns * 16 + 64);

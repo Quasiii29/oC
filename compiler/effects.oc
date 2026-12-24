@@ -54,6 +54,10 @@ pub struct FnEffects {
     // kept_to[f * 16 + n]: the parameters from which the memory was reached that kept[f * 16 + n] is
     // about.
     kept_to: []u32,
+    // What f writes to, whatever the value: bit m of writes[f] for what parameter m points to, and
+    // kept[(cap * 3 + f) * 16 + m] the types of the memory further behind it. `all` selects them.
+    writes: []u32,
+    all: bool,
     et_name: []string,
     et_next: []u32,
     et_count: usize,
@@ -791,7 +795,7 @@ pub let ET_ANY: u32 = 4294967295;
 
 // Adds type t to list `key` of fx.kept. (The loose summary records types, the address one asks.)
 fn fx_keep_type(fx: *mut FnEffects, key: usize, t: string) {
-    if fx.addr || fx.mem { return; }
+    if fx.addr || fx.mem || fx.all { return; }
     if fx.recast[fx.esc_key & 15] { fx_add_type(fx, key, ""); } else { fx_add_type(fx, key, t); } // "": any type
 }
 
@@ -1353,7 +1357,7 @@ fn fx_store_through(fx: *mut FnEffects, params: *mut AstNode, e: *mut AstNode, s
         if place.tag == NODE_IDENT { k = 1; } // a pointer read from memory or computed: 2
     } else {
         k = fx_walk(fx, place, &mut t);
-        if fx_is_plain(fx, t) { return; } // storing into a scalar/float cannot escape a pointer
+        if fx_is_plain(fx, t) && !fx.all { return; } // storing into a scalar/float cannot escape a pointer
     }
     if k == 0 { return; } // the name's own storage: a local, or a parameter's copy
     if pi < 0 && fx_leads_to_locals(fx, r, k != 1) { return; } // locals: they hold it (fx_taint_store)
@@ -1399,7 +1403,9 @@ fn fx_reached_from(fx: *mut FnEffects, mask: u32, mem: string) {
     let mut m: usize = 0;
     while p != (0).as(*mut AstNode) && m < 16 {
         let bit: u32 = 1 << m.as(u32);
-        if (mask & bit) != 0 && fx_reaches(fx, p.type_name, mem) {
+        if (mask & bit) != 0 && fx.all {
+            if fx_reaches(fx, p.type_name, mem) { fx_add_type(fx, (fx.cap * 3 + (fx.esc_key >> 4)) * 16 + m, mem); }
+        } else if (mask & bit) != 0 && fx_reaches(fx, p.type_name, mem) {
             fx_add_type(fx, (fx.cap * 2 + (fx.esc_key >> 4)) * 16 + m, mem);
             if fx.mem { fx.deep_now = fx.deep_now | bit; }
             else if (fx.kept_to[fx.esc_key] & bit) == 0 {
@@ -1421,6 +1427,60 @@ fn fx_reached_by(fx: *mut FnEffects, f: usize, i: usize, e: *mut AstNode) {
     while t != 0 {
         fx_reached_from(fx, mask, fx.et_name[t]);
         t = fx.et_next[t].as(usize);
+    }
+}
+
+// Whether function f (slot) writes, further behind its parameter number i than what that points to, to
+// memory of type t ("": not known).
+pub fn fx_writes_behind(fx: *mut FnEffects, f: usize, i: usize, t: string) -> bool {
+    let first: u32 = fx.kept[(fx.cap * 3 + f) * 16 + i];
+    if first == ET_ANY { return true; }
+    let mut k: usize = first.as(usize);
+    while k != 0 {
+        if t.len == 0 || fx_mem_in(fx, t, fx.et_name[k]) { return true; }
+        k = fx.et_next[k].as(usize);
+    }
+    return false;
+}
+
+// With fx.all: what call c writes to through its arguments.
+fn fx_call_writes(fx: *mut FnEffects, c: *mut AstNode, params: *mut AstNode, outs: *mut [16]bool) {
+    let cf: i32 = fx_lookup(fx, c.tok.slice);
+    let mut a: *mut AstNode = c.left;
+    let mut i: usize = 0;
+    while a != (0).as(*mut AstNode) && i < 16 {
+        if cf < 0 { // a built-in or C function: into any memory it gets
+            let t: string = fx_first_type(fx, a);
+            let literal: bool = a.tag == NODE_INT || a.tag == NODE_FLOAT || a.tag == NODE_BOOL || a.tag == NODE_STRING || a.tag == NODE_BINARY || a.tag == NODE_UNARY;
+            if !literal && !str_eq(t, "string") && (t.len == 0 || !fx_is_plain(fx, t)) { fx_store_through(fx, params, a, 0, outs); }
+        } else {
+            let f: usize = cf.as(usize);
+            if ((fx.writes[f] >> i.as(u32)) & 1) != 0 { fx_store_through(fx, params, a, 0, outs); }
+            let first: u32 = fx.kept[(fx.cap * 3 + f) * 16 + i];
+            if first != 0 {
+                let mask: u32 = fx_params_of(fx, fx_target_name(fx, fx_slice_base(a)));
+                if first == ET_ANY { fx_reached_from(fx, mask, ""); }
+                let mut k: usize = first.as(usize);
+                while first != ET_ANY && k != 0 {
+                    fx_reached_from(fx, mask, fx.et_name[k]);
+                    k = fx.et_next[k].as(usize);
+                }
+            }
+        }
+        a = a.next;
+        i = i + 1;
+    }
+}
+
+// With fx.all: what the function being summarized writes to under n.
+fn fx_find_writes(fx: *mut FnEffects, n: *mut AstNode, params: *mut AstNode, outs: *mut [16]bool) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_ASSIGN && cur.left != (0).as(*mut AstNode) && cur.left.tag != NODE_IDENT { fx_store_through(fx, params, cur.left, -1, outs); }
+        if cur.tag == NODE_CALL { fx_call_writes(fx, cur, params, outs); }
+        fx_find_writes(fx, cur.left, params, outs);
+        fx_find_writes(fx, cur.right, params, outs);
+        cur = cur.next;
     }
 }
 
@@ -1832,6 +1892,18 @@ pub fn fx_views(fx: *mut FnEffects, slot: usize, f: *mut AstNode, ret_ptr: bool)
         prm = prm.next;
         n = n + 1;
     }
+    let mut outs: [16]bool = [false];
+    fx.all = true;
+    fx.grew = false;
+    fx.esc_key = slot * 16;
+    fx_find_writes(fx, f.right, f.left, &mut outs);
+    fx.all = false;
+    let mut m: usize = 0;
+    while m < 16 {
+        if outs[m] && ((fx.writes[slot] >> m.as(u32)) & 1) == 0 { fx.writes[slot] = fx.writes[slot] | (1 << m.as(u32)); changed = true; }
+        m = m + 1;
+    }
+    if fx.grew { changed = true; }
     return changed;
 }
 
