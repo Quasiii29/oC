@@ -1403,11 +1403,11 @@ stack_run() {
   printf '%s|%s' "$rc" "$(printf '%s' "$out" | tr '\n' ' ')"
 }
 for backend in c native; do
-  for t in recursion clash frames wild_write slot_reuse; do
+  for t in recursion clash frames main_frame wild_write slot_reuse; do
     "$OCC" build "$ROOT/tests/stack/$t.oc" -o "$WORK/$t" --backend "$backend" >/dev/null
   done
   head -c 33554432 /dev/zero | tr '\0' '\021' > "$WORK/map.bin"
-  for check in "recursion|1|panic: stack overflow" "clash|1|mapped panic: stack overflow" "frames|0|66" "wild_write|139|before" "slot_reuse|0|30 30 465 7"; do
+  for check in "recursion|1|panic: stack overflow" "clash|1|mapped panic: stack overflow" "frames|0|66" "main_frame|1|panic: stack overflow" "wild_write|139|before" "slot_reuse|0|30 30 465 7"; do
     t="${check%%|*}"
     # with the C backend it is up to the C compiler: clang -O0 gives each block's locals their own place
     if [ "$t $backend" = "slot_reuse c" ]; then continue; fi

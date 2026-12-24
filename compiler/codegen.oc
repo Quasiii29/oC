@@ -2526,9 +2526,18 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                 }
             let is_main: bool = str_eq(fn_name, "main");
             if is_main {
+                // C's main is a function of its own: the guard has to be there before the frame of oC's.
+                buf_append(out, "static int __oc_main(int argc, char** argv);\n");
                 buf_append(out, "int main(int argc, char** argv) {\n");
                 buf_append(out, "    __oc_argc = argc;\n");
                 buf_append(out, "    __oc_argv = argv;\n");
+                // C code called through extern may still print through stdio, while print, sys_write
+                // and child processes do not: flush stdout per line so output keeps program order.
+                buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");
+                buf_append(out, "    __oc_stack_guard(__builtin_frame_address(0));\n");
+                buf_append(out, "    return __oc_main(argc, argv);\n}\n");
+                buf_append(out, "__attribute__((noinline)) static int __oc_main(int argc, char** argv) {\n");
+                buf_append(out, "    (void)argc; (void)argv;\n");
                 let mut mp: *mut AstNode = decl.left; // argc and argv, whatever main calls them
                 while mp != (0).as(*mut AstNode) {
                     buf_append(out, "    ");
@@ -2540,11 +2549,6 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     if mp == decl.left { buf_append(out, ")argc;\n"); } else { buf_append(out, ")argv;\n"); }
                     mp = mp.next;
                 }
-                // C code called through extern may still print through stdio, while print, sys_write
-                // and child processes do not: flush stdout per line so output keeps program order.
-                buf_append(out, "    setvbuf(stdout, NULL, __OC_STDOUT_BUF, 0);\n");
-                buf_append(out, "    __oc_stack_guard(__builtin_frame_address(0));\n");
-
                 let body_block: *mut AstNode = decl.right;
                 out.loc_fn = out.panic_loc && !in_std_module(out.srcmap, decl.tok);
                 if body_block != (0).as(*mut AstNode) {
