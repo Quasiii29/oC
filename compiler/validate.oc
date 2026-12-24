@@ -116,7 +116,9 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
     if pl.via_ptr != (0).as(*mut AstNode) { // the write lands in what via_ptr points to
         let bt: string = pl.via_type;
         let mut why: string = "";
-        if str_eq(bt, "string") {
+        // x[i] in a generic is x.ptr[..] by now, also if x is a string there
+        let bytes: bool = own.tag == NODE_INDEX && own.is_unsafe && str_eq(bt, "*u8");
+        if str_eq(bt, "string") || bytes {
             why = "a string (or []u8) is read-only; write into the array it views, or use []i8 or *mut u8 for mutable bytes";
         } else if (starts_with(bt, "*") && !starts_with(bt, "*mut ")) || (starts_with(bt, "&") && !starts_with(bt, "&mut ")) {
             why = "it is reached through a read-only pointer; use *mut or &mut";
@@ -145,12 +147,13 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
 }
 
 // x[i] and x[lo..hi] need an x with elements: an integer or a struct has none, and native would
-// take its bytes for an address. A []T still here is one whose type desugar could not know, so it
-// did not get its bounds check.
+// take its bytes for an address. A []T still here, or a slice of a [N]T other than bytes, is one
+// whose type desugar could not know, so it did not get its bounds check.
 fn check_has_elements(v: *mut Validator, expr: *mut AstNode) -> bool {
     let t: string = validator_addr_type(v, expr.left);
-    if str_eq(t, "string") || starts_with(t, "[") { return true; }
-    if expr.tag == NODE_INDEX && is_ptr_type_name(t) { return true; }
+    if str_eq(t, "string") { return true; }
+    if expr.tag == NODE_INDEX && (starts_with(t, "[") || is_ptr_type_name(t)) { return true; }
+    if starts_with(t, "[") && str_eq(array_elem_type(t), "u8") { return true; }
     print_src_loc(v.srcmap, expr.tok);
     if expr.tag == NODE_SLICE { print_str_raw("error: cannot slice "); } else { print_str_raw("error: cannot index "); }
     if is_ptr_type_name(t) {
@@ -159,10 +162,10 @@ fn check_has_elements(v: *mut Validator, expr: *mut AstNode) -> bool {
         print_str_raw("): it has no length (slice a string or a [N]T array)\n");
     } else if t.len == 0 {
         print_str_raw("a value whose type is not known here; store it in a variable with a declared type\n");
-    } else if starts_with(t, "__Slice__") {
-        print_str_raw("a slice from a call without type arguments: write them, as in f<i32>(...), or declare the variable's type, ");
+    } else if starts_with(t, "__Slice__") || starts_with(t, "[") {
+        print_str_raw("a ");
         print_type_as_written(t, false);
-        print_str_raw("\n");
+        print_str_raw(" from a call without type arguments: write them, as in f<i32>(...), or declare the variable's type\n");
     } else {
         print_str_raw("a value of type ");
         print_type_as_written(t, false);
@@ -600,6 +603,12 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
             print_str_raw("error: a top-level constant has no address; copy '");
             print_str_raw(root);
             print_str_raw("' into a local first\n");
+            v.has_error = true;
+            return false;
+        }
+        if expr.left.tag == NODE_INDEX && str_eq(validator_expr_type(v, expr.left.left), "string") { // unchecked on native
+            print_src_loc(v.srcmap, expr.tok);
+            print_str_raw("error: cannot take the address of a byte in a string: use a slice, s[i..i + 1]\n");
             v.has_error = true;
             return false;
         }
