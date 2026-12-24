@@ -1,0 +1,16 @@
+// []u8 is the same type as string, also for the loops.
+struct B { view: []u8, all: [2]string }
+let NAME: []u8 = "cd";
+fn give() -> []u8 { return "ef"; }
+fn main() {
+    let n: B = B { view: "ab", all: ["g", "h"] };
+    for c in n.view { print(c); }
+    for i in 0..n.view.len { print(i); }
+    let v: []u8 = n.view;
+    for c in v { print(c); }
+    for i in 0..v.len { print(i); }
+    for c in v[1..2] { print(c); }
+    for c in NAME { print(c); }
+    for c in give() { print(c); }
+    for s in n.all { for c in s { print(c); } }
+}

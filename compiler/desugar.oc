@@ -148,6 +148,12 @@ fn dz_enum_value(e: *mut Errs, name: string) -> *mut AstNode {
 // Declared type of an expression, as far as the error constructs need it: variables,
 // calls, and enum values.
 fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
+    let t: string = dz_written_type(e, x);
+    if starts_with(t, "[]") && !dz_is_slice_type(t) { return "string"; } // []u8
+    return t;
+}
+
+fn dz_written_type(e: *mut Errs, x: *mut AstNode) -> string {
     if x == (0).as(*mut AstNode) { return ""; }
     if x.tag == NODE_IDENT { return dz_sym(e, x.tok.slice); }
     if x.tag == NODE_CALL {
