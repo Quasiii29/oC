@@ -266,19 +266,19 @@ The native backend writes x86-64 machine code itself, in one pass over each func
 - **Checks the code has just proven:** inside `while i < s.len`, `s[i]` is not bounds-checked again until `i` or `s` changes. After `p != (0).as(*T)` was found true, `p.f` is not null-checked again until `p` changes. Every other overflow, bounds and null check stays, and the probe suite tests the cases where they must.
 - **Loops** test their condition at the bottom, with their body aligned to 16 bytes.
 
-The native backend across releases, all measured on the same machine on 2026-12-20:
+The native backend across releases, all measured in turn on the same machine on 2026-12-24, best of 34 runs (5 for the slowest cell):
 
-| Workload | v1.0.8 | v1.0.10 | v1.1.3 | v1.1.4 |
-|:---|---:|---:|---:|---:|
-| 12.8M allocations + scrub on release | 3331 ms | 308 ms | 309 ms | 123 ms |
-| 25M wire frames parsed + FNV-1a | 377 ms | 239 ms | 265 ms | 192 ms |
-| `fib(38)` (78.1M calls) + 200K Collatz chains | 420 ms | 375 ms | 370 ms | 274 ms |
+| Workload | v1.0.8 | v1.0.10 | v1.1.3 | v1.1.4 | v1.2.0 |
+|:---|---:|---:|---:|---:|---:|
+| 12.8M allocations + scrub on release | 3842 ms | 283 ms | 284 ms | 139 ms | 111 ms |
+| 25M wire frames parsed + FNV-1a | 331 ms | 219 ms | 242 ms | 177 ms | 178 ms |
+| `fib(38)` (78.1M calls) + 200K Collatz chains | 385 ms | 341 ms | 352 ms | 254 ms | 252 ms |
 
-v1.2.0 is as fast as v1.1.4 here, and generates the same machine code for all three as v1.1.11. Not all of the change comes from code generation:
+Not all of this comes from code generation:
 
 - **The allocation row:** in v1.0.10, arenas were zeroed 8 bytes at a time instead of one. In v1.1.4, `arena_scrub` calls the `sys_memzero` runtime builtin: `memset` on the C backend, `rep stosb` on the native one. Both changes are in the standard library and the runtime.
 - **Compile time:** a natively built `occ` checks the v1.0.8 compiler's source in 1223 ms (v1.0.8) and 325 ms (v1.0.10), partly because compile time became linear in the program's size in v1.0.9 (measured 2026-12-17; v1.1 rejects that source, written before `unsafe` blocks). On the v1.1.3 compiler's source it takes 433 ms with v1.1.3 and 427 ms with v1.1.4: the compiler's own code has little constant division or slicing.
-- **Large programs:** a natively built v1.2.0 checks generated programs of 150,000 lines (100 files, 19,000 functions, as many structs and generics, or the same names in every file) in 1 to 2 s and builds them in under 3 s. The compiler that `make` builds with gcc checks them in less than 1 s (measured 2026-12-24). v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone. The C backend compiles more than 64 KB of source in four parts at once unless it optimizes: 50,000 lines take 5 s instead of 27 s on four processors.
+- **Large programs:** a natively built v1.2.0 checks generated programs of 150,000 lines (100 files, 19,000 functions, as many structs and generics, or the same names in every file) in 1.0 to 1.6 s and builds them in under 3 s. The compiler that `make` builds with gcc checks them in 0.5 to 0.8 s (best of 7 to 11 runs, 2026-12-24). The rules for private names cost 2 to 11% of that time compared to v1.1.11. v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone. The C backend compiles more than 64 KB of source in four parts at once unless it optimizes: 50,000 lines take 5 s instead of 27 s on four processors.
 
 Timings depend on the machine and the compiler version: run `./benchmarks/run_benchmarks.sh` to reproduce them. The script prints this table.
 
