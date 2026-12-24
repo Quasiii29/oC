@@ -1,9 +1,9 @@
 """Random stack-depth programs for frame probing and the stack-overflow panic (#143, #146 phase 5).
 
 Each program is a chain of functions with frames from a few bytes to more than the whole stack
-(probed a page at a time above 4 KiB), one of which may recurse to a random depth or without
-end. Every frame's array is read after the call it makes, so the frames stay live (no tail
-calls). The model estimates the stack the program needs and keeps only clear cases, run with
+(probed a page at a time above 4 KiB), called by a main whose frame can be as large. One of them
+may recurse to a random depth or without end. Every frame's array is read after the call it
+makes, so the frames stay live (no tail calls). The model estimates the stack the program needs and keeps only clear cases, run with
 an 8 MiB stack limit:
   FITS      at most 2 MiB: it must exit 0 and print the checksum the model computes;
   OVERFLOW  at least 32 MiB, or unbounded recursion: it must exit 1 with
@@ -22,6 +22,7 @@ SIZES = [16, 200, 4096, 4097, 20000, 65536, 300000, 1 << 20, 3 << 20, 40 << 20]
 class Fn:
     def __init__(self, k, size, recurse):
         self.k, self.size, self.recurse = k, size, recurse
+        self.in_main = 0        # of the first function: bytes of main's own array
 
 
 def checksum(fns, i, n):
@@ -43,7 +44,7 @@ def checksum(fns, i, n):
 def need(fns, depth):
     """Bytes of stack the program needs (None: unbounded). The calls go down the chain until
     a recursive function, which calls only itself."""
-    total = 0
+    total = fns[0].in_main
     for f in fns:
         if f.recurse == "unbounded":
             return None
@@ -59,6 +60,7 @@ def generate(seed):
     while True:
         k = rng.randrange(1, 4)
         fns = [Fn(i, rng.choice(SIZES), "none") for i in range(k)]
+        fns[0].in_main = rng.choice([0, 0] + SIZES)
         rec = rng.random()
         if rec < 0.5:
             rng.choice(fns).recurse = "bounded"
@@ -93,5 +95,9 @@ def render(fns, depth):
         if call:
             out.append(call)
         out += ["    return r + a[(n %% %d).as(usize)].as(u64);" % f.size, "}", ""]
-    out += ["fn main() {", "    print(fz_f0(%d));" % depth, "}"]
+    out += ["fn main() {"]
+    if fns[0].in_main:
+        out += ["    let mut a: [%d]u64 = [0];" % (fns[0].in_main // 8), "    a[1] = fz_f0(%d);" % depth, "    print(a[1]);", "}"]
+    else:
+        out += ["    print(fz_f0(%d));" % depth, "}"]
     return "\n".join(out) + "\n"

@@ -1,0 +1,11 @@
+// The frame of main itself is larger than the stack: a panic as for any other function. The C
+// backend used to install the handler inside main, after its frame had faulted already.
+import "std/os.oc";
+
+fn main() {
+    let mut a: [40000000]u8 = [0];
+    let i: usize = arg_count(); // not known to the optimizer: the array has to exist
+    a[i] = 7;
+    a[39999999 - i] = 1;
+    print(a[i]);
+}
