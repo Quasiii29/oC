@@ -113,7 +113,8 @@ KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-posi
          # docs/checkers.html, taint: a struct is tainted as a whole.
          "false-positive-struct-field"}
 FD_WORDS = ("file descriptor", "double close")
-ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through")
+ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through",
+                "use-after-free", "cross-arena escape")
 
 
 def build(src, path, backend):
