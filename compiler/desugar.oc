@@ -126,9 +126,13 @@ fn dz_sym(e: *mut Errs, name: string) -> string {
         if c.left.tag == NODE_INT { return "i64"; }
         return "";
     }
-    // 0..K counts in i32 for these: K's own type would overflow in the loop's arithmetic
-    if str_eq(c.type_name, "u8") || str_eq(c.type_name, "i8") || str_eq(c.type_name, "u16") || str_eq(c.type_name, "i16") { return ""; }
-    return c.type_name;
+    return dz_counter(c.type_name);
+}
+
+// 0..K counts in i32 for these types: K's own one would overflow in the loop's arithmetic.
+fn dz_counter(t: string) -> string {
+    if str_eq(t, "u8") || str_eq(t, "i8") || str_eq(t, "u16") || str_eq(t, "i16") { return ""; }
+    return t;
 }
 
 // The enum that name means before a dot; a variable with that name comes first.
@@ -170,11 +174,18 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
                 if str_eq(x.tok.slice, "len") { return "usize"; }
                 if str_eq(x.tok.slice, "ptr") { return str_concat(e.arena, "*mut ", trim(st[2..st.len])); }
             }
-            let d: *mut AstNode = find_decl(e.decls, e.root, st, NODE_STRUCT_DECL);
+            let args: i64 = find(st, "<"); // Box<i32>
+            let mut d: *mut AstNode = (0).as(*mut AstNode);
+            let mut g: *mut AstNode = (0).as(*mut AstNode);
+            if args < 0 { d = find_decl(e.decls, e.root, st, NODE_STRUCT_DECL); } else { g = find_decl(e.decls, e.root, st[0..args.as(usize)], NODE_GENERIC); }
+            if g != (0).as(*mut AstNode) { if g.right.tag == NODE_STRUCT_DECL { d = g.right; } }
             if d != (0).as(*mut AstNode) {
                 let mut f: *mut AstNode = d.left;
                 while f != (0).as(*mut AstNode) {
-                    if str_eq(f.tok.slice, x.tok.slice) { return f.type_name; }
+                    if str_eq(f.tok.slice, x.tok.slice) {
+                        if g == (0).as(*mut AstNode) { return f.type_name; }
+                        return dz_counter(gx_subst_arena(e.arena, f.type_name, g.left, gx_split_arena(e.arena, st[args.as(usize) + 1..st.len - 1])));
+                    }
                     f = f.next;
                 }
             }
@@ -192,6 +203,7 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     if x.tag == NODE_STRUCT_INIT {
         if str_eq(x.tok.slice, "__Slice") { return str_concat(e.arena, "[]", x.type_name); }
         if x.type_name.len == 0 { return x.tok.slice; }
+        return str_concat(e.arena, str_concat(e.arena, x.tok.slice, "<"), str_concat(e.arena, x.type_name, ">"));
     }
     return "";
 }
