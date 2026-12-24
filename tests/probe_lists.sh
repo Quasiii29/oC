@@ -28,6 +28,8 @@ COMPILE_REJECT=(
   "probe_own_name_escape.oc|probe_own_name_escape.oc:7:5: error: cannot return reference to local stack variable 'x'"
   "probe_own_sys_close.oc|security error: file descriptor 'fd' leaked at end of scope without sys_close (CWE-775)"
   "probe_builtin_redefined.oc|probe_builtin_redefined.oc:2:4: error: 'sqrt_f64' is a built-in function; give this one another name"
+  "probe_extern_two_types.oc|probe_extern_two_types.oc:5:11: error: 'sys_munmap' is declared here with other types than at"
+  "probe_extern_two_types.oc|probe_extern_two_types.oc:6:11: error: 'abs' is declared here with other types than at"
   "probe_extern_mismatch.oc|probe_extern_mismatch.oc:4:11: error: 'twice' is declared here with other types than it is defined with at"
   "probe_libc_no_extern.oc|probe_libc_no_extern.oc:4:18: error: undefined function 'getpid'"
   "probe_lossy_i64_to_f64.oc|probe_lossy_i64_to_f64.oc:4:18: error: implicit conversion from i64 to f64 in a variable initializer can lose precision; write .as(f64)"
