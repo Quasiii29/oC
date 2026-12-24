@@ -1248,7 +1248,7 @@ Squared: 49 | 5! = 120</code></pre>
 
         <h3>Conditional: <code>if / else</code></h3>
         <p>
-          Parentheses around the test condition are optional, but curly braces <code>{ ... }</code> enclosing the body are strictly mandatory to prevent dangling-else vulnerabilities:
+          Parentheses around the test condition are optional, but curly braces <code>{ ... }</code> enclosing the body are strictly mandatory to prevent dangling-else vulnerabilities. The condition of <code>if</code> and <code>while</code> is a <code>bool</code>: a number or a pointer is compared first, as in <code>if n != 0</code>.
         </p>
         <pre><code>if score >= 90 {
     grade = 1;

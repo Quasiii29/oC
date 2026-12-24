@@ -1376,6 +1376,10 @@ let y = -(&u);|'-' is defined for numbers only, not for
 print(~f);|'~' is defined for integers only, not for f64
 print(!p);|'!' is not defined for P
 if s { print(1); }|a condition must be a bool, not string
+if n { print(1); }|a condition must be a bool, not i64 (compare it, e.g. x != 0)
+if n == 1 { } else if &u { print(1); }|a condition must be a bool, not *u8 (compare it, e.g. x != 0)
+while f { print(1); }|a condition must be a bool, not f64
+while 1 { print(1); }|a condition must be a bool (compare it, e.g. x != 0)
 while p.b[0..] { print(1); }|a condition must be a bool, not []i64
 let y = p.b + 1;|'+' is not defined for [2]i64
 print(p.b == p.b);|'==' is not defined for [2]i64

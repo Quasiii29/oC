@@ -682,10 +682,14 @@ extern fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool;
 fn check_condition(v: *mut Validator, stmt: *mut AstNode) -> bool {
     if !check_expr_use(v, stmt.left) { return false; }
     let t: string = validator_expr_type(v, stmt.left);
-    if !validator_is_compound(v, t) { return true; }
+    if str_eq(t, "bool") { return true; }
     print_src_loc(v.srcmap, stmt.tok);
-    print_str_raw("error: a condition must be a bool, not ");
-    print_type_as_written(t, false);
+    print_str_raw("error: a condition must be a bool");
+    if t.len > 0 {
+        print_str_raw(", not ");
+        print_type_as_written(t, false);
+    }
+    if !validator_is_compound(v, t) { print_str_raw(" (compare it, e.g. x != 0)"); }
     print_str_raw("\n");
     v.has_error = true;
     return false;
