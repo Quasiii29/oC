@@ -342,7 +342,21 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
         return "";
     }
     gx_append(g, copy);
+    let depth: u32 = g.depth;
+    g.depth = depth + 1;
+    gx_decl_types(g, copy);
+    g.depth = depth;
     return name;
+}
+
+// The types in the signature of a function, the fields of a struct, or a top-level constant.
+fn gx_decl_types(g: *mut Generics, d: *mut AstNode) {
+    if d.tag != NODE_STRUCT_DECL { d.type_name = gx_resolve(g, d.type_name, d.tok); }
+    let mut p: *mut AstNode = d.left; // parameters or fields
+    while d.tag != NODE_LET && p != (0).as(*mut AstNode) {
+        p.type_name = gx_resolve(g, p.type_name, p.tok);
+        p = p.next;
+    }
 }
 
 // Type text with every generic struct use (Pair<i32,u8>, nested ones too) replaced by the
@@ -755,27 +769,24 @@ pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: 
         stmt_expr: (0).as(*mut AstNode),
         unsafe_depth: 0,
     };
+    // All types first: a body asks for the types of functions and structs declared after it.
+    d = root.left;
+    while d != (0).as(*mut AstNode) {
+        gx_decl_types(g, d);
+        d = d.next;
+    }
     // Every ordinary declaration, including instances appended while this loop runs.
     d = root.left;
     while d != (0).as(*mut AstNode) {
         g.depth = 0;
         let inst: i32 = gx_find_inst(g, d.tok.slice);
         if inst >= 0 { g.depth = g.inst_depth[inst.as(usize)]; }
-        if d.tag == NODE_STRUCT_DECL {
-            let mut f: *mut AstNode = d.left;
-            while f != (0).as(*mut AstNode) {
-                f.type_name = gx_resolve(g, f.type_name, f.tok);
-                f = f.next;
-            }
-        } else if d.tag == NODE_LET {
-            d.type_name = gx_resolve(g, d.type_name, d.tok);
+        if d.tag == NODE_LET {
             gx_walk(g, &mut v, d.left);
         } else if d.tag == NODE_FN {
-            d.type_name = gx_resolve(g, d.type_name, d.tok);
             v.vars_count = 0;
             let mut prm: *mut AstNode = d.left;
             while prm != (0).as(*mut AstNode) {
-                prm.type_name = gx_resolve(g, prm.type_name, prm.tok);
                 gx_add_var(g, &mut v, prm.tok, prm.type_name);
                 prm = prm.next;
             }
