@@ -135,6 +135,7 @@ COMPILE_REJECT=(
   "probe_logical_tryright.oc|probe_logical_tryright.oc:4:45: error: try and catch cannot be used on the right of && or ||"
   "probe_bool_arith_add.oc|probe_bool_arith_add.oc:4:13: error: '+' is defined for numbers only, not for bool"
   "probe_bool_arith_neg.oc|probe_bool_arith_neg.oc:2:39: error: '-' is defined for numbers only, not for bool (use ! to negate a condition)"
+  "probe_nested_too_deep.oc|probe_nested_too_deep.oc:6:5: error: compiler limit: statements nested more than 200 deep"
   "probe_expr_too_deep.oc|probe_expr_too_deep.oc:4:4018: error: expression nested more than 1000 levels deep"
   "probe_field_on_int.oc|probe_field_on_int.oc:4:13: error: '.zz' on a value of type i64, which has no fields"
   "probe_field_on_intw.oc|probe_field_on_intw.oc:2:36: error: '.zz' on a value of type i64, which has no fields"

@@ -454,6 +454,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>64 + 4 rounds per control-flow block and per variable for the memory, file-descriptor and taint analyses of one function to converge; only very long chains of copies inside loops come near it.</li>
           <li>64 copies of file descriptors live at once in one function (variables or struct fields holding a descriptor that another variable also holds).</li>
           <li>Loops nested 64 deep in one function.</li>
+          <li>Statements nested 200 deep, and 5000 <code>else if</code> in one chain.</li>
           <li>Instantiations of generic functions and structs that lead to one another 64 deep, and 1024 of them in a program plus one for every 16 bytes of its source.</li>
           <li>8192 source files in a program, imported standard-library modules included, and a chain of 1024 files that import one another.</li>
           <li>Expressions nested up to 1000 levels deep, 2 MiB per source file, about 60 MiB of source in a program, and 64 MiB plus 64 bytes per byte of source for its syntax tree (real programs need 15 to 35 bytes per byte).</li>
