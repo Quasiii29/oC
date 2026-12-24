@@ -869,23 +869,26 @@ fn validator_print_instance(v: *mut Validator) {
     print_str_raw(")");
 }
 
-// Operators work on numbers, bools and pointers. A struct or a string operand used to reach
+// A value of several parts: no operator takes it, and it is no condition.
+pub fn validator_is_compound(v: *mut Validator, t: string) -> bool {
+    return str_eq(t, "string") || starts_with(t, "[") || validator_is_struct_type(v, t);
+}
+
+// Operators work on numbers, bools and pointers. A struct, array or string operand used to reach
 // the C compiler (and produce garbage on the native backend); generics make it easy to
 // write by accident (min<Arena>), so it is an error here, at the operator.
 pub fn validator_check_operands(v: *mut Validator, expr: *mut AstNode) -> bool {
     let lt: string = validator_expr_type(v, expr.left);
     let rt: string = validator_expr_type(v, expr.right);
     let mut bad: string = "";
-    if str_eq(rt, "string") { bad = rt; }
-    if validator_is_struct_type(v, rt) { bad = rt; }
-    if str_eq(lt, "string") { bad = lt; }
-    if validator_is_struct_type(v, lt) { bad = lt; }
+    if validator_is_compound(v, rt) || (is_ptr_type_name(rt) && is_float_type_name(lt)) { bad = rt; }
+    if validator_is_compound(v, lt) || (is_ptr_type_name(lt) && is_float_type_name(rt)) { bad = lt; }
     if bad.len == 0 { return true; }
     print_src_loc(v.srcmap, expr.tok);
     print_str_raw("error: '");
     print_str_raw(expr.tok.slice);
     print_str_raw("' is not defined for ");
-    print_str_raw(bad);
+    print_type_as_written(bad, false);
     if str_eq(bad, "string") { print_str_raw(" (compare strings with str_eq from std/str.oc)"); }
     validator_print_instance(v);
     print_str_raw("\n");

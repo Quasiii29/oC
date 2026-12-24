@@ -1338,7 +1338,7 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
-echo "=== Values used as what they are not: native took them for addresses ==="
+echo "=== Values used as what they are not: native took them for numbers and addresses ==="
 WORK="$(mktemp -d)"
 TOTAL=$((TOTAL + 1))
 n=0
@@ -1369,6 +1369,17 @@ print((*p).a);|'*' needs a pointer, not P
 print(*s);|'*' needs a pointer, not string
 let q: *i64 = s;|expected *i64, got string in a variable initializer
 sys(s);|expected *u8, got string in a function argument (its pointer is s.ptr)
+let y = -s;|'-' is not defined for string
+let y = -(&u);|'-' is defined for numbers only, not for
+print(~f);|'~' is defined for integers only, not for f64
+print(!p);|'!' is not defined for P
+if s { print(1); }|a condition must be a bool, not string
+while p.b[0..] { print(1); }|a condition must be a bool, not []i64
+let y = p.b + 1;|'+' is not defined for [2]i64
+print(p.b == p.b);|'==' is not defined for [2]i64
+print(f < s.ptr);|'<' is not defined for *u8
+P { a: 1, b: [1, 2] }.a = 7;|cannot write into the result of a call or operation
+n.as(i64) = 7;|cannot write into the result of a call or operation
 CASES
 echo "  [PASS] $n statements rejected"
 PASS=$((PASS + 1))
