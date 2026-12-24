@@ -51,6 +51,12 @@ wrong: programs of tests/parity and examples with an unknown name put somewhere 
     accepted                -> hole
     the compiler panics     -> crash
 
+kinds: every operation on every kind of value, most of them wrong (tools/fuzz/kinds.py), without
+  unsafe.
+    accepted, but does not build or dies by a signal on a backend -> hole
+    accepted + the backends print something else -> backend-mismatch
+    the compiler panics     -> crash
+
 modules: programs of up to six files that use names of each other (tools/fuzz/modules.py). The
   model knows what each file sees.
     accepted + has errors   -> hole
@@ -81,6 +87,7 @@ import arith       # noqa: E402
 import escape      # noqa: E402
 import fd as fdgen # noqa: E402
 import flow        # noqa: E402
+import kinds       # noqa: E402
 import lifetime    # noqa: E402
 import modules     # noqa: E402
 import order       # noqa: E402
@@ -553,6 +560,44 @@ def wrong_job(args):
 
 
 # ---------------------------------------------------------------------------------------
+# kinds mode
+# ---------------------------------------------------------------------------------------
+
+def kinds_verdict(src, work):
+    path = os.path.join(work, "kinds")
+    with open(path + ".oc", "w") as f:
+        f.write(src)
+    p = subprocess.run([OCC, "check", path + ".oc"], capture_output=True, text=True, cwd=ROOT, timeout=60)
+    msg = p.stdout + p.stderr
+    if p.returncode != 0:
+        crash = p.returncode != 1 or "panic: " in msg or "error" not in msg
+        return "crash" if crash else None, "exit %s %s" % (p.returncode, msg.strip()[-200:]), False
+    runs = []
+    for backend in ("native", "c"):
+        ok, msg = build(src, path + "_" + backend, backend)
+        if not ok:
+            return "hole", "%s: %s" % (backend, first_error(msg)), True
+        runs.append(execute(path + "_" + backend))
+        rc = runs[-1][0]
+        if rc not in (0, 1):
+            return "hole", "%s: exit %s" % (backend, rc), True
+    if runs[0] != runs[1]:
+        return "backend-mismatch", "native %r, C %r" % (runs[0], runs[1]), True
+    return None, "", True
+
+
+def kinds_job(args):
+    seed, = args
+    with tempfile.TemporaryDirectory() as work:
+        for attempt in range(20): # until one is accepted
+            src = kinds.generate(seed, attempt)
+            cat, details, ok = kinds_verdict(src, work)
+            if cat or ok:
+                break
+    return {"mode": "kinds", "seed": seed, "label": "kinds", "accepted": ok, "category": cat, "details": details.replace("\n", " "), "src": src}
+
+
+# ---------------------------------------------------------------------------------------
 # modules mode
 # ---------------------------------------------------------------------------------------
 
@@ -617,7 +662,7 @@ def modules_minimize(files, category):
 # ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "modules": modules_job}
+         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -687,6 +732,8 @@ def main():
                     src = stack.render(fns, depth)   # small already: one chain
                 elif mode == "wrong":
                     src = wrong.generate(r["seed"])
+                elif mode == "kinds":
+                    src = r["src"]                   # small already: two lines
                 elif mode == "modules":
                     src = modules_minimize(modules.generate(r["seed"]), cat)
                 elif mode == "flow":
