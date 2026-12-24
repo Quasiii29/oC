@@ -1344,7 +1344,7 @@ TOTAL=$((TOTAL + 1))
 n=0
 while IFS='|' read -r stmt want; do
   n=$((n + 1))
-  printf 'import "std/mem.oc";\nstruct P { a: i64, b: [2]i64 }\nstruct Fake { ptr: *mut u8, len: usize }\nfn at<T>(x: T) { print(x[1] == 1); }\nfn sys(p: *u8) { }\nfn same<T>(v: []T) -> []T { return v; }\nfn main() {\n    let mut n: i64 = 4096; let f: f64 = 1.5; let s: string = "abc"; let mut u: u8 = 7;\n    let mut p: P = P { a: 1, b: [1, 2] }; let mut m: [4]u8 = [0]; let b: MutBytes = bytes_from_array(&mut m);\n    %s\n}\n' "$stmt" > "$WORK/kind.oc"
+  printf 'import "std/mem.oc";\nstruct P { a: i64, b: [2]i64 }\nstruct Fake { ptr: *mut u8, len: usize }\nfn at<T>(x: T) { print(x[1] == 1); }\nfn sys(p: *u8) { }\nfn same<T>(v: []T) -> []T { return v; }\nstruct W<T> { v: T }\nfn wrap<T>(v: T) -> W<T> { return W<T> { v: v }; }\nfn main() {\n    let mut n: i64 = 4096; let f: f64 = 1.5; let s: string = "abc"; let mut u: u8 = 7;\n    let mut p: P = P { a: 1, b: [1, 2] }; let mut m: [4]u8 = [0]; let b: MutBytes = bytes_from_array(&mut m);\n    %s\n}\n' "$stmt" > "$WORK/kind.oc"
   got="$("$OCC" check "$WORK/kind.oc" 2>&1 || true)"
   if ! grep -qF "error: $want" <<<"$got"; then
     echo "  [FAIL] $stmt: expected '$want', got: $got"
@@ -1361,8 +1361,10 @@ let t: string = n[0..64];|cannot slice a value of type i64
 let t: string = Fake { ptr: &mut u, len: 1000 }[0..64];|cannot slice a value of type Fake
 let t: string = b[0..64];|cannot slice a value of type MutBytes
 let t: string = (&u)[0..64];|cannot slice a raw pointer (*u8)
-let t = same(p.b[..]); t[9] = 1;|cannot index a slice from a call without type arguments: write them, as in f<i32>(...), or declare the variable's type, []i64
-let t = same(p.b[..]); let q: []i64 = t[0..1];|cannot slice a slice from a call without type arguments
+let t = same(p.b[..]); t[9] = 1;|cannot index a []i64 from a call without type arguments: write them, as in f<i32>(...), or declare the variable's type
+let t = same(p.b[..]); let q: []i64 = t[0..1];|cannot slice a []i64 from a call without type arguments
+let w = wrap(p); let q: *i64 = w.v.b[0..1];|cannot slice a [2]i64 from a call without type arguments
+let q = &s[50]; print(*q);|cannot take the address of a byte in a string
 *n = 7;|'*' needs a pointer, not i64
 print(*f);|'*' needs a pointer, not f64
 print((*p).a);|'*' needs a pointer, not P

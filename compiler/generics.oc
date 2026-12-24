@@ -692,15 +692,6 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
                 cur.type_name = "";
             }
         }
-        // s.ptr[__oc_bound(i, s.len)] on a slice that is a string now: s[i]
-        if cur.tag == NODE_INDEX && cur.is_unsafe && cur.right.tag == NODE_CALL && str_eq(cur.right.tok.slice, "__oc_bound") {
-            if str_eq(validator_expr_type(v, cur.left.left), "string") {
-                cur.left = cur.left.left;
-                cur.right = cur.right.left;
-                cur.right.next = (0).as(*mut AstNode);
-                cur.is_unsafe = false;
-            }
-        }
         if cur.tag == NODE_LET {
             let mut var_t: string = cur.type_name; // (not `t`: the C backend keys local types by name per function)
             if var_t.len == 0 { var_t = validator_expr_type(v, cur.left); }
