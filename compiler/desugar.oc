@@ -502,6 +502,18 @@ fn dz_can_write(e: *mut Errs, x: *mut AstNode) -> bool {
     return dz_can_write(e, x.right);
 }
 
+// x calls a function that may change a variable.
+fn dz_call_writes(e: *mut Errs, x: *mut AstNode) -> bool {
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL && !starts_with(x.tok.slice, "__oc_") { return dz_can_write(e, x); }
+    let mut part: *mut AstNode = x.left;
+    while part != (0).as(*mut AstNode) {
+        if dz_call_writes(e, part) { return true; }
+        part = part.next;
+    }
+    return dz_call_writes(e, x.right);
+}
+
 // Evaluating x later gives the same value, and nobody can tell: a literal, a variable nothing has
 // the address of, a field or an address of one, or a struct or array literal of these.
 fn dz_stable(e: *mut Errs, x: *mut AstNode) -> bool {
@@ -564,7 +576,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
             let mut h: *mut AstNode = e.pre;
             while h != (0).as(*mut AstNode) && h.tag == NODE_LET && dz_stable(e, h.left) { h = h.next; }
             if h != (0).as(*mut AstNode) { // hoisted statements would run before the left side decides
-                dz_err(e, x.tok, "try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call, or taking its address (they would run even when the left side decides the result): compute the value first", "", "");
+                dz_err(e, x.tok, "try and catch cannot be used on the right of && or ||, nor can indexing or slicing the result of a call (or a slice that a call in the index may change), or taking its address (they would run even when the left side decides the result): compute the value first", "", "");
             }
             e.pre = dz_append(held, e.pre);
             return;
@@ -1410,7 +1422,7 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     if s.tag == NODE_WHILE {
         dz_expr(e, s.left);
         if e.pre != (0).as(*mut AstNode) {
-            dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call, or taking the address of one or of a literal (it is evaluated again on every iteration): compute the value in the loop body", "", "");
+            dz_err(e, s.left.tok, "try and catch cannot be used in a while condition, nor can indexing or slicing the result of a call (or a slice that a call in the index may change), or taking the address of one or of a literal (it is evaluated again on every iteration): compute the value in the loop body", "", "");
         }
         if s.right != (0).as(*mut AstNode) { s.right.left = dz_stmts(e, s.right.left); }
         return s;
@@ -1773,6 +1785,7 @@ fn dz_deref(e: *mut Errs, p: *mut AstNode, at: Token) -> *mut AstNode {
 fn dz_lower_index(e: *mut Errs, x: *mut AstNode) {
     let bt: string = dz_type_of(e, x.left);
     if !dz_is_slice_type(bt) { return; }
+    if dz_call_writes(e, x.right) { dz_settle(e, x.left); } // it may replace the slice between .ptr and .len
     let base: *mut AstNode = dz_reusable(e, x.left, bt);
     let idx: *mut AstNode = x.right;
     x.right = dz_call2(e, "__oc_bound", idx, dz_field(e, dz_copy(e, base), "len", x.tok), x.tok);
@@ -1805,6 +1818,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     }
     let mut base: *mut AstNode = x.left;
     if is_slice || is_ptr {
+        if dz_call_writes(e, x.right) { dz_settle(e, base); }
         base = dz_reusable(e, base, bt);
     } else {
         dz_name_temp(e, base);
