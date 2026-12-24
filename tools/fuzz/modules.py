@@ -368,6 +368,8 @@ def indexed(files, text):
 def smaller(files):
     """The program without one import, declaration or use."""
     for i, f in enumerate(files):
+        if f.path == STD: # the compiler reads the real one
+            continue
         for part in ("imports", "decls", "uses"):
             for k in list(getattr(f, part)) if part == "decls" else range(len(getattr(f, part))):
                 less = copy.deepcopy(files)

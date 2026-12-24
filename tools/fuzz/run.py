@@ -61,7 +61,8 @@ modules: programs of up to six files that use names of each other (tools/fuzz/mo
     the compiler panics     -> crash
 
 Each finding is minimized (statements removed while the same finding reproduces) and written
-to DIR (default fuzz-findings/) with its seed and evidence. Exit status 1 if anything was
+to DIR (default fuzz-findings/) with its seed and evidence, one of several files to a folder
+with its app.oc. Exit status 1 if anything was
 found. Seeds are deterministic: program i of a run uses seed S + i.
 """
 
@@ -610,7 +611,7 @@ def modules_minimize(files, category):
                 if modules_verdict(less, work)[0] == category:
                     files, again = less, True
                     break
-    return "".join("// --- %s\n%s" % f for f in modules.render(files).items())
+    return modules.render(files)
 
 
 # ---------------------------------------------------------------------------------------
@@ -700,6 +701,13 @@ def main():
                     decls, stmts = arith.generate(r["seed"])
                     src = minimize_arith(decls, stmts, cat, work)
             name = os.path.join(a.out, "%s-%s-%d.oc" % (mode, cat, r["seed"]))
+            if mode == "modules":
+                folder, name = name[:-3], os.path.join(name[:-3], "app.oc")
+                for path, text in src.items():
+                    os.makedirs(os.path.dirname(os.path.join(folder, path)), exist_ok=True)
+                    with open(os.path.join(folder, path), "w") as f:
+                        f.write(text)
+                src = src["app.oc"]
             with open(name, "w") as f:
                 f.write("// fuzz finding: %s %s, seed %d\n// %s\n%s" % (mode, cat, r["seed"], r["details"], src))
             print("  minimized: %s" % os.path.relpath(name, ROOT))
