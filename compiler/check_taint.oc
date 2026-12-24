@@ -429,6 +429,19 @@ fn taint_check_expr(ctx: *mut TaintCtx, st: *mut TaintWork, expr: *mut AstNode) 
                 let mut to: [8]u64 = [0];
                 pt_of(&st.pt, oa, &mut to);
                 pt_add(&mut to, taint_root_slot(oa));
+                // and the variables further behind the argument that it may write to
+                let mut led: [8]u64 = [0];
+                pt_of(&st.pt, oa, &mut led);
+                pt_close(&st.pt, &mut led);
+                let mut li: usize = 0;
+                while st.pt.on && li < st.v_cnt {
+                    if pt_has(&led, li) && !pt_has(&to, li) {
+                        let mut lt: string = st.pt.types[li];
+                        if str_eq(lt, "?") { lt = ""; } // not known, or a parameter: it leads to anything
+                        if fx_writes_behind(ctx.fx, out_f.as(usize), om, lt) { pt_add(&mut to, li.as(i32)); }
+                    }
+                    li = li + 1;
+                }
                 let add_c: u32 = (oc & 1) | taint_call_args_val(ctx, st, expr.left, true, oc >> 1);
                 let add_p: u32 = (op & 1) | taint_call_args_val(ctx, st, expr.left, false, op >> 1);
                 taint_mark_set(ctx, st, &to, add_c, add_p);

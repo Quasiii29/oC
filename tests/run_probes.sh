@@ -1475,6 +1475,50 @@ echo "  [PASS] $n programs rejected"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 
+echo "=== External input that a function stores behind the pointer it gets reaches a command ==="
+WORK="$(mktemp -d)"
+TOTAL=$((TOTAL + 1))
+n=0
+NULL='(0).as(*mut Node)'
+HEAD='import "std/os.oc";
+extern fn system(cmd: string) -> i32;
+struct Node { s: string, next: *mut Node }
+struct Buf { b: [16]u8, next: *mut Buf }
+struct Two { l: *mut Node, r: *mut Node }
+fn put(l: *mut Node, v: string) { l.s = v; }
+fn set(o: *mut string, v: string) { *o = v; }
+fn last(l: *mut Node) -> *mut Node { let mut c: *mut Node = l; while c.next != '$NULL' { c = c.next; } return c; }'
+while IFS='|' read -r want func body sink; do
+  n=$((n + 1))
+  printf '%s\n%s\nfn main() {\n    let mut other: Node = Node { s: "ls", next: %s };\n    let mut outer: Node = Node { s: "ls", next: %s };\n    let mut head: Node = Node { s: "ls", next: &mut outer };\n    let mut b2: Buf = Buf { b: [65], next: (0).as(*mut Buf) };\n    let mut b1: Buf = Buf { b: [65], next: &mut b2 };\n    let input: string = arg_at(1);\n    %s\n    unsafe { let _r: i32 = system(%s); }\n}\n' "$HEAD" "${func//NULL/$NULL}" "$NULL" "$NULL" "$body" "$sink" > "$WORK/taint.oc"
+  got="$("$OCC" check "$WORK/taint.oc" 2>&1 || true)"
+  if { [ "$want" = bad ] && ! grep -q "tainted external input passed to command sink" <<<"$got"; } || { [ "$want" = ok ] && [ -n "$got" ]; }; then
+    echo "  [FAIL] $func $body $sink: expected it to be $want, got: $got"
+    exit 1
+  fi
+done <<'WAYS'
+bad|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { let mut c = l; while c.next != NULL { c = c.next; } c.s = v; }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { let c = last(l); c.s = v; }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { last(l).s = v; }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { put(l.next, v); }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { set(&mut l.next.s, v); }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { l = l.next; l.s = v; }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node, v: string) { if l.next != NULL { f(l.next, v); } else { l.s = v; } }|f(&mut head, input);|outer.s
+bad|fn f(l: *mut Node) { l.next.s = arg_at(1); }|f(&mut head);|outer.s
+bad|fn f(t: Two, v: string) { t.r.s = v; }|f(Two { l: &mut other, r: &mut outer }, input);|outer.s
+bad|fn f(p: []*mut Node, v: string) { p[1].s = v; }|let q: [2]*mut Node = [&mut other, &mut outer]; f(q[..], input);|outer.s
+bad|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|b2.b[..]
+ok||put(&mut head, input);|outer.s
+ok|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, input);|other.s
+ok|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, "ls");|outer.s
+ok|fn f(l: *mut Node, v: string) -> bool { l.s = v; return l.next.s.len > 1; }|let _ = f(&mut head, input);|outer.s
+ok|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|outer.s
+WAYS
+echo "  [PASS] $n programs, the 12 dangerous ones rejected"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
 echo "=== The address of a parameter dies with the call, whatever its type (#217) ==="
 WORK="$(mktemp -d)"
 TOTAL=$((TOTAL + 1))
