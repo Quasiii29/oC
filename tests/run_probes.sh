@@ -1392,6 +1392,38 @@ echo "  [PASS] $n statements rejected"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 
+echo "=== The address of a parameter dies with the call, whatever its type (#217) ==="
+WORK="$(mktemp -d)"
+TOTAL=$((TOTAL + 1))
+n=0
+while IFS= read -r way; do
+  for type in i32 '*i32' '*mut i32' '**i32' string '[]i32' '*P'; do
+    n=$((n + 1))
+    printf 'import "std/mem.oc";\nstruct P { a: i64 }\nstruct H { p: *%s }\nfn same<T>(p: T) -> T { return p; }\nfn put(o: *mut H, v: *%s) { o.p = v; }\n%s\nfn main() { }\n' "$type" "$type" "${way//@/$type}" > "$WORK/addr.oc"
+    got="$("$OCC" check "$WORK/addr.oc" 2>&1 || true)"
+    if ! grep -q "error: \(cannot return reference to local stack variable\|borrowed pointer escapes\|borrowed argument 'x' does not live long enough\)" <<<"$got"; then
+      echo "  [FAIL] ${way//@/$type}: expected an error about the address of x, got: $got"
+      exit 1
+    fi
+  done
+done <<'WAYS'
+fn f(x: @) -> *@ { return &x; }
+fn f(x: @) -> *@ { let r: *@ = &x; return r; }
+fn f(x: @, d: *@, c: bool) -> *@ { let mut r: *@ = d; if c { r = &x; } return r; }
+fn f(x: @) -> H { return H { p: &x }; }
+fn f(x: @, d: *@) -> H { let mut h: H = H { p: d }; h.p = &x; return h; }
+fn f(x: @) -> *@ { return same<*@>(&x); }
+fn f(x: @, o: *mut *@) { *o = &x; }
+fn f(x: @, o: *mut H) { put(o, &x); }
+fn f(x: @, a: *mut Arena) -> *mut H { let h: *mut H = arena_new<H>(a); h.p = &x; return h; }
+fn f(x: @) -> i64 { return (&x).as(i64); }
+fn f(x: @) -> *i64 { let p: P = P { a: 1 }; let q = &p; let r = &q.a; return r; }
+fn f(x: @) -> *i64 { let a: [2]i64 = [1, 2]; let s: []i64 = a[..]; let r = &s[1]; return r; }
+WAYS
+echo "  [PASS] $n functions rejected"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
 echo "=== Operands in order: one that prints or panics goes before the next that does ==="
 WORK="$(mktemp -d)"
 # Run with k arguments, the program does the k-th line. C orders none of these operands.

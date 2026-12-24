@@ -71,7 +71,7 @@
       </section>
       <section id="escape">
         <h2>1. Stack escapes (borrows of locals)</h2>
-        <p><strong>Tracked:</strong> the address of a local variable (<code>&amp;x</code>, <code>&amp;mut x</code>, a slice of a local array, a struct literal holding one), its copies, its integer casts, and what a function stores through its pointer parameters (its summary, including through local aliases, returned pointers and holder structs).</p>
+        <p><strong>Tracked:</strong> the address of a local variable or parameter (<code>&amp;x</code>, <code>&amp;mut x</code>, a slice of a local array, a struct literal holding one), its copies, its integer casts, and what a function stores through its pointer parameters (its summary, including through local aliases, returned pointers and holder structs).</p>
         <div class="example-card" id="e1">
           <div class="example-header"><span class="example-title">E1. A reference to a local is not returned</span></div>
           <p>A function cannot return the address of one of its locals, or a slice of a local array: the frame is gone when the caller uses it. Returning the value itself is fine.</p>

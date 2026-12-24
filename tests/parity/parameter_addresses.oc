@@ -1,0 +1,39 @@
+// The address of a parameter that is a pointer or a string can be used while the function runs,
+// and what lies behind the pointer belongs to the caller: its address may be returned.
+struct P { a: i64, name: string, b: [3]i64 }
+struct H { p: **i32 }
+fn load(p: **i32) -> i32 { return **p; }
+fn text(s: *string) -> string { return (*s)[1..]; }
+fn first(a: **i32, b: **i32) -> **i32 { return a; }
+fn twice(x: *i32) -> i32 { let h: H = H { p: &x }; return load(&x) + **h.p; }
+fn rest(s: string) -> string { return text(&s); }
+fn other(x: *i32, d: **i32) -> **i32 { return first(d, &x); }
+fn part(p: *P) -> *i64 { return &p.a; }
+fn name(p: *mut P) -> *mut string { return &mut p.name; }
+fn larger(x: *i32, y: *i32) -> *i32 { let mut r: *i32 = x; if *x < *y { r = y; } return r; }
+// The same through a variable.
+fn part_let(p: *P) -> *i64 { let r = &p.a; return r; }
+fn part_alias(p: *P) -> *i64 { let q = p; let r = &q.b[1]; let s = r; return s; }
+fn part_cast(p: *P, d: *i64) -> *i64 { let mut r: *i64 = d; r = (&p.b[2]).as(*i64); return r; }
+fn item(xs: []i64) -> *i64 { let r: *i64 = &xs[1]; return r; }
+fn deref(x: *i64) -> *i64 { let r = &*x; return r; }
+fn store(p: *P, out: *mut *i64) { let r = &p.b[0]; *out = r; }
+fn main() {
+    let n: i32 = 21;
+    let m: i32 = 5;
+    print(twice(&n));               // 42
+    print(rest("hello"));           // ello
+    let pm: *i32 = &m;
+    print(**other(&n, &pm));        // 5
+    let mut p: P = P { a: 7, name: "x", b: [8, 9, 10] };
+    print(*part(&p));               // 7
+    *name(&mut p) = "new";
+    print(p.name);                  // new
+    print(*larger(&m, &n));         // 21
+    print(*part_let(&p) + *part_alias(&p) * 10 + *part_cast(&p, &p.a) * 100); // 1097
+    print(*item(p.b[..]));          // 9
+    let mut o: *i64 = deref(&p.a);
+    print(*o);                      // 7
+    store(&p, &mut o);
+    print(*o);                      // 8
+}
