@@ -2,8 +2,8 @@
 
 Each episode makes a value, external input (env_get, arg_at) or a constant, passes it through a chain
 of steps (a copy, a view, a concatenation, a struct field, an array element, an out parameter,
-a helper that returns it, a store or read through a pointer or slice, a loop that break or
-continue may leave) and hands the result to a sink (system, sys_unlink, sys_open, or a
+a helper that returns it, a store or read through a pointer or slice, a store by a helper
+further behind the pointer it gets, a loop that break or continue may leave) and hands the result to a sink (system, sys_unlink, sys_open, or a
 wrapper function around one), optionally inside `if is_safe_path(...)`.
 
 Ground truth, from the model (docs/checkers.html, taint):
@@ -29,6 +29,7 @@ extern fn sys_close(fd: i32) -> i32;
 struct FzT { s: string, n: i32 }
 struct FzT2 { bad: string, ok: string }
 struct FzQ { p: *mut FzT }
+struct FzL { s: string, next: *mut FzL }
 
 fn is_safe_path(s: string, allow_backslash: bool) -> bool {
     return s.len > 0 && s.len < 64 && !allow_backslash;
@@ -44,12 +45,36 @@ fn fz_hold(q: *mut FzQ, h: *mut FzT) { q.p = h; }
 
 fn fz_same(h: *mut FzT) -> *mut FzT { return h; }
 
+fn fz_first(l: *mut FzL, v: string) { l.s = v; }
+
+fn fz_last(l: *mut FzL) -> *mut FzL {
+    let mut c: *mut FzL = l;
+    while c.next != (0).as(*mut FzL) { c = c.next; }
+    return c;
+}
+
+fn fz_next(l: *mut FzL, v: string) { l.next.s = v; }
+
+fn fz_walk(l: *mut FzL, v: string) {
+    let mut c = l;
+    while c.next != (0).as(*mut FzL) { c = c.next; }
+    c.s = v;
+}
+
+fn fz_end(l: *mut FzL, v: string) { let c = fz_last(l); c.s = v; }
+
+fn fz_call(l: *mut FzL, v: string) { fz_first(l.next, v); }
+
+fn fz_slot(l: *mut FzL, v: string) { fz_put(&mut l.next.s, v); }
+
+fn fz_deep(q: *FzQ, v: string) { q.p.s = v; }
+
 fn fz_run(c: *u8) { unsafe { let _ = system(c); } }
 
 fn fz_rm(p: *u8) { unsafe { let _ = sys_unlink(p); } }
 '''
 
-STEPS = ["copy", "view", "concat", "field", "array", "out", "pass", "clean_field", "alias", "pointer", "slice", "loop"]
+STEPS = ["copy", "view", "concat", "field", "array", "out", "pass", "clean_field", "alias", "pointer", "slice", "loop", "behind"]
 SINKS = ["system", "unlink", "open", "run", "rm"]
 
 
@@ -79,7 +104,7 @@ class Gen:
         model = expect = tainted
         cur = v
         for _ in range(rng.randrange(0, 4)):
-            step = rng.choices(STEPS, weights=[3, 3, 2, 2, 2, 2, 2, 1, 1, 4, 2, 3])[0]
+            step = rng.choices(STEPS, weights=[3, 3, 2, 2, 2, 2, 2, 1, 1, 4, 2, 3, 3])[0]
             w = self.name("w")
             if step == "copy":
                 lines.append("let %s: string = %s;" % (w, cur))
@@ -111,6 +136,9 @@ class Gen:
                 lines += ['let mut %s: [2]string = ["", ""];' % r, "let %s: []string = %s[..];" % (s, r)]
                 lines += rng.choice([["%s[1] = %s;" % (s, cur), "let %s: string = %s[1];" % (w, r)],
                                      ["%s[1] = %s;" % (r, cur), "let %s: string = %s[1];" % (w, s)]])
+            elif step == "behind":
+                kept = self.behind(lines, cur, w)
+                model, expect = model and kept, expect and kept
             elif step == "loop":
                 kept = self.loop(lines, cur, w)
                 model, expect = model and kept, expect and kept
@@ -158,6 +186,24 @@ class Gen:
         else:
             lines += [rng.choice(["%s.s = %s;", "fz_set(%s, %s);"]) % (p, cur), "let %s: string = %s.s;" % (w, h)]
         return not moved
+
+    def behind(self, lines, cur, w):
+        """w = cur through a helper that stores it behind the pointer it gets; False if w is read
+        from a variable that the helper does not write to."""
+        rng = self.rng
+        if rng.random() < 0.2:
+            h, q = self.name("h"), self.name("q")
+            lines += ['let mut %s: FzT = FzT { s: "fz-file", n: 1 };' % h, "let %s: FzQ = FzQ { p: &mut %s };" % (q, h),
+                      "fz_deep(&%s, %s);" % (q, cur), "let %s: string = %s.s;" % (w, h)]
+            return True
+        tail, head, alone = self.name("l"), self.name("l"), self.name("l")
+        null = "(0).as(*mut FzL)"
+        lines += ['let mut %s: FzL = FzL { s: "fz-file", next: %s };' % x for x in ((tail, null), (alone, null), (head, "&mut " + tail))]
+        kept = rng.random() < 0.7
+        store = rng.choice(["fz_next", "fz_walk", "fz_end", "fz_call", "fz_slot"] if kept else ["fz_first", "fz_next", "fz_walk"])
+        lines += ["%s(&mut %s, %s);" % (store, head, cur),
+                  "let %s: string = %s.s;" % (w, tail if kept or store == "fz_first" else alone)]
+        return kept
 
     def loop(self, lines, cur, w):
         """w = cur in a loop that is left early or not; False if every path cleans w again."""
