@@ -10,15 +10,22 @@ local struct, filled by a helper, through a pointer to it or by copying another.
 keep the reference in something that dies with the local, or read a target after a call that
 overwrites the stack (fz_smash).
 
+Another action calls a function that returns an address or stores it for its caller: that of a
+parameter, whatever its type, or of something behind a pointer, which leads to a local of the
+function or to the caller's data (#217). And one stores a reference, to a local or to memory of
+an arena of an inner block, in the node of a list that a pointer has walked to.
+
 Ground truth comes from the model, not from running the program:
   ESCAPE  some store puts a reference into a target that outlives the local (an inner block's
-          local or a producer's local into main's b, t or s). The checker is flow-insensitive
+          local or a producer's local into main's b, t or s), or a function hands out an address
+          in its own frame. The checker is flow-insensitive
           by design (docs/checkers.html, E2), so a store under a false condition counts too.
   SAFE    no such store. Then every read is of a live local, and the model knows what it
           prints: the second oracle, checked on both backends.
 """
 
 import random
+import re
 
 SAFE, ESCAPE = "safe", "escape"
 TARGETS = ("b", "t", "s")
@@ -37,6 +44,10 @@ HELPERS = {
     "fz_get_s": "fn fz_get_s(h: *FzS) -> string { return h.s; }",
     "fz_mk": "fn fz_mk(v: u8) -> FzC { return FzC { x: v, a: [v, v] }; }",
     "fz_id": "fn fz_id(c: *mut FzC) -> *mut FzC { return c; }",
+    "fz_same": "fn fz_same<T>(p: T) -> T { return p; }",
+    "fz_into": "fn fz_into<T>(o: *mut *T, p: *T) { *o = p; }",
+    "fz_put": "fn fz_put(n: *mut FzL, v: *u8) { n.v = v; }",
+    "fz_last": "fn fz_last(l: *mut FzL) -> *mut FzL {\n    let mut c: *mut FzL = l;\n    while c.next != (0).as(*mut FzL) { c = c.next; }\n    return c;\n}",
     "fz_put_nested": "fn fz_put_nested(n: *mut FzN, v: *u8) { n.b.v = v; }",
     "fz_smash": "fn fz_smash() -> u64 {\n    let mut junk: [512]u8 = [0];\n    let mut i: usize = 0;\n    let mut sum: u64 = 0;\n    while i < 512 {\n        junk[i] = 238;\n        sum = sum + junk[i].as(u64);\n        i = i + 1;\n    }\n    return sum;\n}",
 }
@@ -70,6 +81,70 @@ def store_line(tgt, path, ref, in_producer, k=0):
             return ("*t = %s;" if in_producer else "t = %s;") % ref
         return "fz_set(%st, %s);" % (amp, ref)
     return {"field_s": "s.s = %s;" % ref, "keep_s": "fz_keep_s(%ss, %s);" % (amp, ref)}[path]
+
+
+# How a function hands out the reference # of type *@: it returns it, or stores it in *o.
+RETURNS = [
+    "return #;",
+    "let r = #; return r;",
+    "let r: *@ = #; let w = r; return w;",
+    "let r = (#).as(*@); return r;",
+    "let mut r: *@ = d; r = #; return r;",
+    "let mut r: *@ = d; r = (#).as(*@); return r;",
+    "let mut r: *@ = d; if true { r = #; } return r;",
+    "let mut r: *@ = d; let mut i: i32 = 0; while i < 2 { r = #; i = i + 1; } return r;",
+    "return fz_same<*@>(#);",
+    "let r = fz_same<*@>(#); return r;",
+    "let h: FzR<@> = FzR<@> { r: # }; return h.r;",
+    "let mut h: FzR<@> = FzR<@> { r: d }; h.r = #; let r = h.r; return r;",
+]
+STORES = ["*o = #; return d;", "let r = #; *o = r; return d;", "fz_into<@>(o, #); return d;",
+          "let w = o; let r = #; *w = r; return d;"]
+# The same reference, only used while the function runs.
+INSIDE = ["return *(#);", "let r = #; return *r;", "let r = #; let w = r; let y: @ = *w; return y;",
+          "return *fz_same<*@>(#);", "let h: FzR<@> = FzR<@> { r: # }; return *h.r;"]
+# Type of a parameter: (main's variable y%d with the value %d, the argument, how to print *r).
+PARAMS = {
+    "u8": ("let y%d: u8 = %d;", "y%d", "*%s"),
+    "FzC": ("let y%d: FzC = fz_mk(%d);", "y%d", "%s.x"),
+    "[]i32": ("let y%d: [2]i32 = [0, %d];", "y%d[0..2]", "(*%s)[1]"),
+    "string": ("let y%d: [2]u8 = [65, %d];", "y%d[1..2]", "(*%s)[0]"),
+    "*u8": ("let y%d: u8 = %d;", "&y%d", "**%s"),
+    "*mut u8": ("let mut y%d: u8 = %d;", "&mut y%d", "**%s"),
+    "*FzC": ("let y%d: FzC = fz_mk(%d);", "&y%d", "(*%s).x"),
+}
+# A pointer q to something in the function's own frame, made from v: (type, set-up, what is behind q).
+OWN = [("u8", "let mut c: FzC = fz_mk(7); " + q, ["q.x", "q.a[1]", "(*q).x"]) for q in (
+           "let q = &mut c;", "let q: *mut FzC = fz_id(&mut c);", "let n: FzH = FzH { c: &mut c }; let q = n.c;")] + [
+       ("u8", "let mut c: FzC = fz_mk(7); let q: FzH = FzH { c: &mut c };", ["q.c.x", "q.c.a[1]"]),
+       ("i32", "let a: [2]i32 = [7, 8]; let q: []i32 = a[0..2];", ["q[1]"]),
+       ("i32", "let a: [2]i32 = [7, 8]; let n: []i32 = a[0..2]; let q = &n;", ["(*q)[1]"])]
+# A parameter p that leads to the caller's data: (type of the data, of p, main's variables, argument, places).
+CALLERS = [
+    ("u8", "*FzC", "let y%d: FzC = fz_mk(%d);", "&y%d", ["p.x", "p.a[1]", "(*p).x"]),
+    ("u8", "*mut FzC", "let mut y%d: FzC = fz_mk(%d);", "&mut y%d", ["p.x", "p.a[1]", "fz_id(p).x"]),
+    ("u8", "**FzC", "let z%d: FzC = fz_mk(%d); let y%d: *FzC = &z%d;", "&y%d", ["(*p).x", "(**p).a[1]"]),
+    ("u8", "*FzH", "let mut z%d: FzC = fz_mk(%d); let y%d: FzH = FzH { c: &mut z%d };", "&y%d", ["p.c.x", "p.c.a[1]"]),
+    ("i32", "[]i32", "let y%d: [2]i32 = [0, %d];", "y%d[0..2]", ["p[1]"]),
+    ("i32", "*[2]i32", "let y%d: [2]i32 = [0, %d];", "&y%d", ["(*p)[1]"]),
+]
+
+
+NULL = "(0).as(*mut FzL)"
+# How v is stored in the second node of list l, o being its v: in a function, or where l is &mut of the first.
+WALKS = [
+    "let mut c: *mut FzL = l; while c.next != %s { c = c.next; } c.v = v;" % NULL,
+    "let mut c: *mut FzL = l; if c.next != %s { c = c.next; } c.v = v;" % NULL,
+    "let mut c: *mut FzL = l; if l.next != %s { c = l.next; } let h = &mut c.v; *h = v;" % NULL,
+    "let c: *mut FzL = fz_last(l); c.v = v;",
+    "let mut w: *mut *u8 = &mut l.v; if v != l.v { w = &mut l.next.v; } *w = v;",
+]
+# These are rejected in safe programs too: a pointer read from a field counts as leading anywhere.
+STRICT_WALKS = [
+    "let mut c = l; while c.next != %s { let n = c.next; c = n; } c.v = v;" % NULL,
+    "let mut c: *mut FzL = l; c = l.next; fz_put(c, v);",
+    "l.next.v = v;",
+]
 
 
 def helpers_of(line):
@@ -262,6 +337,81 @@ class Gen:
             out.append(shown)
         return Action(lines, run=run)
 
+    def address(self, escape):
+        """fz_adrN: hands out an address in its own frame (escape), or in its caller's data, or
+        uses one in its own frame only while it runs."""
+        k = self.fresh()
+        v = self.rng.randrange(3, 100)
+        setup, param = "", None
+        if self.rng.random() < (0.6 if escape else 0.3):  # the parameter itself
+            typ = self.rng.choice(list(PARAMS))
+            decl, arg, shown = PARAMS[typ]
+            param, ref = "x: " + typ, self.rng.choice(["&x", "&x", "&(x)"])
+        elif escape:
+            typ, setup, places = self.rng.choice(OWN)
+            decl, arg, shown = PARAMS["u8"]
+            param, ref = "x: u8", "&" + self.rng.choice(places)
+        else:
+            typ, of, decl, arg, places = self.rng.choice(CALLERS)
+            shown = "*%s"
+            param, place = "p: " + of, self.rng.choice(places)
+            if self.rng.random() < 0.4:
+                setup, place = "let q = p;", place.replace("p", "q", 1)
+            ref = "&" + place
+        decl %= (k, v) if decl.count("%d") == 2 else (k, v, k, k)
+        arg %= k
+        inside = not escape and param.startswith("x")
+        body = self.rng.choice(INSIDE if inside else RETURNS + STORES).replace("#", ref).replace("@", typ)
+        rest = "" if inside else ", d: *%s, o: *mut *%s" % (typ, typ)
+        func = "fn fz_adr%d(%s%s) -> %s%s {\n    %s%s\n}" % (
+            k, param, rest, "" if inside else "*", typ, self.reuse(setup + body) + (setup + " " if setup else ""), body)
+        lines = [decl]
+        if inside:
+            lines += ["let w%d = fz_adr%d(%s);" % (k, k, arg), "let r%d = &w%d;" % (k, k)]
+        else:
+            lines += ["let d%d: %s = %s;" % (k, typ, arg if typ in PARAMS and param.startswith("x: " + typ) else "0"),
+                      "let mut o%d: *%s = &d%d;" % (k, typ, k),
+                      "let r%d = fz_adr%d(%s, &d%d, &mut o%d);" % (k, k, arg, k, k)]
+        lines += ["let _ = fz_smash();", "print(%s);" % (shown % ("o%d" % k if "*o =" in body or "(o," in body or "*w =" in body else "r%d" % k))]
+        return Action(lines, funcs=[func], escape=escape, run=None if escape else lambda st, out: out.append(str(v)))
+
+    def walk(self, escape):
+        """A list of two nodes. The second gets a reference to a local, or to memory of an arena,
+        of the inner block that the first is in. escape: the second node is outside that block."""
+        k = self.fresh()
+        v, shown = self.value("b")
+        way = self.rng.choice(WALKS + STRICT_WALKS if escape else WALKS)
+        way = self.reuse(way) + way
+        outer = "let mut q%d: FzL = FzL { v: &g0, next: %s };" % (k, NULL)
+        head = "let mut h%d: FzL = FzL { v: &g0, next: &mut q%d };" % (k, k)
+        kind = self.rng.choice(["local", "arena", "made"] if escape else ["local", "arena"])
+        body, funcs, end = [], [], []
+        if kind == "local":
+            body.append("let x%d: u8 = %d;" % (k, v))
+            ref = "&x%d" % k
+        else:
+            body.append("let mut a%d: Arena = arena_init(4096);" % k)
+            end.append("arena_deinit(&mut a%d);" % k)
+            ref = "y%d" % k
+            if kind == "arena":
+                body.append("let y%d: *mut u8 = arena_new<u8>(&mut a%d); *y%d = %d;" % (k, k, k, v))
+        read = "print(*q%d.v);" % k
+        if kind == "made":  # the function allocates what it stores
+            to, arg = self.rng.choice([("l.v = v;", "&mut q%d" % k), ("l.v = v;", "h%d.next" % k), (way, "&mut h%d" % k)])
+            funcs.append("fn fz_walk%d(l: *mut FzL, a: *mut Arena) {\n    let v: *mut u8 = arena_new<u8>(a); *v = %d;\n    %s\n}" % (k, v, to))
+            store = "fz_walk%d(%s, &mut a%d);" % (k, arg, k)
+        elif escape and self.rng.random() < 0.5:
+            first = self.rng.choice(["", "l = l.next; l.v = v;"])
+            funcs.append("fn fz_walk%d(l: *mut FzL, v: *u8) {\n    %s\n}" % (k, first or way))
+            store = "fz_walk%d(&mut h%d, %s);" % (k, k, ref)
+        else:
+            store = "let l: *mut FzL = &mut h%d; let v: *u8 = %s; %s" % (k, ref, way)
+        if escape:
+            lines = [outer, "if true {"] + ["    " + l for l in body + [head, store] + end] + ["}", "let _ = fz_smash();", read]
+        else:
+            lines = ["if true {"] + ["    " + l for l in body + [outer, head, store, "let _ = fz_smash();", read] + end] + ["}"]
+        return Action(lines, funcs=funcs, escape=escape, run=None if escape else lambda st, out: out.append(shown))
+
     def nested_holder(self):
         """Same scope, but the helper stores through a pointer it reads from memory (n.b.v):
         safe, and rejected by design (docs/checkers.html, conservative)."""
@@ -278,6 +428,14 @@ class Gen:
             out.append(st[tgt])
         return Action(["let _ = fz_smash();", read_line(tgt)], run=run)
 
+    def reuse(self, line):
+        """line, a function or statements, after a block that uses one of its names for something else."""
+        names = re.findall(r"let (?:mut )?([a-z]+)\b", line)
+        if not names or self.rng.random() < 0.7:
+            return ""
+        first = self.rng.choice(["1 + 2", "3 > 2", "7", "\"x\"", "-2", "!true"])
+        return "if true { let %s = %s; let _ = %s; } " % ((n := self.rng.choice(names)), first, n)
+
     def program(self):
         acts = []
         unsafe = self.rng.random() < 0.5
@@ -287,8 +445,10 @@ class Gen:
                 acts.append(self.same_scope())
             elif r < 0.35:
                 acts.append(self.rng.choice([self.loop_same_scope, self.loop_inner_holder])())
-            elif r < 0.55:
+            elif r < 0.45:
                 acts.append(self.producer(escape=False))
+            elif r < 0.6:
+                acts.append(self.rng.choice([self.address, self.walk])(escape=False))
             elif r < 0.75:
                 acts.append(self.inner_holder())
             else:
@@ -296,7 +456,8 @@ class Gen:
             if self.rng.random() < 0.3:
                 acts.append(self.read())
         if unsafe:
-            maker = self.rng.choice([self.escape_block, self.escape_loop, lambda: self.producer(escape=True)])
+            maker = self.rng.choice([self.escape_block, self.escape_loop, lambda: self.producer(escape=True),
+                                     lambda: self.address(escape=True), lambda: self.walk(escape=True)])
             acts.insert(self.rng.randrange(len(acts) + 1), maker())
         if self.rng.random() < 0.05:
             acts.insert(self.rng.randrange(len(acts) + 1), self.nested_holder())
@@ -326,7 +487,10 @@ def render(acts):
             used.update(helpers_of(f))
             funcs.append(f)
     out = ["struct FzB { v: *u8 }", "struct FzS { s: string }", "struct FzN { b: *mut FzB }",
-           "struct FzC { x: u8, a: [2]u8 }", ""]
+           "struct FzC { x: u8, a: [2]u8 }", "struct FzH { c: *mut FzC }", "struct FzR<T> { r: *T }",
+           "struct FzL { v: *u8, next: *mut FzL }", ""]
+    if any("arena_" in l for a in acts for l in a.lines):
+        out.insert(0, 'import "std/mem.oc";')
     for name in HELPERS:
         if name in used:
             out += [HELPERS[name], ""]
