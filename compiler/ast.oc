@@ -64,6 +64,13 @@ pub struct AstNode {
 // A file that another one imports: the to-th file loaded. `import "x.oc" as name;` has the token name.
 pub struct Import { to: u32, is_pub: bool, name: Token, next: *mut Import }
 
+// The name s, to be kept in the tree or as long as it. Its text is there, even if s was read from a table
+// in a temporary arena, where the checker takes it to be.
+pub fn lasting_name(s: string) -> string {
+    let at: usize = s.ptr.as(usize);
+    unsafe { return string { ptr: at.as(*u8), len: s.len }; }
+}
+
 pub struct SourceMap {
     count: usize,
     first_line: [8192]u32, // line of the combined source where file i starts
