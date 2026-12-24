@@ -276,6 +276,7 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
         g.ok = false;
         return "";
     }
+    if str_eq(t.tok.slice, "__Slice") && str_eq(args.items[0], "u8") { return "string"; } // as desugar does
     let mut is_arena_slice: bool = str_eq(t.tok.slice, "arena_slice");
     if str_eq(t.tok.slice, "arena_try_slice") { is_arena_slice = true; }
     if is_arena_slice {
@@ -492,6 +493,7 @@ fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b:
     }
     let lt: i64 = find(pat, "<");
     if lt > 0 { // Pair<T,U> against an instantiation name: compare template and arguments
+        if str_eq(con, "string") && starts_with(pat, "__Slice<") { return gx_unify(g, params, pat[8..pat.len - 1], "u8", b); }
         let row: i32 = gx_find_inst(g, con);
         if row < 0 { return false; }
         let i: usize = row.as(usize);
@@ -674,11 +676,29 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
                 } else {
                     let name: string = gx_instantiate(g, t, gx_split(g, cur.type_name), cur.tok);
                     if name.len > 0 { cur.tok.slice = name; }
+                    if cur.right != (0).as(*mut AstNode) && str_eq(name, "string") { // a[lo..hi] of bytes
+                        cur.tag = NODE_SLICE;
+                        cur.tok = cur.right.tok;
+                        cur.is_unsafe = false;
+                        cur.left = cur.right.left;
+                        cur.right = cur.right.right;
+                    } else {
+                        cur.right = (0).as(*mut AstNode);
+                    }
                 }
                 cur.type_name = "";
             } else if cur.type_name.len > 0 {
                 gx_err(g, cur.tok, "type arguments given to a struct that is not generic: ", cur.tok.slice);
                 cur.type_name = "";
+            }
+        }
+        // s.ptr[__oc_bound(i, s.len)] on a slice that is a string now: s[i]
+        if cur.tag == NODE_INDEX && cur.is_unsafe && cur.right.tag == NODE_CALL && str_eq(cur.right.tok.slice, "__oc_bound") {
+            if str_eq(validator_expr_type(v, cur.left.left), "string") {
+                cur.left = cur.left.left;
+                cur.right = cur.right.left;
+                cur.right.next = (0).as(*mut AstNode);
+                cur.is_unsafe = false;
             }
         }
         if cur.tag == NODE_LET {

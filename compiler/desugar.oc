@@ -30,6 +30,7 @@ struct Errs {
     ok: bool,
     tmp_n: u32,
     fn_ret: string,
+    params: *mut AstNode, // the parameters of the generic function being lowered
     shared: *mut AstNode, // the variables the function takes the address of, linked by next
     syms: [512]string,
     sym_types: [512]string,
@@ -1774,15 +1775,17 @@ fn dz_lower_index(e: *mut Errs, x: *mut AstNode) {
 }
 
 // a[lo..hi] on a: [N]T, p: *[N]T or s: []T (T not u8) is the slice
-// __Slice<T> { ptr: <first element> + __oc_range(lo, hi, len), len: hi - lo }.
+// __Slice<T> { ptr: <first element> + __oc_range(lo, hi, len), len: hi - lo }. If T is a parameter, the
+// slice as it was is kept for T = u8, on the right (expand_generics).
 fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     let bt: string = dz_type_of(e, x.left);
     let elem: string = dz_elem_type(bt);
+    let n: string = dz_array_len(bt);
     if elem.len == 0 || str_eq(elem, "u8") { // a string or bytes: both backends slice it
-        if !str_eq(bt, "string") && x.left.tag != NODE_CALL { dz_name_temp(e, x.left); } // bytes in a temporary
+        if n.len > 0 && starts_with(bt, "*") { x.left = dz_deref(e, x.left, x.tok); }
+        else if !str_eq(bt, "string") && x.left.tag != NODE_CALL { dz_name_temp(e, x.left); } // bytes in a temporary
         return;
     }
-    let n: string = dz_array_len(bt);
     let is_slice: bool = dz_is_slice_type(bt);
     let mut is_ptr: bool = starts_with(bt, "*") || starts_with(bt, "&");
     if n.len == 0 {
@@ -1838,6 +1841,17 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
         }
         total = dz_len_expr(e, n, at);
     }
+    let mut p: *mut AstNode = e.params;
+    while p != (0).as(*mut AstNode) && !str_eq(p.tok.slice, elem) { p = p.next; }
+    let mut bytes: *mut AstNode = (0).as(*mut AstNode);
+    if p != (0).as(*mut AstNode) {
+        bytes = ast_alloc_node(e.arena, NODE_SLICE, at);
+        bytes.left = dz_copy(e, base);
+        if is_ptr { bytes.left = dz_deref(e, bytes.left, at); }
+        bytes.right = ast_alloc_node(e.arena, NODE_PARAM, at);
+        bytes.right.left = dz_copy(e, lo);
+        bytes.right.right = dz_copy(e, hi);
+    }
     let range: *mut AstNode = ast_alloc_node(e.arena, NODE_CALL, dz_tok(at, TOK_IDENT, "__oc_range"));
     range.left = lo;
     lo.next = hi;
@@ -1858,7 +1872,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     x.tok = lit.tok;
     x.type_name = lit.type_name;
     x.left = lit.left;
-    x.right = (0).as(*mut AstNode);
+    x.right = bytes;
 }
 
 // "[2][3]u8" (also behind a pointer): an array whose elements are arrays.
@@ -2071,6 +2085,7 @@ pub fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> b
         sym_types: [""],
         sym_count: 0,
         pre: (0).as(*mut AstNode),
+        params: (0).as(*mut AstNode),
         shared: (0).as(*mut AstNode),
         decls: decl_index_empty(),
     };
@@ -2156,7 +2171,9 @@ pub fn desugar_errors(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> b
     while d != (0).as(*mut AstNode) {
         if d.tag == NODE_FN { dz_fn(&mut e, d); }
         if d.tag == NODE_GENERIC {
+            e.params = d.left;
             if d.right.tag == NODE_FN { dz_fn(&mut e, d.right); }
+            e.params = (0).as(*mut AstNode);
         }
         if d.tag == NODE_LET { dz_expect(&mut e, d.left, d.type_name); }
         d = d.next;

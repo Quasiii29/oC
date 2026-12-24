@@ -855,7 +855,7 @@ fn validator_is_struct_type(v: *mut Validator, t: string) -> bool {
 
 // " (in min<Arena>, instantiated at prog.oc:7:5)" when the current function is a generic
 // instantiation, so an error in shared generic code names the use that caused it.
-fn validator_print_instance(v: *mut Validator) {
+pub fn validator_print_instance(v: *mut Validator) {
     if v.gen == (0).as(*Generics) { return; }
     let row: i32 = gx_find_inst(v.gen, v.fn_name);
     if row < 0 { return; }

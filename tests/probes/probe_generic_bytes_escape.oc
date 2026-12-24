@@ -1,0 +1,9 @@
+// A slice of a local byte array cannot leave a generic function either.
+fn pair<T>(v: T) -> []T {
+    let a: [2]T = [v, v];
+    let s = a[..];
+    return s[1..];
+}
+fn main() {
+    print(pair<u8>(65));
+}

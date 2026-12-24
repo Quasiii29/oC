@@ -119,7 +119,9 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
             print_str_raw(why);
             print_str_raw(" (");
             print_str_raw(bt);
-            print_str_raw(")\n");
+            print_str_raw(")");
+            validator_print_instance(v);
+            print_str_raw("\n");
             v.has_error = true;
             return false;
         }
