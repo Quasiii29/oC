@@ -391,8 +391,8 @@ fn same_signature(a: *mut AstNode, b: *mut AstNode) -> bool {
 // and one may precede the definition (a forward declaration).
 // A function with a body, a struct and a constant may not share a name; each repeat is
 // reported against the first. The names seen so far are hashed (#160).
-// A forward declaration has the types of the definition: calls follow whichever comes first, and
-// native code would pass an i32 parameter a pointer.
+// A declaration has the types of the definition, or else of every other declaration: calls follow
+// whichever comes first, and native code would pass an i32 parameter a pointer.
 pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -400,8 +400,9 @@ pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
         n = n + 1;
         d = d.next;
     }
-    let mut seen_arena: Arena = arena_init(n * 32 + 4096);
+    let mut seen_arena: Arena = arena_init(n * 64 + 8192);
     let mut seen: DeclIndex = decl_index_init(&mut seen_arena, n);
+    let mut declared: DeclIndex = decl_index_init(&mut seen_arena, n);
     let mut ok: bool = true;
     d = root.left;
     while d != (0).as(*mut AstNode) {
@@ -432,6 +433,13 @@ pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
         }
         d = d.next;
     }
+    d = root.left; // those of std first: an error is about the program's own one
+    while d != (0).as(*mut AstNode) {
+        if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) && in_std_module(m, d.tok) && find_decl(declared, root, d.tok.slice, NODE_FN) == (0).as(*mut AstNode) {
+            decl_index_add(&mut declared, d);
+        }
+        d = d.next;
+    }
     d = root.left;
     while d != (0).as(*mut AstNode) {
         if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) {
@@ -442,6 +450,18 @@ pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
                 print_str_raw(d.tok.slice);
                 print_str_raw("' is declared here with other types than it is defined with at ");
                 print_src_pos(m, def.tok);
+                print_str_raw("\n");
+                ok = false;
+            }
+            let first: *mut AstNode = find_decl(declared, root, d.tok.slice, NODE_FN);
+            if first == (0).as(*mut AstNode) {
+                decl_index_add(&mut declared, d);
+            } else if def == (0).as(*mut AstNode) && !same_signature(d, first) {
+                print_src_loc(m, d.tok);
+                print_str_raw("error: '");
+                print_str_raw(d.tok.slice);
+                print_str_raw("' is declared here with other types than at ");
+                print_src_pos(m, first.tok);
                 print_str_raw("\n");
                 ok = false;
             }

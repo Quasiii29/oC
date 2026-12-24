@@ -1,0 +1,10 @@
+// Declarations of one function in several files, std included, must agree: calls followed whichever
+// came first, so the one of this file was ignored and the message was about something else.
+import "std/mem.oc";
+import "modules/absolute.oc";
+extern fn sys_munmap(addr: *mut u8, len: usize) -> i32;
+extern fn abs(x: i32) -> i32;
+
+fn main() {
+    unsafe { print(absolute(-3) + abs(-4).as(i64)); }
+}
