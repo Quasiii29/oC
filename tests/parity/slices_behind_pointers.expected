@@ -1,0 +1,11 @@
+67
+2
+true
+false
+70
+true
+10206
+70
+67
+panic: slice index out of bounds
+exit 1

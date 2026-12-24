@@ -1144,6 +1144,16 @@ pub fn validator_check_conversion(v: *mut Validator, target: string, value: *mut
     return validator_check_lossless_to_float(v, target, value, place);
 }
 
+// Type of a value, including `&x` / `&mut x` (which validator_expr_type leaves untyped).
+pub fn validator_addr_type(v: *mut Validator, e: *mut AstNode) -> string {
+    let t: string = validator_expr_type(v, e);
+    if t.len > 0 || e == (0).as(*mut AstNode) || e.tag != NODE_ADDRESS_OF { return t; }
+    let inner: string = validator_expr_type(v, e.left);
+    if inner.len == 0 { return ""; }
+    if str_eq(e.type_name, "mut") { return str_concat(v.arena, "*mut ", inner); }
+    return str_concat(v.arena, "*", inner);
+}
+
 // The kind of a type for the checks below: "int", "float", "bool", "string", "ptr", or ""
 // (a struct, an array or a type the validator cannot see; not compared).
 pub fn type_kind(t: string) -> string {
@@ -1234,7 +1244,6 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     if str_eq(tk, "int") { numbers = str_eq(vk, "float"); }
     if str_eq(tk, "float") { numbers = str_eq(vk, "int"); }
     if numbers { return true; }
-    if str_eq(tk, "ptr") && !is_mut_ptr_type_name(target) { if str_eq(vk, "string") { return true; } }
     // An array passed by value was lowered to `&a` for a `*[N]T` parameter: show the types written.
     let lowered: bool = value.tag == NODE_ADDRESS_OF && value.tok.tag != TOK_AMP;
     print_src_loc(v.srcmap, value.tok);
@@ -1245,6 +1254,7 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     print_str_raw(" in ");
     print_str_raw(place);
     if v_arr && (str_eq(target, "string") || starts_with(target, "__Slice__")) { print_str_raw(" (pass a slice of it: a[..])"); }
+    if str_eq(vt, "string") && str_eq(target, "*u8") { print_str_raw(" (its pointer is s.ptr)"); }
     print_str_raw("\n");
     v.has_error = true;
     return false;
