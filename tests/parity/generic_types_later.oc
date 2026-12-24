@@ -1,0 +1,25 @@
+// The types of a declaration are known to every body, wherever it stands, and to the inference of
+// type arguments: a call as an argument failed with "argument of type P<i64> does not fit P<T>".
+struct P<T> { a: T, b: T }
+fn main() {
+    let q = later(4);
+    print(first(q));            // 4
+    print(first(make(5)));      // 5
+    print(later(6).b);          // 7
+    print(first(hold().p));     // 8
+    let mut a: [4]i32 = [1, 2, 3, 4];
+    print(size(tail(tail(a[..])))); // 2
+    let t = tail(a[..]);
+    print(size(t));             // 3
+    print(depth(leaf()));       // 9
+}
+fn first<T>(p: P<T>) -> T { return p.a; }
+fn make<T>(x: T) -> P<T> { return P<T> { a: x, b: x }; }
+fn later(x: i32) -> P<i32> { return P<i32> { a: x, b: x + 1 }; }
+fn hold() -> Hold { return Hold { p: P<i32> { a: 8, b: 9 } }; }
+fn tail<T>(x: []T) -> []T { return x[1..]; }
+fn size<T>(x: []T) -> usize { return x.len; }
+fn leaf() -> Node<i32> { return Node<i32> { v: 9, next: (0).as(*Node<i32>) }; }
+fn depth<T>(n: Node<T>) -> T { return n.v; }
+struct Hold { p: P<i32> }
+struct Node<T> { v: T, next: *Node<T> }
