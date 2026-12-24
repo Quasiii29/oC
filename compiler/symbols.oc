@@ -680,6 +680,7 @@ fn sx_append_files(sx: *mut SymIndex) {
 //    "symbols": [{"name", "kind", "at": [file, line, column], "type", "parent",
 //                 "scope_end": [file, line, column] (parameters and locals only),
 //                 "pub": true, "extern": true, "of": symbol (the struct that the type is about),
+//                 "numbered": the type with #symbol for each struct and enum (if generics are in it),
 //                 "offers": [file, ...] (a "module", the name of an import, of the built file)}, ...]}
 // A file is an index into files, a symbol an index into symbols, parent -1 or a symbol. Lines
 // and columns count from 1; columns count bytes. False if a table of the index was too small.
@@ -880,6 +881,13 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap, root_file: u
         }
         if sx.is_pub[i] { buf_append(&mut sx.out, ",\"pub\":true"); }
         if sx.is_extern[i] { buf_append(&mut sx.out, ",\"extern\":true"); }
+        let mut params: *mut AstNode = (0).as(*mut AstNode);
+        if sx.kind[i] == SK_FIELD { params = sx.generic[sx.parent[i].as(usize)]; }
+        if sx.kind[i] != SK_MODULE && (params != (0).as(*mut AstNode) || find(sx.typ[i], "<") >= 0) {
+            buf_append(&mut sx.out, ",\"numbered\":");
+            let numbered: string = sx_numbered(&mut sx, sx.typ[i], params);
+            buf_append_json_str(&mut sx.out, numbered);
+        }
         let of: i32 = sx_struct_of(&mut sx, sx.typ[i]);
         if of >= 0 {
             buf_append(&mut sx.out, ",\"of\":");

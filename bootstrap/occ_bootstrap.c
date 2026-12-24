@@ -35274,6 +35274,15 @@ bool dump_symbols__oc(AstNode__oc* prog__0, oc_string src__0, SourceMap__oc* m__
     if (__OC_AT((((((sx__0).is_extern__0)).ptr)), (__oc_bound(i__0, ((((sx__0).is_extern__0)).len))))) {
     buf_append__oc((&(((sx__0).out__0))), (oc_string){ .ptr = (const uint8_t*)(",\042extern\042:true"), .len = sizeof(",\042extern\042:true") - 1 });
     }
+    AstNode__oc* params__0 = ((AstNode__oc*)(0));
+    if (__OC_SEQ(__OC_AT((((((sx__0).kind__0)).ptr)), (__oc_bound(i__0, ((((sx__0).kind__0)).len)))), ==, SK_FIELD__oc)) {
+    params__0 = __OC_AT((((((sx__0).generic__0)).ptr)), (__oc_bound(({ __auto_type _v = (__OC_AT((((((sx__0).parent__0)).ptr)), (__oc_bound(i__0, ((((sx__0).parent__0)).len))))); if (_v < 0) __oc_die("invalid unsigned cast"); (size_t)_v; }), ((((sx__0).generic__0)).len))));
+    }
+    if ((__OC_SEQ(__OC_AT((((((sx__0).kind__0)).ptr)), (__oc_bound(i__0, ((((sx__0).kind__0)).len)))), !=, SK_MODULE__oc) && (__OC_SEQ(params__0, !=, ((AstNode__oc*)(0))) || __OC_SEQ(find(__OC_AT((((((sx__0).typ__0)).ptr)), (__oc_bound(i__0, ((((sx__0).typ__0)).len)))), (oc_string){ .ptr = (const uint8_t*)("<"), .len = sizeof("<") - 1 }), >=, ((int64_t)0))))) {
+    buf_append__oc((&(((sx__0).out__0))), (oc_string){ .ptr = (const uint8_t*)(",\042numbered\042:"), .len = sizeof(",\042numbered\042:") - 1 });
+    oc_string numbered__0 = sx_numbered__oc((&(sx__0)), __OC_AT((((((sx__0).typ__0)).ptr)), (__oc_bound(i__0, ((((sx__0).typ__0)).len)))), params__0);
+    buf_append_json_str__oc((&(((sx__0).out__0))), numbered__0);
+    }
     int32_t of__0 = sx_struct_of__oc((&(sx__0)), __OC_AT((((((sx__0).typ__0)).ptr)), (__oc_bound(i__0, ((((sx__0).typ__0)).len)))));
     if (__OC_SEQ(of__0, >=, ((int32_t)0))) {
     buf_append__oc((&(((sx__0).out__0))), (oc_string){ .ptr = (const uint8_t*)(",\042of\042:"), .len = sizeof(",\042of\042:") - 1 });
@@ -35822,7 +35831,7 @@ oc_string make_private_tmp_dir__oc(Arena* arena__0, bool allow_backslash__0) {
     if (__OC_SEQ(((__err80__0).code__0), !=, ((uint64_t)0))) {
     __err81__0 = ((size_t)0);
     }
-    size_t __oc_discard_28416_25 = __err81__0;
+    size_t __oc_discard_28424_25 = __err81__0;
     bytes_set(buf__0, ((tmpl__0).len), ((uint8_t)0));
     int32_t mk__0 = ((int32_t)(-(int64_t)1));
     {
@@ -36133,7 +36142,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err83__0 = ((size_t)0);
     }
     size_t n__0 = __err83__0;
-    bool __oc_discard_28682_9 = unlink_file(out_path__0);
+    bool __oc_discard_28690_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg1611_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg1611_1 = (shown__0); print_diags_json__oc(__oc_arg1611_0, __oc_arg1611_1); });
     arena_deinit((&(arena__0)));
@@ -36266,8 +36275,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_28815_9 = stderr_write(s__0);
-    __auto_type __oc_discard_28816_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_28823_9 = stderr_write(s__0);
+    __auto_type __oc_discard_28824_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -36344,7 +36353,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_28891_13 = unlink_file(vsix__0);
+    bool __oc_discard_28899_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));

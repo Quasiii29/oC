@@ -39,7 +39,7 @@ IMPORT_RE = re.compile(r'^\s*import\s+"([^"]*)"')
 IMPORT_PREFIX_RE = re.compile(r'^\s*import\s+"([^"]*)$')
 MEMBER_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*)\.\w*$")
 CALLEE_RE = re.compile(r"([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*(?:<[^<>()]*>)?\s*$")
-TYPE_NAME_RE = re.compile(r"^(?:[*&\s]|mut\s|\[[^\]]*\])*([A-Za-z_][\w.]*)")
+NUMBERED_RE = re.compile(r"(?:[*&\s]|mut\s|\[[^\]]*\])*#(\d+)")
 WORD_RE = re.compile(r"[A-Za-z_]\w*")
 NAME_RE = re.compile(r"(?!__|_\Z)[A-Za-z_]\w*\Z", re.ASCII)
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
@@ -231,25 +231,20 @@ class Index:
                 out[sym["name"]] = s
         return out
 
-    def field(self, typ, st, name, names):
-        """(type, struct) of the field called name of struct st, or ("", None). In typ, the type with
-        that struct, are its type arguments: with Box<Item> the T of a field is Item. names: what is
-        visible to the document, where the arguments stand."""
+    def field(self, typ, st, name):
+        """(type, struct) of the field called name of struct st, or ("", None). typ is the numbered
+        type with that struct and has its type arguments: with #1<#2> the T of a field is #2."""
         f = next((f for f in self.children(st, "field") if self.syms[f]["name"] == name), None) if st is not None else None
         if f is None:
             return "", None
+        written = self.syms[f].get("numbered")
+        if written is None:
+            return "", self.syms[f].get("of")
         params = [self.syms[p]["name"] for p in self.children(st, "type_parameter")]
-        args = split_args(typ[typ.find("<") + 1:typ.rfind(">")]) if "<" in typ else []
-        given = dict(zip(params, args))
-        written = WORD_RE.sub(lambda m: given.get(m[0], m[0]), self.syms[f]["type"])
-        if written == self.syms[f]["type"]:
-            return written, self.syms[f].get("of")
-        module, _, base = (TYPE_NAME_RE.match(written) or [""] * 2)[1].rpartition(".")
-        if module:
-            m = names.get(module)
-            names = {self.syms[o]["name"]: o for o in self.offered(m)} if m is not None else {}
-        s = names.get(base)
-        return written, s if s is not None and self.syms[s]["kind"] == "struct" else None
+        given = dict(zip(params, split_args(typ[typ.find("<") + 1:typ.rfind(">")]) if "<" in typ else []))
+        written = WORD_RE.sub(lambda m: given.get(m[0], m[0]), written)
+        m = NUMBERED_RE.match(written)
+        return written, int(m[1]) if m and self.syms[int(m[1])]["kind"] == "struct" else None
 
     def offered(self, module):
         """What stands after `http.`: the public names of the files behind a named import."""
@@ -644,9 +639,9 @@ class Server:
             return []
         if index.syms[s]["kind"] == "enum":
             return [self.item(index, v) for v in index.children(s, "variant")] if len(chain) == 1 else []
-        typ, st = index.syms[s]["type"], index.syms[s].get("of")
+        typ, st = index.syms[s].get("numbered", ""), index.syms[s].get("of")
         for name in chain[1:]:
-            typ, st = index.field(typ, st, name, visible)
+            typ, st = index.field(typ, st, name)
         return [self.item(index, f) for f in index.children(st, "field")] if st is not None else []
 
     def signature_help(self, params):
