@@ -1,0 +1,51 @@
+// []u8 is string, also where a generic wrote []T and T is u8.
+enum E { Empty }
+struct View<T> { items: []T, n: usize }
+struct Buf<T, const N: usize> { a: [N]T }
+fn sum<T>(x: []T) -> i64 {
+    let mut s: i64 = 0;
+    for c in x { s = s + c.as(i64); }
+    for i in 0..x.len { s = s + x[i].as(i64); }
+    return s;
+}
+fn same<T>(x: []T, y: []T) -> bool {
+    if x.len != y.len { return false; }
+    for i in 0..x.len { if x[i] != y[i] { return false; } }
+    return true;
+}
+fn longer<T>(x: []T, y: []T) -> []T { if x.len > y.len { return x; } return y; }
+fn tail<T>(x: []T) -> []T { return x[1..]; }
+fn middle<T>(x: []T) -> []T { return tail(x)[..x.len - 2]; }
+fn head<T>(x: []T) -> []T!E { if x.len == 0 { return Err(E.Empty); } return Ok(x[0..1]); }
+fn view<T>(x: []T) -> View<T> { return View<T> { items: x[1..], n: x.len }; }
+fn part<T, const N: usize>(b: *Buf<T, N>) -> i64 { let s = b.a[1..N]; return sum(s) * 10 + b.a[..].len.as(i64); }
+fn behind<T>(p: *mut [4]T) -> i64 { let s = p[1..3]; return sum(s) * 10 + p[2..].len.as(i64); }
+fn say(n: usize) -> usize { print(n); return n; }
+fn order<T>(x: []T) -> usize { return x[say(1)..say(3)].len; }
+fn bytes(p: *[4]u8) -> string { return p[1..3]; }
+fn main() {
+    let word: string = "hello";
+    print(sum(word));                  // 1064
+    print(sum<u8>("abc"));             // 588
+    print(same("abc", "abc"));         // true
+    print(same(word, "help"));         // false
+    print(longer("ab", "xyz"));        // xyz
+    print(middle(word));               // ell
+    let t: string = tail(tail(word));
+    print(t);                          // llo
+    print(head<u8>("kl") catch "none"); // k
+    print(head<u8>("") catch "none");  // none
+    let v: View<u8> = view(word);
+    print(v.items);                    // ello
+    print(v.items[0]);                 // 101
+    let b: Buf<u8, 5> = Buf<u8, 5> { a: [1, 2, 3, 4, 5] };
+    print(part<u8, 5>(&b));            // 285
+    let c: Buf<i32, 5> = Buf<i32, 5> { a: [1, 2, 3, 4, 5] };
+    print(part<i32, 5>(&c));           // 285
+    let mut a: [4]u8 = [65, 66, 67, 68];
+    print(behind<u8>(&mut a));         // 2662
+    print(bytes(&a));                  // BC
+    print(sum(a[..2]));                // 262
+    print(order(word));                // 1 3 2
+    print(tail(word)[4]);              // out of bounds
+}

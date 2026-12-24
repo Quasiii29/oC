@@ -1,0 +1,11 @@
+// With T = u8 a []T is a string, so a generic that writes into its slice does not take u8.
+struct View<T> { items: []T }
+fn set<T>(x: []T, v: T) {
+    let w: View<T> = View<T> { items: x };
+    w.items[0] = v;
+}
+fn main() {
+    let mut a: [2]i32 = [1, 2];
+    set(a[..], 7);
+    set("abc", 65);
+}
