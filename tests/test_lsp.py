@@ -412,14 +412,41 @@ fn use(p: *mut Item) -> i32!Bad {
     check("completion after v. in Ok(v)", got == {"size"}, got)
     hover = c.request("textDocument/hover", at(app, 6, 53))
     check("hover on e in Err(e): its enum", hover and "let e: Bad" in hover["contents"]["value"], hover)
-    show("fn main() {" + "{}" * 20000 + "}\n", 5)
+    # Through generics: each T is what stands for it, also if its name comes from another file.
+    (d / "box.oc").write_text("pub struct Box<T> { v: T, all: [2]T }\npub struct Pair<A, B> { first: A, second: B }\n"
+                              "pub fn wrap<T>(x: T) -> Box<T> { return Box<T> { v: x, all: [x, x] }; }\n")
+    got = show("""import "box.oc";
+import "web.oc" as web;
+struct Item { name: string }
+fn main() {
+    let a: Box<web.Item> = wrap<web.Item>(web.make(1));
+    let p: Pair<Item, Box<web.Item>> = Pair<Item, Box<web.Item>> { first: Item { name: "x" }, second: a };
+    print(a.v.size + p.second.v.size + wrap<web.Item>(a.v).all[1].size);
+    let q = p.second;
+    for x in q.all { print(x.size); }
+    print(p.first.name);
+}
+""", 5)
+    check("a program with generics checks clean", got == [], got)
+    for name, (line, ch), want in [("a.v", (6, 14), ("web.oc", 0, 18)), ("p.second.v", (6, 32), ("web.oc", 0, 18)),
+                                   ("wrap(...).all[1]", (6, 67), ("web.oc", 0, 18)), ("x of q.all", (8, 30), ("web.oc", 0, 18)),
+                                   ("p.first", (9, 18), ("app.oc", 2, 14))]:
+        loc = c.request("textDocument/definition", at(app, line, ch))
+        check("definition of a field of " + name, loc is not None and place(loc) == want, loc)
+    for name, (line, ch), want in [("a.v.", (6, 14), {"size"}), ("p.second.v.", (6, 32), {"size"}), ("p.first.", (9, 18), {"name"}),
+                                   ("p.second.", (6, 30), {"v", "all"})]:
+        got = complete(line, ch)
+        check("completion after " + name, got == want, got)
+    hover = c.request("textDocument/hover", at(app, 7, 8))
+    check("hover on q: its type with names", hover and "let q: Box<Item>" in hover["contents"]["value"], hover)
+    show("fn main() {" + "{}" * 20000 + "}\n", 6)
     got = c.request("textDocument/documentSymbol", {"textDocument": {"uri": app}})
     check("an index of a function with 20,000 blocks", [s["name"] for s in got] == ["main"], got)
 
 
 def rename(c, d):
     app = (d / "app.oc").as_uri()
-    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 6}, "contentChanges": [{"text": APP}]})
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 7}, "contentChanges": [{"text": APP}]})
     check("back to the program that checks clean", c.diagnostics(app) == [], "diagnostics")
 
     def ask(method, line, ch, **more):
@@ -458,7 +485,7 @@ def rename(c, d):
         got = ask("rename", line, ch, newName=new)
         check("rename refuses " + name, why in got.get("error", {}).get("message", ""), got)
     two = "extern fn later(n: i32) -> i32;\nfn main() { print(later(1)); }\nfn later(n: i32) -> i32 { return n; }\n"
-    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 7}, "contentChanges": [{"text": two}]})
+    c.notify("textDocument/didChange", {"textDocument": {"uri": app, "version": 8}, "contentChanges": [{"text": two}]})
     c.diagnostics(app)
     got = ask("rename", 1, 20, newName="after")
     got = sorted((e["range"]["start"]["line"], e["range"]["start"]["character"]) for e in got["result"]["changes"][app])

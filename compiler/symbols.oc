@@ -9,6 +9,7 @@ import "compiler/lexer.oc";
 import "compiler/ast.oc";
 import "compiler/resolve.oc";
 import "compiler/desugar.oc";
+import "compiler/generics.oc";
 import "compiler/codegen.oc";
 
 let SK_FN: i8 = 1;
@@ -46,6 +47,8 @@ struct SymIndex {
     names: Names,           // what a name means in each file
     file: u32,              // the current one
     row_sym: []i32,         // the symbol of a row of names
+    generic: []*mut AstNode, // the type parameters of a generic struct or function
+    arena: *mut Arena,
     brace_key: []usize,     // 1 + byte offset of a '{' ...
     brace_end: []usize,     // ... and the byte offset of the '}' that closes it
     scope: []u32,           // the locals in scope, innermost last
@@ -321,6 +324,16 @@ fn sx_type_name(sx: *mut SymIndex, t: string, kinds: u32) -> i32 {
         }
     }
     if i >= t.len { return -1; }
+    if t[i] == 35 { // #12, of sx_numbered
+        let mut s: usize = 0;
+        i = i + 1;
+        while i < t.len && is_digit(t[i]) {
+            s = s * 10 + (t[i] - 48).as(usize);
+            i = i + 1;
+        }
+        if (sx.kind[s] == SK_STRUCT && (kinds & NK_STRUCT) != 0) || (sx.kind[s] == SK_ENUM && (kinds & NK_ENUM) != 0) { return s.as(i32); }
+        return -1;
+    }
     let start: usize = i;
     while i < t.len && (is_ident_char(t[i]) || t[i] == 46) { i = i + 1; }
     let off: i64 = sx_off(sx, t[start..i]);
@@ -335,6 +348,69 @@ fn sx_type_name(sx: *mut SymIndex, t: string, kinds: u32) -> i32 {
 
 fn sx_struct_of(sx: *mut SymIndex, t: string) -> i32 { return sx_type_name(sx, t, NK_STRUCT); }
 
+// Type text t with #12 for each struct and enum, the number of its symbol: then it can be put into a
+// type of another file. The names of params stay.
+fn sx_numbered(sx: *mut SymIndex, t: string, params: *mut AstNode) -> string {
+    let mut sb: StrBuf = strbuf_init(sx.arena, t.len + 16);
+    let mut i: usize = 0;
+    while i < t.len {
+        let start: usize = i;
+        while i < t.len && (is_ident_char(t[i]) || t[i] == 46) { i = i + 1; }
+        if i == start {
+            strbuf_push(&mut sb, t[i]);
+            i = i + 1;
+            continue;
+        }
+        let mut p: *mut AstNode = params;
+        while p != (0).as(*mut AstNode) && !str_eq(p.tok.slice, t[start..i]) { p = p.next; }
+        let mut s: i32 = -1;
+        if p == (0).as(*mut AstNode) { s = sx_type_name(sx, t[start..i], NK_STRUCT | NK_ENUM); }
+        if s >= 0 {
+            strbuf_push(&mut sb, 35);
+            strbuf_push_u64(&mut sb, s.as(u64));
+        } else {
+            strbuf_push_str(&mut sb, t[start..i]);
+        }
+    }
+    return strbuf_to_string(&sb);
+}
+
+// The type t of a field or result of s, if s is generic with the type arguments args: "T" -> "#12".
+fn sx_applied(sx: *mut SymIndex, t: string, s: i32, args: string) -> string {
+    let params: *mut AstNode = sx.generic[s.as(usize)];
+    if params == (0).as(*mut AstNode) || args.len == 0 || t.len == 0 { return t; }
+    let list: GArgs = gx_split_arena(sx.arena, sx_numbered(sx, args, (0).as(*mut AstNode)));
+    return gx_subst_arena(sx.arena, sx_numbered(sx, t, params), params, list);
+}
+
+// The type arguments in a type: "*Pair<Foo, i32>" -> "Foo, i32".
+fn sx_args(t: string) -> string {
+    let from: i64 = find(t, "<");
+    if from < 0 { return ""; }
+    let mut to: usize = t.len;
+    while to > from.as(usize) + 1 && t[to - 1] != 62 { to = to - 1; }
+    if to == from.as(usize) + 1 { return ""; }
+    return t[from.as(usize) + 1..to - 1];
+}
+
+// A type as people write it: with names for the numbers.
+fn sx_append_type(sx: *mut SymIndex, t: string) {
+    let mut sb: StrBuf = strbuf_init(sx.arena, t.len + 16);
+    let mut i: usize = 0;
+    while i < t.len {
+        if t[i] != 35 {
+            strbuf_push(&mut sb, t[i]);
+            i = i + 1;
+            continue;
+        }
+        let s: i32 = sx_type_name(sx, t[i..t.len], NK_STRUCT | NK_ENUM);
+        if s >= 0 { strbuf_push_str(&mut sb, sx.name[s.as(usize)]); }
+        i = i + 1;
+        while i < t.len && is_digit(t[i]) { i = i + 1; }
+    }
+    buf_append_json_str(&mut sx.out, strbuf_to_string(&sb));
+}
+
 // The type of an expression, as far as finding the struct behind a field access needs it.
 fn sx_type(sx: *mut SymIndex, e: *mut AstNode) -> string {
     if e == (0).as(*mut AstNode) { return ""; }
@@ -344,18 +420,27 @@ fn sx_type(sx: *mut SymIndex, e: *mut AstNode) -> string {
         return "";
     }
     if e.tag == NODE_FIELD_ACCESS {
-        let st: i32 = sx_struct_of(sx, sx_type(sx, e.left));
+        let of: string = sx_type(sx, e.left);
+        let st: i32 = sx_struct_of(sx, of);
         if st < 0 { return ""; }
         let f: i32 = sx_find(sx, e.tok.slice, st);
         if f < 0 { return ""; }
-        return sx.typ[f.as(usize)];
+        return sx_applied(sx, sx.typ[f.as(usize)], st, sx_args(of));
     }
     if e.tag == NODE_CALL {
         let f: i32 = sx_global(sx, e.tok.slice, NK_FN);
         if f < 0 { return ""; }
-        return sx.typ[f.as(usize)];
+        return sx_applied(sx, sx.typ[f.as(usize)], f, e.type_name);
     }
-    if e.tag == NODE_STRUCT_INIT { return e.tok.slice; }
+    if e.tag == NODE_STRUCT_INIT {
+        if e.type_name.len == 0 { return e.tok.slice; }
+        let mut sb: StrBuf = strbuf_init(sx.arena, 32);
+        strbuf_push_str(&mut sb, sx_numbered(sx, e.tok.slice, (0).as(*mut AstNode)));
+        strbuf_push(&mut sb, 60);
+        strbuf_push_str(&mut sb, sx_numbered(sx, e.type_name, (0).as(*mut AstNode)));
+        strbuf_push(&mut sb, 62);
+        return strbuf_to_string(&sb);
+    }
     if e.tag == NODE_CAST { return e.type_name; }
     // an element, a dereference, an address, a slice or a step (p + 1): the same struct as x
     if e.tag == NODE_INDEX || e.tag == NODE_DEREF || e.tag == NODE_ADDRESS_OF || e.tag == NODE_SLICE || (e.tag == NODE_BINARY && (e.tok.tag == TOK_PLUS || e.tok.tag == TOK_MINUS)) {
@@ -632,6 +717,8 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap, root_file: u
         names: names_open(prog, &mut arena, m, root_file, 0, true),
         file: root_file,
         row_sym: arena_slice<i32>(&mut arena, rows + 1),
+        generic: arena_slice<*mut AstNode>(&mut arena, cap),
+        arena: &mut arena,
         at: prog.tok,
         count: 0,
         slots: slots,
@@ -684,6 +771,7 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap, root_file: u
             sym = sx_add(&mut sx, n.tok.slice, SK_CONST, n.type_name, -1);
         }
         if sym >= 0 {
+            if d.tag == NODE_GENERIC { sx.generic[sym.as(usize)] = d.left; }
             sx.is_pub[sym.as(usize)] = n.is_pub;
             sx.is_extern[sym.as(usize)] = n.tag == NODE_FN && n.right == (0).as(*mut AstNode);
         }
@@ -779,7 +867,7 @@ pub fn dump_symbols(prog: *mut AstNode, src: string, m: *SourceMap, root_file: u
         buf_append(&mut sx.out, "\",\"at\":[");
         sx_append_place(&mut sx, sx.pos[i]);
         buf_append(&mut sx.out, "],\"type\":");
-        buf_append_json_str(&mut sx.out, sx.typ[i]);
+        if sx.kind[i] == SK_MODULE || find(sx.typ[i], "#") < 0 { buf_append_json_str(&mut sx.out, sx.typ[i]); } else { sx_append_type(&mut sx, sx.typ[i]); }
         buf_append(&mut sx.out, ",\"parent\":");
         if sx.parent[i] < 0 || sx.kind[i] == SK_MODULE { buf_append(&mut sx.out, "-1"); } else { buf_append_u32(&mut sx.out, sx.parent[i].as(u32)); }
         if sx.scope_end[i] > 0 {
