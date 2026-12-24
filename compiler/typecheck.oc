@@ -1147,16 +1147,6 @@ pub fn validator_check_conversion(v: *mut Validator, target: string, value: *mut
     return validator_check_lossless_to_float(v, target, value, place);
 }
 
-// Type of a value, including `&x` / `&mut x` (which validator_expr_type leaves untyped).
-pub fn validator_addr_type(v: *mut Validator, e: *mut AstNode) -> string {
-    let t: string = validator_expr_type(v, e);
-    if t.len > 0 || e == (0).as(*mut AstNode) || e.tag != NODE_ADDRESS_OF { return t; }
-    let inner: string = validator_expr_type(v, e.left);
-    if inner.len == 0 { return ""; }
-    if str_eq(e.type_name, "mut") { return str_concat(v.arena, "*mut ", inner); }
-    return str_concat(v.arena, "*", inner);
-}
-
 // The kind of a type for the checks below: "int", "float", "bool", "string", "ptr", or ""
 // (a struct, an array or a type the validator cannot see; not compared).
 pub fn type_kind(t: string) -> string {
