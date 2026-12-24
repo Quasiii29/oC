@@ -15,6 +15,7 @@ pub struct Parser {
     loop_depth: i32,
     srcmap: *SourceMap, // set by the driver before parsing; null prints combined-source lines
     depth: u32,          // nesting of the expression being parsed (see parse_deeper)
+    nesting: u32,        // statements around the one being parsed (see parse_stmt)
     too_deep: bool,      // reported; later parse errors would only be its echoes
     err_line: u32,       // where the last parse error was reported: one error per place,
     err_col: u32,        // not the cascade that recovering from it produces there
@@ -26,6 +27,11 @@ pub struct Parser {
 // expressions recursively: the limit keeps them, and the C compiler on the C backend, well
 // within the 2 MB default stack of Windows (8 MB elsewhere).
 let PARSE_MAX_DEPTH: u32 = 1000;
+
+// The most statements around another one, and the most else if after each other, for the same
+// reason (#187). clang takes 256 braces.
+let PARSE_MAX_NESTING: u32 = 200;
+let PARSE_MAX_CHAIN: u32 = 5000;
 
 // A token the lexer could not form: an unterminated string or a stray character.
 pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
@@ -80,6 +86,7 @@ pub fn parser_init(source: string, arena: *mut Arena) -> Parser {
         loop_depth: 0,
         srcmap: (0).as(*SourceMap),
         depth: 0,
+        nesting: 0,
         too_deep: false,
         err_line: 0,
         err_col: 0,
@@ -99,6 +106,15 @@ fn parse_deeper(p: *mut Parser) -> bool {
     }
     p.has_error = true;
     return false;
+}
+
+// Reports a limit at the current token and skips the rest of the file.
+fn parser_give_up(p: *mut Parser, msg: string) {
+    print_src_loc(p.srcmap, p.current);
+    print_exact(msg);
+    p.has_error = true;
+    p.too_deep = true;
+    while p.current.tag != TOK_EOF { parser_advance(p); }
 }
 
 fn parser_is_module(p: *Parser, name: string) -> bool {
@@ -895,26 +911,31 @@ fn parse_return_stmt(p: *mut Parser) -> *mut AstNode {
     return node;
 }
 
+// if c { } else if d { } else { }: what comes after an else is the `next` of the block before it.
 fn parse_if_stmt(p: *mut Parser) -> *mut AstNode {
-    let tok: Token = p.current;
-    parser_advance(p);
-    let prev_allow: bool = p.allow_struct_init;
-    p.allow_struct_init = false;
-    let cond: *mut AstNode = parse_expr(p, 0);
-    p.allow_struct_init = prev_allow;
-    let then_block: *mut AstNode = parse_block(p);
-    let node: *mut AstNode = ast_alloc_node(p.arena, NODE_IF, tok);
-    node.left = cond;
-    node.right = then_block;
-    if p.current.tag == TOK_ELSE {
-        parser_advance(p);
-        if p.current.tag == TOK_IF {
-            then_block.next = parse_if_stmt(p);
-        } else {
-            then_block.next = parse_block(p);
+    let mut first: *mut AstNode = (0).as(*mut AstNode);
+    let mut before: *mut AstNode = (0).as(*mut AstNode);
+    let mut n: u32 = 0;
+    while p.current.tag == TOK_IF {
+        if n > PARSE_MAX_CHAIN {
+            parser_give_up(p, "error: compiler limit: more than 5000 else if in one chain; split it, or use a table or a loop\n");
+            return first;
         }
+        n = n + 1;
+        let node: *mut AstNode = ast_alloc_node(p.arena, NODE_IF, p.current);
+        parser_advance(p);
+        let prev_allow: bool = p.allow_struct_init;
+        p.allow_struct_init = false;
+        node.left = parse_expr(p, 0);
+        p.allow_struct_init = prev_allow;
+        node.right = parse_block(p);
+        if first == (0).as(*mut AstNode) { first = node; } else { before.next = node; }
+        before = node.right;
+        if p.current.tag != TOK_ELSE { return first; }
+        parser_advance(p);
     }
-    return node;
+    before.next = parse_block(p);
+    return first;
 }
 
 fn parse_while_stmt(p: *mut Parser) -> *mut AstNode {
@@ -995,6 +1016,17 @@ fn parse_for_stmt(p: *mut Parser) -> *mut AstNode {
 }
 
 fn parse_stmt(p: *mut Parser) -> *mut AstNode {
+    if p.nesting > PARSE_MAX_NESTING {
+        parser_give_up(p, "error: compiler limit: statements nested more than 200 deep; move the inner ones into a function\n");
+        return (0).as(*mut AstNode);
+    }
+    p.nesting = p.nesting + 1;
+    let stmt: *mut AstNode = parse_stmt_in(p);
+    p.nesting = p.nesting - 1;
+    return stmt;
+}
+
+fn parse_stmt_in(p: *mut Parser) -> *mut AstNode {
     if p.current.tag == TOK_PRINT {
         return parse_print_stmt(p);
     }

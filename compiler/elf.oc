@@ -4399,17 +4399,20 @@ fn ng_emit_stmt(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     if stmt == (0).as(*mut AstNode) { return; }
     let outer: i32 = ng.stmt_off;
     ng.stmt_off = ng.curr_off;
-    ng_emit_stmt_node(ng, code, data, stmt);
+    if stmt.tag != NODE_BLOCK && stmt.tag != NODE_WHILE {
+        ng_emit_set_loc(ng, code, data, stmt.tok); // a while sets it before each test instead
+    }
+    ng.cur_stmt = stmt;
+    // What nests has functions of its own: ng_emit_stmt_node has a large frame (#187).
+    if stmt.tag == NODE_BLOCK { ng_emit_block(ng, code, data, stmt); }
+    else if stmt.tag == NODE_IF { ng_emit_if(ng, code, data, stmt); }
+    else if stmt.tag == NODE_WHILE { ng_emit_while(ng, code, data, stmt); }
+    else { ng_emit_stmt_node(ng, code, data, stmt); }
     ng_free_slots(ng);
     ng.stmt_off = outer;
 }
 
 fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
-    if stmt.tag != NODE_BLOCK && stmt.tag != NODE_WHILE {
-        ng_emit_set_loc(ng, code, data, stmt.tok); // a while sets it before each test instead
-    }
-    ng.cur_stmt = stmt;
-
     if stmt.left == (0).as(*mut AstNode) {
         if str_eq(stmt.tok.slice, "break") {
             buf_append_u8(code, 233); // jmp rel32
@@ -4775,168 +4778,6 @@ fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         return;
     }
 
-    if stmt.tag == NODE_IF {
-        let nn_base: usize = ng.nn_count;
-        let mut end_chain: usize = 0; // 0 = empty; otherwise 1 + chain head
-        let mut ic: *mut AstNode = stmt;
-        let mut first_arm: bool = true;
-        while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
-            if !first_arm && ng.loc_fn { ng_emit_set_loc(ng, code, data, ic.tok); }
-            first_arm = false;
-            let jz_pos: usize = ng_emit_jump_if(ng, code, data, ic.left, false);
-            let arm_nn: usize = ng.nn_count;
-            ng_nn_from_true(ng, ic.left);
-            ng_emit_stmt(ng, code, data, ic.right);
-            ng.nn_count = arm_nn;
-            let mut next_else: *mut AstNode = (0).as(*mut AstNode);
-            if ic.right != (0).as(*mut AstNode) { next_else = ic.right.next; }
-            if next_else != (0).as(*mut AstNode) {
-                buf_append_u8(code, 233);
-                let jmp_pos: usize = code.len;
-                elf_append_u32(code, 0);
-                if end_chain == 0 {
-                    end_chain = jmp_pos + 1;
-                } else {
-                    end_chain = ng_chain_join(code, end_chain - 1, jmp_pos) + 1;
-                }
-                let else_target: usize = code.len;
-                ng_patch_chain(code, jz_pos, else_target);
-                ng_nn_from_false(ng, ic.left);
-                ic = next_else;
-            } else {
-                let if_end: usize = code.len;
-                ng_patch_chain(code, jz_pos, if_end);
-                if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
-                ng.nn_count = nn_base;
-                // if p == null { return } : past it, p is not null (until the block ends)
-                if ic == stmt && ng_always_leaves(ic.right) { ng_nn_from_false(ng, ic.left); }
-                return;
-            }
-        }
-        if ic != (0).as(*mut AstNode) {
-            ng_emit_stmt(ng, code, data, ic);
-        }
-        ng.nn_count = nn_base;
-        let if_end: usize = code.len;
-        if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
-        return;
-    }
-
-    if stmt.tag == NODE_WHILE {
-        // The test is at the bottom, as C compilers place it: one jump to it on entry, then each
-        // pass runs the body and one conditional jump back. The body starts a 16-byte block.
-        let break_base: usize = ng.break_count; // this loop's breaks and continues are recorded from here on
-        let cont_base: usize = ng.cont_count;
-        ng.loop_depth = ng.loop_depth + 1;
-
-        // An outer loop's bound fact survives this loop only if the loop writes neither name.
-        let saved_bc_idx: string = ng.bc_idx;
-        let saved_bc_str: string = ng.bc_str;
-        let mut saved_bc_ok: bool = ng.bc_ok;
-        if saved_bc_ok && (ng_writes_name(stmt.left, ng.bc_idx) || ng_writes_name(stmt.right, ng.bc_idx) || ng_writes_name(stmt.left, ng.bc_str) || ng_writes_name(stmt.right, ng.bc_str)) {
-            saved_bc_ok = false;
-        }
-        let mut f_idx: string = "";
-        let mut f_str: string = "";
-        let own_fact: bool = ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str);
-        let mut ki: usize = ng.nn_floor;
-        while ki < ng.nn_count {
-            if ng.nn_alive[ki] && (ng_writes_name(stmt.left, ng.nn_names[ki]) || ng_writes_name(stmt.right, ng.nn_names[ki])) {
-                ng.nn_alive[ki] = false;
-            }
-            ki = ki + 1;
-        }
-        let nn_base: usize = ng.nn_count;
-
-        let forever: bool = stmt.left.tag == NODE_BOOL && str_eq(stmt.left.tok.slice, "true");
-        let mut to_test: usize = 0;
-        if !forever { // `while true` has no test: straight into the body, and a jmp back
-            buf_append_u8(code, 233); // jmp test
-            to_test = code.len;
-            elf_append_u32(code, 0);
-        }
-        ng_emit_align(code, 16);
-        let body_start: usize = code.len;
-
-        // The body runs only after the test passed: the loop's own fact holds at its start.
-        ng.bc_ok = saved_bc_ok;
-        if own_fact {
-            ng.bc_ok = true;
-            ng.bc_idx = f_idx;
-            ng.bc_str = f_str;
-        }
-        ng_nn_from_true(ng, stmt.left);
-        ng_emit_stmt(ng, code, data, stmt.right);
-        ng.nn_count = nn_base;
-
-        let test_start: usize = code.len;
-        if !forever { elf_patch_i32(code, to_test, (test_start.as(i64) - (to_test + 4).as(i64)).as(i32)); }
-        let mut ci: usize = cont_base;
-        while ci < ng.cont_count {
-            let c_pos: usize = ng.cont_patches[ci];
-            elf_patch_i32(code, c_pos, (test_start.as(i64) - (c_pos + 4).as(i64)).as(i32));
-            ci = ci + 1;
-        }
-        ng.cont_count = cont_base;
-
-        // In the test, what follows i < s.len runs only when it holds, whatever the body did.
-        ng.bc_idx = saved_bc_idx;
-        ng.bc_str = saved_bc_str;
-        ng.bc_ok = saved_bc_ok;
-        if own_fact {
-            ng.bc_ok = true;
-            ng.bc_idx = f_idx;
-            ng.bc_str = f_str;
-        }
-        ng_emit_set_loc(ng, code, data, stmt.tok);
-        if forever {
-            buf_append_u8(code, 233); // jmp body
-            let back_pos: usize = code.len;
-            elf_append_i32(code, (body_start.as(i64) - (back_pos + 4).as(i64)).as(i32));
-        } else {
-            let back: usize = ng_emit_jump_if(ng, code, data, stmt.left, true);
-            ng_patch_chain(code, back, body_start);
-        }
-        ng.bc_idx = saved_bc_idx;
-        ng.bc_str = saved_bc_str;
-        ng.bc_ok = saved_bc_ok;
-
-        let loop_end: usize = code.len;
-        let mut bi: usize = break_base;
-        while bi < ng.break_count {
-            let b_pos: usize = ng.break_patches[bi];
-            let b_rel: i32 = (loop_end.as(i64) - (b_pos + 4).as(i64)).as(i32);
-            elf_patch_i32(code, b_pos, b_rel);
-            bi = bi + 1;
-        }
-        ng.break_count = break_base; // inner loops already took theirs off the list
-
-        ng.loop_depth = ng.loop_depth - 1;
-        return;
-    }
-
-    if stmt.tag == NODE_BLOCK {
-        ng.scope_depth = ng.scope_depth + 1;
-        let nn_base: usize = ng.nn_count; // facts found in the block end with it
-        let mut s: *mut AstNode = stmt.left;
-        while s != (0).as(*mut AstNode) {
-            ng_emit_stmt(ng, code, data, s);
-            s = s.next;
-        }
-        ng.nn_count = nn_base;
-        let mut vi: usize = 0;
-        while vi < ng.var_count {
-            if ng.var_active[vi] {
-                if ng.var_scope[vi] == ng.scope_depth {
-                    ng.var_active[vi] = false;
-                }
-            }
-            vi = vi + 1;
-        }
-        ng.scope_depth = ng.scope_depth - 1;
-        return;
-    }
-
     if stmt.tag == NODE_PRINT {
         let arg: *mut AstNode = stmt.left;
         if arg != (0).as(*mut AstNode) {
@@ -5023,6 +4864,165 @@ fn ng_emit_stmt_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     }
 
     ng_emit_expr(ng, code, data, stmt);
+}
+
+fn ng_emit_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
+    let nn_base: usize = ng.nn_count;
+    let mut end_chain: usize = 0; // 0 = empty; otherwise 1 + chain head
+    let mut ic: *mut AstNode = stmt;
+    let mut first_arm: bool = true;
+    while ic != (0).as(*mut AstNode) && ic.tag == NODE_IF {
+        if !first_arm && ng.loc_fn { ng_emit_set_loc(ng, code, data, ic.tok); }
+        first_arm = false;
+        let jz_pos: usize = ng_emit_jump_if(ng, code, data, ic.left, false);
+        let arm_nn: usize = ng.nn_count;
+        ng_nn_from_true(ng, ic.left);
+        ng_emit_stmt(ng, code, data, ic.right);
+        ng.nn_count = arm_nn;
+        let mut next_else: *mut AstNode = (0).as(*mut AstNode);
+        if ic.right != (0).as(*mut AstNode) { next_else = ic.right.next; }
+        if next_else != (0).as(*mut AstNode) {
+            buf_append_u8(code, 233);
+            let jmp_pos: usize = code.len;
+            elf_append_u32(code, 0);
+            if end_chain == 0 {
+                end_chain = jmp_pos + 1;
+            } else {
+                end_chain = ng_chain_join(code, end_chain - 1, jmp_pos) + 1;
+            }
+            let else_target: usize = code.len;
+            ng_patch_chain(code, jz_pos, else_target);
+            ng_nn_from_false(ng, ic.left);
+            ic = next_else;
+        } else {
+            let if_end: usize = code.len;
+            ng_patch_chain(code, jz_pos, if_end);
+            if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
+            ng.nn_count = nn_base;
+            // if p == null { return } : past it, p is not null (until the block ends)
+            if ic == stmt && ng_always_leaves(ic.right) { ng_nn_from_false(ng, ic.left); }
+            return;
+        }
+    }
+    if ic != (0).as(*mut AstNode) {
+        ng_emit_stmt(ng, code, data, ic);
+    }
+    ng.nn_count = nn_base;
+    let if_end: usize = code.len;
+    if end_chain != 0 { ng_patch_chain(code, end_chain - 1, if_end); }
+}
+
+fn ng_emit_while(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
+    // The test is at the bottom, as C compilers place it: one jump to it on entry, then each
+    // pass runs the body and one conditional jump back. The body starts a 16-byte block.
+    let break_base: usize = ng.break_count; // this loop's breaks and continues are recorded from here on
+    let cont_base: usize = ng.cont_count;
+    ng.loop_depth = ng.loop_depth + 1;
+
+    // An outer loop's bound fact survives this loop only if the loop writes neither name.
+    let saved_bc_idx: string = ng.bc_idx;
+    let saved_bc_str: string = ng.bc_str;
+    let mut saved_bc_ok: bool = ng.bc_ok;
+    if saved_bc_ok && (ng_writes_name(stmt.left, ng.bc_idx) || ng_writes_name(stmt.right, ng.bc_idx) || ng_writes_name(stmt.left, ng.bc_str) || ng_writes_name(stmt.right, ng.bc_str)) {
+        saved_bc_ok = false;
+    }
+    let mut f_idx: string = "";
+    let mut f_str: string = "";
+    let own_fact: bool = ng.inline_depth == 0 && ng_bound_fact(ng, stmt.left, &mut f_idx, &mut f_str);
+    let mut ki: usize = ng.nn_floor;
+    while ki < ng.nn_count {
+        if ng.nn_alive[ki] && (ng_writes_name(stmt.left, ng.nn_names[ki]) || ng_writes_name(stmt.right, ng.nn_names[ki])) {
+            ng.nn_alive[ki] = false;
+        }
+        ki = ki + 1;
+    }
+    let nn_base: usize = ng.nn_count;
+
+    let forever: bool = stmt.left.tag == NODE_BOOL && str_eq(stmt.left.tok.slice, "true");
+    let mut to_test: usize = 0;
+    if !forever { // `while true` has no test: straight into the body, and a jmp back
+        buf_append_u8(code, 233); // jmp test
+        to_test = code.len;
+        elf_append_u32(code, 0);
+    }
+    ng_emit_align(code, 16);
+    let body_start: usize = code.len;
+
+    // The body runs only after the test passed: the loop's own fact holds at its start.
+    ng.bc_ok = saved_bc_ok;
+    if own_fact {
+        ng.bc_ok = true;
+        ng.bc_idx = f_idx;
+        ng.bc_str = f_str;
+    }
+    ng_nn_from_true(ng, stmt.left);
+    ng_emit_stmt(ng, code, data, stmt.right);
+    ng.nn_count = nn_base;
+
+    let test_start: usize = code.len;
+    if !forever { elf_patch_i32(code, to_test, (test_start.as(i64) - (to_test + 4).as(i64)).as(i32)); }
+    let mut ci: usize = cont_base;
+    while ci < ng.cont_count {
+        let c_pos: usize = ng.cont_patches[ci];
+        elf_patch_i32(code, c_pos, (test_start.as(i64) - (c_pos + 4).as(i64)).as(i32));
+        ci = ci + 1;
+    }
+    ng.cont_count = cont_base;
+
+    // In the test, what follows i < s.len runs only when it holds, whatever the body did.
+    ng.bc_idx = saved_bc_idx;
+    ng.bc_str = saved_bc_str;
+    ng.bc_ok = saved_bc_ok;
+    if own_fact {
+        ng.bc_ok = true;
+        ng.bc_idx = f_idx;
+        ng.bc_str = f_str;
+    }
+    ng_emit_set_loc(ng, code, data, stmt.tok);
+    if forever {
+        buf_append_u8(code, 233); // jmp body
+        let back_pos: usize = code.len;
+        elf_append_i32(code, (body_start.as(i64) - (back_pos + 4).as(i64)).as(i32));
+    } else {
+        let back: usize = ng_emit_jump_if(ng, code, data, stmt.left, true);
+        ng_patch_chain(code, back, body_start);
+    }
+    ng.bc_idx = saved_bc_idx;
+    ng.bc_str = saved_bc_str;
+    ng.bc_ok = saved_bc_ok;
+
+    let loop_end: usize = code.len;
+    let mut bi: usize = break_base;
+    while bi < ng.break_count {
+        let b_pos: usize = ng.break_patches[bi];
+        let b_rel: i32 = (loop_end.as(i64) - (b_pos + 4).as(i64)).as(i32);
+        elf_patch_i32(code, b_pos, b_rel);
+        bi = bi + 1;
+    }
+    ng.break_count = break_base; // inner loops already took theirs off the list
+
+    ng.loop_depth = ng.loop_depth - 1;
+}
+
+fn ng_emit_block(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, stmt: *mut AstNode) {
+    ng.scope_depth = ng.scope_depth + 1;
+    let nn_base: usize = ng.nn_count; // facts found in the block end with it
+    let mut s: *mut AstNode = stmt.left;
+    while s != (0).as(*mut AstNode) {
+        ng_emit_stmt(ng, code, data, s);
+        s = s.next;
+    }
+    ng.nn_count = nn_base;
+    let mut vi: usize = 0;
+    while vi < ng.var_count {
+        if ng.var_active[vi] {
+            if ng.var_scope[vi] == ng.scope_depth {
+                ng.var_active[vi] = false;
+            }
+        }
+        vi = vi + 1;
+    }
+    ng.scope_depth = ng.scope_depth - 1;
 }
 
 fn ng_emit_store_param_reg(code: *mut CodeBuffer, reg_idx: usize, off: i32) {

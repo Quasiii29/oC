@@ -1392,6 +1392,42 @@ echo "  [PASS] $n statements rejected"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 
+echo "=== Deep nesting ends in an error that names the limit, not in a stack overflow (#187) ==="
+WORK="$(mktemp -d)"
+python3 -c '
+import sys
+def w(name, head, inner, tail):
+    open(sys.argv[1] + "/" + name, "w").write("enum E { A, B }\nfn f(x: i32, e: E) -> i32 {\n    let mut r: i32 = 0;\n" + head + inner + tail + "\n    return r;\n}\nfn main() { print(f(500, E.A)); }\n")
+kinds = [("if x > 0 {\n", "}"), ("if x == 0 { } else {\n", "}"), ("match e { A => {\n", "} B => { } }"), ("unsafe {\n", "}"), ("{\n", "}")]
+for n in (200, 201, 5000):
+    for i, (a, b) in enumerate(kinds): w("%d_%d.oc" % (i, n), a * n, "r = 1;", b * n)
+    w("mixed_%d.oc" % n, "".join(kinds[i % 5][0] for i in range(n)), "r = 1;", "".join(kinds[i % 5][1] for i in reversed(range(n))))
+for n in (5000, 5001):
+    w("chain_%d.oc" % n, "if x == 0 { r = 2; }", "".join("\nelse if x == %d { r = 3; }" % i for i in range(1, n)), "\nelse if x > 1 { r = 4; } else { r = 5; }")
+' "$WORK"
+# The compiler compiled by itself, without optimization, needs the most stack.
+"$OCC" build "$ROOT/compiler/main.oc" -o "$WORK/occ_self" >/dev/null
+for t in "$WORK"/*.oc; do
+  name="$(basename "$t" .oc)"
+  for backend in c native; do
+    TOTAL=$((TOTAL + 1))
+    case "$name" in
+      *_200) want=1 ;;
+      chain_5000) want=3 ;;
+      chain_*) want="$t:5005:6: error: compiler limit: more than 5000 else if in one chain" ;;
+      *) want="$t:205:1: error: compiler limit: statements nested more than 200 deep" ;;
+    esac
+    got="$("$WORK/occ_self" run "$t" --backend "$backend" 2>&1 || true)"
+    if [ "$got" != "$want" ] && ! { [ "${#want}" -gt 1 ] && [[ "$got" == "$want"* ]]; }; then
+      echo "  [FAIL] $name.oc (--backend $backend): expected '$want', got: $(head -c 300 <<<"$got")"
+      exit 1
+    fi
+    PASS=$((PASS + 1))
+  done
+done
+echo "  [PASS] 200 levels and a chain of 5000 build and run, one more is an error that says so"
+rm -rf "$WORK"
+
 echo "=== The address of a parameter dies with the call, whatever its type (#217) ==="
 WORK="$(mktemp -d)"
 TOTAL=$((TOTAL + 1))
