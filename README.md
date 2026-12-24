@@ -238,21 +238,21 @@ What it found so far: four validator holes (a pointer refreshed in only one bran
 
 ## Performance Characteristics
 
-Measured 2026-12-20 with `benchmarks/run_benchmarks.sh` and oC 1.1.4: Intel(R) Xeon(R) Processor @ 2.30GHz, Linux x86_64, gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0. Best of 7 runs, wall-clock time; all three binaries of a row print the same checksum.
+Measured 2026-12-24 with `benchmarks/run_benchmarks.sh` and oC 1.2.0: Intel(R) Xeon(R) Processor @ 2.10GHz, Linux x86_64, gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0. Best of 30 runs, wall-clock time; all three binaries of a row print the same checksum.
 
 | Workload | C (`gcc -O2`) | oC, C backend (`-O2`) | oC, native backend | What is compared |
 |:---|---:|---:|---:|:---|
-| 12.8M allocations + scrub on release | 364 ms | 49 ms | 125 ms | Different allocators: oC bump arena (`sys_mmap`, one reset) vs C per-object `malloc` + `memset` + `free` |
-| 25M wire frames parsed + FNV-1a | 96 ms | 104 ms | 191 ms | Same algorithm: bounds-checked fat slices vs unchecked C pointers |
-| `fib(38)` (78.1M calls) + 200K Collatz chains | 79 ms | 206 ms | 276 ms | Same algorithm: overflow-checked arithmetic vs wrapping C arithmetic |
-| Hello-world binary size | 15960 B | 16592 B | 20352 B | Dynamically linked (libc) for the first two; the native backend emits a static ELF with no libc |
+| 12.8M allocations + scrub on release | 267 ms | 43 ms | 116 ms | Different allocators: oC bump arena (`sys_mmap`, one reset) vs C per-object `malloc` + `memset` + `free` |
+| 25M wire frames parsed + FNV-1a | 89 ms | 97 ms | 180 ms | Same algorithm: bounds-checked fat slices vs unchecked C pointers |
+| `fib(38)` (78.1M calls) + 200K Collatz chains | 77 ms | 180 ms | 256 ms | Same algorithm: overflow-checked arithmetic vs wrapping C arithmetic |
+| Hello-world binary size | 15960 B | 16592 B | 20784 B | Dynamically linked (libc) for the first two; the native backend emits a static ELF with no libc |
 
 How to read it:
 
-- **Checked arithmetic has a real cost on call-heavy code.** In the `fib` row the C backend is about 2.6x slower than plain C. Without overflow checks, `gcc -O2` reassociates `fib(n-1) + fib(n-2)` and turns one of the two recursive calls into a loop. With a checked `+` it cannot, because an overflow in an intermediate sum would have to trap at the same point, so the full double recursion stays.
+- **Checked arithmetic has a real cost on call-heavy code.** In the `fib` row the C backend is about 2.3x slower than plain C. Without overflow checks, `gcc -O2` reassociates `fib(n-1) + fib(n-2)` and turns one of the two recursive calls into a loop. With a checked `+` it cannot, because an overflow in an intermediate sum would have to trap at the same point, so the full double recursion stays.
 - **The allocation row compares allocation strategies, not code generation.** A bump arena that is scrubbed and reset once is much cheaper than one `malloc` + `memset` + `free` per object; C code using an arena would be just as fast.
 - **Bounds-checked slices cost roughly 10%** on the packet-parsing workload.
-- **The native backend trades speed for having no dependencies.** It needs no C compiler, linker or libc. It is 1.3-2.6x slower than the C backend on these loops: `gcc -O2` optimizes across whole functions and loops, which the native backend does not. Use it for self-contained binaries, and the C backend for speed.
+- **The native backend trades speed for having no dependencies.** It needs no C compiler, linker or libc. It is 1.4-2.7x slower than the C backend on these loops: `gcc -O2` optimizes across whole functions and loops, which the native backend does not. Use it for self-contained binaries, and the C backend for speed.
 
 ### The Native Backend
 
@@ -274,11 +274,11 @@ The native backend across releases, all measured on the same machine on 2026-12-
 | 25M wire frames parsed + FNV-1a | 377 ms | 239 ms | 265 ms | 192 ms |
 | `fib(38)` (78.1M calls) + 200K Collatz chains | 420 ms | 375 ms | 370 ms | 274 ms |
 
-Not all of this comes from code generation:
+v1.2.0 is as fast as v1.1.4 here, and generates the same machine code for all three as v1.1.11. Not all of the change comes from code generation:
 
 - **The allocation row:** in v1.0.10, arenas were zeroed 8 bytes at a time instead of one. In v1.1.4, `arena_scrub` calls the `sys_memzero` runtime builtin: `memset` on the C backend, `rep stosb` on the native one. Both changes are in the standard library and the runtime.
 - **Compile time:** a natively built `occ` checks the v1.0.8 compiler's source in 1223 ms (v1.0.8) and 325 ms (v1.0.10), partly because compile time became linear in the program's size in v1.0.9 (measured 2026-12-17; v1.1 rejects that source, written before `unsafe` blocks). On the v1.1.3 compiler's source it takes 433 ms with v1.1.3 and 427 ms with v1.1.4: the compiler's own code has little constant division or slicing.
-- **Large programs:** a natively built v1.1.9 checks generated programs of 150,000 lines (100 files, 19,000 functions, or as many structs and generics) in about 2 s and builds them in under 3 s (measured 2026-12-22). v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone. The C backend compiles more than 64 KB of source in four parts at once unless it optimizes: 50,000 lines take 5 s instead of 27 s on four processors.
+- **Large programs:** a natively built v1.2.0 checks generated programs of 150,000 lines (100 files, 19,000 functions, as many structs and generics, or the same names in every file) in 1 to 2 s and builds them in under 3 s. The compiler that `make` builds with gcc checks them in less than 1 s (measured 2026-12-24). v1.1.8 stopped at 512 structs or 1,024 generic instances and, with these limits raised, needed 31 to 38 s for the check alone. The C backend compiles more than 64 KB of source in four parts at once unless it optimizes: 50,000 lines take 5 s instead of 27 s on four processors.
 
 Timings depend on the machine and the compiler version: run `./benchmarks/run_benchmarks.sh` to reproduce them. The script prints this table.
 

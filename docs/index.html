@@ -251,13 +251,13 @@
         <h2>EMPIRICAL STRESS-TEST BENCHMARKS (run_benchmarks.sh)</h2>
         <div class="man-body">
           <p>
-            Benchmarked across 3 high-intensity stress workloads designed to defeat dead-store elimination and constant folding (oC 1.1.4, best of 7 runs on Linux x86_64, Intel Xeon @ 2.30GHz, GCC 13.3.0, measured 2026-12-20; checksums identical to GCC <code>-O2</code> on both backends; regenerate with <code>benchmarks/run_benchmarks.sh</code>):
+            Benchmarked across 3 high-intensity stress workloads designed to defeat dead-store elimination and constant folding (oC 1.2.0, best of 30 runs on Linux x86_64, Intel Xeon @ 2.10GHz, GCC 13.3.0, measured 2026-12-24; checksums identical to GCC <code>-O2</code> on both backends; regenerate with <code>benchmarks/run_benchmarks.sh</code>):
           </p>
           <table>
             <thead>
               <tr>
                 <th>Stress Workload</th>
-                <th>oC 1.1.4</th>
+                <th>oC 1.2.0</th>
                 <th>Native C (<code>gcc -O2</code>)</th>
                 <th>Result / Engineering Analysis</th>
               </tr>
@@ -269,15 +269,15 @@
                   <small>Allocation-strategy comparison: Regional Bump Arena + bulk reset scrub vs per-object <code>malloc</code> + <code>memset</code> + <code>free</code></small>
                 </td>
                 <td>
-                  <strong>49 ms</strong> (<code>occ -O2</code>)<br>
-                  <small>125 ms (<code>--backend native</code>)</small>
+                  <strong>43 ms</strong> (<code>occ -O2</code>)<br>
+                  <small>116 ms (<code>--backend native</code>)</small>
                 </td>
                 <td>
-                  364 ms<br>
+                  267 ms<br>
                   <small>(<code>malloc</code> + <code>memset</code> + <code>free</code>)</small>
                 </td>
                 <td>
-                  <strong class="pass">7.4x faster</strong> on the C backend.<br>
+                  <strong class="pass">6.2x faster</strong> on the C backend.<br>
                   This compares allocation strategies, not code generation: one bump arena reset vs per-object <code>malloc</code> / <code>free</code>. Both backends scrub with the <code>sys_memzero</code> builtin (<code>memset</code> on C, <code>rep stosb</code> native); the native backend is slower on the allocation loop itself.
                 </td>
               </tr>
@@ -287,15 +287,15 @@
                   <small>Data-dependent 64B frames, 3 sub-slices + 3 indexed reads per frame</small>
                 </td>
                 <td>
-                  <strong>104 ms</strong> (<code>occ -O2</code>)<br>
-                  <small>191 ms (<code>--backend native</code>)</small>
+                  <strong>97 ms</strong> (<code>occ -O2</code>)<br>
+                  <small>180 ms (<code>--backend native</code>)</small>
                 </td>
                 <td>
-                  96 ms<br>
+                  89 ms<br>
                   <small>(Unchecked raw <code>uint8_t*</code>)</small>
                 </td>
                 <td>
-                  <strong>1.08x the C time</strong> on the C backend.<br>
+                  <strong>1.09x the C time</strong> on the C backend.<br>
                   The price of bounds-checked fat slices and checked casts on every frame.
                 </td>
               </tr>
@@ -305,15 +305,15 @@
                   <small>Heavy call-frame stress + unpredictable hailstone branch &amp; div/mul ops</small>
                 </td>
                 <td>
-                  <strong>206 ms</strong> (<code>occ -O2</code>)<br>
-                  <small>276 ms (<code>--backend native</code>)</small>
+                  <strong>180 ms</strong> (<code>occ -O2</code>)<br>
+                  <small>256 ms (<code>--backend native</code>)</small>
                 </td>
                 <td>
-                  79 ms<br>
+                  77 ms<br>
                   <small>(<code>gcc -O2</code>)</small>
                 </td>
                 <td>
-                  <strong>2.6x the C time</strong> on the C backend.<br>
+                  <strong>2.3x the C time</strong> on the C backend.<br>
                   Overflow-checked <code>+</code> stops <code>gcc</code> from turning one recursive call into a loop, so the full double recursion remains. The native backend keeps the same <code>jo</code>/<code>jz</code> traps. It keeps locals in registers, inlines small functions, turns division by a power of two into a shift and drops only the checks that cannot fail, but it has none of <code>gcc</code>'s global optimizations.
                 </td>
               </tr>
@@ -323,12 +323,12 @@
                   <small><code>native_stress.oc</code> / <code>oc_tripwire.oc</code></small>
                 </td>
                 <td>
-                  <strong>20.8 KB – 21.2 KB</strong><br>
+                  <strong>21.2 KB – 21.6 KB</strong><br>
                   <small class="pass">(Zero libc, static ELF64)</small>
                 </td>
                 <td>
                   16.0 KB (dynamic)<br>
-                  ~770 KB (static glibc)
+                  ~785 KB (static glibc)
                 </td>
                 <td>
                   About the size of the dynamic C binary, with nothing to load at run time; <strong class="pass">36x smaller</strong> than static glibc. Standalone binaries execute anywhere on Linux.
