@@ -1428,6 +1428,53 @@ done
 echo "  [PASS] 200 levels and a chain of 5000 build and run, one more is an error that says so"
 rm -rf "$WORK"
 
+echo "=== A store through a pointer that may lead to a variable that lives longer ==="
+WORK="$(mktemp -d)"
+TOTAL=$((TOTAL + 1))
+n=0
+NULL='(0).as(*mut Node)'
+HEAD='import "std/mem.oc";
+struct Node { v: *u8, next: *mut Node }
+struct Slot { q: *mut *u8 }
+fn put(n: *mut Node, v: *u8) { n.v = v; }
+fn last(l: *mut Node) -> *mut Node { let mut c: *mut Node = l; while c.next != '$NULL' { c = c.next; } return c; }'
+while IFS='|' read -r func body; do
+  n=$((n + 1))
+  # outer outlives y and what is in a; head, in the inner block, leads to it.
+  printf '%s\n%s\nfn main() {\n    let d: u8 = 1;\n    let mut outer: Node = Node { v: &d, next: %s };\n    if d == 1 {\n        let y: u8 = 5;\n        let mut a: Arena = arena_init(4096);\n        let mut head: Node = Node { v: &d, next: &mut outer };\n        %s\n        arena_deinit(&mut a);\n    }\n    print(*outer.v);\n}\n' "$HEAD" "${func//NULL/$NULL}" "$NULL" "${body//NULL/$NULL}" > "$WORK/walk.oc"
+  got="$("$OCC" check "$WORK/walk.oc" 2>&1 || true)"
+  if ! grep -q "error: \(borrowed pointer escapes\|borrowed argument\|cross-arena escape\|use-after-free\)" <<<"$got"; then
+    echo "  [FAIL] $func $body: expected an error about outer, got: $got"
+    exit 1
+  fi
+done <<'WAYS'
+fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; while c.next != NULL { c = c.next; } c.v = v; }|add(&mut head, &y);
+fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; if l.next != NULL { c = l.next; } let h = &mut c.v; *h = v; }|add(&mut head, &y);
+fn add(l: *mut Node, v: *u8) { let c: *mut Node = last(l); c.v = v; }|add(&mut head, &y);
+fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; c = l.next; put(c, v); }|add(&mut head, &y);
+fn add(l: *mut Node, v: *u8) { l = l.next; l.v = v; }|add(&mut head, &y);
+fn set(o: *mut *u8, s: *Slot, v: *u8) { let mut w: *mut *u8 = o; if *v > 1 { w = s.q; } *w = v; }|let mut i: *u8 = &d; let s: Slot = Slot { q: &mut outer.v }; set(&mut i, &s, &y);
+fn set(o: *mut *u8, s: *Slot, v: *u8) { if *v == 1 { let w: *mut *u8 = o; *w = v; } if *v > 1 { let w = s.q; *w = v; } }|let mut i: *u8 = &d; let s: Slot = Slot { q: &mut outer.v }; set(&mut i, &s, &y);
+fn set(o: *mut *u8, s: *Slot, v: *u8) { if *v > 0 { let w = *v > 1; let _ = w; } if *v > 1 { let w = s.q; *w = v; } }|let mut i: *u8 = &d; let s: Slot = Slot { q: &mut outer.v }; set(&mut i, &s, &y);
+fn set(o: *mut *u8, s: *Slot, v: *u8) { let n: u8 = 1; if *v > 0 { let w = &n; let _ = w; } if *v > 1 { let w: *mut *u8 = s.q; *w = v; } }|let mut i: *u8 = &d; let s: Slot = Slot { q: &mut outer.v }; set(&mut i, &s, &y);
+|let mut c: *mut Node = &mut head; while c.next != NULL { c = c.next; } c.v = &y;
+|let mut c: *mut Node = &mut head; if y > 1 { c = c.next; } c.v = &y;
+|let mut c: *mut Node = &mut head; if y > 1 { c = c.next; } put(c, &y);
+fn set(o: *mut *u8, v: *u8) { *o = v; }|let mut c: *mut Node = &mut head; if y > 1 { c = c.next; } set(&mut c.v, &y);
+fn new(l: *mut Node, a: *mut Arena) { l.v = arena_new<u8>(a); }|new(&mut outer, &mut a);
+fn new(l: *mut Node, a: *mut Arena) { l.v = arena_new<u8>(a); }|new(head.next, &mut a);
+fn new(l: *mut Node, a: *mut Arena) { l.next.v = arena_new<u8>(a); }|new(&mut head, &mut a);
+fn new(l: *mut Node, a: *mut Arena) { let mut c: *mut Node = l; while c.next != NULL { c = c.next; } c.v = arena_new<u8>(a); }|new(&mut head, &mut a);
+fn new(l: *mut Node) { let mut b: Arena = arena_init(4096); fill(l, &mut b); arena_deinit(&mut b); } fn fill(l: *mut Node, a: *mut Arena) { l.v = arena_new<u8>(a); }|new(&mut outer);
+fn new(l: *mut Node) { let mut b: Arena = arena_init(4096); let p: *mut u8 = arena_new<u8>(&mut b); put(l, p); arena_deinit(&mut b); }|new(&mut outer);
+fn new(l: *mut Node) { let mut b: Arena = arena_init(4096); let p: *mut u8 = arena_new<u8>(&mut b); put(l.next, p); arena_deinit(&mut b); }|new(&mut head);
+|let p: *mut u8 = arena_new<u8>(&mut a); let mut c: *mut Node = &mut head; if y > 1 { c = c.next; } c.v = p;
+|let p: *mut u8 = arena_new<u8>(&mut a); let mut c: *mut Node = &mut head; if y > 1 { c = c.next; } put(c, p);
+WAYS
+echo "  [PASS] $n programs rejected"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
 echo "=== The address of a parameter dies with the call, whatever its type (#217) ==="
 WORK="$(mktemp -d)"
 TOTAL=$((TOTAL + 1))

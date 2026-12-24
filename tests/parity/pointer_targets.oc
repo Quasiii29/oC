@@ -1,0 +1,68 @@
+// Pointers that may lead to one of several variables, where all of them live long enough, and copies of
+// pointer parameters without a written type.
+import "std/mem.oc";
+struct Node { v: *u8, next: *mut Node }
+struct S { n: u8, v: *u8, k: [4]u8 }
+fn keep(b: *mut S, v: *u8) { let c: *mut S = b; c.v = v; }
+fn set(o: *mut *u8, v: *u8) { let w = o; let r = v; *w = r; }
+// w is a number, a bool and a pointer that is only read, and then the one that is written through.
+fn names(o: *mut *u8, v: *u8) {
+    if *v > 1 { let w = *v + 1; print(w); }
+    if *v > 1 { let w = *v > 9; print(w); }
+    if *v > 1 { let w = &o; print(***w); }
+    if *v > 1 { let w: *mut *u8 = o; *w = v; }
+    if *v > 1 { let w = o; *w = v; }
+}
+fn slot(b: *mut S) -> *mut *u8 { return &mut b.v; }
+fn into(b: *mut S, v: *u8) { let w = slot(b); *w = v; }
+fn fill(l: *mut Node, a: *mut Arena) { let p: *mut u8 = arena_new<u8>(a); *p = 42; l.v = p; }
+fn main() {
+    let d: u8 = 1;
+    let y: u8 = 5;
+    let mut s: S = S { n: 2, v: &d, k: [1, 2, 3, 4] };
+    keep(&mut s, &y);
+    print(*s.v);                    // 5
+    into(&mut s, &s.k[2]);
+    print(*s.v);                    // 3
+    names(&mut s.v, &y);            // 6 false 3
+    print(*s.v);                    // 5
+    if s.n == 2 {
+        let x: u8 = 7;
+        let mut tail: Node = Node { v: &d, next: (0).as(*mut Node) };
+        let mut head: Node = Node { v: &d, next: &mut tail };
+        let mut c: *mut Node = &mut head;
+        while c.next != (0).as(*mut Node) { c = c.next; }
+        c.v = &x;
+        print(*tail.v);             // 7
+        set(&mut head.v, &x);
+        print(*head.v);             // 7
+        let mut a: Arena = arena_init(4096);
+        fill(&mut head, &mut a);
+        print(*head.v);             // 42
+        arena_deinit(&mut a);
+    }
+    print(d);                       // 1
+    later();
+}
+// g is a number: nothing that is stored through a pointer is in it, whatever the pointer may lead to.
+struct B { v: *u8 }
+fn copy(o: *mut B, from: *B) { *o = *from; }
+fn place(b: *mut B) -> *mut *u8 { return &mut b.v; }
+fn later() {
+    let g: u8 = 1;
+    let y: u8 = 5;
+    let mut b: B = B { v: &g };
+    let mut c: B = B { v: (0).as(*u8) };
+    let from: B = B { v: &y };
+    copy(&mut c, &from);
+    let to: *mut *u8 = place(&mut b);
+    *to = c.v;
+    if g == 1 {
+        let x: u8 = 9;
+        let mut inner: B = B { v: &g };
+        let at: *mut *u8 = place(&mut inner);
+        *at = &x;
+        print(*inner.v);            // 9
+    }
+    print(*b.v);                    // 5
+}

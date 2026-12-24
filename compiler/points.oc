@@ -26,16 +26,17 @@ pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -
     let mut n: usize = 0;
     let mut n_types: usize = 0;
     if on { n = v_cnt * words; n_types = v_cnt; }
-    let p: Points = Points { fx: fx, rows: arena_slice<u64>(ws, n), entry: arena_slice<u64>(ws, n * cfg.block_count), types: arena_slice<string>(ws, n_types), v_cnt: v_cnt, words: words, on: on };
+    let types: []string = arena_slice<string>(ws, n_types);
+    let p: Points = Points { fx: fx, rows: arena_slice<u64>(ws, n), entry: arena_slice<u64>(ws, n * cfg.block_count), types: types, v_cnt: v_cnt, words: words, on: on };
     let mut i: usize = 0;
-    while i < n_types { p.types[i] = ""; i = i + 1; }
+    while i < n_types { types[i] = ""; i = i + 1; }
     let mut oi: usize = 0;
     while on && oi < cfg.op_count {
         let op: CfgOp = cfg.ops[oi];
         if op.kind == CFG_OP_STMT && op.node != (0).as(*mut AstNode) && op.node.tag == NODE_LET && op.lo.as(usize) < v_cnt {
             let at: usize = op.lo.as(usize);
-            if p.types[at].len == 0 { p.types[at] = op.node.resolved_type; }
-            else if !str_eq(p.types[at], op.node.resolved_type) { p.types[at] = "?"; }
+            if types[at].len == 0 { types[at] = op.node.resolved_type; }
+            else if !str_eq(types[at], op.node.resolved_type) { types[at] = "?"; }
         }
         oi = oi + 1;
     }
@@ -45,7 +46,7 @@ pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -
     i = 0;
     while on && prm != (0).as(*mut AstNode) && i < v_cnt {
         if pt_may_point(prm.type_name) { p.entry[i * words + (i >> 6)] = (1).as(u64) << (i & 63).as(u64); }
-        p.types[i] = "?"; // whatever the caller's memory leads to
+        types[i] = "?"; // whatever the caller's memory leads to
         prm = prm.next;
         i = i + 1;
     }
@@ -255,11 +256,12 @@ pub fn pt_assign(p: *mut Points, slot: usize, t: string, rhs: *mut AstNode) {
     }
 }
 
-// Pointers stored somewhere in the variables of `to` stay possible until these are overwritten.
+// Pointers stored somewhere in the variables of `to` stay possible until these are overwritten. (One that
+// holds only numbers is in `to` because too much is.)
 pub fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
     let mut i: usize = 0;
     while p.on && i < p.v_cnt {
-        if pt_has(to, i) {
+        if pt_has(to, i) && !fx_is_plain(p.fx, p.types[i]) {
             let mut w: usize = 0;
             while w < p.words {
                 p.rows[i * p.words + w] = p.rows[i * p.words + w] | ptrs[w];

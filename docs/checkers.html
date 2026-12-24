@@ -181,7 +181,7 @@ fn main() {
         <ul>
           <li><strong>Flow-insensitive.</strong> A store counts even if the condition guarding it is never true at run time: <code>if c { p = &amp;x; }</code> into an outer <code>p</code> is rejected whatever <code>c</code> is, and a callee that stores only under a condition is treated as storing.</li>
           <li><strong>A store in a loop body</strong> into an outer target is rejected even when the loop exits before the target is used.</li>
-          <li><strong>Stores through a pointer read out of memory.</strong> A callee that stores an argument through a pointer it loads from a parameter (<code>h.b.v = v</code>, a holder of a holder) may put it anywhere, so passing it any stack reference is rejected ("may store it through a pointer that outlives it"), whatever the lifetimes.</li>
+          <li><strong>Stores through a pointer read out of memory.</strong> A callee that stores an argument through a pointer it loads from a parameter (<code>h.b.v = v</code>, a holder of a holder) may put it anywhere, so passing it any stack reference is rejected ("may store it through a pointer that outlives it"), whatever the lifetimes. That includes a callee that walks a list (<code>while c.next != null { c = c.next; } c.v = v;</code>). Within one function, a pointer read from a field (<code>c = l.next; c.v = &amp;x;</code>) counts as leading anywhere, too.</li>
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
@@ -386,6 +386,7 @@ fn main() {
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
+          <li>Memory of a function's own arena that a callee stores behind more than one pointer from a parameter (<code>l.next.next = x;</code> in the callee, called with <code>l</code> and <code>x</code>), when the function then frees the arena. Behind one pointer, or stored by the function itself, it is an error.</li>
           <li>An arena reached through a pointer field (for example the arena behind a <code>StrBuf</code>) when a helper stores its memory through an out parameter: the caller cannot name that arena.</li>
           <li>Memory freed or reused by C code (<code>extern fn</code>), and pointers built from integers that never were arena addresses.</li>
         </ul>

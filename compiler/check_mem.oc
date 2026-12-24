@@ -44,6 +44,9 @@ struct MemWork {
     has_reuse: bool,
 }
 
+// In MemWork.inv_arena, added to an arena that was freed and whose block has ended.
+let MEM_ENDED: i32 = 1073741824;
+
 struct MemCtx {
     fx: *mut FnEffects,
     program: *mut AstNode,
@@ -61,6 +64,9 @@ struct MemCtx {
     check: bool,
     emit: bool,
     has_error: bool,
+    late: *mut AstNode, // the first use of late_var after late_arena was freed and its block ended
+    late_var: string,
+    late_arena: string,
 }
 
 struct MemPlace {
@@ -803,7 +809,7 @@ fn mem_ref_kind(ctx: *MemCtx, t: string) -> u16 {
     if str_eq(to, "Arena") { return 2; }
     let mut i: usize = 0;
     while i < 12 && to.len > 0 {
-        if ctx.fx.held[i].len == 0 { ctx.fx.held[i] = to; }
+        if ctx.fx.held[i].len == 0 { ctx.fx.held[i] = lasting_name(to); }
         if str_eq(ctx.fx.held[i], to) { return (16).as(u16) << i.as(u16); }
         i = i + 1;
     }
@@ -1067,10 +1073,53 @@ fn mem_set_holds_arenas(ctx: *MemCtx, st: *mut MemWork, set: *[8]u64, arenas: *[
     let mut i: usize = 0;
     while i < ctx.v_cnt {
         if set[i >> 6] == 0 { i = (i | 63) + 1; continue; }
-        // (an arena is not stale because a struct in it is)
-        if pt_has(set, i) && !str_eq(mem_slot_type(ctx, st, i), "Arena") { mem_row_or_arr(st.arenas, i, arenas, ctx.words); }
+        // (an arena is not stale because a struct in it is, and numbers point nowhere)
+        let t: string = mem_slot_type(ctx, st, i);
+        if pt_has(set, i) && !str_eq(t, "Arena") && !fx_is_plain(ctx.fx, t) { mem_row_or_arr(st.arenas, i, arenas, ctx.words); }
         i = i + 1;
     }
+}
+
+// Memory of `arenas` is stored in a `mem` ("": not known) that is, or is part of, one of the variables
+// in `set`: reports one that outlives its arena.
+fn mem_check_arenas_outlive(ctx: *mut MemCtx, st: *MemWork, set: *[8]u64, mem: string, arenas: *[8]u64, at: *mut AstNode) -> bool {
+    if !ctx.check || !mem_arr_nonempty(arenas, ctx.words) { return true; }
+    let mut a: usize = 0;
+    while a < ctx.v_cnt {
+        if arenas[a >> 6] == 0 { a = (a | 63) + 1; continue; }
+        let mut t: usize = 0;
+        while pt_has(arenas, a) && mem_slot_local(ctx, st, a) && t < ctx.v_cnt {
+            if set[t >> 6] == 0 { t = (t | 63) + 1; continue; }
+            let tt: string = mem_slot_type(ctx, st, t);
+            if pt_has(set, t) && mem_ends_after(ctx, st, t, a) && !str_eq(tt, "Arena") && fx_is_part(ctx.fx, tt, mem, !mem_slot_local(ctx, st, t)) {
+                if ctx.emit {
+                    print_src_loc(ctx.srcmap, at.tok);
+                    print_err_cross_arena(mem_slot_name(ctx, st, a), mem_slot_name(ctx, st, t));
+                }
+                ctx.has_error = true;
+                return false;
+            }
+            t = t + 1;
+        }
+        a = a + 1;
+    }
+    return true;
+}
+
+// Whether variable t (for a pointer parameter: what it points to) lives longer than local variable x.
+fn mem_ends_after(ctx: *MemCtx, st: *MemWork, t: usize, x: usize) -> bool {
+    return !mem_slot_local(ctx, st, t) || mem_slot_depth(ctx, st, t) < mem_slot_depth(ctx, st, x);
+}
+
+// Whether one of the variables in set that a `mem` ("": not known) is in, or part of, lives longer than x.
+fn mem_any_ends_after(ctx: *MemCtx, st: *MemWork, set: *[8]u64, mem: string, x: usize) -> bool {
+    let mut t: usize = 0;
+    while t < ctx.v_cnt {
+        if set[t >> 6] == 0 { t = (t | 63) + 1; continue; }
+        if pt_has(set, t) && mem_ends_after(ctx, st, t, x) && fx_is_part(ctx.fx, mem_slot_type(ctx, st, t), mem, !mem_slot_local(ctx, st, t)) { return true; }
+        t = t + 1;
+    }
+    return false;
 }
 
 // Adds the variables whose memory the value of expr leads to, through any number of pointers.
@@ -1089,9 +1138,8 @@ fn mem_written(ctx: *MemCtx, st: *MemWork, f: usize, n: usize, arg: *mut AstNode
     while i < ctx.v_cnt {
         if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
         if pt_has(&led, i) {
-            let mut t: string = mem_slot_type(ctx, st, i);
-            if !mem_slot_local(ctx, st, i) { t = strip_ptr_type(t); } // a parameter: what the caller passed
-            if fx_writes_in(ctx.fx, f, n, t) { pt_add(set, i.as(i32)); }
+            // (for a parameter, all that the caller's pointer leads to)
+            if fx_writes_in(ctx.fx, f, n, mem_slot_type(ctx, st, i), !mem_slot_local(ctx, st, i)) { pt_add(set, i.as(i32)); }
         }
         i = i + 1;
     }
@@ -1308,7 +1356,14 @@ fn mem_call_stores(ctx: *MemCtx, st: *MemWork, fn_name: string, ti: usize, src: 
 
 // Reports a use of variable i, at `at`, that holds memory of an arena reset or freed since.
 fn mem_check_fresh(ctx: *mut MemCtx, st: *mut MemWork, i: usize, at: *mut AstNode) -> bool {
-    if st.inv_arena[i] > 0 {
+    if st.inv_arena[i] > MEM_ENDED {
+        // Reported last (see check_mem_cfg_in): an error in the arena's block says more, and is found later.
+        if ctx.check && ctx.late == (0).as(*mut AstNode) {
+            ctx.late = at;
+            ctx.late_var = mem_slot_name(ctx, st, i);
+            ctx.late_arena = mem_decl_name(ctx, st.inv_arena[i] - MEM_ENDED);
+        }
+    } else if st.inv_arena[i] > 0 {
         if ctx.emit {
             print_src_loc(ctx.srcmap, at.tok);
             print_err_uaf_reset(mem_slot_name(ctx, st, i), mem_decl_name(ctx, st.inv_arena[i]));
@@ -1362,16 +1417,22 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             let mut to: [8]u64 = [0];
             pt_of(&st.points, out_arg, &mut to);
             pt_add(&mut to, mem_root_slot(out_arg));
+            let mem: string = strip_ptr_type(mem_expr_type(ctx, st, out_arg));
             let mut src: *mut AstNode = expr.left;
             let mut j: u32 = 0;
             while src != (0).as(*mut AstNode) && j < 16 {
                 let mut b: [8]u64 = [0];
                 if src != out_arg && ((outs >> j) & 1) != 0 {
                     mem_expr_arena_borrow(ctx, st, src, &mut b);
+                    // (Not for table[i], nor if the callee stores what it reads there: that need not be in the arena.)
+                    if src.tag == NODE_IDENT && ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
                     mem_set_holds_arenas(ctx, st, &to, &b);
                 }
                 if (((allocs | deep) >> j) & 1) != 0 {
                     mem_arena_arg_slots(ctx, st, src, &mut b);
+                    // (Only what it stores in what out_arg points to. For memory further away, a guess by
+                    // its type, the use after the arena's end is the error.)
+                    if ((allocs >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
                     if ((deep >> j) & 1) != 0 { mem_written(ctx, st, fx_lookup(ctx.fx, fn_name).as(usize), oi, out_arg, &mut to); }
                     mem_set_holds_arenas(ctx, st, &to, &b);
                 }
@@ -1484,6 +1545,8 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             if call_has_def { stores = fx_param_outs(ctx.fx, fn_name, ti) != 0; }
             let tgt_depth: i64 = mem_store_target_depth(ctx, st, tgt_arg);
             if stores && tgt_depth >= -1 {
+                let mut to: [8]u64 = [0]; // all that the pointer may point to
+                pt_of(&st.points, tgt_arg, &mut to);
                 let mut src: *mut AstNode = expr.left;
                 let mut si: u32 = 0;
                 while src != (0).as(*mut AstNode) {
@@ -1493,7 +1556,7 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                         let mut origin_name: string = "";
                         if origin_s >= 0 && origin_s.as(usize) < ctx.v_cnt {
                             origin_name = mem_slot_name(ctx, st, origin_s.as(usize));
-                            escapes = tgt_depth == -1 || mem_slot_depth(ctx, st, origin_s.as(usize)).as(i64) > tgt_depth;
+                            escapes = tgt_depth == -1 || mem_slot_depth(ctx, st, origin_s.as(usize)).as(i64) > tgt_depth || mem_any_ends_after(ctx, st, &to, strip_ptr_type(mem_expr_type(ctx, st, tgt_arg)), origin_s.as(usize));
                         } else if is_mut_ref && tgt_slot >= 0 && tgt_slot.as(usize) < ctx.v_cnt {
                             let mut s_slot: i32 = mem_ident_slot(src);
                             if src.tag == NODE_ADDRESS_OF { s_slot = mem_ident_slot(src.left); }
@@ -1677,6 +1740,8 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
         let hi: usize = op.hi.as(usize);
         pt_scope_exit(&mut st.points, s, hi);
         while s < hi && s < ctx.v_cnt {
+            let ended: i32 = mem_decl_of(ctx, st, s).as(i32) + MEM_ENDED;
+            let freed: bool = mem_bit_get(st.deinit, 0, s, ctx.words);
             st.inv_arena[s] = 0;
             st.inv_var[s] = 0;
             st.srk[s] = 0;
@@ -1693,6 +1758,8 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             let mut r: usize = 0;
             while r < ctx.v_cnt {
                 let off: usize = r * ctx.words + tw;
+                // a variable outside the block holds memory of an arena that was freed in it
+                if freed && (st.arenas[off] & ~mask) != 0 && st.inv_arena[r] == 0 { st.inv_arena[r] = ended; }
                 st.arenas[off] = st.arenas[off] & mask;
                 st.vars[off] = st.vars[off] & mask;
                 st.arena_ref[off] = st.arena_ref[off] & mask;
@@ -1894,7 +1961,9 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     let held: i32 = mem_contains_stack_ref(ctx, st, n.right);
                     if held >= 0 && held.as(usize) < ctx.v_cnt {
                         let pd: i64 = mem_place_mem_depth(ctx, st, n.left);
-                        if ctx.check && (pd == -1 || mem_slot_depth(ctx, st, held.as(usize)).as(i64) > pd) {
+                        let mut to: [8]u64 = [0]; // all that the pointer may point to
+                        pt_storage(&st.points, n.left, &mut to);
+                        if ctx.check && (pd == -1 || mem_slot_depth(ctx, st, held.as(usize)).as(i64) > pd || mem_any_ends_after(ctx, st, &to, mem_expr_type(ctx, st, n.left), held.as(usize))) {
                             if ctx.emit {
                                 print_src_loc(ctx.srcmap, n.tok);
                                 print("error: borrowed pointer escapes enclosing scope");
@@ -1975,6 +2044,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 pt_storage(&st.points, n.left, &mut to);
                 if pt_may_point(mem_expr_type(ctx, st, n.right)) { pt_of(&st.points, n.right, &mut stored); }
                 pt_store(&mut st.points, &to, &stored);
+                if !mem_check_arenas_outlive(ctx, st, &to, mem_expr_type(ctx, st, n.left), &rhs_arenas, n) { return false; }
                 mem_set_holds_arenas(ctx, st, &to, &rhs_arenas);
             } else if tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
                 let li: usize = tgt_s.as(usize);
@@ -2365,7 +2435,7 @@ fn check_mem_cfg_in(
                     name: op1.node.tok.slice,
                     type_name: op1.node.resolved_type,
                     depth: op1.hi,
-                    is_local: true,
+                    is_local: true
                 };
                 if static_decl[slot] != 0 { has_reuse = true; }
                 static_decl[slot] = decl_n.as(u32);
@@ -2467,6 +2537,9 @@ fn check_mem_cfg_in(
         check: false,
         emit: false,
         has_error: false,
+        late: (0).as(*mut AstNode),
+        late_var: "",
+        late_arena: "",
     };
 
     // Phase 1: monotonic fixed-point iteration over dirty reachable blocks. A fact crosses one
@@ -2531,7 +2604,13 @@ fn check_mem_cfg_in(
         }
         b2 = b2 + 1;
     }
-
+    if ctx.late != (0).as(*mut AstNode) {
+        if emit {
+            print_src_loc(m, ctx.late.tok);
+            print_err_uaf_deinit(ctx.late_var, ctx.late_arena);
+        }
+        return false;
+    }
     return !ctx.has_error;
 }
 
