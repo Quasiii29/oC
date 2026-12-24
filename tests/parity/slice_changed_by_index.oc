@@ -1,0 +1,31 @@
+// x[i] and x[a..b] use the slice x as it is before i, a or b is computed. If the index called a
+// function that replaced x, its old pointer was used with its new length: an index past the end.
+struct T { cur: []i32, big: []i32, small: []i32 }
+fn grow(t: *mut T, r: usize) -> usize { t.cur = t.big; return r; }
+fn shrink(t: *mut T, r: i32) -> i32 { t.cur = t.small; return r; }
+fn set(p: *mut []i32, q: *[]i32, r: usize) -> usize { *p = *q; return r; }
+fn find(xs: []i32, v: i32) -> usize { for i in 0..xs.len { if xs[i] == v { return i; } } return xs.len; }
+fn read(t: *mut T) -> i32 { return t.cur[grow(t, 0)]; }
+fn write(t: *mut T) { t.cur[grow(t, 0)] = 7; }
+fn rest(t: *mut T) -> usize { let r = t.cur[grow(t, 0)..]; return r.len; }
+fn known(xs: []i32) -> bool { return xs.len > 2 && xs[find(xs, 12)] == 12; }
+fn main() {
+    let mut a: [1]i32 = [1];
+    let mut b: [6]i32 = [10, 11, 12, 13, 14, 15];
+    let mut t: T = T { cur: a[..], big: b[..], small: a[..] };
+    print(read(&mut t));                 // 1
+    print(t.cur.len);                    // 6
+    t.cur = t.small;
+    write(&mut t);
+    print(a[0]);                         // 7
+    t.cur = t.small;
+    print(rest(&mut t));                 // 1
+    t.cur = t.big;
+    print(t.cur[5] + shrink(&mut t, 1)); // 16
+    t.cur[0] = shrink(&mut t, 8);        // the right side goes first
+    print(a[0]);                         // 8
+    print(known(b[..]));                 // true
+    let mut s: []i32 = a[..];
+    let u: []i32 = b[..];
+    print(s[set(&mut s, &u, 5)]);        // panics
+}
