@@ -6,9 +6,10 @@ tables, most of the time through helpers. The model runs the statements on objec
 
 Ground truth, from the model (docs/checkers.html, arena lifetimes):
   ESCAPE  at the end, something that the caller can reach is memory of the freed arena;
-  SAFE    nothing is. If something was in between, the checker may reject the program all the same.
-The checker knows types, not single objects: it may take a pointer that was read from the arena's memory for
-one into it if such a pointer was stored there -> false-positive-own-arena (conservative).
+  SAFE    nothing is. If something was in between, or memory of the other arena leads to it, the checker
+          may reject the program all the same.
+The checker does not tell the elements of an arena's memory apart. Once a pointer into the arena was
+stored there, one that is read there may be it -> false-positive-own-arena (conservative).
 """
 
 import random
@@ -77,6 +78,9 @@ MAIN = '''fn main() {
 '''
 
 
+FIELDS = ("next", "first", "deep", "name", "n", "r", "s")
+
+
 class Obj:
     def __init__(self, own, **fields):
         self.own = own
@@ -99,7 +103,9 @@ class Model:
         self.root = Obj(False, first=n1, name=("one", False), deep=r2)
         self.env = {"r": self.root, "src": n1, "t": [n1] * 3, "ts": [("t", False)] * 2}
         self.caller = [n1, n2, n3, self.root, r2, r3]
-        self.out, self.was_out = [], False
+        self.other = []             # what is taken from the other arena
+        self.kept = []              # the objects and tables in the function's arena, and its structs
+        self.out, self.was_out, self.mixed = [], False, False
 
     def get(self, e):
         k = e[0]
@@ -108,19 +114,20 @@ class Model:
                 raise Bad
             return self.env[e[1]]
         if k == "new":
-            return Obj(e[1] == "&mut a", v=e[2], next=None)
+            return self.made(Obj(e[1] == "&mut a", v=e[2], next=None))
         if k == "pair":
             own = e[1] == "&mut a"
-            return Obj(own, v=e[2], next=Obj(own, v=e[2] + 1, next=None))
+            self.mixed = self.mixed or own
+            return self.made(Obj(own, v=e[2], next=self.made(Obj(own, v=e[2] + 1, next=None))))
         if k == "reg":
-            return Obj(True, first=self.get(e[1]), name=("own", False), deep=self.get(e[2]))
+            return self.made(Obj(True, first=self.get(e[1]), name=("own", False), deep=self.get(e[2])))
         if k == "tab":
             return self.env["t"][e[1]]
         if k == "stab":
             return self.env["ts"][e[1]]
         if k == "id":
             return self.get(e[1])
-        if k in ("next", "first", "deep", "name", "n", "r", "s"):
+        if k in FIELDS:
             x = getattr(self.need(e[1]), k, Bad)
             if x is Bad:
                 raise Bad
@@ -134,6 +141,10 @@ class Model:
             return (s[1:], own)
         raise Bad
 
+    def made(self, x):
+        (self.kept if x.own else self.other).append(x)
+        return x
+
     def need(self, e):
         x = self.get(e)
         if x is None:
@@ -145,9 +156,12 @@ class Model:
         if k in ("let", "set"):
             if (k == "set") != (act[1] in self.env):
                 raise Bad
-            self.env[act[1]] = self.get(act[2])
+            old, new = self.env.get(act[1]), self.get(act[2])
+            if k == "set" and act[3]:  # through a pointer: the checker keeps the old value as well
+                self.mixed = self.mixed or any(x is not None and x.own for x in (old, new))
+            self.env[act[1]] = new
         elif k == "box":
-            self.env[act[1]] = Obj(True, n=self.get(act[2]), r=self.need(act[3]), s=self.get(act[4]))
+            self.env[act[1]] = self.made(Obj(True, n=self.get(act[2]), r=self.need(act[3]), s=self.get(act[4])))
         elif k == "field":
             setattr(self.need(act[1]), act[2], self.get(act[3]))
         elif k == "fill":
@@ -158,10 +172,15 @@ class Model:
             self.env["ts"][act[1]] = self.get(act[2])
         elif k == "show":
             self.out.append(str(self.need(act[1]).v))
-        self.was_out = self.was_out or self.escaped()
+        self.was_out = self.was_out or self.escaped(self.caller + self.other)
+        held = [getattr(x, f) for x in self.kept for f in FIELDS if hasattr(x, f)] + self.env["t"] + self.env["ts"]
+        # A string in a struct is not followed: if the function has one of its own, it may be that.
+        if any(isinstance(x, tuple) and x[1] for x in self.env.values()):
+            self.mixed = self.mixed or any(v[0] == "b" for v in self.env)
+        self.mixed = self.mixed or any(x[1] if isinstance(x, tuple) else x is not None and x.own for x in held)
 
-    def escaped(self):
-        todo, seen = list(self.caller), set()
+    def escaped(self, start):
+        todo, seen = list(start), set()
         while todo:
             x = todo.pop()
             if x is None or id(x) in seen:
@@ -201,7 +220,7 @@ def text(e):
         return "fz_id(%s)" % text(e[1])
     if k in ("next", "first", "deep") and (e[2] or e[1][0] != "var"):
         return "fz_%s(%s)" % (k, text(e[1]))
-    if k in ("next", "first", "deep", "name", "n", "r", "s"):
+    if k in FIELDS:
         return "%s.%s" % (text(e[1]), k)
     if k == "text":
         return '"%s"' % e[1]
@@ -336,6 +355,10 @@ class Gen:
         deep = ("deep", r, False)
         b = rng.choice(self.names("b")) if self.names("b") else None
         i = rng.randrange(3)
+        if r[0] == "var" and rng.random() < 0.3:
+            s = self.string()
+            return rng.choice([("field", r, "first", n, "%s.first = %s;" % (R, N)), ("field", deep, "first", n, "%s.deep.first = %s;" % (R, N)),
+                               ("field", r, "name", s, "%s.name = %s;" % (R, text(s))), ("field", ("var", "src"), "next", n, "src.next = %s;" % N)])
         ways = [("field", r, "first", n, "fz_put1(%s, %s);" % (R, N)), ("field", deep, "first", n, "fz_put2(%s, %s);" % (R, N)),
                 ("field", deep, "first", n, "fz_putc(%s, %s);" % (R, N)), ("field", r, "first", ("next", n, False), "fz_putn(%s, %s);" % (R, N)),
                 ("field", r, "first", ("tab", i), "fz_putt(%s, t, %d);" % (R, i))]
@@ -370,11 +393,12 @@ def replay(acts):
 
 
 def label(acts):
-    """(SAFE, ESCAPE or INVALID, whether something was out in between, what the program prints)."""
+    """(SAFE, ESCAPE or INVALID, whether something was out in between, whether the arena's memory held
+    pointers into the arena, what the program prints)."""
     m = replay(acts)
     if m is None:
-        return INVALID, False, []
-    return (ESCAPE if m.escaped() else SAFE), m.was_out, m.out + m.walk()
+        return INVALID, False, False, []
+    return (ESCAPE if m.escaped(m.caller) else SAFE), m.was_out, m.mixed, m.out + m.walk()
 
 
 def render(acts):
