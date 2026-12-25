@@ -414,14 +414,16 @@ def taint_job(args):
 
 def stored_verdict(acts, work):
     """(category or None, details, label, compile_ok)."""
-    lab, was_out, want = stored.label(acts)
+    lab, was_out, mixed, want = stored.label(acts)
     src = stored.render(acts)
     path = os.path.join(work, "st")
     ok, msg = build(src, path, "native")
     if lab == stored.INVALID or (not ok and not any(w in msg for w in LIFETIME_WORDS)):
         return "gen-error", first_error(msg), lab, ok
     if not ok:
-        return ("false-positive-own-arena" if lab == stored.SAFE and not was_out else None), first_error(msg), lab, ok
+        if lab == stored.SAFE and not was_out:
+            return ("false-positive-own-arena" if mixed else "false-positive"), first_error(msg), lab, ok
+        return None, "", lab, ok
     if lab == stored.ESCAPE:
         rc, out, err = execute(path)
         return "hole", "accepted; running it: exit %s, printed %r" % (rc, out[:200]), lab, ok
