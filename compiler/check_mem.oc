@@ -37,6 +37,7 @@ struct MemWork {
     arenas: []u64,       // V * W words: arena slots each var borrows from
     vars: []u64,         // V * W words: var slots each var borrows from
     points: Points,      // what each variable, or a pointer in it, may point to
+    own: Points,         // the same with the memory of arenas, in a function that has one
     arena_ref: []u64,    // V * W words: arena-owning local slots referenced by struct/slice
     decl_id: []u32,      // V entries (only when has_reuse): live decl_id per slot
     v_cnt: usize,
@@ -49,6 +50,14 @@ let MEM_ENDED: i32 = 1073741824;
 
 struct MemCtx {
     fx: *mut FnEffects,
+    has_own: bool, // it has an arena
+    params: usize, // the variables 0 .. params are its parameters
+    // The types of the memory of this function's arenas (sets as in fx.linked): to which it has a pointer,
+    // and to which a pointer was stored in memory.
+    direct: [4]u64,
+    linked: [4]u64,
+    taken: [8]u64, // the variables whose address is taken: they are memory too
+    grew: bool, // one of them did
     program: *mut AstNode,
     decls: DeclIndex,
     srcmap: *SourceMap,
@@ -488,6 +497,7 @@ fn mem_expr_arena_borrow_or(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, out:
             if rs >= 0 && rs.as(usize) < ctx.v_cnt {
                 mem_arr_or_row(out, st.arenas, rs.as(usize), ctx.words);
             }
+            if rs < 0 { cur = cur.left; continue; } // make(a).n
             return;
         }
         if cur.tag == NODE_ADDRESS_OF || cur.tag == NODE_SLICE { // an address in the place, or in the array there
@@ -1106,6 +1116,266 @@ fn mem_check_arenas_outlive(ctx: *mut MemCtx, st: *MemWork, set: *[8]u64, mem: s
     return true;
 }
 
+fn mem_is_address_of_var(ctx: *MemCtx, st: *MemWork, ptr: *mut AstNode) -> bool {
+    let mut e: *mut AstNode = ptr;
+    while e.tag == NODE_CAST { e = e.left; }
+    return e.tag == NODE_ADDRESS_OF && mem_analyze_place(ctx, st, e.left).via_ptr == (0).as(*mut AstNode);
+}
+
+// Adds the parameters whose memory (the caller's) ptr may point into.
+fn mem_target_params(ctx: *MemCtx, st: *MemWork, ptr: *mut AstNode, set: *mut [8]u64) {
+    if !ctx.has_own || mem_is_address_of_var(ctx, st, ptr) { return; }
+    let mem: string = strip_ptr_type(mem_expr_type(ctx, st, ptr));
+    let mut to: [8]u64 = [0];
+    pt_of(&st.own, ptr, &mut to);
+    let mut i: usize = 0;
+    while i < ctx.params && i < ctx.v_cnt {
+        if pt_has(&to, i) && fx_is_part(ctx.fx, mem_slot_type(ctx, st, i), mem, true) { pt_add(set, i.as(i32)); }
+        i = i + 1;
+    }
+}
+
+// The arenas whose memory a pointer leads into; none for the address of a variable.
+fn mem_target_arenas(ctx: *MemCtx, st: *MemWork, ptr: *mut AstNode, out: *mut [8]u64) {
+    if !ctx.has_own || mem_is_address_of_var(ctx, st, ptr) { return; }
+    let mut e: *mut AstNode = ptr;
+    while e.tag == NODE_CAST { e = e.left; }
+    let mut b: [8]u64 = [0];
+    mem_expr_arena_borrow(ctx, st, e, &mut b);
+    let mut w: usize = 0;
+    while w < ctx.words { out[w] = out[w] | b[w]; w = w + 1; }
+}
+
+// Whether a pointer can be stored in the memory that a parameter of type t leads to: not behind a
+// `string`, `**u8` or `*mut i64`.
+fn mem_takes_pointers(ctx: *MemCtx, t: string) -> bool {
+    let mut to: string = t;
+    while starts_with(to, "*") || starts_with(to, "&") {
+        let mutable: bool = starts_with(to, "*mut ") || starts_with(to, "&mut ");
+        to = strip_ptr_type(to);
+        if mutable && !fx_is_plain(ctx.fx, to) { return true; }
+    }
+    return !str_eq(to, "string") && !fx_is_plain(ctx.fx, to);
+}
+
+// Memory of `arenas` is stored in the variables in `set`, or in memory of the arenas in `into`: reports a
+// parameter among them, since the caller does not know of the arena, and an arena that lives longer.
+// (With another variable, the use after the arena's end is the error.)
+fn mem_check_arenas_stay(ctx: *mut MemCtx, st: *MemWork, set: *[8]u64, into: *[8]u64, arenas: *[8]u64, at: *mut AstNode) -> bool {
+    let mut a: usize = 0;
+    while ctx.check && ctx.has_own && a < ctx.v_cnt {
+        if arenas[a >> 6] == 0 { a = (a | 63) + 1; continue; }
+        let mut t: usize = 0;
+        while pt_has(arenas, a) && mem_slot_local(ctx, st, a) && t < ctx.v_cnt {
+            let to_param: bool = pt_has(set, t) && t < ctx.params && mem_takes_pointers(ctx, mem_slot_type(ctx, st, t));
+            if to_param || (pt_has(into, t) && mem_ends_after(ctx, st, t, a)) {
+                if ctx.emit {
+                    print_src_loc(ctx.srcmap, at.tok);
+                    print_err_cross_arena(mem_slot_name(ctx, st, a), mem_slot_name(ctx, st, t));
+                }
+                ctx.has_error = true;
+                return false;
+            }
+            t = t + 1;
+        }
+        a = a + 1;
+    }
+    return true;
+}
+
+fn mem_holds_own(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> bool {
+    let mut b: [8]u64 = [0];
+    mem_expr_arena_borrow(ctx, st, e, &mut b);
+    return mem_has_own(ctx, st, &b);
+}
+
+// Whether an arena of this function is in set.
+fn mem_has_own(ctx: *MemCtx, st: *MemWork, set: *[8]u64) -> bool {
+    let mut i: usize = 0;
+    while i < ctx.v_cnt {
+        if pt_has(set, i) && mem_slot_local(ctx, st, i) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Whether the value v itself, not something it leads to, may point into memory of an arena of this
+// function. What is read from memory does only if such a pointer was stored there.
+fn mem_is_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
+    let mut e: *mut AstNode = v;
+    while e != (0).as(*mut AstNode) && e.tag == NODE_CAST { e = e.left; }
+    if e == (0).as(*mut AstNode) || !mem_holds_own(ctx, st, e) { return false; }
+    let t: string = mem_expr_type(ctx, st, e);
+    if v.tag == NODE_CAST && is_scalar_value_type(t) { return true; } // an address made a number before
+    let mut base: *mut AstNode = e;
+    while (base.tag == NODE_FIELD_ACCESS || base.tag == NODE_INDEX) && !mem_place_goes_through(ctx, st, base) { base = base.left; }
+    if base != e && base.tag == NODE_CALL { return mem_is_own(ctx, st, base); }
+    if e.tag == NODE_IDENT || e.tag == NODE_INDEX || e.tag == NODE_DEREF || (e.tag == NODE_FIELD_ACCESS && !str_eq(e.tok.slice, "buffer")) {
+        let mut types: [4]u64 = ctx.linked;
+        if e.tag == NODE_IDENT || mem_analyze_place(ctx, st, e).via_ptr == (0).as(*mut AstNode) { // in a variable
+            let mut w: usize = 0;
+            while w < 4 { types[w] = types[w] | ctx.direct[w]; w = w + 1; }
+        }
+        if !mem_points_to_own(ctx, st, e) { mem_only_strings(ctx, &mut types); }
+        return fx_points_to_any(ctx.fx, &types, t);
+    }
+    if e.tag == NODE_ADDRESS_OF || e.tag == NODE_SLICE {
+        let via: *mut AstNode = mem_analyze_place(ctx, st, e.left).via_ptr;
+        if via != (0).as(*mut AstNode) { return mem_is_own(ctx, st, via); }
+        return e.tag == NODE_SLICE && !pt_is_array(mem_expr_type(ctx, st, e.left)) && mem_is_own(ctx, st, e.left);
+    }
+    if e.tag == NODE_CALL {
+        let mut from: [8]u64 = [0];
+        if mem_arena_source_or(ctx, st, e, &mut from) && mem_has_own(ctx, st, &from) { return true; }
+        let mut a: *mut AstNode = e.left;
+        let mut k: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if fx_param_views_addr(ctx.fx, e.tok.slice, k) && mem_is_own(ctx, st, a) { return true; }
+            a = a.next;
+            k = k + 1;
+        }
+        return fx_points_to_any(ctx.fx, &ctx.linked, t);
+    }
+    if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
+        let mut a: *mut AstNode = e.left;
+        while a != (0).as(*mut AstNode) {
+            let mut x: *mut AstNode = a;
+            if e.tag == NODE_STRUCT_INIT { x = a.left; }
+            if mem_is_own(ctx, st, x) { return true; }
+            a = a.next;
+        }
+        return false;
+    }
+    return true;
+}
+
+// Leaves only the types that a string points to: points.oc does not follow strings read from memory, so
+// what it says about a value does not count for them.
+fn mem_only_strings(ctx: *MemCtx, types: *mut [4]u64) {
+    let mut bytes: [4]u64 = [0];
+    fx_add_pointees(ctx.fx, &mut bytes, "string");
+    let mut w: usize = 0;
+    while w < 4 { types[w] = types[w] & bytes[w]; w = w + 1; }
+}
+
+// Whether value v itself points into an arena's memory, according to points.oc.
+fn mem_points_to_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
+    let mut to: [8]u64 = [0];
+    pt_of(&st.own, v, &mut to);
+    let mut w: usize = 0;
+    while w < 8 { if (to[w] & st.own.arena[w]) != 0 { return true; } w = w + 1; }
+    return false;
+}
+
+// Whether a pointer into an arena's memory can be read from memory that v leads to.
+fn mem_reads_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
+    let mut led: [8]u64 = [0];
+    pt_of(&st.own, v, &mut led);
+    pt_close(&st.own, &mut led);
+    let mut read: [8]u64 = [0];
+    pt_add_rows(&st.own, &mut read, &led);
+    let mut w: usize = 0;
+    while w < 8 { if (read[w] & st.own.arena[w]) != 0 { return true; } w = w + 1; }
+    return false;
+}
+
+// Whether v leads to a variable that holds memory of an arena of this function.
+fn mem_leads_to_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
+    let mut led: [8]u64 = [0];
+    pt_of(&st.own, v, &mut led);
+    pt_close(&st.own, &mut led);
+    let mut held: [8]u64 = [0];
+    let mut i: usize = 0;
+    while i < ctx.v_cnt {
+        if pt_has(&led, i) { mem_arr_or_row(&mut held, st.arenas, i, ctx.words); }
+        i = i + 1;
+    }
+    return mem_has_own(ctx, st, &held);
+}
+
+fn mem_note_types(ctx: *mut MemCtx, set: *mut [4]u64, more: *[4]u64) {
+    let mut w: usize = 0;
+    while w < 4 {
+        if (more[w] & ~set[w]) != 0 { set[w] = set[w] | more[w]; ctx.grew = true; }
+        w = w + 1;
+    }
+}
+
+// Value v goes to variable `slot`, or to memory if that is -1.
+fn mem_note_own(ctx: *mut MemCtx, st: *MemWork, v: *mut AstNode, slot: i32) {
+    if !ctx.has_own || v == (0).as(*mut AstNode) || !mem_is_own(ctx, st, v) { return; }
+    let stored: bool = slot < 0 || pt_has(&ctx.taken, slot.as(usize));
+    let mut set: [4]u64 = [0];
+    if v.tag == NODE_STRUCT_INIT || v.tag == NODE_ARRAY_INIT {
+        let mut a: *mut AstNode = v.left;
+        while a != (0).as(*mut AstNode) {
+            if v.tag == NODE_STRUCT_INIT { mem_note_own(ctx, st, a.left, slot); } else { mem_note_own(ctx, st, a, slot); }
+            a = a.next;
+        }
+        return;
+    }
+    if v.tag == NODE_CAST || v.tag == NODE_CALL { fx_add_pointees(ctx.fx, &mut set, mem_expr_type(ctx, st, v)); }
+    else {
+        let mut known: [4]u64 = ctx.direct;
+        let mut w: usize = 0;
+        while w < 4 { known[w] = known[w] | ctx.linked[w]; w = w + 1; }
+        fx_add_known_pointees(ctx.fx, &mut set, mem_expr_type(ctx, st, v), &known);
+    }
+    if stored { mem_note_types(ctx, &mut ctx.linked, &set); } else { mem_note_types(ctx, &mut ctx.direct, &set); }
+}
+
+// The address of a variable, or a slice of an array, is taken: what is in it is in memory now.
+fn mem_note_taken(ctx: *mut MemCtx, st: *MemWork, place: *mut AstNode) {
+    if !ctx.has_own { return; }
+    let s: i32 = mem_root_slot(place);
+    if s < 0 || s.as(usize) >= ctx.v_cnt { return; }
+    let holds: bool = mem_row_nonempty(st.arenas, s.as(usize), ctx.words);
+    if (pt_has(&ctx.taken, s.as(usize)) && !holds) || mem_analyze_place(ctx, st, place).via_ptr != (0).as(*mut AstNode) { return; }
+    if !pt_has(&ctx.taken, s.as(usize)) { pt_add(&mut ctx.taken, s); ctx.grew = true; }
+    if !holds { return; }
+    let mut set: [4]u64 = [0];
+    fx_add_known_pointees(ctx.fx, &mut set, mem_slot_type(ctx, st, s.as(usize)), &ctx.direct);
+    mem_note_types(ctx, &mut ctx.linked, &set);
+}
+
+// What function fn_name stores of this function's arenas: memory it takes from them, and pointers it gets.
+fn mem_note_call(ctx: *mut MemCtx, st: *MemWork, call: *mut AstNode) {
+    if !ctx.has_own { return; }
+    let f: i32 = fx_lookup(ctx.fx, call.tok.slice);
+    let mut a: *mut AstNode = call.left;
+    let mut k: usize = 0;
+    while f >= 0 && a != (0).as(*mut AstNode) && k < 16 {
+        let mut set: [4]u64 = [0];
+        fx_add_linked(ctx.fx, &mut set, f, k);
+        if (set[0] | set[1] | set[2] | set[3]) != 0 && fx_has_arena(ctx.fx, mem_expr_type(ctx, st, a)) {
+            let mut arenas: [8]u64 = [0];
+            mem_arena_arg_slots(ctx, st, a, &mut arenas);
+            if mem_has_own(ctx, st, &arenas) { mem_note_types(ctx, &mut ctx.linked, &set); }
+        }
+        if fx_stores_arg(ctx.fx, f, k) { mem_note_own(ctx, st, a, -1); }
+        a = a.next;
+        k = k + 1;
+    }
+}
+
+// The same as mem_check_arenas_stay for argument src: the callee stores it (itself), or something it reads
+// there, of the types in list `key` of fx.kept.
+fn mem_check_stored(ctx: *mut MemCtx, st: *MemWork, src: *mut AstNode, itself: bool, key: usize, set: *[8]u64, into: *[8]u64, at: *mut AstNode) -> bool {
+    if !ctx.check || !ctx.has_own { return true; }
+    let mut own: [8]u64 = [0];
+    mem_expr_arena_borrow(ctx, st, src, &mut own);
+    if !mem_has_own(ctx, st, &own) { return true; }
+    let is_own: bool = mem_is_own(ctx, st, src);
+    if !(is_own && itself) {
+        // (The caller's memory leads to no arena of this function: storing a pointer there is an error.)
+        if !is_own && !mem_leads_to_own(ctx, st, src) { return true; }
+        let mut linked: [4]u64 = ctx.linked;
+        if !mem_reads_own(ctx, st, src) { mem_only_strings(ctx, &mut linked); }
+        if !fx_list_points_to_any(ctx.fx, &linked, key) { return true; }
+    }
+    return mem_check_arenas_stay(ctx, st, set, into, &own, at);
+}
+
 // Whether variable t (for a pointer parameter: what it points to) lives longer than local variable x.
 fn mem_ends_after(ctx: *MemCtx, st: *MemWork, t: usize, x: usize) -> bool {
     return !mem_slot_local(ctx, st, t) || mem_slot_depth(ctx, st, t) < mem_slot_depth(ctx, st, x);
@@ -1131,15 +1401,17 @@ fn mem_reached(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, set: *mut [8]u64)
 
 // Adds the variables that function f (slot) may write to through its argument number n, arg, beyond what
 // that points to.
-fn mem_written(ctx: *MemCtx, st: *MemWork, f: usize, n: usize, arg: *mut AstNode, set: *mut [8]u64) {
+fn mem_written(ctx: *MemCtx, st: *MemWork, p: *Points, f: usize, n: usize, arg: *mut AstNode, set: *mut [8]u64) {
     let mut led: [8]u64 = [0];
-    mem_reached(ctx, st, arg, &mut led);
+    if !p.on || !pt_may_point(mem_expr_type(ctx, st, arg)) { return; }
+    pt_of(p, arg, &mut led);
+    pt_close(p, &mut led);
     let mut i: usize = 0;
     while i < ctx.v_cnt {
         if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
         if pt_has(&led, i) {
             // (for a parameter, all that the caller's pointer leads to)
-            if fx_writes_in(ctx.fx, f, n, mem_slot_type(ctx, st, i), !mem_slot_local(ctx, st, i)) { pt_add(set, i.as(i32)); }
+            if fx_writes_in(ctx.fx, f, n, mem_slot_type(ctx, st, i), i < ctx.params) { pt_add(set, i.as(i32)); }
         }
         i = i + 1;
     }
@@ -1407,6 +1679,8 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
     // 1. What the callee stores through a pointer argument is in the variables behind it: views of other
     // arguments (split_once(line, "=", &mut kv)), and memory it allocates (put(&mut slot, &mut a)).
     pt_call(&mut st.points, expr);
+    pt_calls(&mut st.own, expr);
+    mem_note_call(ctx, st, expr);
     let mut out_arg: *mut AstNode = expr.left;
     let mut oi: usize = 0;
     while out_arg != (0).as(*mut AstNode) {
@@ -1418,6 +1692,11 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             pt_of(&st.points, out_arg, &mut to);
             pt_add(&mut to, mem_root_slot(out_arg));
             let mem: string = strip_ptr_type(mem_expr_type(ctx, st, out_arg));
+            let mut into: [8]u64 = [0];
+            mem_target_arenas(ctx, st, out_arg, &mut into);
+            let mut far: [8]u64 = [0];
+            mem_target_params(ctx, st, out_arg, &mut far);
+            let cs: usize = fx_lookup(ctx.fx, fn_name).as(usize);
             let mut src: *mut AstNode = expr.left;
             let mut j: u32 = 0;
             while src != (0).as(*mut AstNode) && j < 16 {
@@ -1426,14 +1705,24 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                     mem_expr_arena_borrow(ctx, st, src, &mut b);
                     // (Not for table[i], nor if the callee stores what it reads there: that need not be in the arena.)
                     if src.tag == NODE_IDENT && ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
+                    if !mem_check_stored(ctx, st, src, ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0, (ctx.fx.cap + cs) * 16 + oi, &far, &into, expr) { return false; }
                     mem_set_holds_arenas(ctx, st, &to, &b);
                 }
+                if src == out_arg && ((outs >> j) & 1) != 0 && !mem_check_stored(ctx, st, src, false, (ctx.fx.cap + cs) * 16 + oi, &far, &into, expr) { return false; }
                 if (((allocs | deep) >> j) & 1) != 0 {
                     mem_arena_arg_slots(ctx, st, src, &mut b);
-                    // (Only what it stores in what out_arg points to. For memory further away, a guess by
-                    // its type, the use after the arena's end is the error.)
                     if ((allocs >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
-                    if ((deep >> j) & 1) != 0 { mem_written(ctx, st, fx_lookup(ctx.fx, fn_name).as(usize), oi, out_arg, &mut to); }
+                    if ((deep >> j) & 1) != 0 {
+                        mem_written(ctx, st, &st.points, cs, oi, out_arg, &mut to);
+                        mem_written(ctx, st, &st.own, cs, oi, out_arg, &mut far);
+                    }
+                    let mut there: [8]u64 = [0];
+                    let mut pi: usize = 0;
+                    while ctx.has_own && ctx.check && pi < ctx.params {
+                        if pt_has(&far, pi) && fx_may_link_into(ctx.fx, fn_name, j.as(usize), mem_slot_type(ctx, st, pi)) { pt_add(&mut there, pi.as(i32)); }
+                        pi = pi + 1;
+                    }
+                    if !mem_check_arenas_stay(ctx, st, &there, &into, &b, expr) { return false; }
                     mem_set_holds_arenas(ctx, st, &to, &b);
                 }
                 src = src.next;
@@ -1455,16 +1744,21 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             let kinds: u16 = mem_held_kinds(ctx, st, kept);
             let held: bool = mem_contains_stack_ref(ctx, st, kept) >= 0 && !mem_is_stack_address(ctx, st, kept) && mem_kept_holds(ctx, key, kinds);
             let mut to: [8]u64 = [0];
+            let mut far: [8]u64 = [0];
+            let mut into: [8]u64 = [0];
             let mut a: *mut AstNode = expr.left;
             let mut ai: u32 = 0;
             while a != (0).as(*mut AstNode) {
                 if ((ctx.fx.kept_to[key] >> ai) & 1) != 0 {
+                    if a != kept { mem_target_arenas(ctx, st, a, &mut into); }
                     if a != kept && pt_may_point(mem_expr_type(ctx, st, a)) { pt_add(&mut to, mem_root_slot(a)); }
-                    mem_written(ctx, st, slot.as(usize), ai.as(usize), a, &mut to);
+                    mem_written(ctx, st, &st.points, slot.as(usize), ai.as(usize), a, &mut to);
+                    mem_written(ctx, st, &st.own, slot.as(usize), ai.as(usize), a, &mut far);
                 }
                 a = a.next;
                 ai = ai + 1;
             }
+            if !mem_check_stored(ctx, st, kept, ((ctx.fx.esc_addr[slot.as(usize)] >> ki.as(u32)) & 1) != 0, key, &far, &into, expr) { return false; }
             mem_set_holds_arenas(ctx, st, &to, &b);
             if held { mem_set_holds_stack(ctx, st, &to, kinds); }
         }
@@ -1692,6 +1986,7 @@ fn mem_check_expr(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             if !mem_check_set_fresh(ctx, st, &from, expr) { return false; }
         }
     }
+    if expr.tag == NODE_ADDRESS_OF || (expr.tag == NODE_SLICE && pt_is_array(mem_expr_type(ctx, st, expr.left))) { mem_note_taken(ctx, st, expr.left); }
     if expr.tag == NODE_UNARY || expr.tag == NODE_DEREF || expr.tag == NODE_CAST || expr.tag == NODE_ADDRESS_OF || expr.tag == NODE_FIELD_ACCESS {
         return mem_check_expr(ctx, st, expr.left);
     }
@@ -1739,6 +2034,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
         let mut s: usize = op.lo.as(usize);
         let hi: usize = op.hi.as(usize);
         pt_scope_exit(&mut st.points, s, hi);
+        pt_scope_exit(&mut st.own, s, hi);
         while s < hi && s < ctx.v_cnt {
             let ended: i32 = mem_decl_of(ctx, st, s).as(i32) + MEM_ENDED;
             let freed: bool = mem_bit_get(st.deinit, 0, s, ctx.words);
@@ -1896,6 +2192,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 }
             }
 
+            mem_note_own(ctx, st, n.left, slot.as(i32));
             let let_deref: bool = pts && mem_pointee_holds_stack(ctx, st, n.left);
             let mut new_aref: [8]u64 = [0];
             mem_expr_arena_ref(ctx, st, n.left, &mut new_aref);
@@ -1920,6 +2217,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             st.srk[slot] = new_srk;
             st.mmd[slot] = new_mmd;
             pt_assign(&mut st.points, slot, inferred_type, n.left);
+            pt_assign(&mut st.own, slot, inferred_type, n.left);
             return true;
         }
         if n.tag == NODE_ASSIGN {
@@ -1927,6 +2225,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 if !mem_check_expr(ctx, st, n.right) { return false; }
             }
             let is_direct: bool = n.left != (0).as(*mut AstNode) && n.left.tag == NODE_IDENT;
+            if is_direct { mem_note_own(ctx, st, n.right, mem_ident_slot(n.left)); } else { mem_note_own(ctx, st, n.right, -1); }
             if !is_direct {
                 if mem_stack_place_type(ctx, st, n.left).len > 0 {
                     let mut place: *mut AstNode = n.left;
@@ -2044,6 +2343,13 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 pt_storage(&st.points, n.left, &mut to);
                 if pt_may_point(mem_expr_type(ctx, st, n.right)) { pt_of(&st.points, n.right, &mut stored); }
                 pt_store(&mut st.points, &to, &stored);
+                if st.own.on && pt_may_point(mem_expr_type(ctx, st, n.right)) {
+                    let mut own_to: [8]u64 = [0];
+                    let mut own_stored: [8]u64 = [0];
+                    pt_storage(&st.own, n.left, &mut own_to);
+                    pt_of(&st.own, n.right, &mut own_stored);
+                    pt_store(&mut st.own, &own_to, &own_stored);
+                }
                 if !mem_check_arenas_outlive(ctx, st, &to, mem_expr_type(ctx, st, n.left), &rhs_arenas, n) { return false; }
                 mem_set_holds_arenas(ctx, st, &to, &rhs_arenas);
             } else if tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
@@ -2081,6 +2387,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 mem_row_copy_arr(st.arena_ref, li, &new_aref, ctx.words);
                 st.mmd[li] = new_mmd;
                 pt_assign(&mut st.points, li, mem_slot_type(ctx, st, li), n.right);
+                pt_assign(&mut st.own, li, mem_slot_type(ctx, st, li), n.right);
                 mem_bit_clr(st.pts_stack, 0, li, ctx.words);
                 st.srk[li] = 0;
                 if rhs_deref { mem_bit_set(st.deref_stack, 0, li, ctx.words); } else { mem_bit_clr(st.deref_stack, 0, li, ctx.words); }
@@ -2195,6 +2502,7 @@ fn mem_load_block(
         i = i + 1;
     }
     pt_load(&mut work.points, bb);
+    pt_load(&mut work.own, bb);
     let rlen: usize = v_cnt * words;
     let rb: usize = bb * rlen;
     let mut k: usize = 0;
@@ -2256,11 +2564,13 @@ fn mem_join_edge(
             k = k + 1;
         }
         let _ = pt_join(&work.points, u);
+        let _ = pt_join(&work.own, u);
         has_in[u] = true;
         dirty[u] = true;
         return true;
     }
     let mut changed: bool = pt_join(&work.points, u);
+    if pt_join(&work.own, u) { changed = true; }
     let mut w: usize = 0;
     while w < words {
         let nd: u64 = in_deinit[wb + w] | work.deinit[w];
@@ -2500,6 +2810,12 @@ fn check_mem_cfg_in(
     has_in[0] = true;
     dirty[0] = true;
 
+    let mut has_own: bool = false;
+    let mut di: usize = 1;
+    while di < decl_n && !has_own {
+        has_own = decl_meta[di].is_local && fx_is_arena(fx, decl_meta[di].type_name);
+        di = di + 1;
+    }
     let mut work: MemWork = MemWork {
         deinit: arena_slice<u64>(ws, words),
         pts_stack: arena_slice<u64>(ws, words),
@@ -2511,7 +2827,8 @@ fn check_mem_cfg_in(
         arenas: arena_slice<u64>(ws, rlen),
         vars: arena_slice<u64>(ws, rlen),
         arena_ref: arena_slice<u64>(ws, rlen),
-        points: pt_init(fx, f, cfg, ws),
+        points: pt_init(fx, f, cfg, ws, true, false),
+        own: pt_init(fx, f, cfg, ws, has_own, true),
         decl_id: arena_slice<u32>(ws, decl_w_len),
         v_cnt: v_cnt,
         words: words,
@@ -2522,6 +2839,12 @@ fn check_mem_cfg_in(
     while hi < 12 { fx.held[hi] = ""; hi = hi + 1; }
     let mut ctx: MemCtx = MemCtx {
         fx: fx,
+        has_own: has_own,
+        params: cfg.param_count,
+        direct: [0],
+        linked: [0],
+        taken: [0],
+        grew: false,
         program: program,
         decls: decls,
         srcmap: m,
@@ -2582,6 +2905,12 @@ fn check_mem_cfg_in(
                 }
             }
             b = b + 1;
+        }
+        if ctx.grew && !again { // another round for the types: the states are final, but one type may lead to others
+            ctx.grew = false;
+            again = true;
+            b = 0;
+            while b < n { dirty[b] = true; b = b + 1; }
         }
     }
 
@@ -2646,7 +2975,7 @@ pub fn check_mem_cfg(
     let rlen: usize = v_cnt * words;
     let mut row_bytes: usize = 24;
     let mut limit: usize = 268435456;
-    if pt_needed(f) { row_bytes = 32; limit = 357913941; } // the same functions fit as without `points`
+    if pt_needed(f) { row_bytes = 40; limit = 447392426; } // the same functions fit as without `points`
     let need: usize = decl_cap * 64
         + (v_cnt + op_decl_len) * 4
         + n * 2

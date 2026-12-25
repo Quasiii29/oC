@@ -58,6 +58,12 @@ pub struct FnEffects {
     // kept[(cap * 3 + f) * 16 + m] the types of the memory further behind it. `all` selects them.
     writes: []u32,
     all: bool,
+    // The types of the memory of the arena behind parameter n to which f, or a function it calls, stores a
+    // pointer in memory: bit i of the four words linked[(f * 16 + n) * 4 ..] for ty_name[i], bit 0 for any.
+    linked: []u64,
+    ty_name: [256]string,
+    ty_count: usize,
+    from_arena: [4]u64, // the types of the memory that cur_fn gets from the arena being summarized
     et_name: []string,
     et_next: []u32,
     et_count: usize,
@@ -793,6 +799,158 @@ pub fn fx_stores_pointer_into(fx: *mut FnEffects, fn_name: string, m: usize, mem
     return false;
 }
 
+fn fx_add_type_bit(fx: *mut FnEffects, set: *mut [4]u64, t: string) {
+    let mut i: usize = 1;
+    while i < fx.ty_count && !str_eq(fx.ty_name[i], t) { i = i + 1; }
+    if t.len == 0 || i >= 256 { i = 0; }
+    if i > 0 && i == fx.ty_count { fx.ty_name[i] = lasting_name(t); fx.ty_count = i + 1; }
+    set[i >> 6] = set[i >> 6] | ((1).as(u64) << (i & 63).as(u64));
+}
+
+// Adds the types of the memory that a value of type t itself points to.
+pub fn fx_add_pointees(fx: *mut FnEffects, set: *mut [4]u64, t: string) {
+    if t.len == 0 { fx_add_type_bit(fx, set, ""); return; } // not known
+    if is_scalar_value_type(t) || is_float_type_name(t) || str_eq(t, "Arena") { return; }
+    if str_eq(t, "string") { fx_add_type_bit(fx, set, "u8"); return; }
+    if starts_with(t, "*") || starts_with(t, "&") { fx_add_type_bit(fx, set, strip_ptr_type(t)); return; }
+    if starts_with(t, "[]") || starts_with(t, "__Slice__") { fx_add_type_bit(fx, set, fx_slice_elem(fx, t)); return; }
+    if starts_with(t, "[") { fx_add_pointees(fx, set, array_elem_type(t)); return; }
+    let d: *mut AstNode = find_decl(fx.decls, fx.program, t, NODE_STRUCT_DECL);
+    if d == (0).as(*mut AstNode) { return; }
+    let mut f: *mut AstNode = d.left;
+    while f != (0).as(*mut AstNode) {
+        fx_add_pointees(fx, set, f.type_name);
+        f = f.next;
+    }
+}
+
+// The same, but only types that are, or are part of, one in `known`.
+pub fn fx_add_known_pointees(fx: *mut FnEffects, set: *mut [4]u64, t: string, known: *[4]u64) {
+    let mut to: [4]u64 = [0];
+    fx_add_pointees(fx, &mut to, t);
+    let mut i: usize = 0;
+    while i < fx.ty_count {
+        let mut keep: bool = ((to[i >> 6] >> (i & 63).as(u64)) & 1) != 0;
+        if keep && i > 0 && (known[0] & 1) == 0 && ((known[i >> 6] >> (i & 63).as(u64)) & 1) == 0 {
+            keep = false;
+            let mut k: usize = 1;
+            while k < fx.ty_count && !keep {
+                keep = ((known[k >> 6] >> (k & 63).as(u64)) & 1) != 0 && fx_has_part(fx, fx.ty_name[k], fx.ty_name[i], false);
+                k = k + 1;
+            }
+        }
+        if keep { set[i >> 6] = set[i >> 6] | ((1).as(u64) << (i & 63).as(u64)); }
+        i = i + 1;
+    }
+}
+
+// Whether a value of type t itself can point into memory of one of the types in set.
+pub fn fx_points_to_any(fx: *mut FnEffects, set: *[4]u64, t: string) -> bool {
+    if (set[0] & 1) != 0 && fx_can_point(t) { return true; }
+    let mut i: usize = 1;
+    while i < fx.ty_count {
+        if ((set[i >> 6] >> (i & 63).as(u64)) & 1) != 0 && fx_points_into(fx, t, fx.ty_name[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// Whether what function fn_name stores of the arena behind its parameter number idx can be in memory that
+// a value of type t leads to.
+pub fn fx_may_link_into(fx: *mut FnEffects, fn_name: string, idx: usize, t: string) -> bool {
+    let mut set: [4]u64 = [0];
+    fx_add_linked(fx, &mut set, fx_lookup(fx, fn_name), idx);
+    if (set[0] & 1) != 0 { return true; }
+    let mut i: usize = 1;
+    while i < fx.ty_count {
+        if ((set[i >> 6] >> (i & 63).as(u64)) & 1) != 0 && fx_leads(fx, t, fx.ty_name[i]) { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
+// The same for a value of one of the types in list `key` of fx.kept.
+pub fn fx_list_points_to_any(fx: *mut FnEffects, set: *[4]u64, key: usize) -> bool {
+    if (set[0] | set[1] | set[2] | set[3]) == 0 { return false; }
+    let first: u32 = fx.kept[key];
+    if first == ET_ANY { return true; }
+    let mut k: usize = first.as(usize);
+    while k != 0 {
+        if fx_points_to_any(fx, set, fx.et_name[k]) { return true; }
+        k = fx.et_next[k].as(usize);
+    }
+    return false;
+}
+
+// Adds fx.linked of parameter idx of function f (slot, -1 if none).
+pub fn fx_add_linked(fx: *mut FnEffects, set: *mut [4]u64, f: i32, idx: usize) {
+    let mut w: usize = 0;
+    while f >= 0 && idx < 16 && w < 4 {
+        set[w] = set[w] | fx.linked[(f.as(usize) * 16 + idx) * 4 + w];
+        w = w + 1;
+    }
+}
+
+// Whether function f (slot) may store its argument number k itself in memory.
+pub fn fx_stores_arg(fx: *mut FnEffects, f: i32, k: usize) -> bool {
+    if f < 0 || k >= 16 { return false; }
+    let mut to: u32 = fx.esc_addr[f.as(usize)];
+    let mut m: usize = 0;
+    while m < 16 { to = to | fx.outs_addr[f.as(usize) * 16 + m]; m = m + 1; }
+    return ((to >> k.as(u32)) & 1) != 0;
+}
+
+// With fx.mem: sets fx.from_arena.
+fn fx_find_from_arena(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usize) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_CALL {
+            let f: i32 = fx_lookup(fx, cur.tok.slice);
+            let mut a: *mut AstNode = cur.left;
+            let mut k: usize = 0;
+            while f >= 0 && a != (0).as(*mut AstNode) && k < 16 {
+                let borrows: bool = fx.borrows[f.as(usize) * 16 + k] || (k == 0 && !fx.own[f.as(usize)] && str_eq(cur.tok.slice, "arena_alloc"));
+                if borrows && fx_is_arena_of(fx, a, list) { fx_add_pointees(fx, &mut fx.from_arena, fx_ret_type(fx, cur.tok.slice)); }
+                a = a.next;
+                k = k + 1;
+            }
+        }
+        if cur.tag == NODE_CAST && cur.left.tag != NODE_INT && is_ptr_type_name(cur.type_name) && fx_view_of(fx, cur.left, list, count) { fx_add_pointees(fx, &mut fx.from_arena, cur.type_name); }
+        if cur.tag == NODE_FIELD_ACCESS && str_eq(cur.tok.slice, "buffer") && fx_view_of(fx, cur, list, count) { fx_add_pointees(fx, &mut fx.from_arena, ""); }
+        fx_find_from_arena(fx, cur.left, list, count);
+        fx_find_from_arena(fx, cur.right, list, count);
+        cur = cur.next;
+    }
+}
+
+// With fx.mem: adds what the assignment or call n stores of the arena's memory to fx.linked.
+fn fx_find_links(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usize) {
+    let mut set: [4]u64 = [0];
+    let at: usize = fx.esc_key * 4;
+    let mut known: [4]u64 = fx.from_arena;
+    let mut w: usize = 0;
+    while w < 4 { known[w] = known[w] | fx.linked[at + w]; w = w + 1; }
+    if n.tag == NODE_ASSIGN && fx_view_of(fx, n.right, list, count) { fx_add_known_pointees(fx, &mut set, fx_load_type(fx, n.left), &known); }
+    if n.tag == NODE_CALL {
+        let f: i32 = fx_lookup(fx, n.tok.slice);
+        let mut a: *mut AstNode = n.left;
+        let mut k: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            let mut more: [4]u64 = [0];
+            fx_add_linked(fx, &mut more, f, k);
+            if (more[0] | more[1] | more[2] | more[3]) != 0 && fx_is_arena_of(fx, a, list) { fx_add_linked(fx, &mut set, f, k); }
+            if fx_stores_arg(fx, f, k) && fx_view_of(fx, a, list, count) { fx_add_known_pointees(fx, &mut set, fx_first_type(fx, a), &known); }
+            a = a.next;
+            k = k + 1;
+        }
+    }
+    w = 0;
+    while w < 4 {
+        if (set[w] & ~fx.linked[at + w]) != 0 { fx.linked[at + w] = fx.linked[at + w] | set[w]; fx.grew = true; }
+        w = w + 1;
+    }
+}
+
 // With fx.addr: whether a value of type t can hold the address list `list` is about, by its type.
 fn fx_may_hold(fx: *mut FnEffects, t: string, list: usize) -> bool {
     if is_scalar_value_type(t) || is_float_type_name(t) { return false; }
@@ -1257,6 +1415,7 @@ fn fx_find_escapes(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: usiz
         if cur.tag == NODE_RETURN {
             if fx_view_of(fx, cur.left, list, count) { *rets = true; }
         }
+        if fx.mem && ((cur.tag == NODE_ASSIGN && cur.left.tag != NODE_IDENT) || cur.tag == NODE_CALL) { fx_find_links(fx, cur, list, count); }
         if cur.tag == NODE_ASSIGN {
             if cur.left != (0).as(*mut AstNode) {
                 if cur.left.tag != NODE_IDENT {
@@ -1806,6 +1965,10 @@ pub fn fx_root_name(e: *mut AstNode) -> string {
     return "";
 }
 
+pub fn fx_is_struct(fx: *mut FnEffects, t: string) -> bool {
+    return !str_eq(t, "string") && !starts_with(t, "__Slice__") && find_decl(fx.decls, fx.program, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode);
+}
+
 // The views/outs summary (or, with fx.addr, views_addr/outs_addr) of f's parameter n.
 fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, param_type: string, ret_ptr: bool) -> bool {
     let mut changed: bool = false;
@@ -1819,6 +1982,10 @@ fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, 
     fx.esc_now = false;
     fx.esc_key = slot * 16 + n;
     fx.grew = false;
+    if fx.mem {
+        fx.from_arena = [0];
+        fx_find_from_arena(fx, f.right, list, count);
+    }
     fx_find_escapes(fx, f.right, list, count, f.left, &mut rets, &mut outs);
     if fx.grew { changed = true; }
     let bit: u32 = 1 << n.as(u32);
@@ -1847,7 +2014,8 @@ fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, 
     }
     let mut m: usize = 0;
     while m < 16 {
-        if outs[m] && m != n {
+        // (A struct passed by value may hold both: b.r.first = b.n.)
+        if outs[m] && (m != n || fx_is_struct(fx, param_type)) {
             let o: usize = slot * 16 + m;
             if fx.addr {
                 if (fx.outs_addr[o] & bit) == 0 { fx.outs_addr[o] = fx.outs_addr[o] | bit; changed = true; }
@@ -1867,6 +2035,19 @@ fn fx_param_name(f: *mut AstNode, n: usize) -> string {
         i = i + 1;
     }
     return "";
+}
+
+// Whether a value of type t is an arena or contains one. (Answers go where those of fx_leads do.)
+pub fn fx_is_arena(fx: *mut FnEffects, t: string) -> bool {
+    if t.len == 0 || is_scalar_value_type(t) || starts_with(t, "*") || str_eq(t, "string") { return false; }
+    let h: usize = fx_hash(t, 4096);
+    if fx.lc_val[h] != 0 && str_eq(fx.lc_t[h], t) && str_eq(fx.lc_mem[h], "= Arena") { return fx.lc_val[h] == 2; }
+    let r: bool = type_contains_arena(fx.decls, fx.program, t);
+    fx.lc_t[h] = lasting_name(t);
+    fx.lc_mem[h] = "= Arena";
+    fx.lc_val[h] = 1;
+    if r { fx.lc_val[h] = 2; }
+    return r;
 }
 
 // Whether a value of type t can lead to an arena to allocate from.

@@ -1287,9 +1287,9 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
         n_decls = n_decls + 1;
         cd = cd.next;
     }
-    // summaries (about 1200 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
+    // summaries (about 2000 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
     // rewound scratch region for per-function CFGs and dense dataflow bitsets (replaces 56 MiB VSnap).
-    let mut fx_arena: Arena = arena_init(16777216 + 2097152 + n_fns * 1536 + n_decls * 16);
+    let mut fx_arena: Arena = arena_init(16777216 + 2097152 + n_fns * 2048 + n_decls * 16);
     let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
     let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
     match fx_r {
@@ -1324,6 +1324,8 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.recasts = arena_slice<u32>(fa, n_fns);
     fx.kept = arena_slice<u32>(fa, n_fns * 64);
     fx.writes = arena_slice<u32>(fa, n_fns);
+    fx.linked = arena_slice<u64>(fa, n_fns * 64);
+    fx.ty_count = 1;
     fx.kept_to = arena_slice<u32>(fa, n_fns * 16);
     fx.et_name = arena_slice<string>(fa, n_fns * 32 + 128);
     fx.et_next = arena_slice<u32>(fa, n_fns * 32 + 128);
