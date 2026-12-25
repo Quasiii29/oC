@@ -383,7 +383,7 @@ fn main() {
           <li><strong>Holders are tracked as a whole.</strong> A local array or struct, or a pointer, that holds memory of several arenas is stale as soon as one of them is reset: reading any element is rejected, including one that belongs to an arena still alive (the fuzzer's known <code>false-positive-aggregate</code>). Writing a fresh pointer into it is allowed.</li>
           <li><strong>Conditions are not evaluated</strong> (rule A2): a use on a path that never runs is still rejected.</li>
           <li><strong>Stores through a pointer read out of memory.</strong> Arena memory stored through a pointer that is itself in a struct (<code>q.p.s = v</code>, or <code>let p = q.p; p.s = v</code>) may go anywhere, so it is rejected, also when <code>q.p</code> points to a local.</li>
-          <li><strong>What is read from an arena's memory</strong> is not told apart by element or field. If a function keeps pointers into its own arena and pointers of its caller in the same table, list or arena, one that is read there may be either, and a function that stores it in the caller's memory cannot be called with it (the fuzzer's known <code>false-positive-own-arena</code>).</li>
+          <li><strong>What is read from an arena's memory</strong> is not told apart by element or field. If a function keeps pointers into its own arena and pointers of its caller in the same table, list or arena, one that is read there may be either, so storing it in the caller's memory is rejected (the fuzzer's known <code>false-positive-own-arena</code>). The same goes for a string that is read from a struct, if the function has made a string in its arena.</li>
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>

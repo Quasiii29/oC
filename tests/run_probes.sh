@@ -1549,6 +1549,7 @@ fn mk2(r: *mut Reg, a: *mut Arena) { r.deep.first = arena_new<Node>(a); }
 fn name1(r: *mut Reg, s: string) { r.name = s; }
 fn name2(r: *mut Reg, s: string) { r.deep.name = s; }
 fn text(r: *mut Reg, t: Text) { r.name = t.s; }
+fn text_at(r: *mut Reg, t: *Text) { r.name = t.s; }
 fn finish(r: *mut Reg, b: *StrBuf) { r.name = strbuf_to_string(b); }
 fn id(n: *mut Node) -> *mut Node { return n; }
 fn link(x: *mut Node, y: *mut Node) { x.next = y; }
@@ -1594,6 +1595,9 @@ bad|r: *mut Reg|put<string>(&mut r.name, str_concat(&mut a, "x", "y"));
 bad|r: *mut Reg|name1(r, str_concat(&mut a, "hello ", r.name));
 bad|r: *mut Reg|let s: string = arena_copy(&mut a, " x"); name2(r, trim(s));
 bad|r: *mut Reg|let s: string = arena_copy(&mut a, " x"); name2(r, s[1..]);
+bad|r: *mut Reg|r.first = arena_new<Node>(&mut a);
+bad|r: *mut Reg|let l: *mut Node = build(&mut a); let n: *mut Node = l.next; r.first = n;
+bad|r: *mut Reg|let b: Text = Text { s: str_concat(&mut a, "x", "y")[1..] }; text_at(r, &b);
 bad|r: *mut Reg|let b: Text = Text { s: arena_copy(&mut a, "x") }; let c: Text = Text { s: b.s }; text(r, c);
 bad|r: *mut Reg|let b: Text = Text { s: arena_copy(&mut a, "x") }; let t: []string = arena_slice<string>(&mut a, 2); t[0] = b.s; name2(r, t[0]);
 bad|r: *mut Reg|let mut b: StrBuf = strbuf_init(&mut a, 8); strbuf_push_str(&mut b, "x"); finish(r, &b);
@@ -1609,6 +1613,8 @@ ok|r: *mut Reg, o: *mut Arena|two(r, arena_new<Node>(o)); mk2(r, o); name2(r, st
 ok|r: *mut Reg, o: *mut Arena|name1(r, arena_copy(o, str_concat(&mut a, "x", "y")));
 ok|r: *mut Reg|let t: []*mut Node = arena_slice<*mut Node>(&mut a, 2); t[0] = r.first; t[1] = r.first.next; link(t[0], t[1]); two(r, t[1]);
 ok|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); n.next = r.first; two(r, n.next);
+ok|r: *mut Reg|let t: []*mut Node = arena_slice<*mut Node>(&mut a, 2); t[0] = r.first; let n: *mut Node = t[0]; one(r, n); r.deep.first = t[0]; r.first = n;
+ok|r: *mut Reg|let t: []string = arena_slice<string>(&mut a, 2); t[0] = r.name; r.name = t[0]; name1(r, t[0]);
 ok|r: *mut Reg|let t: []string = arena_slice<string>(&mut a, 2); t[0] = r.name; print(str_concat(&mut a, "x", "y")); name2(r, t[0]);
 ok|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); let b: Box = Box { n: r.first, r: r }; two_box(r, &b); print(n.v);
 ok|r: *mut Reg|print(count(r, build(&mut a)));
