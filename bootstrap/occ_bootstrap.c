@@ -528,7 +528,7 @@ static const int8_t SK_MODULE__oc = 10;
 static const size_t SX_SCOPE__oc = 4096;
 static const size_t SX_NEST__oc = 4096;
 static const int32_t SX_FILE__oc = 1000000000;
-static const oc_string OC_VERSION__oc = (oc_string){ .ptr = (const uint8_t*)("1.2.3"), .len = sizeof("1.2.3") - 1 };
+static const oc_string OC_VERSION__oc = (oc_string){ .ptr = (const uint8_t*)("1.2.4"), .len = sizeof("1.2.4") - 1 };
 
 typedef struct Arena Arena;
 typedef struct MutBytes MutBytes;
