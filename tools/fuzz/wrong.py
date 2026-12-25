@@ -36,6 +36,8 @@ def generate(seed):
         form = rnd.choice(FORMS)
         if form in ("zz", ", zz") and re.search(r"\benum\s+\w+\s*\{[^}]*$", src[:at]):
             continue # one more variant
+        if form == ", zz" and re.search(r"\bfor\s+\w+\s*$", src[:at]):
+            continue # for index, value in: right if nothing uses it
         if form == "<zz>" and re.search(r"\b(fn|struct)\s+\w+\s*$", src[:at]):
             continue # generic, and right if nothing uses it
         if form == "as zz" and re.search(r'^import\s+"[^"]*"\s*\Z', src[:at], re.M):
