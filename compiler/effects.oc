@@ -1089,7 +1089,9 @@ fn fx_call_stores(fx: *mut FnEffects, f: usize, to: usize, arg: *mut AstNode, n:
     let loose: bool = ((fx.outs[f * 16 + to] >> n) & 1) != 0;
     if fx.mem && ((fx.out_allocs[f * 16 + to] >> n) & 1) != 0 && fx_is_arena_of(fx, arg, list) { return true; }
     if !fx.addr { return loose && fx_view_of(fx, arg, list, count); }
-    if loose && fx_to_holder(fx, arg, list, count) && fx_kept_may_hold(fx, (fx.cap + f) * 16 + to, list) { return true; }
+    // (What a callee moves within the memory of one pointer was judged when it was put there.)
+    let moves: bool = n.as(usize) == to && starts_with(fx_load_type(fx, arg), "*");
+    if loose && !moves && fx_to_holder(fx, arg, list, count) && fx_kept_may_hold(fx, (fx.cap + f) * 16 + to, list) { return true; }
     return ((fx.outs_addr[f * 16 + to] >> n) & 1) != 0 && fx_view_of(fx, arg, list, count);
 }
 
@@ -1213,6 +1215,23 @@ fn fx_alias_store(fx: *mut FnEffects, ptr: string, deep: bool, e: *mut AstNode) 
             fx.al_seen[i] = fx.al_gen;
             fx_alias_from(fx, fx.al_to[i], e);
             if deep { fx_alias_store(fx, fx.al_to[i], deep, e); }
+        }
+        i = i + 1;
+    }
+}
+
+// A callee moved pointers, as *p = (*p).next does: ptr, or what it points to (behind 1) or leads to (2),
+// may point to whatever it led to.
+fn fx_alias_move(fx: *mut FnEffects, ptr: string, behind: u8) {
+    let mut i: usize = 0;
+    while i < fx.al_count {
+        if str_eq(fx.al_ptr[i], ptr) {
+            if behind != 1 { fx_alias_copy(fx, ptr, fx.al_to[i]); }
+            if behind == 1 { fx_alias_move(fx, fx.al_to[i], 0); }
+            if behind == 2 && fx.al_seen[i] != fx.al_gen {
+                fx.al_seen[i] = fx.al_gen;
+                fx_alias_move(fx, fx.al_to[i], 2);
+            }
         }
         i = i + 1;
     }
@@ -1355,7 +1374,10 @@ fn fx_taint(fx: *mut FnEffects, n: *mut AstNode, list: usize, count: *mut usize)
                     let mut si: u32 = 0;
                     while to.len > 0 && sa != (0).as(*mut AstNode) {
                         let links: bool = fx.al_build && si < 16 && ((fx.outs[cf.as(usize) * 16 + ti] >> si) & 1) != 0;
-                        if links || (!fx.al_build && fx_call_stores(fx, cf.as(usize), ti, sa, si, list, *count)) {
+                        if links && sa == ta && !fx_is_struct(fx, fx_load_type(fx, ta)) {
+                            fx.al_gen = fx.al_gen + 1;
+                            fx_alias_move(fx, to, behind);
+                        } else if links || (!fx.al_build && fx_call_stores(fx, cf.as(usize), ti, sa, si, list, *count)) {
                             fx_taint_store(fx, to, behind, sa, list, count);
                         }
                         if fx.mem && si < 16 && ((fx.deep_allocs[cf.as(usize) * 16 + ti] >> si) & 1) != 0 && fx_is_arena_of(fx, sa, list) {
@@ -2014,8 +2036,8 @@ fn fx_param_summary(fx: *mut FnEffects, slot: usize, f: *mut AstNode, n: usize, 
     }
     let mut m: usize = 0;
     while m < 16 {
-        // (A struct passed by value may hold both: b.r.first = b.n.)
-        if outs[m] && (m != n || fx_is_struct(fx, param_type)) {
+        // (Also into its own memory: *p = (*p).next, or b.r.first = b.n of a struct passed by value.)
+        if outs[m] {
             let o: usize = slot * 16 + m;
             if fx.addr {
                 if (fx.outs_addr[o] & bit) == 0 { fx.outs_addr[o] = fx.outs_addr[o] | bit; changed = true; }
