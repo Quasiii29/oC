@@ -719,7 +719,7 @@ fn check_taint_cfg_in(
     let mut work: TaintWork = TaintWork {
         cmd: w_cmd,
         path: w_path,
-        pt: pt_init(fx, f, cfg, ws),
+        pt: pt_init(fx, f, cfg, ws, true, false),
         san: -1,
         v_cnt: v_cnt,
     };

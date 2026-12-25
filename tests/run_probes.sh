@@ -1524,6 +1524,102 @@ echo "  [PASS] $n programs, the 15 dangerous ones rejected"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 
+echo "=== A called function stores memory of an arena that its caller frees ==="
+WORK="$(mktemp -d)"
+TOTAL=$((TOTAL + 1))
+n=0
+bad=0
+HEAD='import "std/mem.oc";
+import "std/str.oc";
+struct Node { v: i64, next: *mut Node }
+struct Reg { first: *mut Node, name: string, deep: *mut Reg }
+struct Box { n: *mut Node, r: *mut Reg }
+struct Doc { a: Arena, root: *mut Node }
+struct Text { s: string }
+struct Work { r: *mut Reg, tmp: *mut Arena, names: []string }
+fn one(r: *mut Reg, n: *mut Node) { r.first = n; }
+fn two(r: *mut Reg, n: *mut Node) { r.deep.first = n; }
+fn walk(r: *mut Reg, n: *mut Node) { let mut c = r; while c.deep != (0).as(*mut Reg) { c = c.deep; } c.first = n; }
+fn two_next(r: *mut Reg, n: *mut Node) { r.deep.first = n.next; }
+fn two_box(r: *mut Reg, b: *Box) { r.deep.first = b.n; }
+fn box_self(b: Box) { b.r.first = b.n; }
+fn two_tab(r: *mut Reg, t: []*mut Node) { r.deep.first = t[0]; }
+fn mk1(r: *mut Reg, a: *mut Arena) { r.first = arena_new<Node>(a); }
+fn mk2(r: *mut Reg, a: *mut Arena) { r.deep.first = arena_new<Node>(a); }
+fn name1(r: *mut Reg, s: string) { r.name = s; }
+fn name2(r: *mut Reg, s: string) { r.deep.name = s; }
+fn text(r: *mut Reg, t: Text) { r.name = t.s; }
+fn finish(r: *mut Reg, b: *StrBuf) { r.name = strbuf_to_string(b); }
+fn id(n: *mut Node) -> *mut Node { return n; }
+fn link(x: *mut Node, y: *mut Node) { x.next = y; }
+fn build(a: *mut Arena) -> *mut Node { let x: *mut Node = arena_new<Node>(a); link(x, arena_new<Node>(a)); return x; }
+fn swap_in(o: *mut *mut Node, n: *mut Node) { *o = n; }
+fn put<T>(o: *mut T, v: T) { *o = v; }
+fn run(w: *mut Work) { w.names[0] = str_concat(w.tmp, "a", "b"); w.r.deep.name = "fixed"; }
+fn leak(w: *mut Work) { w.names[0] = str_concat(w.tmp, "a", "b"); w.r.deep.name = w.names[0]; }
+fn count(r: *mut Reg, n: *mut Node) -> i64 { return r.deep.first.v + n.v; }'
+while IFS='|' read -r want params body; do
+  n=$((n + 1))
+  printf '%s\nfn f(%s) {\n    let mut a: Arena = arena_init(4096);\n    %s\n    arena_deinit(&mut a);\n}\nfn main() { }\n' "$HEAD" "$params" "$body" > "$WORK/kept.oc"
+  got="$("$OCC" check "$WORK/kept.oc" 2>&1 || true)"
+  if [ "$want" = bad ]; then bad=$((bad + 1)); fi
+  if { [ "$want" = bad ] && ! grep -q "error: cross-arena escape: pointer borrowed from arena" <<<"$got"; } || { [ "$want" = ok ] && [ -n "$got" ]; }; then
+    echo "  [FAIL] ($params) $body: expected it to be $want, got: $got"
+    exit 1
+  fi
+done <<'WAYS'
+bad|r: *mut Reg|one(r, arena_new<Node>(&mut a));
+bad|r: *mut Reg|two(r, arena_new<Node>(&mut a));
+bad|r: *mut Reg|walk(r, arena_new<Node>(&mut a));
+bad|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); two(r, n);
+bad|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); one(r, id(n));
+bad|r: *mut Reg|let t: []Node = arena_slice<Node>(&mut a, 2); one(r, &mut t[1]);
+bad|r: *mut Reg|let t: []*mut Node = arena_slice<*mut Node>(&mut a, 2); t[0] = arena_new<Node>(&mut a); two(r, t[0]);
+bad|r: *mut Reg|let t: []*mut Node = arena_slice<*mut Node>(&mut a, 2); t[0] = arena_new<Node>(&mut a); two_tab(r, t);
+bad|r: *mut Reg|let t: [2]*mut Node = [arena_new<Node>(&mut a), r.first]; two_tab(r, t[..]);
+bad|r: *mut Reg|let l: *mut Node = build(&mut a); two(r, l.next);
+bad|r: *mut Reg|two_next(r, build(&mut a));
+bad|r: *mut Reg|let b: Box = Box { n: arena_new<Node>(&mut a), r: r }; two(r, b.n);
+bad|r: *mut Reg|let b: Box = Box { n: arena_new<Node>(&mut a), r: r }; two_box(r, &b);
+bad|r: *mut Reg|let mut b: Box = Box { n: r.first, r: r }; let p: *mut Box = &mut b; p.n = arena_new<Node>(&mut a); two_box(r, &b);
+bad|r: *mut Reg|box_self(Box { n: arena_new<Node>(&mut a), r: r });
+bad|r: *mut Reg|let mut q: *mut Node = r.first; swap_in(&mut q, arena_new<Node>(&mut a)); two(r, q);
+bad|r: *mut Reg|two(r, arena_try_new<Node>(&mut a) catch r.first);
+bad|r: *mut Reg|mk1(r, &mut a);
+bad|r: *mut Reg|mk2(r, &mut a);
+bad|r: *mut Reg|let p: *mut Arena = &mut a; mk2(r, p);
+bad|r: *mut Reg|one(r.deep, arena_new<Node>(&mut a));
+bad|r: *mut Reg|let mut l: Reg = Reg { first: r.first, name: "", deep: r }; two(&mut l, arena_new<Node>(&mut a));
+bad|r: *mut Reg|put<string>(&mut r.name, str_concat(&mut a, "x", "y"));
+bad|r: *mut Reg|name1(r, str_concat(&mut a, "hello ", r.name));
+bad|r: *mut Reg|let s: string = arena_copy(&mut a, " x"); name2(r, trim(s));
+bad|r: *mut Reg|let s: string = arena_copy(&mut a, " x"); name2(r, s[1..]);
+bad|r: *mut Reg|let b: Text = Text { s: arena_copy(&mut a, "x") }; let c: Text = Text { s: b.s }; text(r, c);
+bad|r: *mut Reg|let b: Text = Text { s: arena_copy(&mut a, "x") }; let t: []string = arena_slice<string>(&mut a, 2); t[0] = b.s; name2(r, t[0]);
+bad|r: *mut Reg|let mut b: StrBuf = strbuf_init(&mut a, 8); strbuf_push_str(&mut b, "x"); finish(r, &b);
+bad|r: *mut Reg|let mut w: Work = Work { r: r, tmp: &mut a, names: arena_slice<string>(&mut a, 2) }; leak(&mut w);
+bad|r: *mut Reg|let mut d: Doc = Doc { a: arena_init(64), root: r.first }; d.root = arena_new<Node>(&mut d.a); two(r, d.root); arena_deinit(&mut d.a);
+bad|r: *mut Reg|let mut q: *mut Node = r.first; let mut i: i64 = 0; while i < 3 { two(r, q); q = arena_new<Node>(&mut a); i = i + 1; }
+bad|b: Box|one(b.r, arena_new<Node>(&mut a));
+bad|rs: []*mut Reg|one(rs[0], arena_new<Node>(&mut a));
+bad|r: *mut Reg|let t: []*mut Reg = arena_slice<*mut Reg>(&mut a, 2); t[0] = r; one(t[0], arena_new<Node>(&mut a));
+bad|r: *mut Reg, o: *mut Arena|let q: *mut Reg = arena_new<Reg>(o); r.deep = q; one(q, arena_new<Node>(&mut a));
+ok|r: *mut Reg|two(r, r.first);
+ok|r: *mut Reg, o: *mut Arena|two(r, arena_new<Node>(o)); mk2(r, o); name2(r, str_concat(o, "x", "y"));
+ok|r: *mut Reg, o: *mut Arena|name1(r, arena_copy(o, str_concat(&mut a, "x", "y")));
+ok|r: *mut Reg|let t: []*mut Node = arena_slice<*mut Node>(&mut a, 2); t[0] = r.first; t[1] = r.first.next; link(t[0], t[1]); two(r, t[1]);
+ok|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); n.next = r.first; two(r, n.next);
+ok|r: *mut Reg|let t: []string = arena_slice<string>(&mut a, 2); t[0] = r.name; print(str_concat(&mut a, "x", "y")); name2(r, t[0]);
+ok|r: *mut Reg|let n: *mut Node = arena_new<Node>(&mut a); let b: Box = Box { n: r.first, r: r }; two_box(r, &b); print(n.v);
+ok|r: *mut Reg|print(count(r, build(&mut a)));
+ok|r: *mut Reg|let mut w: Work = Work { r: r, tmp: &mut a, names: arena_slice<string>(&mut a, 2) }; run(&mut w);
+ok|r: *mut Reg|let q: *mut Reg = arena_new<Reg>(&mut a); q.deep = r; one(q, arena_new<Node>(&mut a)); print(q.first.v);
+ok|r: *mut Reg|let l: *mut Node = build(&mut a); link(l, l.next); print(l.v);
+WAYS
+echo "  [PASS] $n programs, the $bad dangerous ones rejected"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
 echo "=== Functions that write to memory of many types leave the other summaries as they are ==="
 WORK="$(mktemp -d)"
 TOTAL=$((TOTAL + 1))

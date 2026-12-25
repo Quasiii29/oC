@@ -1031,7 +1031,7 @@ pub fn array_elem_type(t: string) -> string {
 fn type_contains_arena_d(ix: DeclIndex, program: *mut AstNode, t: string, depth: u32) -> bool {
     if t.len == 0 { return false; }
     if str_eq(t, "Arena") { return true; }
-    if t[0] == 42 || t[0] == 38 { return false; } // '*', '&'
+    if t[0] == 42 || t[0] == 38 || is_scalar_value_type(t) { return false; } // '*', '&'
     if starts_with(t, "[]") || starts_with(t, "__Slice__") { return false; }
     if t[0] == 91 { // '[N]T'
         if depth >= 64 { return true; } // fail closed when nesting exceeds traversal limit

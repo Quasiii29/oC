@@ -348,7 +348,7 @@ fn main() {
         </div>
         <div class="example-card" id="a6">
           <div class="example-header"><span class="example-title">A6. Arena memory does not outlive its arena's scope</span></div>
-          <p>Memory of an arena local to a function cannot be returned, and memory of an arena declared in an inner block cannot be stored into something that outlives that block. What counts is where the arena lives, not the variable holding the pointer.</p>
+          <p>Memory of an arena local to a function cannot be returned, and memory of an arena declared in an inner block cannot be stored into something that outlives that block. What counts is where the arena lives, not the variable holding the pointer. A function cannot store memory of its own arena where its caller can reach it either, nor call one that does: <code>set_name(user, str_concat(&amp;mut temporary, first, last))</code> is an error if <code>user</code> is a parameter.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
 
@@ -383,11 +383,10 @@ fn main() {
           <li><strong>Holders are tracked as a whole.</strong> A local array or struct, or a pointer, that holds memory of several arenas is stale as soon as one of them is reset: reading any element is rejected, including one that belongs to an arena still alive (the fuzzer's known <code>false-positive-aggregate</code>). Writing a fresh pointer into it is allowed.</li>
           <li><strong>Conditions are not evaluated</strong> (rule A2): a use on a path that never runs is still rejected.</li>
           <li><strong>Stores through a pointer read out of memory.</strong> Arena memory stored through a pointer that is itself in a struct (<code>q.p.s = v</code>, or <code>let p = q.p; p.s = v</code>) may go anywhere, so it is rejected, also when <code>q.p</code> points to a local.</li>
+          <li><strong>What is read from an arena's memory</strong> is not told apart by element or field. If a function keeps pointers into its own arena and pointers of its caller in the same table, list or arena, one that is read there may be either, and a function that stores it in the caller's memory cannot be called with it (the fuzzer's known <code>false-positive-own-arena</code>).</li>
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
-          <li>Memory of a function's own arena that a callee stores behind more than one pointer from a parameter (<code>l.next.next = x;</code> in the callee, called with <code>l</code> and <code>x</code>), when the function then frees the arena. Behind one pointer, or stored by the function itself, it is an error.</li>
-          <li>An arena reached through a pointer field (for example the arena behind a <code>StrBuf</code>) when a helper stores its memory through an out parameter: the caller cannot name that arena.</li>
           <li>Memory freed or reused by C code (<code>extern fn</code>), and pointers built from integers that never were arena addresses.</li>
         </ul>
       </section>

@@ -4,6 +4,7 @@ import "compiler/token.oc";
 import "compiler/ast.oc";
 import "compiler/effects.oc";
 import "compiler/cfg.oc";
+import "compiler/typecheck.oc";
 
 // What a pointer may point to, tracked by the taint and the memory checker along the CFG. Row x of
 // `rows`: the variables whose memory x, or a pointer kept anywhere in x, may point into. A parameter
@@ -17,17 +18,19 @@ pub struct Points {
     v_cnt: usize,
     words: usize, // at most 8: a function has at most 512 variables
     on: bool,     // off, and `rows` empty, in a function without anything to point with
+    arenas: bool, // the variables in `arena`, arenas and what contains one, also stand for the memory taken from them
+    arena: [8]u64,
 }
 
-pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -> Points {
+pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena, wanted: bool, arenas: bool) -> Points {
     let v_cnt: usize = cfg.max_vars;
-    let on: bool = pt_needed(f) && v_cnt > 0;
+    let on: bool = wanted && pt_needed(f) && v_cnt > 0;
     let words: usize = (v_cnt + 63) >> 6;
     let mut n: usize = 0;
     let mut n_types: usize = 0;
     if on { n = v_cnt * words; n_types = v_cnt; }
     let types: []string = arena_slice<string>(ws, n_types);
-    let p: Points = Points { fx: fx, rows: arena_slice<u64>(ws, n), entry: arena_slice<u64>(ws, n * cfg.block_count), types: types, v_cnt: v_cnt, words: words, on: on };
+    let mut p: Points = Points { fx: fx, rows: arena_slice<u64>(ws, n), entry: arena_slice<u64>(ws, n * cfg.block_count), types: types, v_cnt: v_cnt, words: words, on: on, arenas: arenas, arena: [0] };
     let mut i: usize = 0;
     while i < n_types { types[i] = ""; i = i + 1; }
     let mut oi: usize = 0;
@@ -35,6 +38,7 @@ pub fn pt_init(fx: *mut FnEffects, f: *mut AstNode, cfg: *Cfg, ws: *mut Arena) -
         let op: CfgOp = cfg.ops[oi];
         if op.kind == CFG_OP_STMT && op.node != (0).as(*mut AstNode) && op.node.tag == NODE_LET && op.lo.as(usize) < v_cnt {
             let at: usize = op.lo.as(usize);
+            if arenas && fx_is_arena(fx, op.node.resolved_type) { pt_add(&mut p.arena, at.as(i32)); }
             if types[at].len == 0 { types[at] = op.node.resolved_type; }
             else if !str_eq(types[at], op.node.resolved_type) { types[at] = "?"; }
         }
@@ -113,7 +117,7 @@ fn pt_add_row(p: *Points, set: *mut [8]u64, slot: usize) {
 }
 
 // Adds the rows of every variable in `from`.
-fn pt_add_rows(p: *Points, set: *mut [8]u64, from: *[8]u64) {
+pub fn pt_add_rows(p: *Points, set: *mut [8]u64, from: *[8]u64) {
     let mut i: usize = 0;
     while i < p.v_cnt {
         if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
@@ -138,6 +142,8 @@ pub fn pt_close(p: *Points, set: *mut [8]u64) {
 }
 
 pub fn pt_may_point(t: string) -> bool { return !is_scalar_value_type(t) && !is_float_type_name(t); }
+
+pub fn pt_is_array(t: string) -> bool { return starts_with(t, "[") && !starts_with(t, "[]"); }
 
 // Whether selecting a field or element of a value of type t follows a pointer. (The .ptr of a string
 // or slice is part of the value; its elements are behind it.)
@@ -233,10 +239,11 @@ pub fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
             let mut i: usize = 0;
             while i < p.v_cnt {
                 if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
-                if pt_has(&from, i) && (any || str_eq(p.types[i], "?") || p.types[i].len == 0 || fx_leads(p.fx, expr.resolved_type, p.types[i])) { pt_add(set, i.as(i32)); }
+                if pt_has(&from, i) && (any || pt_any_type(p, i) || fx_leads(p.fx, expr.resolved_type, p.types[i])) { pt_add(set, i.as(i32)); }
                 i = i + 1;
             }
         }
+        if is_call && fx_param_borrows(p.fx, expr.tok.slice, k) { pt_arenas(p, a, set); } // arena_new<T>(&mut a)
         // a MutBytes made from b is b's memory: a write through one is seen through the other
         if bytes && k == 0 { pt_add(set, pt_buf_slot(a)); }
         a = a.next;
@@ -272,6 +279,99 @@ pub fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
     }
 }
 
+// Whether the memory that variable i stands for may be of any type: not known, or an arena's.
+fn pt_any_type(p: *Points, i: usize) -> bool {
+    return str_eq(p.types[i], "?") || p.types[i].len == 0 || (p.arenas && pt_has(&p.arena, i));
+}
+
+// With p.arenas: adds the arena variables that argument a leads to.
+fn pt_arenas(p: *Points, a: *mut AstNode, set: *mut [8]u64) {
+    if !p.arenas || !p.on { return; }
+    let mut led: [8]u64 = [0];
+    pt_of(p, a, &mut led);
+    if !str_eq(strip_ptr_type(a.resolved_type), "Arena") { pt_close(p, &mut led); } // a struct with an arena
+    let mut w: usize = 0;
+    while w < 8 { set[w] = set[w] | (led[w] & p.arena[w]); w = w + 1; }
+}
+
+// Adds the variables that function f (slot) may write to through its argument number n, arg, beyond what
+// that points to.
+pub fn pt_written(p: *Points, f: usize, n: usize, arg: *mut AstNode, set: *mut [8]u64) {
+    if !p.on || !pt_may_point(arg.resolved_type) { return; }
+    let mut led: [8]u64 = [0];
+    pt_of(p, arg, &mut led);
+    pt_close(p, &mut led);
+    let mut i: usize = 0;
+    while i < p.v_cnt {
+        if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+        if pt_has(&led, i) && (pt_any_type(p, i) || fx_writes_in(p.fx, f, n, p.types[i], false)) { pt_add(set, i.as(i32)); }
+        i = i + 1;
+    }
+}
+
+// With p.arenas: what call c stores further away than pt_call knows, and what it takes from arenas.
+pub fn pt_call_far(p: *mut Points, c: *mut AstNode) {
+    let fs: i32 = fx_lookup(p.fx, c.tok.slice);
+    if !p.arenas || !p.on || fs < 0 { return; }
+    let f: usize = fs.as(usize);
+    let mut takes: u32 = 0; // the arguments from whose arenas it stores memory
+    let mut n: usize = 0;
+    while n < 16 { takes = takes | p.fx.out_allocs[f * 16 + n] | p.fx.deep_allocs[f * 16 + n]; n = n + 1; }
+    n = 0;
+    let mut a: *mut AstNode = c.left;
+    while a != (0).as(*mut AstNode) && n < 16 {
+        let mut linked: [4]u64 = [0];
+        fx_add_linked(p.fx, &mut linked, fs, n);
+        let links: bool = (linked[0] | linked[1] | linked[2] | linked[3]) != 0;
+        if !links && ((takes >> n.as(u32)) & 1) == 0 && p.fx.kept[f * 16 + n] == 0 { a = a.next; n = n + 1; continue; }
+        let mut from: [8]u64 = [0];
+        pt_arenas(p, a, &mut from);
+        let mut kept: [8]u64 = [0]; // what the callee keeps of argument n: it, or something it leads to
+        if p.fx.kept[f * 16 + n] != 0 {
+            pt_of(p, a, &mut kept);
+            pt_close(p, &mut kept);
+        }
+        let mut to_arg: *mut AstNode = c.left;
+        let mut m: usize = 0;
+        while to_arg != (0).as(*mut AstNode) && m < 16 {
+            let mut to: [8]u64 = [0];
+            if ((p.fx.out_allocs[f * 16 + m] >> n.as(u32)) & 1) != 0 { pt_of(p, to_arg, &mut to); }
+            if ((p.fx.deep_allocs[f * 16 + m] >> n.as(u32)) & 1) != 0 { pt_written(p, f, m, to_arg, &mut to); }
+            pt_store(p, &to, &from);
+            if ((p.fx.kept_to[f * 16 + n] >> m.as(u32)) & 1) != 0 {
+                let mut far: [8]u64 = [0];
+                pt_written(p, f, m, to_arg, &mut far);
+                pt_store(p, &far, &kept);
+            }
+            to_arg = to_arg.next;
+            m = m + 1;
+        }
+        if links { pt_store(p, &from, &from); }
+        a = a.next;
+        n = n + 1;
+    }
+}
+
+// With p.arenas: what the calls under e store, those in the arguments first.
+pub fn pt_calls(p: *mut Points, expr: *mut AstNode) {
+    if !p.on || !p.arenas { return; }
+    let mut e: *mut AstNode = expr;
+    while e.tag == NODE_BINARY { // a chain may be long
+        pt_calls(p, e.right);
+        e = e.left;
+    }
+    let mut kid: *mut AstNode = e.left; // an operand, or the arguments, fields or elements
+    while kid != (0).as(*mut AstNode) {
+        pt_calls(p, kid);
+        kid = kid.next;
+    }
+    if e.right != (0).as(*mut AstNode) { pt_calls(p, e.right); }
+    if e.tag == NODE_CALL {
+        pt_call(p, e);
+        pt_call_far(p, e);
+    }
+}
+
 // Adds the variables behind argument a that a pointer which function f reads there, and stores into what
 // its argument number m points to, may point into (*out = n.next).
 fn pt_read(p: *Points, a: *mut AstNode, f: string, m: usize, set: *mut [8]u64) {
@@ -281,7 +381,7 @@ fn pt_read(p: *Points, a: *mut AstNode, f: string, m: usize, set: *mut [8]u64) {
     let mut i: usize = 0;
     while i < p.v_cnt {
         if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
-        if pt_has(&led, i) && !pt_has(set, i) && (str_eq(p.types[i], "?") || p.types[i].len == 0 || fx_stores_pointer_into(p.fx, f, m, p.types[i])) { pt_add(set, i.as(i32)); }
+        if pt_has(&led, i) && !pt_has(set, i) && (pt_any_type(p, i) || fx_stores_pointer_into(p.fx, f, m, p.types[i])) { pt_add(set, i.as(i32)); }
         i = i + 1;
     }
 }
