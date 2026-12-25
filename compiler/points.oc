@@ -411,7 +411,7 @@ pub fn pt_call(p: *mut Points, c: *mut AstNode) {
             let mut a: *mut AstNode = c.left;
             while a != (0).as(*mut AstNode) && links != 0 {
                 if (links & 1) != 0 {
-                    if !p.arenas || (itself & 1) != 0 { pt_of(p, a, &mut stored); }
+                    if (!p.arenas && a != to_arg) || (itself & 1) != 0 { pt_of(p, a, &mut stored); }
                     pt_read(p, a, c.tok.slice, m, &mut stored);
                 }
                 a = a.next;
