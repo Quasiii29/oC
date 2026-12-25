@@ -48,10 +48,12 @@ HELPERS = {
     "fz_into": "fn fz_into<T>(o: *mut *T, p: *T) { *o = p; }",
     "fz_put": "fn fz_put(n: *mut FzL, v: *u8) { n.v = v; }",
     "fz_last": "fn fz_last(l: *mut FzL) -> *mut FzL {\n    let mut c: *mut FzL = l;\n    while c.next != (0).as(*mut FzL) { c = c.next; }\n    return c;\n}",
+    "fz_skip": "fn fz_skip(p: *mut *mut FzL) { *p = (*p).next; }",
+    "fz_end": "fn fz_end(p: *mut *mut FzL) { while (*p).next != (0).as(*mut FzL) { fz_skip(p); } }",
     "fz_put_nested": "fn fz_put_nested(n: *mut FzN, v: *u8) { n.b.v = v; }",
     "fz_smash": "fn fz_smash() -> u64 {\n    let mut junk: [512]u8 = [0];\n    let mut i: usize = 0;\n    let mut sum: u64 = 0;\n    while i < 512 {\n        junk[i] = 238;\n        sum = sum + junk[i].as(u64);\n        i = i + 1;\n    }\n    return sum;\n}",
 }
-HELPER_DEPS = {"fz_keep_slot": ["fz_slot"]}
+HELPER_DEPS = {"fz_keep_slot": ["fz_slot"], "fz_end": ["fz_skip"]}
 
 # How a reference `ref` (to a u8 local, or a slice for target s) is stored into target `tgt`,
 # where `h` names the target: "b", "t", "s" in main, or the pointer parameters in a producer.
@@ -138,6 +140,8 @@ WALKS = [
     "let mut c: *mut FzL = l; if l.next != %s { c = l.next; } let h = &mut c.v; *h = v;" % NULL,
     "let c: *mut FzL = fz_last(l); c.v = v;",
     "let mut w: *mut *u8 = &mut l.v; if v != l.v { w = &mut l.next.v; } *w = v;",
+    "let mut c: *mut FzL = l; fz_skip(&mut c); c.v = v;",
+    "let mut c: *mut FzL = l; let p: *mut *mut FzL = &mut c; fz_end(p); fz_put(c, v);",
 ]
 # These are rejected in safe programs too: a pointer read from a field counts as leading anywhere.
 STRICT_WALKS = [
