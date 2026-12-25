@@ -272,6 +272,20 @@ pub fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
     }
 }
 
+// Adds the variables behind argument a that a pointer which function f reads there, and stores into what
+// its argument number m points to, may point into (*out = n.next).
+fn pt_read(p: *Points, a: *mut AstNode, f: string, m: usize, set: *mut [8]u64) {
+    let mut led: [8]u64 = [0];
+    pt_of(p, a, &mut led);
+    pt_close(p, &mut led);
+    let mut i: usize = 0;
+    while i < p.v_cnt {
+        if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+        if pt_has(&led, i) && !pt_has(set, i) && (str_eq(p.types[i], "?") || p.types[i].len == 0 || fx_stores_pointer_into(p.fx, f, m, p.types[i])) { pt_add(set, i.as(i32)); }
+        i = i + 1;
+    }
+}
+
 // The pointers that call `c` stores: argument n into what argument m points to, for each pair in the
 // callee's summary.
 pub fn pt_call(p: *mut Points, c: *mut AstNode) {
@@ -285,7 +299,7 @@ pub fn pt_call(p: *mut Points, c: *mut AstNode) {
             pt_of(p, to_arg, &mut to);
             let mut a: *mut AstNode = c.left;
             while a != (0).as(*mut AstNode) && links != 0 {
-                if (links & 1) != 0 { pt_of(p, a, &mut stored); }
+                if (links & 1) != 0 { pt_of(p, a, &mut stored); pt_read(p, a, c.tok.slice, m, &mut stored); }
                 a = a.next;
                 links = links >> 1;
             }
