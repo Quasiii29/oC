@@ -30,6 +30,9 @@ fn fz_make(a: *mut Arena, v: i64) -> *mut FzN { let n: *mut FzN = arena_new<FzN>
 fn fz_pair(a: *mut Arena, v: i64) -> *mut FzN { let n: *mut FzN = fz_make(a, v); fz_link(n, fz_make(a, v + 1)); return n; }
 fn fz_link(x: *mut FzN, y: *mut FzN) { x.next = y; }
 fn fz_set(o: *mut *mut FzN, n: *mut FzN) { *o = n; }
+fn fz_skip(p: *mut *mut FzN) { *p = (*p).next; }
+fn fz_down(p: *mut *mut FzR) { *p = (*p).deep; }
+fn fz_step(b: *mut FzB) { b.n = b.n.next; }
 fn fz_fill(t: []*mut FzN, i: usize, n: *mut FzN) { t[i] = n; }
 fn fz_put1(r: *mut FzR, n: *mut FzN) { r.first = n; }
 fn fz_put2(r: *mut FzR, n: *mut FzN) { r.deep.first = n; }
@@ -157,7 +160,7 @@ class Model:
             if (k == "set") != (act[1] in self.env):
                 raise Bad
             old, new = self.env.get(act[1]), self.get(act[2])
-            if k == "set" and act[3]:  # through a pointer: the checker keeps the old value as well
+            if k == "set" and act[3] is not False:  # through a pointer: the checker keeps the old value as well
                 self.mixed = self.mixed or any(x is not None and x.own for x in (old, new))
             self.env[act[1]] = new
         elif k == "box":
@@ -242,6 +245,8 @@ def line(act):
                 act[1], act[1], text(act[2][1]), text(act[2][2]))
         return "let mut %s: %s = %s;" % (act[1], TYPES[act[3]], text(act[2]))
     if k == "set":
+        if isinstance(act[3], str):
+            return "%s(&mut %s);" % (act[3], act[1])
         return ("fz_set(&mut %s, %s);" if act[3] else "%s = %s;") % (act[1], text(act[2]))
     if k == "box":
         return "let mut %s: FzB = FzB { n: %s, r: %s, s: %s };" % (act[1], text(act[2]), text(act[3]), text(act[4]))
@@ -320,6 +325,13 @@ class Gen:
         N, R = text(n), text(r)
         if k < 4:
             return ("let", self.name("q"), n, "n")
+        if k == 4 and rng.random() < 0.4:
+            x, field, how = rng.choice([("q", "next", "fz_skip"), ("g", "deep", "fz_down"), ("b", "n", "fz_step")])
+            if self.names(x):
+                x = ("var", rng.choice(self.names(x)))
+                if how == "fz_step":
+                    return ("field", x, "n", ("next", ("n", x, False), False), "fz_step(&mut %s);" % x[1])
+                return ("set", x[1], (field, x, False), how)
         if k == 4 and self.names("q"):
             return ("set", rng.choice(self.names("q")), n, rng.random() < 0.6)
         if k == 5:

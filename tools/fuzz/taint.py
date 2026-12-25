@@ -67,6 +67,10 @@ fn fz_call(l: *mut FzL, v: string) { fz_first(l.next, v); }
 
 fn fz_slot(l: *mut FzL, v: string) { fz_put(&mut l.next.s, v); }
 
+fn fz_skip(p: *mut *mut FzL) { *p = (*p).next; }
+
+fn fz_hop(l: *mut FzL, v: string) { let mut c: *mut FzL = l; fz_skip(&mut c); c.s = v; }
+
 fn fz_deep(q: *FzQ, v: string) { q.p.s = v; }
 
 fn fz_run(c: *u8) { unsafe { let _ = system(c); } }
@@ -200,9 +204,13 @@ class Gen:
         null = "(0).as(*mut FzL)"
         lines += ['let mut %s: FzL = FzL { s: "fz-file", next: %s };' % x for x in ((tail, null), (alone, null), (head, "&mut " + tail))]
         kept = rng.random() < 0.7
-        store = rng.choice(["fz_next", "fz_walk", "fz_end", "fz_call", "fz_slot"] if kept else ["fz_first", "fz_next", "fz_walk"])
-        lines += ["%s(&mut %s, %s);" % (store, head, cur),
-                  "let %s: string = %s.s;" % (w, tail if kept or store == "fz_first" else alone)]
+        store = rng.choice(["fz_next", "fz_walk", "fz_end", "fz_call", "fz_slot", "fz_hop", "fz_skip"] if kept else ["fz_first", "fz_next", "fz_walk", "fz_skip"])
+        if store == "fz_skip":
+            c = self.name("c")
+            lines += ["let mut %s: *mut FzL = &mut %s;" % (c, head), "fz_skip(&mut %s);" % c, "%s.s = %s;" % (c, cur)]
+        else:
+            lines.append("%s(&mut %s, %s);" % (store, head, cur))
+        lines += ["let %s: string = %s.s;" % (w, tail if kept or store == "fz_first" else alone)]
         return kept
 
     def loop(self, lines, cur, w):
