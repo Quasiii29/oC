@@ -1449,6 +1449,7 @@ while IFS='|' read -r func body; do
   fi
 done <<'WAYS'
 fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; while c.next != NULL { c = c.next; } c.v = v; }|add(&mut head, &y);
+fn next_of(o: *mut *mut Node, l: *mut Node) { *o = l.next; }|let mut e: Node = Node { v: &d, next: NULL }; let mut q: *mut Node = &mut e; next_of(&mut q, &mut head); q.v = &y;
 fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; if l.next != NULL { c = l.next; } let h = &mut c.v; *h = v; }|add(&mut head, &y);
 fn add(l: *mut Node, v: *u8) { let c: *mut Node = last(l); c.v = v; }|add(&mut head, &y);
 fn add(l: *mut Node, v: *u8) { let mut c: *mut Node = l; c = l.next; put(c, v); }|add(&mut head, &y);
@@ -1509,6 +1510,8 @@ bad|fn f(l: *mut Node) { l.next.s = arg_at(1); }|f(&mut head);|outer.s
 bad|fn f(t: Two, v: string) { t.r.s = v; }|f(Two { l: &mut other, r: &mut outer }, input);|outer.s
 bad|fn f(p: []*mut Node, v: string) { p[1].s = v; }|let q: [2]*mut Node = [&mut other, &mut outer]; f(q[..], input);|outer.s
 bad|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|b2.b[..]
+bad|fn f(t: *mut Two, l: *mut Node) { t.r = l.next; }|let mut t: Two = Two { l: &mut other, r: &mut other }; f(&mut t, &mut head); t.r.s = input;|outer.s
+bad|fn f(o: *mut *mut Node, l: *mut Node) { *o = l.next; }|let mut q: *mut Node = &mut other; f(&mut q, &mut head); q.s = input;|outer.s
 bad|extern fn fill(b: *mut u8, n: usize) -> i32; fn f(b: *mut Buf, v: string) { b.b[0] = v[0]; unsafe { let _ = fill(&mut b.next.b[0], 2); } }|f(&mut b1, input);|b2.b[..]
 ok|extern fn sys_write(fd: i32, b: *u8, n: usize) -> i64; fn f(b: *mut Buf, v: string) { b.b[0] = v[0]; unsafe { let _ = sys_write(1, &b.next.b[0], 2); } }|f(&mut b1, input);|b2.b[..]
 ok||put(&mut head, input);|outer.s
@@ -1517,7 +1520,7 @@ ok|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, "ls");|outer.s
 ok|fn f(l: *mut Node, v: string) -> bool { l.s = v; return l.next.s.len > 1; }|let _ = f(&mut head, input);|outer.s
 ok|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|outer.s
 WAYS
-echo "  [PASS] $n programs, the 13 dangerous ones rejected"
+echo "  [PASS] $n programs, the 15 dangerous ones rejected"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 

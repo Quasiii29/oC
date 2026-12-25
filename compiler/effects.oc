@@ -68,6 +68,7 @@ pub struct FnEffects {
     recasts: []u32, // the same of each function f, bit n
     grew: bool,
     reach: bool, // fx_type_leads asks for the memory itself, not for an address into it
+    near: bool, // ... and does not follow pointers
     whole: bool, // ... and for all of it, not only a part
     moved: u32, // bit m: parameter m may point somewhere else later (l = l.next, &mut l)
     esc_grew: bool,
@@ -734,6 +735,7 @@ fn fx_type_leads(fx: *mut FnEffects, t: string, mem: string, seen: *mut [64]stri
     let part: bool = fx.whole && !starts_with(mem, "[]") && !starts_with(mem, "__Slice__") && !fx_has_part(fx, to, mem, false);
     let writes: bool = slice || starts_with(t, "*mut ") || starts_with(t, "&mut "); // asked for memory written to
     if fx.reach && to.len > 0 && writes && !part && (fx_mem_in(fx, to, mem) || (slice && str_eq(to, fx_slice_elem(fx, mem)))) { return true; }
+    if to.len > 0 && fx.near { return fx_has_part(fx, mem, to, false); } // (memory of an arena may be an array)
     if to.len > 0 { return (!fx.reach && fx_has_part(fx, mem, to, slice)) || fx_type_leads(fx, to, mem, seen, n); }
     if starts_with(t, "[") { return fx_type_leads(fx, array_elem_type(t), mem, seen, n); }
     let mut i: usize = 0;
@@ -754,9 +756,10 @@ fn fx_type_leads(fx: *mut FnEffects, t: string, mem: string, seen: *mut [64]stri
 }
 
 pub fn fx_leads(fx: *mut FnEffects, t: string, mem: string) -> bool {
-    let mut h: usize = (fx_hash(t, 4096) * 31 + fx_hash(mem, 4096)) & 4092; // the last bits: what is asked
+    let mut h: usize = (fx_hash(t, 4096) * 31 + fx_hash(mem, 4096)) & 4088; // the last bits: what is asked
     if fx.reach { h = h + 1; }
     if fx.whole { h = h + 2; }
+    if fx.near { h = h + 4; }
     if fx.lc_val[h] != 0 && str_eq(fx.lc_t[h], t) && str_eq(fx.lc_mem[h], mem) { return fx.lc_val[h] == 2; }
     let mut seen: [64]string = [""];
     let mut n: usize = 0;
@@ -766,6 +769,28 @@ pub fn fx_leads(fx: *mut FnEffects, t: string, mem: string) -> bool {
     fx.lc_val[h] = 1;
     if r { fx.lc_val[h] = 2; }
     return r;
+}
+
+// Whether a value of type t itself, not something it leads to, can hold an address into memory `mem`.
+pub fn fx_points_into(fx: *mut FnEffects, t: string, mem: string) -> bool {
+    fx.near = true;
+    let r: bool = fx_leads(fx, t, mem);
+    fx.near = false;
+    return r;
+}
+
+// Whether what function fn_name stores into what its parameter number m points to can point into `mem`.
+pub fn fx_stores_pointer_into(fx: *mut FnEffects, fn_name: string, m: usize, mem: string) -> bool {
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 || m >= 16 { return false; }
+    let first: u32 = fx.kept[(fx.cap + f.as(usize)) * 16 + m];
+    if first == ET_ANY { return true; }
+    let mut k: usize = first.as(usize);
+    while k != 0 {
+        if fx_points_into(fx, fx.et_name[k], mem) { return true; }
+        k = fx.et_next[k].as(usize);
+    }
+    return false;
 }
 
 // With fx.addr: whether a value of type t can hold the address list `list` is about, by its type.
