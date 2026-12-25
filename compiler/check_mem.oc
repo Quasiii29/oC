@@ -1234,7 +1234,9 @@ fn mem_is_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
             a = a.next;
             k = k + 1;
         }
-        return fx_points_to_any(ctx.fx, &ctx.linked, t);
+        let mut types: [4]u64 = ctx.linked;
+        if !mem_points_to_own(ctx, st, e) { mem_only_strings(ctx, &mut types); }
+        return fx_points_to_any(ctx.fx, &types, t);
     }
     if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
         let mut a: *mut AstNode = e.left;
@@ -1258,13 +1260,17 @@ fn mem_only_strings(ctx: *MemCtx, types: *mut [4]u64) {
     while w < 4 { types[w] = types[w] & bytes[w]; w = w + 1; }
 }
 
+fn mem_any_arena(st: *MemWork, set: *[8]u64) -> bool {
+    let mut w: usize = 0;
+    while w < 8 { if (set[w] & st.own.arena[w]) != 0 { return true; } w = w + 1; }
+    return false;
+}
+
 // Whether value v itself points into an arena's memory, according to points.oc.
 fn mem_points_to_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
     let mut to: [8]u64 = [0];
     pt_of(&st.own, v, &mut to);
-    let mut w: usize = 0;
-    while w < 8 { if (to[w] & st.own.arena[w]) != 0 { return true; } w = w + 1; }
-    return false;
+    return mem_any_arena(st, &to);
 }
 
 // Whether a pointer into an arena's memory can be read from memory that v leads to.
@@ -1274,9 +1280,7 @@ fn mem_reads_own(ctx: *MemCtx, st: *MemWork, v: *mut AstNode) -> bool {
     pt_close(&st.own, &mut led);
     let mut read: [8]u64 = [0];
     pt_add_rows(&st.own, &mut read, &led);
-    let mut w: usize = 0;
-    while w < 8 { if (read[w] & st.own.arena[w]) != 0 { return true; } w = w + 1; }
-    return false;
+    return mem_any_arena(st, &read);
 }
 
 // Whether v leads to a variable that holds memory of an arena of this function.
@@ -1314,8 +1318,8 @@ fn mem_note_own(ctx: *mut MemCtx, st: *MemWork, v: *mut AstNode, slot: i32) {
         }
         return;
     }
-    if v.tag == NODE_CAST || v.tag == NODE_CALL { fx_add_pointees(ctx.fx, &mut set, mem_expr_type(ctx, st, v)); }
-    else {
+    if v.tag != NODE_IDENT && v.tag != NODE_FIELD_ACCESS && v.tag != NODE_INDEX && v.tag != NODE_DEREF { fx_add_pointees(ctx.fx, &mut set, mem_expr_type(ctx, st, v)); }
+    else { // a struct or array may hold other pointers as well
         let mut known: [4]u64 = ctx.direct;
         let mut w: usize = 0;
         while w < 4 { known[w] = known[w] | ctx.linked[w]; w = w + 1; }
@@ -1335,6 +1339,9 @@ fn mem_note_taken(ctx: *mut MemCtx, st: *MemWork, place: *mut AstNode) {
     if !holds { return; }
     let mut set: [4]u64 = [0];
     fx_add_known_pointees(ctx.fx, &mut set, mem_slot_type(ctx, st, s.as(usize)), &ctx.direct);
+    let mut to: [8]u64 = [0];
+    pt_add_row(&st.own, &mut to, s.as(usize));
+    if !mem_any_arena(st, &to) { mem_only_strings(ctx, &mut set); }
     mem_note_types(ctx, &mut ctx.linked, &set);
 }
 
@@ -1704,7 +1711,7 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                 if src != out_arg && ((outs >> j) & 1) != 0 {
                     mem_expr_arena_borrow(ctx, st, src, &mut b);
                     // (Not for table[i], nor if the callee stores what it reads there: that need not be in the arena.)
-                    if src.tag == NODE_IDENT && ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
+                    if src.tag == NODE_IDENT && (!ctx.has_own || mem_is_own(ctx, st, src)) && ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0 && !mem_check_arenas_outlive(ctx, st, &to, mem, &b, expr) { return false; }
                     if !mem_check_stored(ctx, st, src, ((fx_param_outs_addr(ctx.fx, fn_name, oi) >> j) & 1) != 0, (ctx.fx.cap + cs) * 16 + oi, &far, &into, expr) { return false; }
                     mem_set_holds_arenas(ctx, st, &to, &b);
                 }
@@ -2276,7 +2283,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             }
             let mut rhs_arenas: [8]u64 = [0];
             mem_expr_arena_borrow(ctx, st, n.right, &mut rhs_arenas);
-            if ctx.check && mem_arr_nonempty(&rhs_arenas, ctx.words) && tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
+            if ctx.check && mem_arr_nonempty(&rhs_arenas, ctx.words) && (!ctx.has_own || mem_is_own(ctx, st, n.right)) && tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
                 let t_u: usize = tgt_s.as(usize);
                 let mut w: usize = 0;
                 while w < ctx.words {
@@ -2350,7 +2357,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     pt_of(&st.own, n.right, &mut own_stored);
                     pt_store(&mut st.own, &own_to, &own_stored);
                 }
-                if !mem_check_arenas_outlive(ctx, st, &to, mem_expr_type(ctx, st, n.left), &rhs_arenas, n) { return false; }
+                if (!ctx.has_own || mem_is_own(ctx, st, n.right)) && !mem_check_arenas_outlive(ctx, st, &to, mem_expr_type(ctx, st, n.left), &rhs_arenas, n) { return false; }
                 mem_set_holds_arenas(ctx, st, &to, &rhs_arenas);
             } else if tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
                 let li: usize = tgt_s.as(usize);

@@ -107,7 +107,7 @@ pub fn pt_add(set: *mut [8]u64, slot: i32) {
     set[i >> 6] = set[i >> 6] | ((1).as(u64) << (i & 63).as(u64));
 }
 
-fn pt_add_row(p: *Points, set: *mut [8]u64, slot: usize) {
+pub fn pt_add_row(p: *Points, set: *mut [8]u64, slot: usize) {
     if !p.on || slot >= p.v_cnt { return; }
     let mut w: usize = 0;
     while w < p.words {
@@ -235,6 +235,7 @@ pub fn pt_of(p: *Points, expr: *mut AstNode, set: *mut [8]u64) {
             let mut from: [8]u64 = [0]; // the argument, or a pointer found through it
             pt_of(p, a, &mut from);
             pt_close(p, &mut from);
+            if p.arenas && !fx_param_views_addr(p.fx, expr.tok.slice, k) { pt_read_from(p, &mut from); }
             let any: bool = expr.resolved_type.len == 0 || fx_recasts(p.fx, expr.tok.slice, k);
             let mut i: usize = 0;
             while i < p.v_cnt {
@@ -277,6 +278,13 @@ pub fn pt_store(p: *mut Points, to: *[8]u64, ptrs: *[8]u64) {
         }
         i = i + 1;
     }
+}
+
+// Replaces the variables in set by those that the pointers kept in them point into.
+fn pt_read_from(p: *Points, set: *mut [8]u64) {
+    let from: [8]u64 = *set;
+    *set = [0];
+    pt_add_rows(p, set, &from);
 }
 
 // Whether the memory that variable i stands for may be of any type: not known, or an arena's.
@@ -330,6 +338,7 @@ pub fn pt_call_far(p: *mut Points, c: *mut AstNode) {
         if p.fx.kept[f * 16 + n] != 0 {
             pt_of(p, a, &mut kept);
             pt_close(p, &mut kept);
+            if !fx_stores_arg(p.fx, fs, n) { pt_read_from(p, &mut kept); }
         }
         let mut to_arg: *mut AstNode = c.left;
         let mut m: usize = 0;
@@ -378,6 +387,7 @@ fn pt_read(p: *Points, a: *mut AstNode, f: string, m: usize, set: *mut [8]u64) {
     let mut led: [8]u64 = [0];
     pt_of(p, a, &mut led);
     pt_close(p, &mut led);
+    if p.arenas { pt_read_from(p, &mut led); }
     let mut i: usize = 0;
     while i < p.v_cnt {
         if led[i >> 6] == 0 { i = (i | 63) + 1; continue; }
@@ -394,14 +404,19 @@ pub fn pt_call(p: *mut Points, c: *mut AstNode) {
     while p.on && to_arg != (0).as(*mut AstNode) && m < 16 {
         let mut links: u32 = fx_param_outs(p.fx, c.tok.slice, m);
         if links != 0 {
+            let mut itself: u32 = fx_param_outs_addr(p.fx, c.tok.slice, m);
             let mut to: [8]u64 = [0];
             let mut stored: [8]u64 = [0];
             pt_of(p, to_arg, &mut to);
             let mut a: *mut AstNode = c.left;
             while a != (0).as(*mut AstNode) && links != 0 {
-                if (links & 1) != 0 { pt_of(p, a, &mut stored); pt_read(p, a, c.tok.slice, m, &mut stored); }
+                if (links & 1) != 0 {
+                    if !p.arenas || (itself & 1) != 0 { pt_of(p, a, &mut stored); }
+                    pt_read(p, a, c.tok.slice, m, &mut stored);
+                }
                 a = a.next;
                 links = links >> 1;
+                itself = itself >> 1;
             }
             pt_store(p, &to, &stored);
         }
