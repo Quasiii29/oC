@@ -30,6 +30,13 @@ fd: descriptors opened, moved and closed along many paths (tools/fuzz/fd.py), la
 taint: input passed through copies, views, fields, arrays, out parameters and helpers to a
   command or path sink, maybe behind is_safe_path (tools/fuzz/taint.py), labeled by the model.
   Compiled, not run.
+stored: memory of an arena that called functions store, link and read (tools/fuzz/stored.py), labeled
+  by the model.
+    accepted + escape       -> hole
+    rejected + safe         -> false-positive (false-positive-own-arena is known: the checker goes
+                               by types there)
+    accepted + safe, but prints something else than the model on a backend -> wrong-output /
+                               backend-mismatch
 stack: chains of functions with frames up to more than the stack, recursing to a random depth
   or without end (tools/fuzz/stack.py), run with an 8 MiB stack limit on both backends.
     fits (<= 2 MiB)         -> must exit 0 and print the model's checksum, else wrong-output
@@ -93,6 +100,7 @@ import modules     # noqa: E402
 import order       # noqa: E402
 import syscount    # noqa: E402
 import stack       # noqa: E402
+import stored      # noqa: E402
 import taint       # noqa: E402
 import unsafe_check  # noqa: E402
 import wrong       # noqa: E402
@@ -111,7 +119,9 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # A helper that closes its descriptor in every branch of an if does not take ownership (F3).
 KNOWN = {"false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches",
          # docs/checkers.html, taint: a struct is tainted as a whole.
-         "false-positive-struct-field"}
+         "false-positive-struct-field",
+         # docs/checkers.html, arenas: a pointer read from an arena's memory, judged by its type.
+         "false-positive-own-arena"}
 FD_WORDS = ("file descriptor", "double close")
 ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return reference", "may store it through",
                 "use-after-free", "cross-arena escape")
@@ -399,6 +409,44 @@ def taint_job(args):
 
 
 # ---------------------------------------------------------------------------------------
+# stored mode
+# ---------------------------------------------------------------------------------------
+
+def stored_verdict(acts, work):
+    """(category or None, details, label, compile_ok)."""
+    lab, was_out, want = stored.label(acts)
+    src = stored.render(acts)
+    path = os.path.join(work, "st")
+    ok, msg = build(src, path, "native")
+    if lab == stored.INVALID or (not ok and not any(w in msg for w in LIFETIME_WORDS)):
+        return "gen-error", first_error(msg), lab, ok
+    if not ok:
+        return ("false-positive-own-arena" if lab == stored.SAFE and not was_out else None), first_error(msg), lab, ok
+    if lab == stored.ESCAPE:
+        rc, out, err = execute(path)
+        return "hole", "accepted; running it: exit %s, printed %r" % (rc, out[:200]), lab, ok
+    want_s = "".join(line + "\n" for line in want)
+    rc, out, err = execute(path)
+    if (rc, out) != (0, want_s):
+        return "wrong-output", "native: exit %s, printed %r, expected %r" % (rc, out[:200], want_s[:200]), lab, ok
+    ok_c, msg_c = build(src, path + "_c", "c")
+    if not ok_c:
+        return "backend-mismatch", "native accepts, C backend: " + first_error(msg_c), lab, ok
+    rc_c, out_c, _ = execute(path + "_c")
+    if (rc_c, out_c) != (0, want_s):
+        return "backend-mismatch", "C backend: exit %s, printed %r" % (rc_c, out_c[:200]), lab, ok
+    return None, "", lab, ok
+
+
+def stored_job(args):
+    seed, = args
+    acts = stored.generate(seed)
+    with tempfile.TemporaryDirectory() as work:
+        cat, details, lab, ok = stored_verdict(acts, work)
+    return {"mode": "stored", "seed": seed, "label": lab, "accepted": ok, "category": cat, "details": details}
+
+
+# ---------------------------------------------------------------------------------------
 # stack mode
 # ---------------------------------------------------------------------------------------
 
@@ -663,7 +711,7 @@ def modules_minimize(files, category):
 # ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job}
+         "stored": stored_job, "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -728,6 +776,8 @@ def main():
                     src = fdgen.render(minimize_actions(fdgen.generate(r["seed"]), fd_verdict, cat, work))
                 elif mode == "taint":
                     src = taint.render(minimize_actions(taint.generate(r["seed"]), taint_verdict, cat, work))
+                elif mode == "stored":
+                    src = stored.render(minimize_actions(stored.generate(r["seed"]), stored_verdict, cat, work))
                 elif mode == "stack":
                     fns, depth, _, _ = stack.generate(r["seed"])
                     src = stack.render(fns, depth)   # small already: one chain
