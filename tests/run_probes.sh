@@ -1509,13 +1509,50 @@ bad|fn f(l: *mut Node) { l.next.s = arg_at(1); }|f(&mut head);|outer.s
 bad|fn f(t: Two, v: string) { t.r.s = v; }|f(Two { l: &mut other, r: &mut outer }, input);|outer.s
 bad|fn f(p: []*mut Node, v: string) { p[1].s = v; }|let q: [2]*mut Node = [&mut other, &mut outer]; f(q[..], input);|outer.s
 bad|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|b2.b[..]
+bad|extern fn fill(b: *mut u8, n: usize) -> i32; fn f(b: *mut Buf, v: string) { b.b[0] = v[0]; unsafe { let _ = fill(&mut b.next.b[0], 2); } }|f(&mut b1, input);|b2.b[..]
+ok|extern fn sys_write(fd: i32, b: *u8, n: usize) -> i64; fn f(b: *mut Buf, v: string) { b.b[0] = v[0]; unsafe { let _ = sys_write(1, &b.next.b[0], 2); } }|f(&mut b1, input);|b2.b[..]
 ok||put(&mut head, input);|outer.s
 ok|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, input);|other.s
 ok|fn f(l: *mut Node, v: string) { l.next.s = v; }|f(&mut head, "ls");|outer.s
 ok|fn f(l: *mut Node, v: string) -> bool { l.s = v; return l.next.s.len > 1; }|let _ = f(&mut head, input);|outer.s
 ok|fn f(b: *mut Buf, v: string) { let mut i: usize = 0; while i < v.len && i < 16 { b.next.b[i] = v[i]; i = i + 1; } }|f(&mut b1, input);|outer.s
 WAYS
-echo "  [PASS] $n programs, the 12 dangerous ones rejected"
+echo "  [PASS] $n programs, the 13 dangerous ones rejected"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
+echo "=== Functions that write to memory of many types leave the other summaries as they are ==="
+WORK="$(mktemp -d)"
+TOTAL=$((TOTAL + 1))
+{
+  echo 'import "std/mem.oc";'
+  fields=""; writes=""
+  for i in $(seq 40); do echo "struct N$i { n: i64 }"; fields="$fields p$i: *mut N$i,"; writes="$writes w.p$i.n = 1;"; done
+  echo "struct World {${fields%,} }"
+  echo "fn w0(w: *mut World) {$writes }"
+  for i in $(seq 40); do echo "fn w$i(w: *mut World) { w$((i - 1))(w); }"; done
+  cat <<'OC'
+struct Names { s: string }
+struct Ctx { name: string, a: *mut Arena }
+fn keep(list: *mut Names, c: *Ctx) { list.s = c.name; }
+fn main() {
+    let mut n: Names = Names { s: "" };
+    if n.s.len == 0 {
+        let mut a: Arena = arena_init(4096);
+        let c: Ctx = Ctx { name: "x", a: &mut a };
+        keep(&mut n, &c);
+        arena_deinit(&mut a);
+    }
+    print(n.s);
+}
+OC
+} > "$WORK/many.oc"
+got="$("$OCC" check "$WORK/many.oc" 2>&1 || true)"
+if [ -n "$got" ]; then
+  echo "  [FAIL] expected no error, got: $got"
+  exit 1
+fi
+echo "  [PASS] accepted"
 PASS=$((PASS + 1))
 rm -rf "$WORK"
 

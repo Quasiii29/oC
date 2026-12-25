@@ -61,6 +61,7 @@ pub struct FnEffects {
     et_name: []string,
     et_next: []u32,
     et_count: usize,
+    et_all: usize, // how many of them were added with fx.all
     esc_key: usize, // slot * 16 + n of the parameter being summarized
     // An unsafe cast reinterprets a view of parameter n: types say nothing about where it goes.
     recast: [16]bool,
@@ -818,7 +819,11 @@ fn fx_add_type(fx: *mut FnEffects, key: usize, t: string) {
         i = fx.et_next[i].as(usize);
     }
     fx.grew = true;
-    if fx.et_count + 1 >= fx.et_name.len { fx.kept[key] = ET_ANY; return; }
+    // One half is for what functions write to (fx.all), so that this cannot fill the other lists.
+    let mut used: usize = fx.et_count - fx.et_all;
+    if fx.all { used = fx.et_all; }
+    if used + 1 >= fx.et_name.len / 2 { fx.kept[key] = ET_ANY; return; }
+    if fx.all { fx.et_all = fx.et_all + 1; }
     fx.et_count = fx.et_count + 1;
     fx.et_name[fx.et_count] = t;
     fx.et_next[fx.et_count] = fx.kept[key];
@@ -1454,16 +1459,25 @@ pub fn fx_writes_behind(fx: *mut FnEffects, f: usize, i: usize, t: string) -> bo
     return false;
 }
 
+// Whether a C function only reads what its parameter p points to, as sys_write(fd, buf: *u8, count) does.
+fn fx_only_read(fx: *mut FnEffects, p: *mut AstNode) -> bool {
+    if p == (0).as(*mut AstNode) || !starts_with(p.type_name, "*") || starts_with(p.type_name, "*mut ") { return false; }
+    return fx_is_plain(fx, p.type_name[1..p.type_name.len]);
+}
+
 // With fx.all: what call c writes to through its arguments.
 fn fx_call_writes(fx: *mut FnEffects, c: *mut AstNode, params: *mut AstNode, outs: *mut [16]bool) {
     let cf: i32 = fx_lookup(fx, c.tok.slice);
+    let mut p: *mut AstNode = (0).as(*mut AstNode); // its parameters, if it is a C function
+    if cf < 0 { p = find_decl(fx.decls, fx.program, c.tok.slice, NODE_FN); }
+    if p != (0).as(*mut AstNode) { p = p.left; }
     let mut a: *mut AstNode = c.left;
     let mut i: usize = 0;
     while a != (0).as(*mut AstNode) && i < 16 {
         if cf < 0 { // a built-in or C function: into any memory it gets
             let t: string = fx_first_type(fx, a);
             let literal: bool = a.tag == NODE_INT || a.tag == NODE_FLOAT || a.tag == NODE_BOOL || a.tag == NODE_STRING || a.tag == NODE_BINARY || a.tag == NODE_UNARY;
-            if !literal && !str_eq(t, "string") && (t.len == 0 || !fx_is_plain(fx, t)) { fx_store_through(fx, params, a, 0, outs); }
+            if !literal && !str_eq(t, "string") && (t.len == 0 || !fx_is_plain(fx, t)) && !fx_only_read(fx, p) { fx_store_through(fx, params, a, 0, outs); }
         } else {
             let f: usize = cf.as(usize);
             if ((fx.writes[f] >> i.as(u32)) & 1) != 0 { fx_store_through(fx, params, a, 0, outs); }
@@ -1478,6 +1492,7 @@ fn fx_call_writes(fx: *mut FnEffects, c: *mut AstNode, params: *mut AstNode, out
                 }
             }
         }
+        if p != (0).as(*mut AstNode) { p = p.next; }
         a = a.next;
         i = i + 1;
     }
