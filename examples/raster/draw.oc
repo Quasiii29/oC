@@ -11,7 +11,7 @@ fn hspan(c: *mut Canvas, x0: i64, x1: i64, y: i64, color: u32) {
     let end: i64 = min<i64>(x1, c.w - 1);
     while x <= end {
         canvas_blend(c, x.as(i32), y.as(i32), color);
-        x = x + 1;
+        x += 1;
     }
 }
 
@@ -31,12 +31,12 @@ pub fn draw_line(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, color: u32)
         if x == x1 && y == y1 { break; }
         let e2: i64 = 2 * err;
         if e2 >= dy {
-            err = err + dy;
-            x = x + sx;
+            err += dy;
+            x += sx;
         }
         if e2 <= dx {
-            err = err + dx;
-            y = y + sy;
+            err += dx;
+            y += sy;
         }
     }
 }
@@ -47,7 +47,7 @@ pub fn fill_rect(c: *mut Canvas, x: i32, y: i32, w: i32, h: i32, color: u32) {
     let end: i64 = min<i64>(y.as(i64) + h.as(i64), c.h);
     while row < end {
         hspan(c, x, x.as(i64) + w.as(i64) - 1, row, color);
-        row = row + 1;
+        row += 1;
     }
 }
 
@@ -98,12 +98,12 @@ pub fn fill_triangle(c: *mut Canvas, x0: i32, y0: i32, x1: i32, y1: i32, x2: i32
             if (w0 | w1 | w2) >= 0 { // the OR is negative when any of the three is
                 canvas_blend(c, x.as(i32), y.as(i32), color);
             }
-            w0 = w0 + (by - cy); // each edge value changes by a constant per step in x
-            w1 = w1 + (cy - ay);
-            w2 = w2 + (ay - by);
-            x = x + 1;
+            w0 += by - cy; // each edge value changes by a constant per step in x
+            w1 += cy - ay;
+            w2 += ay - by;
+            x += 1;
         }
-        y = y + 1;
+        y += 1;
     }
 }
 
@@ -115,12 +115,12 @@ pub fn fill_circle(c: *mut Canvas, cx: i32, cy: i32, r: i32, color: u32) {
     let mut dy: i64 = 0;
     while dy <= r {
         while dx * dx + dy * dy > r2 { // the half-width only shrinks as dy grows
-            dx = dx - 1;
+            dx -= 1;
         }
         hspan(c, cx.as(i64) - dx, cx.as(i64) + dx, cy.as(i64) + dy, color);
         if dy > 0 {
             hspan(c, cx.as(i64) - dx, cx.as(i64) + dx, cy.as(i64) - dy, color);
         }
-        dy = dy + 1;
+        dy += 1;
     }
 }

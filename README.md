@@ -144,6 +144,7 @@ gcc -O2 bootstrap\occ_bootstrap.c -o bin\occ.exe
 ```bash
 # Run directly
 ./bin/occ run examples/hello.oc
+./bin/occ run examples/guess.oc   # guesses a number you think of
 
 # On Windows:
 bin\occ.exe run examples\hello.oc

@@ -6,8 +6,7 @@ extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 extern fn sys_close(fd: i32) -> i32;
 
 fn stream_cat(path: string) {
-    print("=== Streaming File: ===");
-    print(path);
+    print("=== Streaming File: ", path, " ===");
 
     // sys_open needs a NUL-terminated path: copy it instead of relying on how `path` is stored.
     let mut pbuf: [4096]u8 = [0];

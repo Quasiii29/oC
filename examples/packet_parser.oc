@@ -6,8 +6,7 @@ packed struct PacketHeader {
 }
 
 fn inspect_port(header: *PacketHeader) {
-    print("Inspecting port:")
-    print(header.port)
+    print("Inspecting port: ", header.port)
 }
 
 fn main() {
@@ -19,10 +18,8 @@ fn main() {
         port: read_u16_le(wire, 1),
     }
 
-    print("Version from raw bytes:")
-    print(header.version)
-    print("Port from raw bytes:")
-    print(header.port)
+    print("Version from raw bytes: ", header.version)
+    print("Port from raw bytes: ", header.port)
 
     inspect_port(&header)
 }

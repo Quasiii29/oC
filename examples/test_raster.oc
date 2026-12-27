@@ -8,9 +8,8 @@ import "std/str.oc";
 
 fn expect(ok: bool, what: string, fails: *mut i32) {
     if !ok {
-        print_str("FAIL: ");
-        print(what);
-        *fails = *fails + 1;
+        print("FAIL: ", what);
+        *fails += 1;
     }
 }
 
@@ -18,7 +17,7 @@ fn expect(ok: bool, what: string, fails: *mut i32) {
 fn count_set(c: *Canvas) -> i32 {
     let mut n: i32 = 0;
     for p in c.px {
-        if p != 0 { n = n + 1; }
+        if p != 0 { n += 1; }
     }
     return n;
 }

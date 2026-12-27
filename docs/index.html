@@ -210,8 +210,7 @@
     <span class="fn">bytes_set</span>(<span class="ty">buf</span>, <span class="num">0</span>, <span class="num">0x4F</span>); <span class="cm">// 'O'</span>
     <span class="fn">bytes_set</span>(<span class="ty">buf</span>, <span class="num">1</span>, <span class="num">0x43</span>); <span class="cm">// 'C'</span>
 
-    <span class="fn">print</span>(<span class="str">"✔ Allocated 256 bytes. Current arena offset:"</span>);
-    <span class="fn">print</span>(<span class="ty">arena</span>.<span class="ty">offset</span>);
+    <span class="fn">print</span>(<span class="str">"✔ Allocated 256 bytes. Current arena offset: "</span>, <span class="ty">arena</span>.<span class="ty">offset</span>);
 
     <span class="cm">// 3. Reset scrubs all bytes [0..arena.offset] to zero (CWE-14)</span>
     <span class="fn">arena_reset</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>);
@@ -229,8 +228,7 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run arena_demo.oc</span>
-<span class="term-pass">✔ Allocated 256 bytes. Current arena offset:</span>
-<span class="term-out">256</span>
+<span class="term-pass">✔ Allocated 256 bytes. Current arena offset: 256</span>
 <span class="term-pass">✔ Arena reset: memory zeroed, offset restored to 0</span>
 
 <span class="term-cmd">$ occ build arena_demo.oc -o /tmp/arena_demo --backend native</span>

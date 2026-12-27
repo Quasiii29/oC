@@ -195,12 +195,15 @@
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ occ run examples/core_suite.oc
-=== oC Core Suite: Regional Memory, Strings, &amp; Sockets ===
-[1/4] Regional bump arena alloc/reset test... PASS
-[2/4] Fat slice indexing &amp; sub-slicing test... PASS
-[3/4] Socket networking &amp; loopback echo... PASS
-[4/4] Hardware integer overflow trap... PASS
-All 4 suites completed successfully.</code></pre>
+=== oC Core Standard Libraries Suite ===
+Aligned 17 to 8: 24
+abs_i32(-42): 42
+Arena chunk byte 0: 79
+Arena deinitialized.
+Bytes written: 21
+Read from file: Hello from oC stdlib!
+Probed port 9999 (should be false): false
+=== Core Suite Completed Successfully ===</code></pre>
             </div>
           </div>
           <div class="explanation-box"><strong>Convenience:</strong> Ideal for test suites, scripts, and continuous integration workflows.</div>

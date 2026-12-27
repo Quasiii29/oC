@@ -12,7 +12,6 @@ import "raster/draw.oc";
 import "std/fs.oc";
 import "std/os.oc";
 import "std/mem.oc";
-import "std/str.oc";
 
 let W: i32 = 640;
 let H: i32 = 400;
@@ -34,7 +33,7 @@ fn main() -> i32 {
         let g: u8 = (20 + 4 * y / (H - 1)).as(u8);
         let b: u8 = (48 + 32 * y / (H - 1)).as(u8);
         fill_rect(&mut c, 0, y, W, 1, rgb(r, g, b));
-        y = y + 1;
+        y += 1;
     }
     fill_circle(&mut c, W, 0, 90, rgba(120, 200, 255, 60));
     fill_triangle(&mut c, 700, 300, 560, 420, 700, 420, rgba(80, 255, 160, 90));
@@ -58,7 +57,7 @@ fn main() -> i32 {
     let mut k: usize = 0;
     while k < 6 {
         fill_triangle(&mut c, 330, 180, hx[k], hy[k], hx[k + 1], hy[k + 1], rgba(255, 170, 40, 160));
-        k = k + 1;
+        k += 1;
     }
     label(&mut c, 330, 252, "seamless triangles");
 
@@ -71,7 +70,7 @@ fn main() -> i32 {
         draw_line(&mut c, 530, 180, 610, 100 + 10 * i, color);
         draw_line(&mut c, 530, 180, 450 + 10 * i, 260, color);
         draw_line(&mut c, 530, 180, 450, 100 + 10 * i, color);
-        i = i + 1;
+        i += 1;
     }
     label(&mut c, 530, 268, "Bresenham lines");
 
@@ -84,11 +83,9 @@ fn main() -> i32 {
     let png: string = encode_png(&mut arena, &c);
     let written: usize = file_write(path, png) catch 0;
     if written != png.len {
-        print_str("raster_demo: could not write ");
-        print(path);
+        print("raster_demo: could not write ", path);
         return 1;
     }
-    print_str("wrote ");
-    print(path);
+    print("wrote ", path);
     return 0;
 }

@@ -13,6 +13,6 @@ fn main() {
     let mut count: u32 = 0
     while count < 3 {
         print("Loop iteration")
-        count = count + 1
+        count += 1
     }
 }
