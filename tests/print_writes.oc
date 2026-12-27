@@ -10,4 +10,6 @@ fn main() {
     let mut a: [8]u8 = [0];
     a[0] = 104; a[1] = 105;
     print(a);
+    print(s, " ", -42, " ", 2.5, a);
+    write(true, "\n");
 }

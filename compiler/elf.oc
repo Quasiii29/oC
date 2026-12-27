@@ -161,6 +161,7 @@ struct NativeGen {
 
     root: *mut AstNode,
     fp_trap: bool,   // --fp-trap: trap when a float operation produces NaN or infinity
+    line_mem: usize, // NG_LINE_MEM if the program uses std/sys/line.oc
     panic_loc: bool, // --panic-loc: a panic names the statement it happened in
     loc_fn: bool,    // panic_loc, and the function being emitted is not in std/
     loc_save_off: i32, // its frame slot holding the caller's location
@@ -2096,6 +2097,13 @@ let NG_LOC_SLOT: usize = 4088; // the last word of the 4 KiB .bss (std/sys/windo
 // Linux: the SIGSEGV handler's alternate stack follows those 4 KiB (#143).
 let NG_ALT_STACK: usize = 4096;
 let NG_ALT_STACK_SIZE: u32 = 65536;
+let NG_LINE_MEM: usize = 1040; // an __OcLine (std/sys/line.oc), behind the rest of the .bss, if the program uses it
+
+// The .bss without the __OcLine.
+fn ng_bss_size(ng: *NativeGen) -> usize {
+    if ng.target == OC_TARGET_WINDOWS_X86_64 { return 4096; }
+    return NG_ALT_STACK + NG_ALT_STACK_SIZE.as(usize);
+}
 
 // _start on Linux, before argc is read: sigaltstack(.bss alternate stack), then
 // rt_sigaction(SIGSEGV, __on_segv on that stack, SA_SIGINFO | SA_ONSTACK | SA_RESTORER |
@@ -4244,6 +4252,16 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
             return;
         }
 
+        if str_eq(fn_name, "sys_line") {
+            ng.line_mem = NG_LINE_MEM;
+            buf_append_u8(code, 72);
+            buf_append_u8(code, 184);
+            let line_patch: usize = code.len;
+            elf_append_u64(code, 0);
+            ng_add_bss_reloc(ng, line_patch, ng_bss_size(ng));
+            return;
+        }
+
         if str_eq(fn_name, "win_call5") {
             if ng.target != OC_TARGET_WINDOWS_X86_64 {
                 ng_fail(ng, "native codegen error: win_call5 exists only on target windows-x86_64");
@@ -5330,7 +5348,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
     let rdata_rva: usize = text_rva + pe_align(code.len, sect_align);
     let rdata_raw_off: usize = text_raw_off + text_raw_size;
     let rdata_raw_size: usize = pe_align(rdata_len, file_align);
-    let bss_vsize: usize = 4096;
+    let bss_vsize: usize = ng_bss_size(ng) + ng.line_mem;
     let bss_rva: usize = rdata_rva + pe_align(rdata_len, sect_align);
     let image_size: usize = bss_rva + pe_align(bss_vsize, sect_align);
     let file_size: usize = rdata_raw_off + rdata_raw_size;
@@ -5588,6 +5606,7 @@ fn emit_native_image(root: *mut AstNode, out_file_str: string, target: i32, fp_t
         field_count: 0,
         root: root,
         fp_trap: fp_trap,
+        line_mem: 0,
         panic_loc: panic_loc,
         loc_fn: false,
         loc_save_off: 0,
@@ -6263,7 +6282,7 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     let code_file_off: usize = ((rodata_end_off + 4095) / 4096) * 4096;
     let code_vaddr: u64 = code_file_off.as(u64);
     let total_code_len: usize = code.len;
-    let bss_vsize: usize = NG_ALT_STACK + NG_ALT_STACK_SIZE.as(usize);
+    let bss_vsize: usize = ng_bss_size(ng) + ng.line_mem;
     let bss_vaddr: usize = ((code_file_off + total_code_len + 4095) / 4096) * 4096;
 
     if !ng_patch_rip_data_relocs(ng, code, code_file_off, rodata_off, bss_vaddr) {

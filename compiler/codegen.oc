@@ -2021,6 +2021,7 @@ fn is_builtin_c_fn(fn_name: string) -> bool {
     if str_eq(fn_name, "sys_mprotect") { return true; }
     if str_eq(fn_name, "sys_arena_poison") { return true; }
     if str_eq(fn_name, "sys_memzero") { return true; }
+    if str_eq(fn_name, "__oc_sys_line") { return true; }
     return false;
 }
 
@@ -2292,6 +2293,11 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "    long long: __oc_print_i64, \\\n");
     buf_append(out, "    default: __oc_print_u64 \\\n");
     buf_append(out, ")(x)\n\n");
+
+    if find_decl(out.decls, out.program, "__oc_sys_line", NODE_FN) != (0).as(*mut AstNode) { // std/sys/line.oc
+        buf_append(out, "__OC_SHARED uint64_t __oc_line_mem[130];\n");
+        buf_append(out, "static inline uint8_t* __oc_sys_line(void) { return (uint8_t*)__oc_line_mem; }\n\n");
+    }
 
     // --panic-loc sets __oc_loc to the running user statement; a panic then says where it was.
     buf_append(out, "__OC_SHARED const char *__oc_loc = 0;\n");

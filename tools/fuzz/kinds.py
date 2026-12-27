@@ -32,7 +32,7 @@ FORMS = ["%s[1]", "%s[0]", "%s[9]", "%s[0..1]", "%s[1..]", "%s[..]", "*%s", "(*%
          "take(%s, 1)", "(may(%s) catch 2)", "(%s catch 3)", "nums[%s]", "text[%s..]", "(%s + 1)", "(%s * 2)", "(%s < 2)",
          "(%s == 1)", "(%s & 1)", "(%s << 1)", "(%s && true)", "(1.5 * %s)", "%s.as(i32)", "%s.as(u8)", "%s.as(f64)",
          "%s.as(bool)", "%s.as(string)", "%s.as(E)", "%s.as(*i64)", "%s.as(*mut u8)", "%s.as([]i32)"]
-PLACES = ["print(@);", "let y = @; print(1);", "let y: i64 = @; print(y);", "let y: i32 = @; print(y);", "let y: string = @; print(y);",
+PLACES = ["print(@);", "print(@, 1, @);", 'write("v", @);', "let y = @; print(1);", "let y: i64 = @; print(y);", "let y: i32 = @; print(y);", "let y: string = @; print(y);",
           "let y: []i32 = @; print(y.len);", "let y: *i64 = @; print(*y);", "let y: *i32 = @; print(*y);", "let y: *u8 = @; print(*y);",
           "@ = 1; print(1);", "@ = @; print(1);", "@ = 0.5; print(1);", '@ = "s"; print(1);', "if @ { print(1); }",
           "while @ { print(1); break; }", "for c in @ { print(c); }", "for i in 0..@ { print(i); if i > 5 { break; } }",

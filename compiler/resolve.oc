@@ -42,6 +42,7 @@ pub struct Names {
     depth: usize,
     ok: bool,
     quiet: bool,          // print no errors
+    uses_line: bool,      // a print has several values, or the built-in write is called
 }
 
 fn nm_kind(d: *mut AstNode) -> u32 {
@@ -522,9 +523,15 @@ fn nm_stmt(nm: *mut Names, s: *mut AstNode) {
         nm_expr(nm, s.right);
     } else if s.tag == NODE_DEFER {
         nm_block(nm, s.left);
-    } else if s.tag == NODE_RETURN || s.tag == NODE_PRINT {
+    } else if s.tag == NODE_RETURN {
         nm_expr(nm, s.left);
     } else if s.tag != NODE_BREAK && s.tag != NODE_CONTINUE {
+        if s.tag == NODE_CALL && str_eq(s.tok.slice, "write") {
+            // The built-in write, unless the file sees a function of that name.
+            if nm_visible(nm, "write", NK_FN, s.tok) < 0 { s.tag = NODE_PRINT; }
+            if s.tag == NODE_PRINT { nm.uses_line = true; }
+        }
+        if s.tag == NODE_PRINT && s.left != (0).as(*mut AstNode) && s.left.next != (0).as(*mut AstNode) { nm.uses_line = true; }
         nm_expr(nm, s);
     }
 }
@@ -599,6 +606,7 @@ pub fn names_open(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_fil
         depth: 0,
         ok: true,
         quiet: quiet,
+        uses_line: false,
     };
     let mut r: usize = 0;
     let mut file: usize = 0;
@@ -762,10 +770,15 @@ pub fn resolve_names(prog: *mut AstNode, arena: *mut Arena, m: *SourceMap, root_
     }
     top = prog.left;
     r = 0;
+    let mut prev: *mut AstNode = (0).as(*mut AstNode);
     while top != (0).as(*mut AstNode) {
         let name: string = nm_name(&mut nm, r);
         nm_named(top).tok.slice = name;
         top.tok.slice = name; // a generic has it twice
+        let at: usize = nm.file[r].as(usize);
+        if nm.uses_line || at < m.line_from || at >= m.line_to { prev = top; }
+        else if prev == (0).as(*mut AstNode) { prog.left = top.next; }
+        else { prev.next = top.next; }
         r = r + 1;
         top = top.next;
     }

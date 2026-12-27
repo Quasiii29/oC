@@ -635,7 +635,11 @@ fn sx_stmt(sx: *mut SymIndex, s: *mut AstNode, fn_sym: i32, end: usize) {
     } else if tag == NODE_DEFER {
         sx_block(sx, s.left, fn_sym);
     } else if tag == NODE_RETURN || tag == NODE_PRINT {
-        sx_expr(sx, s.left);
+        let mut x: *mut AstNode = s.left; // print has a list of values
+        while x != (0).as(*mut AstNode) {
+            sx_expr(sx, x);
+            x = x.next;
+        }
     } else if tag != NODE_BREAK && tag != NODE_CONTINUE {
         sx_expr(sx, s);
     }

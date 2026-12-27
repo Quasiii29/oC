@@ -539,7 +539,7 @@ fn mem_returns_no_ref(called: string) -> bool {
     if str_eq(fn_name, "sys_chmod") || str_eq(fn_name, "sys_unlink") || str_eq(fn_name, "sys_connect") || str_eq(fn_name, "sys_bind") { return true; }
     if str_eq(fn_name, "sys_listen") || str_eq(fn_name, "sys_accept") || str_eq(fn_name, "sys_setsockopt_timeo") || str_eq(fn_name, "sys_setsockopt_reuseaddr") { return true; }
     if str_eq(fn_name, "sys_net_read") || str_eq(fn_name, "sys_net_write") || str_eq(fn_name, "sys_net_close") || str_eq(fn_name, "sys_getrandom") { return true; }
-    if str_eq(fn_name, "sys_bss") || str_eq(fn_name, "__lin_accept") || str_eq(fn_name, "__lin_setsockopt") || str_eq(fn_name, "__lin_sendto") { return true; }
+    if str_eq(fn_name, "sys_bss") || str_eq(fn_name, "sys_line") || str_eq(fn_name, "__lin_accept") || str_eq(fn_name, "__lin_setsockopt") || str_eq(fn_name, "__lin_sendto") { return true; }
     return str_eq(fn_name, "__lin_recvfrom") || str_eq(fn_name, "win_call5") || str_eq(fn_name, "win_call5_i32") || str_eq(fn_name, "sys_rmdir") || str_eq(fn_name, "system");
 }
 

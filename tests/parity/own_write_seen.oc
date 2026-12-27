@@ -1,0 +1,6 @@
+// The same with the function imported without a name, so it is this file's write (#227).
+import "modules/writes.oc";
+
+fn main() {
+    write(4);
+}

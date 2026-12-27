@@ -45,7 +45,11 @@ NAME_RE = re.compile(r"(?!__|_\Z)[A-Za-z_]\w*\Z", re.ASCII)
 KEYWORDS = ["as", "break", "catch", "continue", "defer", "else", "enum", "extern", "false", "fn", "for",
             "if", "import", "in", "let", "match", "mut", "packed", "print", "pub", "return", "struct", "true",
             "try", "unsafe", "while"]
+PRINT_DOC = ("**`%s`** — prints one or more values next to each other%s: integers, `bool`, floats, "
+             "strings and `[N]u8` as text. No spaces are added.\n\n```oc\n%s\n```")
 KEYWORD_DOCS = {
+    "print": PRINT_DOC % ("print", " and ends the line", 'print("x = ", x, ", y = ", y);'),
+    "write": PRINT_DOC % ("write", ", without ending the line", 'write("Your name: ");'),
     "unsafe": (
         "**`unsafe`** — lexically scoped block (`unsafe { ... }`) permitting raw pointer indexing, "
         "pointer arithmetic, integer-to-pointer casts (other than literal `(0).as(*T)`), reinterpreting "
@@ -619,7 +623,7 @@ class Server:
         m = IMPORT_PREFIX_RE.match(prefix)
         if m:
             return self.import_items(uri, m.group(1))
-        keywords = [{"label": k, "kind": 14} for k in KEYWORDS]
+        keywords = [{"label": k, "kind": 14} for k in KEYWORDS + ["write"]] # built in, but no keyword
         if index is None:
             return keywords
         visible = index.visible(pos["line"] + 1, len(prefix.encode("utf-8")) + 1)

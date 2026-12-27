@@ -1,0 +1,14 @@
+// write is not a keyword: a file that sees a function of that name calls it (#227).
+import "modules/writes.oc" as other;
+
+fn helper(n: i64) -> i64 {
+    write(n, "\n");
+    return n;
+}
+
+fn main() {
+    write("built-in ", helper(1), "\n");
+    other.write(2);
+    let write: i64 = 3; // nor is the name taken
+    write("three ", write, "\n");
+}

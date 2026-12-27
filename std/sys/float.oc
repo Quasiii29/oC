@@ -71,11 +71,20 @@ pub fn __oc_fmt_write_out(s: string) {
 }
 
 fn __oc_fmt_print_f64(x: f64) {
-    if !(x <= x) { // only NaN is not <= itself
-        __oc_fmt_write_out("NaN\n");
-        return;
-    }
     let mut buf: [64]u8 = [0];
+    let n: usize = __oc_fmt_put_f64(&mut buf, x);
+    buf[n] = 10; // '\n'
+    __oc_fmt_write_out(buf[0..n + 1]);
+}
+
+// Writes x at the start of buf; returns the length.
+pub fn __oc_fmt_put_f64(buf: *mut [64]u8, x: f64) -> usize {
+    if !(x <= x) { // only NaN is not <= itself
+        buf[0] = 78;
+        buf[1] = 97;
+        buf[2] = 78;
+        return 3;
+    }
     let mut n: usize = 0;
     let mut v: f64 = x;
     if (f64_to_bits(x) >> 63) == 1 { // the sign bit: also set for -0.0, where x < 0.0 is false
@@ -90,17 +99,16 @@ fn __oc_fmt_print_f64(x: f64) {
         n = n + 3;
     } else if v < 1.0e15 {
         if v >= 0.0001 {
-            n = __oc_fmt_put_fixed6(&mut buf, n, v);
+            n = __oc_fmt_put_fixed6(buf, n, v);
         } else if v > 0.0 {
-            n = __oc_fmt_put_sci(&mut buf, n, v);
+            n = __oc_fmt_put_sci(buf, n, v);
         } else {
-            n = __oc_fmt_put_fixed6(&mut buf, n, 0.0);
+            n = __oc_fmt_put_fixed6(buf, n, 0.0);
         }
     } else {
-        n = __oc_fmt_put_sci(&mut buf, n, v);
+        n = __oc_fmt_put_sci(buf, n, v);
     }
-    buf[n] = 10; // '\n'
-    __oc_fmt_write_out(buf[0..n + 1]);
+    return n;
 }
 
 // Writes v (finite, > 0) as d.dddddde+XX.

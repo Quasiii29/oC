@@ -1,0 +1,4 @@
+fn main() {
+    let n: i64 = write(1);
+    print(n);
+}

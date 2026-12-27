@@ -1393,6 +1393,59 @@ fn df_expand_fn(e: *mut Errs, f: *mut AstNode) {
     df_expand_block(&mut ctx, f.right);
 }
 
+// x calls a function of the program. What the translation adds, such as a bounds check, only panics.
+fn dz_calls(x: *mut AstNode) -> bool {
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL && !starts_with(x.tok.slice, "__oc_") { return true; }
+    let mut part: *mut AstNode = x.left;
+    while part != (0).as(*mut AstNode) {
+        if dz_calls(part) { return true; }
+        part = part.next;
+    }
+    return dz_calls(x.right);
+}
+
+// print(a, b) and write(...): first the values, from left to right, up to the last one that calls a
+// function, which may print too or panic after printing. Then the line piece by piece.
+fn dz_print(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
+    if s.left == (0).as(*mut AstNode) {
+        dz_err(e, s.tok, "write needs a value to print", "", "");
+        return s;
+    }
+    let scope: usize = e.sym_count;
+    let mut v: *mut AstNode = s.left;
+    while v != (0).as(*mut AstNode) {
+        let before: *mut AstNode = dz_operand(e);
+        dz_expr(e, v);
+        dz_operand_done(e, before, s.left, v, false);
+        v = v.next;
+    }
+    let mut out: StmtList = StmtList { head: (0).as(*mut AstNode), tail: (0).as(*mut AstNode) };
+    v = s.left;
+    while v != (0).as(*mut AstNode) {
+        let mut call: *mut AstNode = v;
+        while call != (0).as(*mut AstNode) && !dz_calls(call) { call = call.next; }
+        if call != (0).as(*mut AstNode) { dz_settle(e, v); }
+        let mut at: Token = v.tok;
+        at.tag = TOK_COMMA;
+        let piece: *mut AstNode = ast_alloc_node(e.arena, NODE_PRINT, at);
+        let rest: *mut AstNode = v.next;
+        v.next = (0).as(*mut AstNode);
+        piece.left = v;
+        stmts_push(&mut out, piece);
+        v = rest;
+    }
+    let done: *mut AstNode = dz_node(e, NODE_CALL, s.tok, "__oc_line_out");
+    done.left = dz_node(e, NODE_BOOL, s.tok, "false");
+    if s.tok.tag == TOK_PRINT { done.left.tok.slice = "true"; }
+    stmts_push(&mut out, done);
+    if e.pre == (0).as(*mut AstNode) { return out.head; }
+    let block: *mut AstNode = dz_block(e, dz_append(e.pre, out.head), s.tok); // the temporaries end with the print
+    e.pre = (0).as(*mut AstNode);
+    e.sym_count = scope;
+    return block;
+}
+
 // One statement, lowered; may become several.
 fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     if s.tag == NODE_BLOCK {
@@ -1440,6 +1493,7 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     if s.tag == NODE_MATCH { return dz_match(e, s); }
+    if s.tag == NODE_PRINT && (s.tok.tag == TOK_IDENT || s.left.next != (0).as(*mut AstNode)) { return dz_print(e, s); }
     if s.tag == NODE_TRY { // the value is not used: only the check remains
         dz_try(e, s);
         return (0).as(*mut AstNode);

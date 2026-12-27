@@ -10,6 +10,8 @@ pub let NODE_LET: u32 = 4;
 pub let NODE_RETURN: u32 = 5;
 pub let NODE_IF: u32 = 6;
 pub let NODE_WHILE: u32 = 7;
+// print(x). Up to desugar: with several values (left and its nexts), and write(...), whose tok is an
+// identifier. After it: a piece of a line has a tok with TOK_COMMA, and becomes a call when validated.
 pub let NODE_PRINT: u32 = 8;
 pub let NODE_ASSIGN: u32 = 9;
 pub let NODE_CALL: u32 = 10;
@@ -78,6 +80,8 @@ pub struct SourceMap {
     std: [8192]bool, // file i belongs to the standard library
     imports: [8192]*mut Import, // of file i
     loaded: [8192]u32, // the i-th file loaded is this file
+    line_from: usize, // the files from here ...
+    line_to: usize,   // ... up to here are std/sys/line.oc and what only it needs
 }
 
 // Index of the file that holds combined line `line`, or -1 when the map has no entry for it.

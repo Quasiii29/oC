@@ -700,10 +700,10 @@ fn main() {
         </p>
 
         <div class="fn-box">
-          <h3>print (built-in)</h3>
-          <div class="fn-sig">print(val);</div>
+          <h3>print, write (built-in)</h3>
+          <div class="fn-sig">print(val, ...); &nbsp; write(val, ...);</div>
           <p>
-            Safe stdout statement built into the compiler. Emits slices, strings, integers, floats, and booleans followed by a newline via <code>sys_write(1, ...)</code> (use <code>print_str</code>, <code>print_i64</code>, <code>print_u64</code>, and <code>print_hex</code> in <code>std/str.oc</code> to write without a newline). Because <code>print</code> does not accept runtime C-style format strings (<code>%s</code>, <code>%n</code>), format string injection (CWE-134) is impossible by construction.
+            Safe stdout statements built into the compiler. They emit strings, integers, floats and booleans next to each other via <code>sys_write(1, ...)</code>; <code>print</code> then ends the line, <code>write</code> does not. The output is not held back: a prompt such as <code>write("Your name: ");</code> appears at once. A line of up to 1024 bytes goes out in one write. <code>print_str</code>, <code>print_i64</code>, <code>print_u64</code> and <code>print_hex</code> in <code>std/str.oc</code> write one value each, <code>print_hex</code> in hexadecimal. Because <code>print</code> does not accept runtime C-style format strings (<code>%s</code>, <code>%n</code>), format string injection (CWE-134) is impossible by construction.
           </p>
         </div>
 

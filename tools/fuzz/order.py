@@ -199,13 +199,22 @@ class Gen:
 
     def statement(self, n):
         """(source line, effect); n names its variables"""
-        c = self.rng.randrange(9)
+        c = self.rng.randrange(10)
         e, fe = self.expr(self.rng.randrange(1, 4))
         q, fq = self.expr(1)
         a, fa = self.array()
         i, fi = self.index(self.rng.randrange(4))
         if c <= 2:
             return "print(%s);" % e, lambda st: st.say(fe(st))
+        if c == 9:
+            t, ft = self.text()
+
+            def line(st):
+                u, v, _, w = fe(st), fq(st), ft(st), fe(st)
+                st.say("%d %dabcdefgh%d" % (u, v, w))
+            if t.endswith("s") and self.rng.random() < 0.5:
+                return 'write(%s, " ", %s, %s, %s, "\\n");' % (e, q, t, e), line
+            return 'print(%s, " ", %s, %s, %s);' % (e, q, t, e), line
         if c == 3:
             def store(st):
                 v = fe(st)
