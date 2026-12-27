@@ -390,6 +390,8 @@ fn load_module_recursive(
                 }
                 let mut sub_path: string = raw;
                 if need_dot_oc { sub_path = str_concat(arena, raw, ".oc"); }
+                let outer: string = loader.importer;
+                let outer_at: Token = loader.at;
                 loader.importer = shown_path;
                 loader.at = path_tok;
                 loader.depth = loader.depth + 1;
@@ -398,6 +400,8 @@ fn load_module_recursive(
                 if !ok_sub {
                     return false;
                 }
+                loader.importer = outer;
+                loader.at = outer_at;
                 let mut name: Token = path_tok;
                 name.slice = "";
                 let mut ahead: Lexer = lex;
