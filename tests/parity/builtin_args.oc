@@ -1,0 +1,12 @@
+// What the built-in functions take: any integers, and what converts to an f64 without loss.
+fn sum<T>(a: T, b: T) -> T { return wrapping_add(a, b); }
+
+fn main() {
+    let small: i32 = 4;
+    let byte: u8 = 200;
+    let half: f32 = 2.25;
+    print(sqrt_f64(small), " ", sqrt_f64(9), " ", sqrt_f64(half));
+    print(f64_to_bits(small), " ", f64_to_bits(1));
+    print(wrapping_add(byte, 100), " ", wrapping_sub(0, 1), " ", wrapping_mul((3).as(u32), 4294967295));
+    print(sum(byte, byte));
+}
