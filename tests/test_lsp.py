@@ -273,7 +273,7 @@ def completion(c, d):
     check("completion after Shape.: the enum's variants", got == {"Dot", "Line"}, got)
     got = labels(c.request("textDocument/completion", at(nav, 5, 10)))
     check("completion of a name: locals in scope, globals and keywords",
-          {"p", "s", "make", "add", "main", "Point", "Box", "Shape", "let", "while", "unsafe"} <= got, got)
+          {"p", "s", "make", "add", "main", "Point", "Box", "Shape", "let", "while", "unsafe", "write"} <= got, got)
     check("completion of a name: not another function's parameters, not fields",
           not ({"x", "a", "b", "w"} & got), got)
     got = labels(c.request("textDocument/completion", at(nav, 0, 8)))
@@ -305,6 +305,17 @@ def completion(c, d):
     check("unsafe program checks clean", c.diagnostics(un_uri) == [], "diagnostics")
     h_kw = c.request("textDocument/hover", at(un_uri, 1, 14))
     check("hover on unsafe keyword", h_kw and "unsafe" in h_kw["contents"]["value"], h_kw)
+    wr_uri = (d / "write_lsp.oc").as_uri()
+    wr_src = 'fn main() { write("a ", 1); print("b ", 2); }\n'
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": wr_uri, "languageId": "oc", "version": 1, "text": wr_src}})
+    check("print with several values and write check clean", c.diagnostics(wr_uri) == [], "diagnostics")
+    h_wr = c.request("textDocument/hover", at(wr_uri, 0, 14))
+    check("hover on the built-in write", h_wr and "without ending the line" in h_wr["contents"]["value"], h_wr)
+    c.notify("textDocument/didChange", {"textDocument": {"uri": wr_uri, "version": 2},
+                                        "contentChanges": [{"text": "fn write(n: i64) { print(n); }\nfn main() { write(1); }\n"}]})
+    check("a function named write checks clean", c.diagnostics(wr_uri) == [], "diagnostics")
+    h_wr = c.request("textDocument/hover", at(wr_uri, 1, 14))
+    check("hover on a function named write shows it", h_wr and "fn write(n: i64)" in h_wr["contents"]["value"], h_wr)
     h_fn = c.request("textDocument/hover", at(un_uri, 1, 29))
     check("hover on unsafe fn shows unsafe fn signature",
           h_fn and "unsafe fn raw_id(x: i32) -> i32" in h_fn["contents"]["value"], h_fn)

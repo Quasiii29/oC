@@ -609,6 +609,12 @@ pub fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap,
             if !is_builtin_fn(n.tok.slice) {
                 if find_decl(ix, program, n.tok.slice, NODE_FN) == (0).as(*mut AstNode) {
                     print_src_loc(m, n.tok);
+                    if str_eq(n.tok.slice, "write") {
+                        print("error: write is a statement like print: it gives no value");
+                        ok = false;
+                        n = n.next;
+                        continue;
+                    }
                     print_str_raw("error: undefined function '");
                     print_str_raw(n.tok.slice);
                     print_str_raw("' (declare it with `fn`, or with `extern fn` if it lives outside oC)\n");

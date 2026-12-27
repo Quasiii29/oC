@@ -858,6 +858,13 @@ fn parse_print_stmt(p: *mut Parser) -> *mut AstNode {
     parser_advance(p);
     parser_expect(p, TOK_LPAREN);
     let expr: *mut AstNode = parse_expr(p, 0);
+    let mut last: *mut AstNode = expr;
+    while p.current.tag == TOK_COMMA && last != (0).as(*mut AstNode) {
+        parser_advance(p);
+        if p.current.tag == TOK_RPAREN { break; }
+        last.next = parse_expr(p, 0);
+        last = last.next;
+    }
     parser_expect(p, TOK_RPAREN);
     if p.current.tag == TOK_SEMICOLON {
         parser_advance(p);

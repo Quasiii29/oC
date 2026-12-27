@@ -1,0 +1,98 @@
+// print with several values and write: every kind of value, the order of evaluation, and lines longer
+// than the buffer the pieces are put together in (std/sys/line.oc) (#227).
+import "std/str.oc";
+import "std/mem.oc";
+
+enum E { Bad, Worse }
+struct R { ok: bool }
+struct Q { v: i64, text: [4]u8, inner: R }
+
+let NAME: string = "top";
+let COUNT: i32 = 12;
+
+fn said(n: i64) -> i64 {
+    print("said ", n);
+    return n * 2;
+}
+
+fn bump(p: *mut i64) -> i64 {
+    *p = *p + 1;
+    return *p;
+}
+
+fn small(n: i64) -> i64!E {
+    if n > 2 { return Err(E.Worse); }
+    return Ok(n);
+}
+
+fn made(n: i64) -> Q { return Q { v: n, text: [65, 66, 67, 68], inner: R { ok: n > 1 } }; }
+
+fn show<T>(a: T, b: T) {
+    print("<", a, "|", b, ">");
+    write(a, b);
+    print("");
+}
+
+fn run() -> i64!E {
+    print("a ", try small(1), " b ", try small(2));
+    print("c ", small(9) catch 77, " d ", small(1) catch 5);
+    print("e ", said(1), try small(3), " never");
+    return Ok(1);
+}
+
+fn twice(s: string) -> string {
+    write("[", s, "]");
+    return s;
+}
+
+fn main() {
+    defer print("bye ", 1, " ", true);
+    let b: u8 = 200;
+    let c: i32 = -5;
+    let f: f32 = 1.5;
+    let n8: i8 = -128;
+    let n16: i16 = -32768;
+    let u16v: u16 = 65535;
+    let u32v: u32 = 4294967295;
+    let us: usize = 9;
+    print("a = ", 7, ", b = ", b, ", c = ", c,);
+    print(f, " ", f * 2.0, " ", true, " ", b > 3, " ", 1e300);
+    print(n8, " ", n16, " ", u16v, " ", u32v, " ", us);
+    print(1 << 40, " ", 18446744073709551615, " ", -9223372036854775808, " ", 9223372036854775808 + 1, " ", ~0);
+    print("nul:\0:", "\x41", ("paren"), (1 + 2) * 3);
+
+    print("x ", said(4), " y ", said(5)); // the values first, then the line
+    let mut k: i64 = 1;
+    print(k, " ", bump(&mut k), " ", k, " ", bump(&mut k), " ", k); // 1 2 2 3 3
+    print("one ", twice("t"), " two"); // [t]one t two
+
+    let q: Q = made(5);
+    print(q.text, "|", q.v, "|", q.inner.ok, "|", made(1).v, "|", made(1).inner.ok, "|", made(1).text);
+    print(NAME, COUNT, NAME.len, E.Worse);
+    let bytes: []u8 = "x\0y";
+    print(bytes, "|", bytes[1..], "|", made(1).text, bytes.len); // a zero byte ends only a [N]u8
+    show(1, 2);
+    show("x", "y");
+    show(2.5, 0.0);
+
+    match small(2) { Ok(v) => print("ok ", v), Err(e) => print("err ", e.as(u32)), }
+    match small(5) { Ok(v) => write("ok ", v), Err(e) => write("err ", e.as(u32), "\n"), }
+    match run() { Ok(v) => print(v), Err(e) => print("failed ", e.as(u32)), }
+    if k == 3 { print("one ", "line"); } else { write("no"); }
+
+    let mut arena: Arena = arena_init(8192);
+    let parts: []string = str_split(&mut arena, "ab,cd,ef", ",");
+    print(parts[0], " ", said(6), " ", parts[1], " ", parts[2][0], parts.len);
+    for i, p in parts { write(i, ":", p, " "); }
+    write("\n");
+
+    let mut long: string = "0123456789abcdef";
+    for i in 0..6 { long = str_concat(&mut arena, long, long); }
+    print(long.len, long, "|", long[0..1024], "|", long[0..1023], 5);
+    write(long[0..1023]);
+    write("\n", long[0..512], long[0..512], "\n");
+    arena_deinit(&mut arena);
+
+    let a: [3]i64 = [1, 2, 3];
+    print("never printed ", a[1], a[us]);
+}

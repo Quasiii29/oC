@@ -1,0 +1,75 @@
+// The line that print(a, b) and write(...) put together.
+//
+// The compiler appends this file to every program that uses one of them, and calls __oc_line_* for each
+// value and __oc_line_out at the end. A line that fits goes out in one write, as that of print(x) does.
+// Because this is ordinary oC, both backends print the same text.
+
+import "float.oc";
+
+struct __OcLine { len: usize, text: [1024]u8 }
+
+extern fn __oc_sys_line() -> *mut u8; // room for an __OcLine, zero at the start of the program
+
+fn __oc_line() -> *mut __OcLine {
+    let mut line: *mut __OcLine = (0).as(*mut __OcLine);
+    unsafe { line = __oc_sys_line().as(*mut __OcLine); } // aligned, and only used as an __OcLine
+    return line;
+}
+
+fn __oc_line_str(s: string) {
+    let line: *mut __OcLine = __oc_line();
+    if s.len > 1024 - line.len {
+        __oc_fmt_write_out(line.text[0..line.len]);
+        line.len = 0;
+        if s.len > 1024 {
+            __oc_fmt_write_out(s);
+            return;
+        }
+    }
+    let n: usize = line.len;
+    let mut i: usize = 0;
+    while i < s.len {
+        line.text[n + i] = s[i];
+        i = i + 1;
+    }
+    line.len = n + s.len;
+}
+
+// A [N]u8: text up to the first NUL, or all of it.
+fn __oc_line_text(s: string) {
+    let mut n: usize = 0;
+    while n < s.len && s[n] != 0 { n = n + 1; }
+    __oc_line_str(s[0..n]);
+}
+
+fn __oc_line_bool(b: bool) {
+    if b { __oc_line_str("true"); } else { __oc_line_str("false"); }
+}
+
+fn __oc_line_u64(v: u64) {
+    let mut buf: [64]u8 = [0];
+    let n: usize = __oc_fmt_put_u64(&mut buf, 0, v);
+    __oc_line_str(buf[0..n]);
+}
+
+fn __oc_line_i64(v: i64) {
+    if v >= 0 {
+        __oc_line_u64(v.as(u64));
+        return;
+    }
+    __oc_line_str("-");
+    __oc_line_u64((-(v + 1)).as(u64) + 1); // -v does not fit for the smallest i64
+}
+
+fn __oc_line_f64(x: f64) {
+    let mut buf: [64]u8 = [0];
+    let n: usize = __oc_fmt_put_f64(&mut buf, x);
+    __oc_line_str(buf[0..n]);
+}
+
+fn __oc_line_out(ends: bool) {
+    if ends { __oc_line_str("\n"); }
+    let line: *mut __OcLine = __oc_line();
+    __oc_fmt_write_out(line.text[0..line.len]);
+    line.len = 0;
+}

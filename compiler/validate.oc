@@ -945,13 +945,47 @@ fn validate_stmt(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 return false;
             }
         }
-        return check_expr_use(v, stmt.left);
+        if !check_expr_use(v, stmt.left) { return false; }
+        if stmt.tok.tag == TOK_COMMA { validate_print_piece(v, stmt, pt); }
+        return true;
     }
 
     // Expression stmt (arena reset/deinit effects of calls are applied in check_expr_use)
     v.stmt_expr = stmt;
     if !check_expr_use(v, stmt) { return false; }
     return true;
+}
+
+// A piece of the line that print(a, b) or write(...) prints becomes the call of std/sys/line.oc for its type.
+fn validate_print_piece(v: *mut Validator, stmt: *mut AstNode, type_name: string) {
+    let value: *mut AstNode = stmt.left;
+    let mut t: string = type_name;
+    if t.len == 0 { t = untyped_int_type(value); }
+    if type_name.len == 0 && !bind_int_literals(v, value, t, "a printed value") { return; }
+    let mut as_type: string = "";
+    stmt.tok.slice = "__oc_line_i64";
+    if str_eq(t, "string") { stmt.tok.slice = "__oc_line_str"; }
+    else if str_eq(t, "bool") { stmt.tok.slice = "__oc_line_bool"; }
+    else if starts_with(t, "[") {
+        stmt.tok.slice = "__oc_line_text";
+        let whole: *mut AstNode = ast_alloc_node(v.arena, NODE_SLICE, value.tok);
+        whole.left = value;
+        whole.right = ast_alloc_node(v.arena, NODE_PARAM, value.tok);
+        whole.resolved_type = "string";
+        stmt.left = whole;
+    }
+    else if is_float_type_name(t) { stmt.tok.slice = "__oc_line_f64"; as_type = "f64"; }
+    else if t[0] == 117 { stmt.tok.slice = "__oc_line_u64"; as_type = "u64"; } // u8 ... u64, usize
+    else { as_type = "i64"; }
+    if as_type.len > 0 && !str_eq(t, as_type) {
+        let cast: *mut AstNode = ast_alloc_node(v.arena, NODE_CAST, value.tok);
+        cast.type_name = as_type;
+        cast.resolved_type = as_type;
+        cast.left = value;
+        stmt.left = cast;
+    }
+    stmt.tag = NODE_CALL;
+    stmt.tok.tag = TOK_IDENT;
 }
 
 fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics, scratch: *mut Arena) -> bool {

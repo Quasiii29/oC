@@ -1,0 +1,8 @@
+import "std/mem.oc";
+import "std/str.oc";
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let s: string = str_concat(&mut a, "x", "y");
+    arena_reset(&mut a);
+    write("s is ", s, " here");
+}

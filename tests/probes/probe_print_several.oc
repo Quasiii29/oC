@@ -1,0 +1,5 @@
+struct S { x: i32 }
+fn main() {
+    let s: S = S { x: 1 };
+    print("s is ", s);
+}

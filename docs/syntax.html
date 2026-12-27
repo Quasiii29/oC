@@ -88,7 +88,8 @@
 &lt;fn_decl&gt;       ::= [ "extern" | "unsafe" ] "fn" &lt;ident&gt; [ "&lt;" &lt;type_params&gt; "&gt;" ] "(" &lt;param_list&gt; ")" [ "-&gt;" &lt;type&gt; ] ( &lt;block&gt; | ";" )
 &lt;param_list&gt;    ::= [ &lt;ident&gt; ":" &lt;type&gt; { "," &lt;ident&gt; ":" &lt;type&gt; }* ]
 &lt;block&gt;         ::= "{" &lt;stmt&gt;* "}"
-&lt;stmt&gt;          ::= &lt;let_stmt&gt; | &lt;assign_stmt&gt; | &lt;if_stmt&gt; | &lt;while_stmt&gt; | &lt;for_stmt&gt; | &lt;match_stmt&gt; | &lt;defer_stmt&gt; | &lt;unsafe_block&gt; | "break" ";" | "continue" ";" | &lt;return_stmt&gt; | &lt;print_stmt&gt; | &lt;expr&gt; ";"</code></pre>
+&lt;stmt&gt;          ::= &lt;let_stmt&gt; | &lt;assign_stmt&gt; | &lt;if_stmt&gt; | &lt;while_stmt&gt; | &lt;for_stmt&gt; | &lt;match_stmt&gt; | &lt;defer_stmt&gt; | &lt;unsafe_block&gt; | "break" ";" | "continue" ";" | &lt;return_stmt&gt; | &lt;print_stmt&gt; | &lt;expr&gt; ";"
+&lt;print_stmt&gt;    ::= "print" "(" &lt;expr&gt; { "," &lt;expr&gt; }* [ "," ] ")" [ ";" ]</code></pre>
       </section>
 
       <!-- Section 2: Lexical Elements & Keywords -->
@@ -241,7 +242,7 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
             <tr>
               <td><span class="keyword-pill">print</span></td>
               <td>Built-in</td>
-              <td>Built-in intrinsic that prints an integer, <code>bool</code>, float, string or <code>[N]u8</code> (as text) on its own line. <code>print("hello");</code> Arrays, structs and pointers are a compile error: print their elements, fields or <code>p.as(usize)</code>.</td>
+              <td>Prints one or more values next to each other and ends the line: integers, <code>bool</code>, floats, strings and <code>[N]u8</code> (as text). No spaces are added. <code>print("x = ", x, ", y = ", y);</code> <code>write(...)</code> does the same without ending the line. It is not a keyword: a file that has or imports a function named <code>write</code> calls that one. The values are computed first, then printed, so the output of a function called for a value comes before the line. Arrays, structs and pointers are a compile error: print their elements, fields or <code>p.as(usize)</code>.</td>
             </tr>
             <tr>
               <td><span class="keyword-pill">true</span></td>
