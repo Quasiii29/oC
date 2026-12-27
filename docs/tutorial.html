@@ -49,6 +49,7 @@
         <a href="#lesson-9" class="sidebar-link">9. Pointers & Escape Check</a>
         <a href="#lesson-10" class="sidebar-link">10. Arenas & Native ELF</a>
         <a href="#lesson-11" class="sidebar-link">11. Several Files</a>
+        <a href="#lesson-12" class="sidebar-link">12. A Guessing Game</a>
       </div>
       <div class="sidebar-group">
         <div class="sidebar-title">Manual Pages</div>
@@ -118,7 +119,7 @@
               </div>
             </div>
             <div class="explanation-box">
-              <strong>Key Takeaway:</strong> <code>fn main() -&gt; i32</code> defines the entry point. <code>print(...)</code> outputs string slices and scalar values directly to standard output. Returning <code>0</code> informs the Linux kernel of successful execution.
+              <strong>Key Takeaway:</strong> <code>fn main() -&gt; i32</code> defines the entry point. <code>print(...)</code> writes text, numbers and other scalar values to standard output and ends the line. It takes several at once: <code>print("x = ", x);</code>. <code>write(...)</code> does the same without ending the line. Returning <code>0</code> informs the Linux kernel of successful execution.
             </div>
           </div>
         </div>
@@ -154,12 +155,10 @@
 
     <span class="cm">// Mutable binding: explicit permission to reassign</span>
     <span class="kw">let mut</span> <span class="ty">connections</span>: <span class="ty">i32</span> = <span class="num">0</span>;
-    <span class="ty">connections</span> = <span class="ty">connections</span> + <span class="num">1</span>;
+    <span class="ty">connections</span> += <span class="num">1</span>;
 
-    <span class="fn">print</span>(<span class="str">"Listening Port (immutable):"</span>);
-    <span class="fn">print</span>(<span class="ty">port</span>);
-    <span class="fn">print</span>(<span class="str">"Active Connections (mutable):"</span>);
-    <span class="fn">print</span>(<span class="ty">connections</span>);
+    <span class="fn">print</span>(<span class="str">"Listening Port (immutable): "</span>, <span class="ty">port</span>);
+    <span class="fn">print</span>(<span class="str">"Active Connections (mutable): "</span>, <span class="ty">connections</span>);
 
     <span class="kw">return</span> <span class="num">0</span>;
 }</code></pre>
@@ -171,10 +170,8 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run variables.oc</span>
-<span class="term-pass">Listening Port (immutable):</span>
-<span class="term-out">8080</span>
-<span class="term-pass">Active Connections (mutable):</span>
-<span class="term-out">1</span>
+<span class="term-pass">Listening Port (immutable): 8080</span>
+<span class="term-pass">Active Connections (mutable): 1</span>
 
 <span class="term-cmd"># What happens if we reassign 'port = 8081'?</span>
 <span class="term-trap">error: cannot assign to immutable variable 'port'</span>
@@ -220,8 +217,7 @@
                 <pre><code><span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">i32</span> {
     <span class="kw">let</span> <span class="ty">max_signed</span>: <span class="ty">i32</span> = <span class="num">2147483640</span>;
     <span class="kw">let</span> <span class="ty">safe_val</span>: <span class="ty">i32</span> = <span class="ty">max_signed</span> + <span class="num">5</span>;
-    <span class="fn">print</span>(<span class="str">"Safe value:"</span>);
-    <span class="fn">print</span>(<span class="ty">safe_val</span>);
+    <span class="fn">print</span>(<span class="str">"Safe value: "</span>, <span class="ty">safe_val</span>);
 
     <span class="cm">// Adding 10 exceeds 2,147,483,647 -> Triggers hardware JO</span>
     <span class="kw">let</span> <span class="ty">trapped</span>: <span class="ty">i32</span> = <span class="ty">safe_val</span> + <span class="num">10</span>;
@@ -236,8 +232,7 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run overflow_check.oc</span>
-<span class="term-pass">Safe value:</span>
-<span class="term-out">2147483645</span>
+<span class="term-pass">Safe value: 2147483645</span>
 <span class="term-trap">panic: integer overflow</span>
 <span class="term-cmd">$ echo $?</span>
 <span class="term-trap">134 (Process halted via hardware trap)</span></code></pre>
@@ -283,8 +278,7 @@
     <span class="kw">let</span> <span class="ty">wide</span>: <span class="ty">i64</span> = <span class="num">1000</span>;
     <span class="cm">// Safe widening/narrowing within bounds:</span>
     <span class="kw">let</span> <span class="ty">narrow</span>: <span class="ty">i32</span> = <span class="ty">wide</span>.<span class="fn">as</span>(<span class="ty">i32</span>);
-    <span class="fn">print</span>(<span class="str">"Valid conversion to i32:"</span>);
-    <span class="fn">print</span>(<span class="ty">narrow</span>);
+    <span class="fn">print</span>(<span class="str">"Valid conversion to i32: "</span>, <span class="ty">narrow</span>);
 
     <span class="cm">// Dangerous conversion: negative signed to unsigned</span>
     <span class="kw">let</span> <span class="ty">negative</span>: <span class="ty">i32</span> = -<span class="num">50</span>;
@@ -300,8 +294,7 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run checked_casts.oc</span>
-<span class="term-pass">Valid conversion to i32:</span>
-<span class="term-out">1000</span>
+<span class="term-pass">Valid conversion to i32: 1000</span>
 <span class="term-trap">panic: invalid unsigned cast</span>
 <span class="term-cmd">$ # CWE-195 attempt blocked: negative value rejected from unsigned cast</span></code></pre>
               </div>
@@ -329,6 +322,7 @@
             <li>Length inspection is an instant <code>O(1)</code> field access (<code>s.len</code>), requiring no scanning <code>strlen</code> loops.</li>
             <li>Direct indexing (<code>s[i]</code>) and sub-slicing (<code>s[start..end]</code>) emit an automatic hardware <code>jae __trap_slice_bounds</code> bounds check.</li>
             <li>Sub-slicing creates an in-place non-allocating view without copying data.</li>
+            <li>An element is a <code>u8</code>, the number of its character. A character in single quotes is that number: <code>s[0] == 'S'</code> means <code>s[0] == 83</code>.</li>
           </ul>
 
           <div class="example-card">
@@ -344,18 +338,15 @@
                 </div>
                 <pre><code><span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">i32</span> {
     <span class="kw">let</span> <span class="ty">full_text</span>: <span class="ty">string</span> = <span class="str">"Secured systems with oC slices"</span>;
-    <span class="fn">print</span>(<span class="str">"Full text length:"</span>);
-    <span class="fn">print</span>(<span class="ty">full_text</span>.<span class="ty">len</span>);
+    <span class="fn">print</span>(<span class="str">"Full text length: "</span>, <span class="ty">full_text</span>.<span class="ty">len</span>);
 
     <span class="cm">// Sub-slice [0..7] extracts "Secured"</span>
     <span class="kw">let</span> <span class="ty">sub</span>: <span class="ty">string</span> = <span class="ty">full_text</span>[<span class="num">0</span>..<span class="num">7</span>];
-    <span class="fn">print</span>(<span class="str">"Substring:"</span>);
-    <span class="fn">print</span>(<span class="ty">sub</span>);
+    <span class="fn">print</span>(<span class="str">"Substring: "</span>, <span class="ty">sub</span>);
 
     <span class="cm">// Safe indexing</span>
     <span class="kw">let</span> <span class="ty">first_byte</span>: <span class="ty">u8</span> = <span class="ty">sub</span>[<span class="num">0</span>];
-    <span class="fn">print</span>(<span class="str">"First ASCII byte:"</span>);
-    <span class="fn">print</span>(<span class="ty">first_byte</span>);
+    <span class="fn">print</span>(<span class="str">"First ASCII byte: "</span>, <span class="ty">first_byte</span>);
 
     <span class="cm">// Out of bounds access: index 100 > 7</span>
     <span class="kw">let</span> <span class="ty">oob</span>: <span class="ty">u8</span> = <span class="ty">sub</span>[<span class="num">100</span>];
@@ -369,12 +360,9 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run slices.oc</span>
-<span class="term-pass">Full text length:</span>
-<span class="term-out">31</span>
-<span class="term-pass">Substring:</span>
-<span class="term-out">Secured</span>
-<span class="term-pass">First ASCII byte:</span>
-<span class="term-out">83</span>
+<span class="term-pass">Full text length: 30</span>
+<span class="term-pass">Substring: Secured</span>
+<span class="term-pass">First ASCII byte: 83</span>
 <span class="term-trap">panic: slice index out of bounds</span>
 <span class="term-cmd">$ # Immediate hardware trap prevents out-of-bounds read</span></code></pre>
               </div>
@@ -422,9 +410,8 @@
 <span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">i32</span> {
     <span class="kw">let mut</span> <span class="ty">step</span>: <span class="ty">i32</span> = <span class="num">1</span>;
     <span class="kw">while</span> <span class="ty">step</span> &lt;= <span class="num">3</span> {
-        <span class="fn">print</span>(<span class="str">"Loop Step:"</span>);
-        <span class="fn">print</span>(<span class="ty">step</span>);
-        <span class="ty">step</span> = <span class="ty">step</span> + <span class="num">1</span>;
+        <span class="fn">print</span>(<span class="str">"Loop Step: "</span>, <span class="ty">step</span>);
+        <span class="ty">step</span> += <span class="num">1</span>;
     }
 
     <span class="kw">let</span> <span class="ty">granted</span>: <span class="ty">bool</span> = <span class="fn">check_permission</span>(<span class="num">15</span>, <span class="kw">false</span>);
@@ -441,12 +428,9 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run control_flow.oc</span>
-<span class="term-pass">Loop Step:</span>
-<span class="term-out">1</span>
-<span class="term-pass">Loop Step:</span>
-<span class="term-out">2</span>
-<span class="term-pass">Loop Step:</span>
-<span class="term-out">3</span>
+<span class="term-pass">Loop Step: 1</span>
+<span class="term-pass">Loop Step: 2</span>
+<span class="term-pass">Loop Step: 3</span>
 <span class="term-pass">Access Verified.</span></code></pre>
               </div>
             </div>
@@ -492,8 +476,7 @@
 <span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">i32</span> {
     <span class="kw">let</span> <span class="ty">n</span>: <span class="ty">i64</span> = <span class="num">10</span>;
     <span class="kw">let</span> <span class="ty">ans</span>: <span class="ty">i64</span> = <span class="fn">fibonacci</span>(<span class="ty">n</span>);
-    <span class="fn">print</span>(<span class="str">"Fibonacci(10) result:"</span>);
-    <span class="fn">print</span>(<span class="ty">ans</span>);
+    <span class="fn">print</span>(<span class="str">"Fibonacci(10) result: "</span>, <span class="ty">ans</span>);
     <span class="kw">return</span> <span class="num">0</span>;
 }</code></pre>
               </div>
@@ -504,14 +487,12 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run recursion.oc</span>
-<span class="term-pass">Fibonacci(10) result:</span>
-<span class="term-out">55</span>
+<span class="term-pass">Fibonacci(10) result: 55</span>
 
 <span class="term-cmd"># Under native backend (zero libc):</span>
 <span class="term-cmd">$ occ build recursion.oc -o fib_bin --backend native</span>
 <span class="term-cmd">$ ./fib_bin</span>
-<span class="term-pass">Fibonacci(10) result:</span>
-<span class="term-out">55</span></code></pre>
+<span class="term-pass">Fibonacci(10) result: 55</span></code></pre>
               </div>
             </div>
             <div class="explanation-box">
@@ -567,13 +548,11 @@
         <span class="ty">msg_type</span>: <span class="num">4</span>,
         <span class="ty">port</span>: <span class="num">8080</span>,
     };
-    <span class="fn">print</span>(<span class="str">"Packet Header Port:"</span>);
-    <span class="fn">print</span>(<span class="ty">pkt</span>.<span class="ty">port</span>);
+    <span class="fn">print</span>(<span class="str">"Packet Header Port: "</span>, <span class="ty">pkt</span>.<span class="ty">port</span>);
 
     <span class="kw">let mut</span> <span class="ty">session</span> = <span class="ty">UserSession</span> { <span class="ty">user_id</span>: <span class="num">42</span>, <span class="ty">authenticated</span>: <span class="kw">true</span> };
     <span class="ty">session</span>.<span class="ty">user_id</span> = <span class="num">999</span>;
-    <span class="fn">print</span>(<span class="str">"Updated Session User ID:"</span>);
-    <span class="fn">print</span>(<span class="ty">session</span>.<span class="ty">user_id</span>);
+    <span class="fn">print</span>(<span class="str">"Updated Session User ID: "</span>, <span class="ty">session</span>.<span class="ty">user_id</span>);
     <span class="kw">return</span> <span class="num">0</span>;
 }</code></pre>
               </div>
@@ -584,10 +563,8 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run wire_struct.oc</span>
-<span class="term-pass">Packet Header Port:</span>
-<span class="term-out">8080</span>
-<span class="term-pass">Updated Session User ID:</span>
-<span class="term-out">999</span></code></pre>
+<span class="term-pass">Packet Header Port: 8080</span>
+<span class="term-pass">Updated Session User ID: 999</span></code></pre>
               </div>
             </div>
             <div class="explanation-box">
@@ -639,8 +616,7 @@
 <span class="kw">fn</span> <span class="fn">main</span>() -&gt; <span class="ty">i32</span> {
     <span class="kw">let</span> <span class="ty">data</span>: <span class="ty">u32</span> = <span class="num">100</span>;
     <span class="kw">let</span> <span class="ty">hash</span>: <span class="ty">u32</span> = <span class="fn">compute_hash</span>(&amp;<span class="ty">data</span>);
-    <span class="fn">print</span>(<span class="str">"Computed hash:"</span>);
-    <span class="fn">print</span>(<span class="ty">hash</span>);
+    <span class="fn">print</span>(<span class="str">"Computed hash: "</span>, <span class="ty">hash</span>);
     <span class="kw">return</span> <span class="num">0</span>;
 }</code></pre>
               </div>
@@ -651,8 +627,7 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run escape_demo.oc</span>
-<span class="term-pass">Computed hash:</span>
-<span class="term-out">3100</span>
+<span class="term-pass">Computed hash: 3100</span>
 
 <span class="term-cmd"># If we compile examples/bad_stack_escape.oc:</span>
 <span class="term-cmd">$ occ build examples/bad_stack_escape.oc -o /tmp/bad</span>
@@ -710,8 +685,7 @@
     <span class="fn">bytes_set</span>(<span class="ty">key_buf</span>, <span class="num">0</span>, <span class="num">0xDE</span>);
     <span class="fn">bytes_set</span>(<span class="ty">key_buf</span>, <span class="num">1</span>, <span class="num">0xAD</span>);
 
-    <span class="fn">print</span>(<span class="str">"Arena allocation offset:"</span>);
-    <span class="fn">print</span>(<span class="ty">arena</span>.<span class="ty">offset</span>);
+    <span class="fn">print</span>(<span class="str">"Arena allocation offset: "</span>, <span class="ty">arena</span>.<span class="ty">offset</span>);
 
     <span class="cm">// 3. Reset performs mandatory CWE-14 scrub across [0..offset]</span>
     <span class="fn">arena_reset</span>(&amp;<span class="kw">mut</span> <span class="ty">arena</span>);
@@ -729,8 +703,7 @@
                   
                 </div>
                 <pre><code><span class="term-cmd">$ occ run arena_app.oc</span>
-<span class="term-pass">Arena allocation offset:</span>
-<span class="term-out">128</span>
+<span class="term-pass">Arena allocation offset: 128</span>
 <span class="term-pass">Arena reset: zero-scrubbed &amp; offset restored to 0</span>
 
 <span class="term-cmd"># Compile to standalone native static ELF64:</span>
@@ -740,8 +713,7 @@
 <span class="term-cmd">$ file /tmp/arena_app</span>
 <span class="term-pass">/tmp/arena_app: ELF 64-bit LSB executable, x86-64, statically linked</span>
 <span class="term-cmd">$ /tmp/arena_app</span>
-<span class="term-pass">Arena allocation offset:</span>
-<span class="term-out">128</span>
+<span class="term-pass">Arena allocation offset: 128</span>
 <span class="term-pass">Arena reset: zero-scrubbed &amp; offset restored to 0</span></code></pre>
               </div>
             </div>
@@ -811,6 +783,90 @@
           <p>
             Without <code>as</code> the public names are used directly, as with <code>std/mem.oc</code> in lesson 10. That is shorter, and an error as soon as two files offer the same name and you use it. The <a href="syntax.html#modules">reference</a> has the rest: files that stand for a folder, all messages, and how to upgrade a program from oC 1.1.
           </p>
+        </div>
+      </section>
+
+      <!-- ========================================================= -->
+      <!-- LESSON 12 -->
+      <!-- ========================================================= -->
+      <section id="lesson-12" class="man-section">
+        <h2>12. Input: A Guessing Game</h2>
+        <div class="man-body">
+          <p>
+            The last lesson puts the pieces together: a program that asks questions. You think of a number, and it finds the number by halving the range it can be in, which is called binary search. For 1001 numbers it needs at most 10 guesses.
+          </p>
+          <ul>
+            <li><code>write</code> leaves the line open, so your answer appears behind the question.</li>
+            <li><code>stdin_char()</code> from <code>std/io.oc</code> reads a line and gives its first character that is not a space.</li>
+            <li>Reading can fail: the input may be at its end. The type <code>u8!StdinError</code> says so, and the compiler does not let you ignore it. <code>catch 'q'</code> gives the value to use in that case.</li>
+          </ul>
+
+          <div class="example-card">
+            <div class="example-header">
+              <span class="example-title">Example 12: The Computer Guesses Your Number</span>
+              <button class="copy-btn" onclick="copyCode(this)">Copy</button>
+            </div>
+            <div class="example-grid">
+              <div class="code-pane">
+                <div class="pane-label">
+                  <span>SRC: examples/guess.oc</span>
+                </div>
+                <pre><code><span class="cm">// Guesses a number that you think of: each answer halves the range it can be in.</span>
+<span class="kw">import</span> <span class="str">"std/io.oc"</span>;
+
+<span class="kw">fn</span> <span class="fn">main</span>() {
+    <span class="kw">let mut</span> low: <span class="ty">i64</span> = <span class="num">0</span>;
+    <span class="kw">let mut</span> high: <span class="ty">i64</span> = <span class="num">1000</span>;
+    <span class="kw">let mut</span> guesses: <span class="ty">i64</span> = <span class="num">0</span>;
+
+    <span class="fn">print</span>(<span class="str">"Think of a number from 0 to 1000, and I will guess it."</span>);
+    <span class="fn">print</span>(<span class="str">"Answer with h (higher), l (lower) or y (yes)."</span>);
+
+    <span class="kw">while</span> low &lt;= high {
+        <span class="kw">let</span> guess: <span class="ty">i64</span> = (low + high) / <span class="num">2</span>;
+        guesses += <span class="num">1</span>;
+        <span class="fn">write</span>(<span class="str">"Is it "</span>, guess, <span class="str">"? "</span>);
+
+        <span class="kw">let</span> answer: <span class="ty">u8</span> = <span class="fn">stdin_char</span>() <span class="kw">catch</span> <span class="str">'q'</span>; <span class="cm">// the end of the input</span>
+        <span class="kw">if</span> answer == <span class="str">'h'</span> {
+            low = guess + <span class="num">1</span>;
+        } <span class="kw">else if</span> answer == <span class="str">'l'</span> {
+            high = guess - <span class="num">1</span>;
+        } <span class="kw">else if</span> answer == <span class="str">'y'</span> {
+            <span class="fn">print</span>(<span class="str">"Got it! Number of guesses: "</span>, guesses);
+            <span class="kw">return</span>;
+        } <span class="kw">else if</span> answer == <span class="str">'q'</span> {
+            <span class="kw">return</span>;
+        }
+    }
+    <span class="fn">print</span>(<span class="str">"Hey, no number fits your answers!"</span>);
+}</code></pre>
+              </div>
+
+              <div class="output-pane">
+                <div class="pane-label">
+                  <span>TERMINAL: You Think of 624</span>
+                </div>
+                <pre><code><span class="term-cmd">$ occ run examples/guess.oc</span>
+<span class="term-out">Think of a number from 0 to 1000, and I will guess it.</span>
+<span class="term-out">Answer with h (higher), l (lower) or y (yes).</span>
+<span class="term-out">Is it 500? h</span>
+<span class="term-out">Is it 750? l</span>
+<span class="term-out">Is it 625? l</span>
+<span class="term-out">Is it 562? h</span>
+<span class="term-out">Is it 593? h</span>
+<span class="term-out">Is it 609? h</span>
+<span class="term-out">Is it 617? h</span>
+<span class="term-out">Is it 621? h</span>
+<span class="term-out">Is it 623? h</span>
+<span class="term-out">Is it 624? y</span>
+<span class="term-pass">Got it! Number of guesses: 10</span></code></pre>
+              </div>
+            </div>
+            <div class="explanation-box">
+              <strong>Try it:</strong> answer wrongly on purpose. Once no number is left, <code>low</code> is greater than <code>high</code> and the loop ends.
+            </div>
+          </div>
         </div>
       </section>
 

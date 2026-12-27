@@ -15,18 +15,18 @@ fn main() -> i32 {
     let mut unmap_rc: i32 = -1;
     unsafe {
         let page: *mut u8 = sys_mmap(0, 4096, 3, 34, -1, 0);
-        *page = 79;
+        *page = 'O';
         first_byte = *page;
         let mut i: usize = 0;
         while i < 4096 {
             page[i] = 0;
-            i = i + 1;
+            i += 1;
         }
         scrubbed_byte = *page;
         unmap_rc = sys_munmap(page, 4096);
     }
 
-    if first_byte == 79 {
+    if first_byte == 'O' {
         if scrubbed_byte == 0 {
             if unmap_rc == 0 {
                 print("[oC-TRIPWIRE] Kernel Anonymous Arena Probe: OK (4096B mapped & scrubbed)");
@@ -37,7 +37,7 @@ fn main() -> i32 {
     // 2. Checked division & slice indexing verification
     let canary_char: u8 = banner[1];
     let ratio: i32 = 1337 / 7;
-    if canary_char == 111 {
+    if canary_char == 'o' {
         if ratio == 191 {
             print("[oC-TRIPWIRE] Bounds & Arithmetic Hardware Traps: VERIFIED");
         }

@@ -9,21 +9,18 @@ fn main() {
 
     // 1. Math
     let aligned: usize = align_up(17, 8)
-    print("Aligned 17 to 8:")
-    print(aligned)
+    print("Aligned 17 to 8: ", aligned)
 
     let abs_val: i32 = abs_i32(-42)
-    print("abs_i32(-42):")
-    print(abs_val)
+    print("abs_i32(-42): ", abs_val)
 
     // 2. Memory & Arena
     let mut arena: Arena = arena_init(256)
     let chunk: MutBytes = arena_bytes(&mut arena, 16)
-    bytes_set(chunk, 0, 79)
-    bytes_set(chunk, 1, 67)
+    bytes_set(chunk, 0, 'O')
+    bytes_set(chunk, 1, 'C')
     bytes_set(chunk, 2, 0)
-    print("Arena chunk byte 0:")
-    print(bytes_get(chunk, 0))
+    print("Arena chunk byte 0: ", bytes_get(chunk, 0))
     arena_deinit(&mut arena)
     print("Arena deinitialized.")
 
@@ -31,8 +28,7 @@ fn main() {
     let test_path: string = "/tmp/oc_test.txt"
     match file_write(test_path, "Hello from oC stdlib!") {
         Ok(written) => {
-            print("Bytes written:")
-            print(written)
+            print("Bytes written: ", written)
         }
         Err(_) => print("File write failed")
     }
@@ -40,14 +36,12 @@ fn main() {
     let mut read_buf: [64]u8 = [0]
     let bytes_read: usize = file_read_bytes(test_path, bytes_from_array(&mut read_buf)) catch 0
     if bytes_read > 0 {
-        print("Read from file:")
-        print(read_buf[0..bytes_read])
+        print("Read from file: ", read_buf[0..bytes_read])
     }
 
     // 4. Network Probe
     let probed: bool = probe_port(9999)
-    print("Probed port 9999 (should be false):")
-    print(probed)
+    print("Probed port 9999 (should be false): ", probed)
 
     print("=== Core Suite Completed Successfully ===")
 }

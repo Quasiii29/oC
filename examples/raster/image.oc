@@ -41,8 +41,8 @@ pub fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
     let stride: u32 = (w * 3 + 3) / 4 * 4; // each row is padded to a multiple of 4 bytes
     let size: u32 = 54 + stride * h;
     let b: MutBytes = arena_bytes(arena, size.as(usize)); // zeroed: padding and unused fields stay 0
-    bytes_set(b, 0, 66); // 'B'
-    bytes_set(b, 1, 77); // 'M'
+    bytes_set(b, 0, 'B');
+    bytes_set(b, 1, 'M');
     let mut at: usize = put_u32le(b, 2, size);
     at = put_u32le(b, at + 4, 54); // after 4 reserved bytes: offset of the pixel data
     at = put_u32le(b, at, 40);     // size of the info header
@@ -60,11 +60,11 @@ pub fn encode_bmp(arena: *mut Arena, c: *Canvas) -> string {
             bytes_set(b, at, chan(p, 0).as(u8));
             bytes_set(b, at + 1, chan(p, 8).as(u8));
             bytes_set(b, at + 2, chan(p, 16).as(u8));
-            at = at + 3;
-            x = x + 1;
+            at += 3;
+            x += 1;
         }
-        row_start = row_start + stride.as(usize);
-        y = y - 1;
+        row_start += stride.as(usize);
+        y -= 1;
     }
     return bytes_view(b);
 }
@@ -84,7 +84,7 @@ pub fn encode_ppm(arena: *mut Arena, c: *Canvas) -> string {
         bytes_set(b, at, chan(p, 16).as(u8));
         bytes_set(b, at + 1, chan(p, 8).as(u8));
         bytes_set(b, at + 2, chan(p, 0).as(u8));
-        at = at + 3;
+        at += 3;
     }
     return bytes_view(b);
 }
@@ -131,10 +131,10 @@ pub fn encode_png(arena: *mut Arena, c: *Canvas) -> string {
             v = chan(c.px[k / row_len * w + (col - 1) / 4], shifts[(col - 1) % 4]).as(u8);
         }
         bytes_set(b, at, v);
-        at = at + 1;
+        at += 1;
         s1 = (s1 + v) % 65521;
         s2 = (s2 + s1) % 65521;
-        k = k + 1;
+        k += 1;
     }
     at = put_u32be(b, at, (s2 << 16) | s1);
     at = put_crc(b, idat, at);

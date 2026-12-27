@@ -6,8 +6,7 @@ extern fn sys_write(fd: i32, buf: *u8, count: usize) -> i64;
 extern fn sys_close(fd: i32) -> i32;
 
 fn show_file(path: string) {
-    print("--- Reading File: ---");
-    print(path);
+    print("--- Reading File: ", path, " ---");
 
     // sys_open needs a NUL-terminated path: copy it instead of relying on how `path` is stored.
     let mut pbuf: [4096]u8 = [0];

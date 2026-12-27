@@ -159,7 +159,7 @@ fn main() {
     let text: string = "a_b c";
     let mut n: i64 = 0;
     for c in text {
-        if is_word(c) { n = n + 1; }
+        if is_word(c) { n += 1; }
     }
     print(n); // 4
 }</code></pre>
@@ -233,7 +233,7 @@ fn main() {
             <tr>
               <td><span class="keyword-pill">while</span></td>
               <td>Control Flow</td>
-              <td>Executes a block repeatedly while condition is <code>true</code>. <code>while i &lt; 10 { i = i + 1; }</code></td>
+              <td>Executes a block repeatedly while condition is <code>true</code>. <code>while i &lt; 10 { i += 1; }</code></td>
             </tr>
             <tr>
               <td><span class="keyword-pill">struct</span></td>
@@ -576,11 +576,7 @@ All three radices equal 42 decimal!</code></pre>
               <pre><code>import "std/io.oc";
 
 fn print_slice_info(name: string, s: string) {
-    print("Slice: ");
-    print(name);
-    print(" | Length: ");
-    print(s.len);
-    print("\n");
+    print("Slice: ", name, " | Length: ", s.len);
 }
 
 fn main() -> i32 {
@@ -631,7 +627,7 @@ fn ring_sum&lt;T, const N: usize&gt;(r: *Ring&lt;T, N&gt;) -&gt; T {
     let mut i: usize = 1;
     while i &lt; N {               // N is a compile-time constant here
         s = s + r.data[i];
-        i = i + 1;
+        i += 1;
     }
     return s;
 }
@@ -674,7 +670,7 @@ fn parse_u32(s: string) -&gt; u32!ParseError {
         if s[i] &gt; 57 { return Err(ParseError.BadDigit); }
         v = v * 10 + (s[i] - 48).as(u64);
         if v &gt; 4294967295 { return Err(ParseError.Overflow); }
-        i = i + 1;
+        i += 1;
     }
     return Ok(v.as(u32));
 }
@@ -814,7 +810,7 @@ fn main() -> i32 {
     let mut mut_val: i32 = 200;
 
     // immut_val = 101; // COMPILE ERROR: cannot assign to immutable variable
-    mut_val = mut_val + GLOBAL_RETRY_COUNT.as(i32);
+    mut_val += GLOBAL_RETRY_COUNT.as(i32);
 
     print(mut_val);
     print("\n");
@@ -1024,7 +1020,7 @@ let primes: [4]i32 = [2, 3, 5, 7];</code></pre>
     let mut i: usize = 0;
     while i &lt; xs.len {
         s = s + xs[i];
-        i = i + 1;
+        i += 1;
     }
     return s;
 }
@@ -1080,11 +1076,10 @@ fn print_bytes(data: string) {
     let mut i: usize = 0;
     while i &lt; data.len {
         let b: u8 = data[i];
-        print(b.as(u32));
-        print(" ");
-        i = i + 1;
+        write(b, " ");
+        i += 1;
     }
-    print("\n");
+    write("\n");
 }
 
 fn main() -> i32 {
@@ -1179,8 +1174,7 @@ fn main() -> i32 {
         dst_ip: 0x7F000001,
     };
 
-    print("IPv4 Header Initialized. TTL: ");
-    print(hdr.ttl.as(u32));
+    print("IPv4 Header Initialized. TTL: ", hdr.ttl.as(u32));
     print("\n");
     return 0;
 }</code></pre>
@@ -1263,11 +1257,7 @@ fn factorial(n: u64) -&gt; u64 {
 fn main() -> i32 {
     let mut num: i32 = 7;
     square_mut(&mut num);
-    print("Squared: ");
-    print(num);
-    print(" | 5! = ");
-    print(factorial(5));
-    print("\n");
+    print("Squared: ", num, " | 5! = ", factorial(5));
     return 0;
 }</code></pre>
             </div>
@@ -1306,7 +1296,7 @@ Squared: 49 | 5! = 120</code></pre>
         </p>
         <pre><code>let mut idx: usize = 0;
 while idx &lt; 10 {
-    idx = idx + 1;
+    idx += 1;
 }
 
 for i in 0..10 {
@@ -1335,19 +1325,17 @@ fn main() -&gt; i32 {
 
     let mut sum: i64 = 0;
     for n in 1..101 {
-        sum = sum + n;
+        sum += n;
     }
 
-    print("Sum of 1..100: ");
-    print(sum);
+    print("Sum of 1..100: ", sum);
     return 0;
 }</code></pre>
             </div>
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ occ run sum_demo.oc
-Sum of 1..100:
-5050
+Sum of 1..100: 5050
 cleanup</code></pre>
             </div>
           </div>
@@ -1580,10 +1568,9 @@ fn main() -> i32 {
     // Arena allocated in 64 KB page chunk
     let mut arena: Arena = arena_init(65536);
     let chunk: MutBytes = arena_bytes(&amp;mut arena, 128);
-    bytes_set(chunk, 0, 79);
+    bytes_set(chunk, 0, 'O');
 
-    print("Arena allocated bytes: ");
-    print(chunk.len);
+    print("Arena allocated bytes: ", chunk.len);
 
     arena_deinit(&amp;mut arena);
     return 0;
@@ -1592,8 +1579,7 @@ fn main() -> i32 {
             <div class="output-pane">
               <div class="pane-label"><span>OUTPUT</span></div>
               <pre><code class="term-pass">$ occ run arena_demo.oc
-Arena allocated bytes: 
-128</code></pre>
+Arena allocated bytes: 128</code></pre>
             </div>
           </div>
           <div class="explanation-box"><strong>Zero Libc:</strong> <code>arena_init</code> directly invokes <code>sys_mmap</code> (0x0f 0x05) to acquire anonymous memory pages from the Linux kernel. No <code>glibc</code> or <code>ptmalloc</code> heap metadata is linked.</div>

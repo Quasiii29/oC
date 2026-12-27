@@ -573,7 +573,7 @@ fn main() {
     
     // 1. Atomic write with O_NOFOLLOW | O_CLOEXEC (CWE-367 / CWE-403)
     match file_write(file_path, "oC Active-Defense Filesystem") {
-        Ok(n) =&gt; { print("Bytes written:"); print(n); }
+        Ok(n) =&gt; print("Bytes written: ", n),
         Err(_) =&gt; print("write failed"),
     }
 
@@ -582,14 +582,12 @@ fn main() {
     let dst: MutBytes = bytes_from_array(&amp;mut buf);
     let bytes: usize = file_read_bytes(file_path, dst) catch 0;
     if bytes &gt; 0 {
-        print("Read content:");
-        print(bytes_view(dst)[0..bytes]);
+        print("Read content: ", bytes_view(dst)[0..bytes]);
     }
 
     // 3. Securely unlink temporary artifact
     let unlinked: bool = unlink_file(file_path);
-    print("Unlink status:");
-    print(unlinked);
+    print("Unlink status: ", unlinked);
 }</code></pre>
             </div>
             <div class="output-pane">
@@ -598,12 +596,9 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run secure_fs.oc</span>
-<span class="term-out">Bytes written:</span>
-<span class="term-pass">28</span>
-<span class="term-out">Read content:</span>
-<span class="term-out">oC Active-Defense Filesystem</span>
-<span class="term-out">Unlink status:</span>
-<span class="term-pass">true</span></code></pre>
+<span class="term-out">Bytes written: 28</span>
+<span class="term-out">Read content: oC Active-Defense Filesystem</span>
+<span class="term-out">Unlink status: true</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">
@@ -763,14 +758,14 @@ import "std/str.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    print("Name?");
+    write("Name? ");
     match stdin_line(&amp;mut a) {
-        Ok(line) =&gt; print(str_concat(&amp;mut a, "Hello, ", trim(line))),
+        Ok(line) =&gt; print("Hello, ", trim(line)),
         Err(_) =&gt; print("no input"),
     }
-    print("Port?");
+    write("Port? ");
     match stdin_i64() {
-        Ok(port) =&gt; print(port),
+        Ok(port) =&gt; print("Port is ", port),
         Err(_) =&gt; print("not a number"),
     }
     arena_deinit(&amp;mut a);
@@ -782,12 +777,10 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run io_demo.oc</span>
-<span class="term-out">Name?</span>
-<span class="term-out">  Ada</span>
+<span class="term-out">Name?   Ada</span>
 <span class="term-pass">Hello, Ada</span>
-<span class="term-out">Port?</span>
-<span class="term-out">8080</span>
-<span class="term-pass">8080</span></code></pre>
+<span class="term-out">Port? 8080</span>
+<span class="term-pass">Port is 8080</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">
@@ -867,13 +860,11 @@ fn main() {
 fn main() {
     let p: u16 = 8080;
     let net_order: u16 = htons(p);
-    print("Host order 8080 to network order:");
-    print(net_order);
+    print("Host order 8080 to network order: ", net_order);
 
     // Probe local port for listener (e.g. port 9999)
     let is_listening: bool = probe_port(9999);
-    print("Port 9999 active:");
-    print(is_listening);
+    print("Port 9999 active: ", is_listening);
 }</code></pre>
             </div>
             <div class="output-pane">
@@ -882,10 +873,8 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run net_probe.oc</span>
-<span class="term-out">Host order 8080 to network order:</span>
-<span class="term-out">36903</span>
-<span class="term-out">Port 9999 active:</span>
-<span class="term-pass">false</span></code></pre>
+<span class="term-out">Host order 8080 to network order: 36895</span>
+<span class="term-out">Port 9999 active: false</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">
@@ -992,22 +981,18 @@ fn main() {
 
 fn main() {
     let aligned: usize = align_up(17, 8);
-    print("Align 17 up to an 8-byte boundary:");
-    print(aligned); // 24
+    print("Align 17 up to an 8-byte boundary: ", aligned); // 24
 
     let abs_val: i32 = abs_i32(-42);
-    print("Absolute value of -42:");
-    print(abs_val); // 42
+    print("Absolute value of -42: ", abs_val); // 42
 
     let minimum: u32 = min_u32(100, 45);
-    print("min_u32(100, 45):");
-    print(minimum); // 45
+    print("min_u32(100, 45): ", minimum); // 45
 
     // RC low-pass filter: R = 1 kOhm, C = 100 nF, input at 5 kHz.
     let w_rc: f64 = TAU * 5000.0 * 1000.0 * 1.0e-7;
-    print("RC filter gain in dB and phase in degrees at 5 kHz:");
-    print(20.0 * log10_f64(1.0 / hypot_f64(1.0, w_rc))); // -10.362137
-    print(-atan_f64(w_rc) * (180.0 / PI));               // -72.343213
+    print("RC filter gain in dB at 5 kHz: ", 20.0 * log10_f64(1.0 / hypot_f64(1.0, w_rc))); // -10.362137
+    print("Phase in degrees: ", -atan_f64(w_rc) * (180.0 / PI));                            // -72.343213
 }</code></pre>
             </div>
             <div class="output-pane">
@@ -1016,15 +1001,11 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run math_demo.oc</span>
-<span class="term-out">Align 17 up to an 8-byte boundary:</span>
-<span class="term-pass">24</span>
-<span class="term-out">Absolute value of -42:</span>
-<span class="term-pass">42</span>
-<span class="term-out">min_u32(100, 45):</span>
-<span class="term-pass">45</span>
-<span class="term-out">RC filter gain in dB and phase in degrees at 5 kHz:</span>
-<span class="term-pass">-10.362137</span>
-<span class="term-pass">-72.343213</span></code></pre>
+<span class="term-out">Align 17 up to an 8-byte boundary: 24</span>
+<span class="term-out">Absolute value of -42: 42</span>
+<span class="term-out">min_u32(100, 45): 45</span>
+<span class="term-out">RC filter gain in dB at 5 kHz: -10.362137</span>
+<span class="term-out">Phase in degrees: -72.343213</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">

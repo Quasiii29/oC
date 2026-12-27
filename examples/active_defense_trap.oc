@@ -8,8 +8,7 @@ fn arm_decoy_probe(port: u16) -> bool {
         print("Error: socket creation failed");
         return false;
     }
-    print("Active defense tripwire socket armed for port:");
-    print(port);
+    print("Active defense tripwire socket armed for port: ", port);
     let reachable: bool = probe_port(port);
     if reachable {
         print("[IoB ALERT] Active listener detected on decoy port!");

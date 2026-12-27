@@ -38,8 +38,8 @@ pub fn blend(dst: u32, src: u32) -> u32 {
     let mut shift: u32 = 0;
     while shift < 24 {
         let v: u32 = (chan(src, shift) * sa * 255 + chan(dst, shift) * wd + oa / 2) / oa;
-        out = out | (v << shift);
-        shift = shift + 8;
+        out |= v << shift;
+        shift += 8;
     }
     return out;
 }
@@ -62,6 +62,6 @@ pub fn canvas_clear(c: *mut Canvas, color: u32) {
     let mut i: usize = 0;
     while i < c.px.len {
         c.px[i] = color;
-        i = i + 1;
+        i += 1;
     }
 }
