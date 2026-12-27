@@ -1,0 +1,9 @@
+// The fields that a literal left out were 0: a forgotten one, or one that was added to the struct
+// later, went unnoticed until something used it.
+struct Account { id: i64, limit: i64, owner: *i64 }
+
+fn main() {
+    let a: Account = Account { id: 1 };
+    print(a.limit);
+    print(*a.owner);
+}
