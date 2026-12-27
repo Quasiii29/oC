@@ -646,9 +646,9 @@ fn gx_enum_place(g: *mut Generics, v: *mut Validator, want_t: string, x: *mut As
     if !is_enum && !str_eq(enum_to_u32(g.arena, g.decls, g.root, got), plain) { return; } // the validator reports it
     print_src_loc(g.m, x.tok);
     print_str_raw("error: expected ");
-    print_str_raw(gx_canon(g, want_t));
+    print_type_as_written(g, gx_canon(g, want_t), false);
     print_str_raw(", got ");
-    if is_enum { print_str_raw(got); } else { print_str_raw(whole); }
+    if is_enum { print_type_as_written(g, got, false); } else { print_type_as_written(g, whole, false); }
     if is_enum && find_decl(g.decls, g.root, got, NODE_ENUM) == (0).as(*mut AstNode) {
         print_str_raw(" (.as(");
         print_str_raw(want);

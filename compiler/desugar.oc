@@ -157,6 +157,8 @@ fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
 fn dz_written_type(e: *mut Errs, x: *mut AstNode) -> string {
     if x == (0).as(*mut AstNode) { return ""; }
     if x.tag == NODE_IDENT { return dz_sym(e, x.tok.slice); }
+    if x.tag == NODE_STRING { return "string"; }
+    if x.tag == NODE_INT { return x.resolved_type; } // E.A, a number by now
     if x.tag == NODE_CALL {
         let f: *mut AstNode = dz_find_fn(e, x.tok.slice);
         if f == (0).as(*mut AstNode) { return ""; }

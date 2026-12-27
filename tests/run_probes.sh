@@ -355,7 +355,7 @@ for case in $cases; do
   for backend in c native; do
     TOTAL=$((TOTAL + 1))
     got="$(cd "$WORK" && "$OCC" run "$WORK/${case%%:*}.oc" --backend "$backend" 2>&1 || true)"
-    [ "$got" = "error: failed to read file 'missing/../a/util.oc'" ] && got=ERROR
+    [ "$got" = "$WORK/missing.oc:2:8: error: failed to read file 'missing/../a/util.oc'" ] && got=ERROR
     if [ "$got" = "${case#*:}" ]; then
       echo "  [PASS] imports, ${case%%:*} ($backend): $got"
       PASS=$((PASS + 1))

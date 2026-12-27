@@ -2276,7 +2276,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                             print("security error: an error union containing Arena cannot be copied by value (linear resource)");
                         } else {
                             print_str_raw("security error: type '");
-                            print_type_as_written(bad_t, false);
+                            print_str_raw(bad_t);
                             print_str_raw("' contains an Arena and cannot be copied by value (linear resource)\n");
                         }
                     }
