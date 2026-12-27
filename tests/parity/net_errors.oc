@@ -1,7 +1,8 @@
 // The error returns of the network calls, the same on both backends and on every platform
 // (#145 phase 4; on Windows they go through Winsock): -1 from sys_net_read and sys_net_write on
 // a number that is no socket and on a closed socket, an error from tcp_connect to a loopback
-// port nobody listens on, and UnexpectedEof from net_recv_exact once the peer has closed.
+// port nobody listens on, UnexpectedEof from net_recv_exact once the peer has closed, and an error
+// from sending to it.
 import "std/net.oc";
 import "std/mem.oc";
 
@@ -66,6 +67,16 @@ fn run() -> i32!NetError {
         Ok(_) => { print("read"); }
         Err(e) => { print(e == NetError.UnexpectedEof); }
     }
+
+    // Sending to a peer that has closed: an error at the latest after its answer has come back, and
+    // no SIGPIPE, which would end the program (#259).
+    let mut tries: i64 = 0;
+    let mut failed: bool = false;
+    while !failed && tries < 100000 {
+        match net_send_all(c2, "hello") { Ok(_) => {} Err(e) => { failed = e == NetError.IoFailed; } }
+        tries += 1;
+    }
+    print("send failed: ", failed, ", and the program goes on");
     return Ok(0);
 }
 
