@@ -1,0 +1,30 @@
+// An element of a slice of strings before an operand with try: the variable it is kept in was
+// declared as a u8.
+import "std/str.oc";
+import "std/mem.oc";
+
+enum E { Bad }
+
+fn small(x: i64) -> i64!E {
+    if x > 5 { return Err(E.Bad); }
+    return Ok(x);
+}
+
+fn show(s: string, n: i64) {
+    print(s);
+    print(n);
+}
+
+fn run(parts: []string) -> i64!E {
+    let first: *string = &parts[0];
+    show(parts[1], try small(4));
+    unsafe { show(first[2], try small(5)); }
+    show(parts[0], try small(6));
+    return Ok(0);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    print(run(str_split(&mut a, "ab,cd,ef", ",")) catch 9);
+    arena_deinit(&mut a);
+}
