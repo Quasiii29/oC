@@ -1060,6 +1060,9 @@ fn main() {
 let part: string = src[0..4]; // "Zero" (len = 4)
 let tail: string = src[4..9]; // "Alloc" (len = 5)
 // let invalid: string = src[5..20]; // TRAPS: panic: slice index out of bounds</code></pre>
+        <p>
+          <code>s.ptr</code> is the address of the first element. An empty part has none, so its pointer is null, and <code>*s.ptr</code> panics.
+        </p>
 
         <!-- Example Card 5 -->
         <div class="example-card">

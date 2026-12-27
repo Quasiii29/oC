@@ -754,6 +754,18 @@ fn cg_chain_flat(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
 }
 
 fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
+    if expr.tok.tag == TOK_PLUS && is_part_offset(expr.right) { // the pointer of s[lo..hi]; 0 if that is empty
+        buf_append(out, "__OC_SUB_PTR(");
+        codegen_expr(expr.left, out);
+        let mut arg: *mut AstNode = expr.right.left;
+        while arg != (0).as(*mut AstNode) {
+            buf_append(out, ", ");
+            codegen_expr(arg, out);
+            arg = arg.next;
+        }
+        buf_append(out, ")");
+        return;
+    }
     if cg_chain_flat(expr, out) { return; }
     if is_logical_tok(expr.tok.tag) {
         buf_append(out, "(");
@@ -2298,7 +2310,8 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#endif\n");
     buf_append(out, "static inline oc_string __oc_slice_str(oc_string s, size_t start, size_t end) {\n");
     buf_append(out, "    if (start > end || end > s.len) __oc_die(\"slice index out of bounds\");\n");
-    buf_append(out, "    return (oc_string){ .ptr = s.ptr + start, .len = end - start };\n");
+    // An empty part has no byte to point at: after the last one, *p would leave the memory.
+    buf_append(out, "    return (oc_string){ .ptr = start < end ? s.ptr + start : 0, .len = end - start };\n");
     buf_append(out, "}\n\n");
 
     // --fp-trap: x - x is 0 for every finite x, and NaN for NaN and for either infinity.
@@ -2306,6 +2319,7 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "static inline size_t __oc_bound(size_t i, size_t n) { if (i >= n) __oc_die(\"slice index out of bounds\"); return i; }\n");
     buf_append(out, "static inline uint32_t __oc_enum(uint64_t v, uint64_t n) { if (v >= n) __oc_die(\"invalid enum value\"); return (uint32_t)v; }\n");
     buf_append(out, "static inline size_t __oc_range(size_t lo, size_t hi, size_t n) { if (lo > hi || hi > n) __oc_die(\"slice index out of bounds\"); return lo; }\n");
+    buf_append(out, "#define __OC_SUB_PTR(p, lo, hi, n) ({ __auto_type _p = (p); size_t _lo = (lo), _hi = (hi); __oc_range(_lo, _hi, (n)); _lo < _hi ? _p + _lo : (__typeof__(_p))0; })\n");
     buf_append(out, "#define __OC_FCHK(x, loc) ({ __auto_type _r = (x); if (!(_r - _r == 0)) { fprintf(stderr, \"panic: floating-point result is NaN or infinite at %s\\n\", loc); exit(1); } _r; })\n\n");
 
     // View of a fixed-size array as a slice. A raw pointer has no length, so slicing one is a
