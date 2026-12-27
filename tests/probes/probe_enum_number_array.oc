@@ -1,0 +1,6 @@
+enum E { A, B }
+fn main() {
+    let n: [2]u32 = [1, 7];
+    let a: [2]E = n;
+    print(a[1].as(u32));
+}

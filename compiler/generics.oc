@@ -208,6 +208,7 @@ fn gx_clone(g: *mut Generics, n: *mut AstNode) -> *mut AstNode {
     let c: *mut AstNode = ast_alloc_node(g.arena, n.tag, n.tok);
     c.is_unsafe = n.is_unsafe;
     c.type_name = n.type_name;
+    c.resolved_type = n.resolved_type; // see gx_enum_place
     c.left = gx_clone(g, n.left);
     c.right = gx_clone(g, n.right);
     c.next = gx_clone(g, n.next);
@@ -614,6 +615,77 @@ fn gx_add_var(g: *mut Generics, v: *mut Validator, tok: Token, t: string) {
     v.vars_count = v.vars_count + 1;
 }
 
+// An error unless x, which goes into a place of type want, keeps a number out of an enum. Later passes
+// see both as u32. Only .as(E) makes an E of a number: it checks that the number is a variant.
+fn gx_enum_place(g: *mut Generics, v: *mut Validator, want_t: string, x: *mut AstNode) {
+    if x == (0).as(*mut AstNode) || want_t.len == 0 { return; }
+    if x.tag == NODE_ARRAY_INIT {
+        let close: i64 = find(want_t, "]");
+        if !starts_with(want_t, "[") || close < 0 { return; }
+        let mut el: *mut AstNode = x.left;
+        while el != (0).as(*mut AstNode) {
+            gx_enum_place(g, v, want_t[close.as(usize) + 1..], el);
+            el = el.next;
+        }
+        return;
+    }
+    let mut want: string = gx_canon(g, want_t);
+    let ptr: bool = !str_eq(strip_ptr_type(want), want);
+    let writes: bool = ptr && find(want, "mut ") == 1; // numbers can be written through it
+    want = strip_ptr_type(want);
+    let plain: string = enum_to_u32(g.arena, g.decls, g.root, want);
+    if str_eq(plain, want) && !writes { return; }
+    let whole: string = gx_canon(g, validator_expr_type(v, x));
+    let mut got: string = whole;
+    if ptr { got = strip_ptr_type(whole); }
+    let is_enum: bool = !ptr && find_decl(g.decls, g.root, want, NODE_ENUM) != (0).as(*mut AstNode);
+    if is_enum && (x.tag == NODE_BINARY || x.tag == NODE_UNARY || is_wrapping_call(x) || (got.len == 0 && is_untyped_int(x))) { got = "a number"; }
+    if got.len == 0 || str_eq(got, want) { return; }
+    if !is_enum && !str_eq(enum_to_u32(g.arena, g.decls, g.root, got), plain) { return; } // the validator reports it
+    print_src_loc(g.m, x.tok);
+    print_str_raw("error: expected ");
+    print_str_raw(gx_canon(g, want_t));
+    print_str_raw(", got ");
+    if is_enum { print_str_raw(got); } else { print_str_raw(whole); }
+    if is_enum && find_decl(g.decls, g.root, got, NODE_ENUM) == (0).as(*mut AstNode) {
+        print_str_raw(" (.as(");
+        print_str_raw(want);
+        print_str_raw(") converts a number, and panics if it is none of the variants)");
+    }
+    print_str_raw("\n");
+    g.ok = false;
+}
+
+// The places in statement or expression n that hold a value: gx_enum_place for each.
+fn gx_enum_places(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
+    if n.tag == NODE_LET { gx_enum_place(g, v, n.type_name, n.left); }
+    if n.tag == NODE_ASSIGN { gx_enum_place(g, v, validator_expr_type(v, n.left), n.right); }
+    if n.tag == NODE_RETURN { gx_enum_place(g, v, v.ret_type, n.left); }
+    if n.tag == NODE_CAST {
+        if n.resolved_type.len > 0 { gx_enum_place(g, v, n.resolved_type, n.left); } // the value in Err(x)
+        else if v.unsafe_depth == 0 && !n.is_unsafe && is_ptr_type_name(n.type_name) { gx_enum_place(g, v, n.type_name, n.left); }
+        n.resolved_type = "";
+    }
+    if n.tag == NODE_STRUCT_INIT {
+        let mut f: *mut AstNode = n.left;
+        while f != (0).as(*mut AstNode) {
+            gx_enum_place(g, v, validator_field_type(v, n.tok.slice, f.tok.slice), f.left);
+            f = f.next;
+        }
+    }
+    if n.tag == NODE_CALL {
+        let f: *mut AstNode = find_decl(g.decls, g.root, n.tok.slice, NODE_FN);
+        if f == (0).as(*mut AstNode) { return; }
+        let mut prm: *mut AstNode = f.left;
+        let mut arg: *mut AstNode = n.left;
+        while prm != (0).as(*mut AstNode) && arg != (0).as(*mut AstNode) {
+            gx_enum_place(g, v, prm.type_name, arg);
+            prm = prm.next;
+            arg = arg.next;
+        }
+    }
+}
+
 // Walks a function body in order: resolves generic types, rewrites calls and struct literals
 // that use templates, and records local variable types so later arguments can be typed.
 fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
@@ -636,8 +708,11 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
             cur = cur.next;
             continue;
         }
+        let unsafe_block: bool = cur.tag == NODE_BLOCK && cur.is_unsafe;
+        if unsafe_block { v.unsafe_depth = v.unsafe_depth + 1; }
         gx_walk(g, v, cur.left);
         gx_walk(g, v, cur.right);
+        if unsafe_block { v.unsafe_depth = v.unsafe_depth - 1; }
         if cur.type_name.len > 0 {
             let mut is_type: bool = cur.tag != NODE_ADDRESS_OF;
             if cur.tag == NODE_FLOAT { is_type = false; }
@@ -692,6 +767,7 @@ fn gx_walk(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
                 cur.type_name = "";
             }
         }
+        if g.ok && g.root.right != (0).as(*mut AstNode) { gx_enum_places(g, v, cur); }
         if cur.tag == NODE_LET {
             let mut var_t: string = cur.type_name; // (not `t`: the C backend keys local types by name per function)
             if var_t.len == 0 { var_t = validator_expr_type(v, cur.left); }
@@ -796,6 +872,7 @@ pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: 
             gx_walk(g, &mut v, d.left);
         } else if d.tag == NODE_FN {
             v.vars_count = 0;
+            v.ret_type = d.type_name;
             let mut prm: *mut AstNode = d.left;
             while prm != (0).as(*mut AstNode) {
                 gx_add_var(g, &mut v, prm.tok, prm.type_name);
@@ -815,6 +892,7 @@ fn enum_types_to_u32(g: *mut Generics, n: *mut AstNode) {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         if cur.type_name.len > 0 { cur.type_name = enum_to_u32(g.arena, g.decls, g.root, cur.type_name); }
+        if cur.tag == NODE_INT { cur.resolved_type = ""; }
         enum_types_to_u32(g, cur.left);
         enum_types_to_u32(g, cur.right);
         cur = cur.next;

@@ -1,0 +1,5 @@
+enum E { A, B }
+fn next(e: E) -> E {
+    return e + 1;
+}
+fn main() { print(next(E.B).as(u32)); }

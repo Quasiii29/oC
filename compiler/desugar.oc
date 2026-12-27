@@ -408,6 +408,7 @@ fn dz_expect(e: *mut Errs, x: *mut AstNode, expected: string) {
                 dz_expect(e, arg, dz_err_type(expected));
                 let as_code: *mut AstNode = dz_node(e, NODE_CAST, arg.tok, arg.tok.slice);
                 as_code.type_name = "u64";
+                as_code.resolved_type = dz_err_type(expected); // for gx_enum_place: what arg has to be
                 as_code.left = arg;
                 lit = dz_union_lit(e, expected, dz_bin(e, TOK_PLUS, "+", as_code, dz_int(e, "1", x.tok), x.tok), (0).as(*mut AstNode), x.tok);
             }
@@ -623,6 +624,7 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
                     x.tok = num.tok;
                     x.tok.slice = gx_done(sb);
                     x.left = (0).as(*mut AstNode);
+                    x.resolved_type = en.tok.slice; // for gx_enum_place
                     return;
                 }
                 if dz_bang(dz_sym(e, x.left.tok.slice)) >= 0 {
@@ -819,7 +821,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", "");
         return s;
     }
-    // Enum: one `if` per arm, `_` (or nothing, when every variant has an arm) as the else.
+    // Enum: one `if` per arm, `_` (or the last arm, when every variant has one) as the else.
     // seen[k]: variant k has an arm; sized to the enum (#157: a fixed 64 dropped arms past it).
     let mut n_variants: usize = 0;
     let mut nv: *mut AstNode = en.left;
@@ -831,6 +833,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     let mut any_arm: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_head: *mut AstNode = (0).as(*mut AstNode);
     let mut chain_tail: *mut AstNode = (0).as(*mut AstNode);
+    let mut before_last: *mut AstNode = (0).as(*mut AstNode);
     let mut a: *mut AstNode = s.right;
     while a != (0).as(*mut AstNode) {
         if a.type_name.len > 0 { dz_err(e, a.tok, "an enum variant holds no value: ", a.tok.slice, str_concat(e.arena, str_concat(e.arena, "(", a.type_name), ")")); }
@@ -867,6 +870,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
                 let cond: *mut AstNode = dz_bin(e, TOK_EQEQ, "==", dz_ident(e, tmp, at), dz_int(e, gx_done(sb), a.tok), a.tok);
                 let arm_if: *mut AstNode = dz_if(e, cond, dz_arm_body(e, a.left), (0).as(*mut AstNode), a.tok);
                 if chain_head == (0).as(*mut AstNode) { chain_head = arm_if; } else { chain_tail.right.next = arm_if; }
+                before_last = chain_tail;
                 chain_tail = arm_if;
             }
         }
@@ -882,6 +886,10 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
             v = v.next;
             k = k + 1;
         }
+        // The last arm needs no test. So one arm runs in any case, also for a value that is no variant,
+        // which `unsafe` code can make: a function whose arms all return does not run past its end.
+        if before_last != (0).as(*mut AstNode) { before_last.right.next = chain_tail.right; }
+        else if chain_tail != (0).as(*mut AstNode) { chain_head = chain_tail.right; }
     } else {
         let rest: *mut AstNode = dz_block(e, dz_arm_body(e, any_arm.left), at);
         if chain_head == (0).as(*mut AstNode) {

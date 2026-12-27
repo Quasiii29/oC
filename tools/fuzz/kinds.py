@@ -15,6 +15,7 @@ fn view<T>(v: []T) -> []T { return v; }
 fn wrap<T>(v: T) -> G<T> { return G<T> { v: v }; }
 fn may(v: i64) -> i64!E { if v > 6 { return Err(E.No); } return Ok(v); }
 fn take(a: i64, b: i64) -> i64 { return a + b; }
+fn name(e: E) -> string { match e { No => { return "no"; } Yes => { return "yes"; } } }
 fn main() {
     let mut nums: [4]i32 = [4, 5, 6, 7];
     let mut raw: [4]u8 = [65, 66, 67, 68];
@@ -32,7 +33,7 @@ FORMS = ["%s[1]", "%s[0]", "%s[9]", "%s[0..1]", "%s[1..]", "%s[..]", "*%s", "(*%
          "take(%s, 1)", "(may(%s) catch 2)", "(%s catch 3)", "nums[%s]", "text[%s..]", "(%s + 1)", "(%s * 2)", "(%s < 2)",
          "(%s == 1)", "(%s & 1)", "(%s << 1)", "(%s && true)", "(1.5 * %s)", "%s.as(i32)", "%s.as(u8)", "%s.as(f64)",
          "%s.as(bool)", "%s.as(string)", "%s.as(E)", "%s.as(*i64)", "%s.as(*mut u8)", "%s.as([]i32)"]
-PLACES = ["print(@);", "print(@, 1, @);", 'write("v", @);', "let y = @; print(1);", "let y: i64 = @; print(y);", "let y: i32 = @; print(y);", "let y: string = @; print(y);",
+PLACES = ["print(@);", "print(@, 1, @);", 'write("v", @);', "let y = @; print(1);", "let y: i64 = @; print(y);", "let y: E = @; print(name(y));", "print(name(@));", "let y: i32 = @; print(y);", "let y: string = @; print(y);",
           "let y: []i32 = @; print(y.len);", "let y: *i64 = @; print(*y);", "let y: *i32 = @; print(*y);", "let y: *u8 = @; print(*y);",
           "@ = 1; print(1);", "@ = @; print(1);", "@ = 0.5; print(1);", '@ = "s"; print(1);', "if @ { print(1); }",
           "while @ { print(1); break; }", "for c in @ { print(c); }", "for i in 0..@ { print(i); if i > 5 { break; } }",

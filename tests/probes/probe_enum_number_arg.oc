@@ -1,0 +1,8 @@
+enum E { A, B }
+fn name(e: E) -> string {
+    match e { A => { return "a"; } B => { return "b"; } }
+}
+fn main() {
+    let n: u32 = 7;
+    print(name(n));
+}

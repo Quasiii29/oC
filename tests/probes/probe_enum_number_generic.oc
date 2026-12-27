@@ -1,0 +1,7 @@
+enum E { A, B }
+fn same<T>(x: T) -> T { return x; }
+fn main() {
+    let n: u32 = 7;
+    let e: E = same(n);
+    print(e.as(u32));
+}
