@@ -1192,6 +1192,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             fx.out_path[s * 16 + sk] = cfg_tsum.out_path[sk];
             sk = sk + 1;
         }
+        fd_note_params(f, fx, s);
         fx.checked[s] = true;
     }
     // Rewind scratch arena after per-function CFG dataflow passes.
@@ -1475,6 +1476,8 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.fd_returns = arena_slice<bool>(fa, n_fns);
     fx.ret_tainted = arena_slice<bool>(fa, n_fns);
     fx.checked = arena_slice<bool>(fa, n_fns);
+    fx.fd_same = arena_slice<i8>(fa, n_fns);
+    fx.fd_lost = arena_slice<bool>(fa, n_fns * 16);
     fx.own = arena_slice<bool>(fa, n_fns);
     let mut decl: *mut AstNode = root.left;
     while decl != (0).as(*mut AstNode) {

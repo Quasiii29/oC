@@ -1,0 +1,57 @@
+// Descriptors whose first place is the field of a struct, or that go through functions: closed
+// once on every path.
+import "std/net.oc";
+
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+struct Log { fd: i32, lines: i64 }
+
+fn open_null() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+fn close_fd(fd: i32) { unsafe { let _ = sys_close(fd); } }
+fn same(fd: i32) -> i32 { return fd; }
+fn larger(a: i32, b: i32) -> i32 { if a > b { return a; } return b; }
+
+fn start() -> Log {
+    let fd: i32 = open_null();
+    return Log { fd: fd, lines: 5 };
+}
+fn stop(log: *Log) { close_fd(log.fd); }
+fn reopen(log: *mut Log) { log.fd = open_null(); }
+
+fn serve() -> i64!NetError {
+    let log: Log = Log { fd: try tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4), lines: 6 };
+    defer { net_close(log.fd); }
+    return Ok(log.lines);
+}
+
+fn main() {
+    let a: Log = Log { fd: open_null(), lines: 1 };
+    if a.fd < 0 { return; }
+    close_fd(a.fd);
+    print(a.lines);
+
+    let mut b: Log = Log { fd: -1, lines: 2 };
+    b.fd = open_null();
+    let copy: Log = b;
+    close_fd(copy.fd);
+    reopen(&mut b);
+    close_fd(b.fd);
+    print(b.lines);
+
+    let c: Log = Log { fd: open_null(), lines: 3 };
+    stop(&c);
+    print(c.lines);
+
+    let d: i32 = open_null();
+    let e: i32 = open_null();
+    let top: i32 = larger(d, e);
+    close_fd(same(d));
+    close_fd(e);
+    print(top >= 0);
+
+    let f: Log = start();
+    close_fd(f.fd);
+    print(f.lines);
+    print(serve() catch 0);
+}
