@@ -230,6 +230,7 @@ COMPILE_REJECT=(
   "probe_args_generic.oc|probe_args_generic.oc:3:11: error: 'g' takes 2 arguments, got 1"
   "probe_print_ptr_let.oc|probe_print_ptr_let.oc:4:5: error: print cannot show a value of type *i64"
   "probe_print_array_lit.oc|probe_print_array_lit.oc:2:5: error: print cannot show an array (print its elements)"
+  "probe_print_huge_int.oc|probe_print_huge_int.oc:3:11: error: integer literal 18446744073709551616 does not fit u64"
   "probe_field_on_int_lit.oc|probe_field_on_int_lit.oc:2:13: error: '.zz' on an integer, which has no fields"
   "probe_field_on_untyped_let.oc|probe_field_on_untyped_let.oc:3:13: error: '.zz' on a value of type i64, which has no fields"
   "probe_untyped_array_let.oc|probe_untyped_array_let.oc:2:9: error: an array literal needs a declared type, as in let a: [N]i64 = [...]"
