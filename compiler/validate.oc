@@ -878,23 +878,49 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
-// From its second round on, a loop starts with the slices that it assigns.
-fn note_loop_slices(v: *mut Validator, n: *mut AstNode) {
+// Whether the variable that `stmt` declares leads into an array that may not be changed.
+fn starts_read_only(v: *mut Validator, stmt: *mut AstNode) -> bool {
+    if slice_is_read_only(v, stmt.left) { return true; }
+    return stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_ADDRESS_OF && starts_with(stmt.tok.slice, "__") && place_is_read_only(v, stmt.left.left);
+}
+
+// From its second round on, a loop starts with the slices that it assigns. Marks their variables and
+// gives the first one marked, 512 if none: with it, a slice further up can be read-only, too, as in
+// s = t; t = a[..];
+fn note_loop_slices(v: *mut Validator, n: *mut AstNode) -> usize {
+    let vars_before: usize = v.vars_count;
+    let mut first: usize = 512;
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
-        if cur.tag == NODE_ASSIGN && cur.left.tag == NODE_IDENT && slice_is_read_only(v, cur.right) {
+        if cur.tag == NODE_ASSIGN && cur.left.tag == NODE_IDENT {
             let i: i32 = validator_find_var(v, cur.left.tok.slice);
-            if i >= 0 { v.vars[i.as(usize)].read_only = true; }
+            if i >= 0 && !v.vars[i.as(usize)].read_only && slice_is_read_only(v, cur.right) {
+                v.vars[i.as(usize)].read_only = true;
+                if i.as(usize) < first { first = i.as(usize); }
+            }
         }
-        note_loop_slices(v, cur.left);
-        note_loop_slices(v, cur.right);
+        let mut again: bool = true;
+        while again {
+            let l: usize = note_loop_slices(v, cur.left);
+            let r: usize = note_loop_slices(v, cur.right);
+            if l < first { first = l; }
+            if r < first { first = r; }
+            again = cur.tag == NODE_WHILE && r < v.vars_count;
+        }
+        if cur.tag == NODE_LET && v.vars_count < 512 { // for the rest of its block
+            let ro: bool = starts_read_only(v, cur);
+            v.vars[v.vars_count] = VarInfo { name: cur.tok.slice, type_name: cur.type_name, scope_depth: 0, is_stack_local: false, is_mut: false, read_only: ro };
+            v.vars_count = v.vars_count + 1;
+        }
         cur = cur.next;
     }
+    v.vars_count = vars_before;
+    return first;
 }
 
 fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
     let pre_vars_len: usize = v.vars_count;
-    note_loop_slices(v, stmt.right);
+    while note_loop_slices(v, stmt.right) < v.vars_count { }
     if !check_condition(v, stmt) { return false; }
     let ok: bool = validate_stmt(v, stmt.right);
     v.vars_count = pre_vars_len;
@@ -969,7 +995,7 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             scope_depth: v.scope_depth,
             is_stack_local: true,
             is_mut: stmt.tok.tag == TOK_MUT,
-            read_only: slice_is_read_only(v, stmt.left) || (stmt.left.tag == NODE_ADDRESS_OF && starts_with(stmt.tok.slice, "__") && place_is_read_only(v, stmt.left.left)),
+            read_only: starts_read_only(v, stmt),
         };
         v.vars_count = v.vars_count + 1;
         stmt.var_id = v.vars_count.as(u16);

@@ -163,6 +163,7 @@ COMPILE_REJECT=(
   "probe_slice_write_loop.oc|probe_slice_write_loop.oc:7:14: error: cannot write here: the array of this slice may not be changed"
   "probe_limit_type_arg.oc|probe_limit_type_arg.oc:6:34: error: compiler limit: this type is larger than 1 GiB"
   "probe_fd_returned_same.oc|probe_fd_returned_same.oc:11:4: security error: file descriptor 'fd' leaked at end of scope"
+  "probe_slice_write_chain.oc|probe_slice_write_chain.oc:8:14: error: cannot write here: the array of this slice may not be changed"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"
