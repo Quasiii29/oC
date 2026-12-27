@@ -42,7 +42,8 @@ pub fn stdin_line(arena: *mut Arena) -> string!StdinError {
     while reading {
         let mut n: i64 = 0;
         unsafe { n = sys_read(0, cb.ptr, 1); } // cb points to 1-byte stack array c
-        if n <= 0 {
+        if n < 0 { return Err(StdinError.ReadFailed); }
+        if n == 0 {
             reading = false;
         } else {
             got = true;
@@ -121,7 +122,8 @@ pub fn stdin_i64() -> i64!StdinError {
     while reading {
         let mut n: i64 = 0;
         unsafe { n = sys_read(0, cb.ptr, 1); } // cb points to 1-byte stack array c
-        if n <= 0 {
+        if n < 0 { return Err(StdinError.ReadFailed); }
+        if n == 0 {
             reading = false;
         } else {
             got = true;

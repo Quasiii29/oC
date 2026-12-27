@@ -120,6 +120,34 @@ check prog.oc other.oc|two input files, 'prog.oc' and 'other.oc': occ takes the 
 EOF2
 rm -rf "$WORK"
 
+echo "=== Standard input that cannot be read is not the end of the input (#257) ==="
+WORK="$(mktemp -d)"
+cat > "$WORK/in.oc" <<'OC'
+import "std/mem.oc";
+import "std/io.oc";
+fn name(e: StdinError) -> string {
+    match e { ReadFailed => { return "ReadFailed"; } Eof => { return "Eof"; } _ => { return "other"; } }
+}
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    match stdin_line(&mut a) { Ok(l) => print(l), Err(e) => print(name(e)), }
+    match stdin_i64() { Ok(n) => print(n), Err(e) => print(name(e)), }
+}
+OC
+for backend in c native; do
+  TOTAL=$((TOTAL + 1))
+  "$OCC" build "$WORK/in.oc" -o "$WORK/in" --backend "$backend"
+  got="$("$WORK/in" < / | tr '\n' ' ')$(printf 'ab\n12' | "$WORK/in" | tr '\n' ' ')$("$WORK/in" < /dev/null | tr '\n' ' ')"
+  if [ "$got" = "ReadFailed ReadFailed ab 12 Eof Eof " ]; then
+    echo "  [PASS] stdin_line and stdin_i64 ($backend): $got"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] stdin_line and stdin_i64 ($backend) printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== CLI: occ run forwards the arguments after -- to the program ==="
 for backend in c native; do
   TOTAL=$((TOTAL + 1))

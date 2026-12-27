@@ -83,12 +83,7 @@ pub fn env_get(arena: *mut Arena, key: string) -> string {
         }
     }
     if vlen == 0 { return ""; }
-    let r: MutBytes!MemError = arena_try_bytes(arena, vlen);
-    let mut dst: MutBytes = bytes_empty();
-    match r {
-        Ok(b) => { dst = b; }
-        Err(_) => { return ""; }
-    }
+    let dst: MutBytes = arena_bytes(arena, vlen);
     i = 0;
     while i < vlen {
         let mut ch: u8 = 0;

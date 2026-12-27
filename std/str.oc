@@ -397,14 +397,16 @@ fn num_check_radix(radix: u32) {
 fn num_digits(s: string, radix: u64) -> u64!NumError {
     if s.len == 0 { return Err(NumError.BadDigit); } // a sign without digits
     let mut v: u64 = 0;
+    let mut too_big: bool = false;
     let mut i: usize = 0;
     while i < s.len {
         let d: u64 = digit_value(s[i]);
-        if d >= radix { return Err(NumError.BadDigit); }
-        if v > (18446744073709551615 - d) / radix { return Err(NumError.Overflow); }
-        v = (v * radix) + d;
+        if d >= radix { return Err(NumError.BadDigit); } // also after too many digits: no number at all
+        if v > (18446744073709551615 - d) / radix { too_big = true; }
+        if !too_big { v = (v * radix) + d; }
         i = i + 1;
     }
+    if too_big { return Err(NumError.Overflow); }
     return Ok(v);
 }
 
