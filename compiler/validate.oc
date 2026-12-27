@@ -1056,7 +1056,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         v.vars[v.vars_count] = VarInfo {
             name: p.tok.slice,
             type_name: p.type_name,
-            scope_depth: 0,
+            scope_depth: 1, // the block of the body: a let there cannot declare the name again
             is_stack_local: param_is_local,
             is_mut: param_is_mut,
         };
