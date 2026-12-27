@@ -1,0 +1,10 @@
+// An empty slice has the pointer 0, but its element 0 is a wrong index, not a null pointer.
+fn first(xs: []i64) -> i64 { return xs[0]; }
+
+fn main() {
+    let xs: [3]i64 = [7, 8, 9];
+    let n: usize = 0;
+    print(first(xs[0..1]));
+    print(xs[0..n].len);
+    print(first(xs[0..n]));
+}

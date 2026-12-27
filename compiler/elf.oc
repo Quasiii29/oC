@@ -2379,6 +2379,9 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
         let mut arr_len: usize = 0;
         let mut is_arr: bool = false; // checked against arr_len, which can be 0
         let mut elem_t: string = "i64";
+        // An element of a slice: the null check comes after that of the index, since an empty slice
+        // has the pointer 0.
+        let of_slice: bool = expr.right.tag == NODE_CALL && str_eq(expr.right.tok.slice, "__oc_bound");
         if expr.left != (0).as(*mut AstNode) && expr.left.tag == NODE_ADDRESS_OF {
             let inner_t: string = ng_expr_type(ng, expr.left.left);
             if inner_t.len > 0 && inner_t[0] == 91 {
@@ -2404,7 +2407,7 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
                         elem_t = ng_parse_array_elem(elem_t);
                     }
                 }
-                ng_emit_ptr_checked(ng, code, data, expr.left);
+                if of_slice { ng_emit_expr(ng, code, data, expr.left); } else { ng_emit_ptr_checked(ng, code, data, expr.left); }
             }
         } else {
             ng_emit_ptr_checked(ng, code, data, expr.left);
@@ -2416,6 +2419,12 @@ fn ng_emit_lvalue_addr(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut Cod
             buf_append_u8(code, 80); // push %rax (base)
             ng_emit_expr(ng, code, data, expr.right); // %rax = index
             buf_append_u8(code, 89); // pop %rcx (base)
+        }
+        if of_slice {
+            buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 201); // test %rcx, %rcx
+            ng_add_fixup(ng, code.len, "__trap_null_deref", true);
+            buf_append_u8(code, 15); buf_append_u8(code, 132); // je
+            elf_append_u32(code, 0);
         }
         if is_arr {
             let _ = ng_emit_cmp_len(code, 0, arr_len); // index < N
