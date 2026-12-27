@@ -1,0 +1,10 @@
+// AppError has only the number 0, but read() fails with number 2 of ReadError.
+enum ReadError { Missing, Denied, Broken }
+enum AppError { Usage }
+
+fn read() -> i64!ReadError { return Err(ReadError.Broken); }
+fn run() -> i64!AppError { return read(); }
+
+fn main() {
+    match run() { Ok(v) => print(v), Err(e) => print(e.as(u32)), }
+}

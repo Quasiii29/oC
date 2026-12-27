@@ -314,7 +314,7 @@ fn dz_tmp_name(e: *mut Errs, prefix: string) -> string {
 // __ErrorUnion<T, E> { code: <code>, value: <value> } for union type `ut`.
 fn dz_union_lit(e: *mut Errs, ut: string, code: *mut AstNode, value: *mut AstNode, at: Token) -> *mut AstNode {
     let s: *mut AstNode = ast_alloc_node(e.arena, NODE_STRUCT_INIT, dz_tok(at, TOK_IDENT, "__ErrorUnion"));
-    s.type_name = str_concat(e.arena, str_concat(e.arena, dz_ok_type(ut), ", "), enum_to_u32(e.arena, e.decls, e.root, dz_err_type(ut)));
+    s.type_name = str_concat(e.arena, str_concat(e.arena, dz_ok_type(ut), ", "), dz_err_type(ut));
     let fc: *mut AstNode = ast_alloc_node(e.arena, NODE_PARAM, dz_tok(at, TOK_IDENT, "code"));
     fc.left = code;
     s.left = fc;
@@ -1593,8 +1593,9 @@ fn dz_stmts(e: *mut Errs, first: *mut AstNode) -> *mut AstNode {
     return out.head;
 }
 
-// "i64!ParseError" -> "__ErrorUnion<i64,u32>". Other enum names stay until the generics are
-// expanded, where .as(T) has to know whether T is an enum (enum_types_to_u32).
+// "i64!ParseError" -> "__ErrorUnion<i64,ParseError>": a type of its own for each enum. The names of
+// enums stay until the generics are expanded, where .as(T) has to know whether T is an enum
+// (enum_types_to_u32).
 fn dz_type(e: *mut Errs, t: string) -> string {
     if t.len == 0 { return t; }
     let b: i64 = dz_bang(t);
@@ -1603,7 +1604,7 @@ fn dz_type(e: *mut Errs, t: string) -> string {
     strbuf_push_str(&mut u, "__ErrorUnion<");
     strbuf_push_str(&mut u, dz_type(e, trim(t[0..b.as(usize)])));
     strbuf_push_str(&mut u, ",");
-    strbuf_push_str(&mut u, enum_to_u32(e.arena, e.decls, e.root, dz_type(e, trim(t[b.as(usize) + 1..t.len]))));
+    strbuf_push_str(&mut u, dz_type(e, trim(t[b.as(usize) + 1..t.len])));
     strbuf_push_str(&mut u, ">");
     return gx_done(u);
 }
