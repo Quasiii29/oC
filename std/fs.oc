@@ -149,7 +149,8 @@ pub fn file_read_bytes(path: string, dst: MutBytes) -> usize!FsError {
     return Ok(total);
 }
 
-// Reads the entire file into `arena` up to `max_bytes`; fails with TooLarge cleanly on cap or OOM.
+// Reads the entire file into `arena`, which gives as much memory as the file needs. Fails with
+// TooLarge if the file has more than `max_bytes`, or more than the arena has room for.
 pub fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> string!FsError {
     let mut pbuf: [4096]u8 = [0];
     let pb: MutBytes = bytes_from_array(&mut pbuf);
@@ -162,45 +163,35 @@ pub fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> str
         return Err(FsError.OpenFailed);
     }
     defer { unsafe { let _ = sys_close(fd); } } // closes owned descriptor fd
-    if max_bytes == 0 {
-        let mut probe: [1]u8 = [0];
-        let prb: MutBytes = bytes_from_array(&mut probe);
-        while true {
-            let mut m: i64 = 0;
-            unsafe { m = sys_read(fd, prb.ptr, 1); } // prb points to 1-byte stack array probe
-            if m < 0 { return Err(FsError.ReadFailed); }
-            if m > 0 { return Err(FsError.TooLarge); }
-            break;
-        }
-        return Ok("");
-    }
-    if max_bytes > arena_remaining(arena) {
-        return Err(FsError.TooLarge);
-    }
-    let rb: MutBytes!MemError = arena_try_bytes(arena, max_bytes);
     let mut buf: MutBytes = bytes_empty();
-    match rb {
-        Ok(b) => { buf = b; }
-        Err(_) => { return Err(FsError.TooLarge); }
-    }
     let mut total: usize = 0;
-    while total < max_bytes {
-        let rem: MutBytes = bytes_sub(buf, total, max_bytes);
-        let mut n: i64 = 0;
+    let mut n: i64 = 1;
+    while n > 0 {
+        if total == buf.len {
+            let mut more: usize = max_bytes - total;
+            if more > total + 4096 { more = total + 4096; } // twice as much each time
+            let room: usize = arena_remaining(arena) / 8 * 8;
+            if more > room { more = room; }
+            if more == 0 { break; }
+            match arena_try_grow_bytes(arena, buf, total, total + more) {
+                Ok(b) => { buf = b; }
+                Err(_) => { return Err(FsError.TooLarge); }
+            }
+        }
+        let rem: MutBytes = bytes_sub(buf, total, buf.len);
         unsafe { n = sys_read(fd, rem.ptr, rem.len); } // rem.ptr is valid for rem.len bytes
         if n < 0 { return Err(FsError.ReadFailed); }
-        if n == 0 { return Ok(bytes_view(bytes_sub(buf, 0, total))); }
         total = total + n.as(usize);
     }
-    let mut probe2: [1]u8 = [0];
-    let prb2: MutBytes = bytes_from_array(&mut probe2);
-    while true {
-        let mut m2: i64 = 0;
-        unsafe { m2 = sys_read(fd, prb2.ptr, 1); } // prb2 points to 1-byte stack array probe2
-        if m2 < 0 { return Err(FsError.ReadFailed); }
-        if m2 > 0 { return Err(FsError.TooLarge); }
-        break;
+    if n > 0 { // no room for more: the file must end here
+        let mut probe: [1]u8 = [0];
+        let prb: MutBytes = bytes_from_array(&mut probe);
+        unsafe { n = sys_read(fd, prb.ptr, 1); } // prb points to 1-byte stack array probe
+        if n < 0 { return Err(FsError.ReadFailed); }
+        if n > 0 { return Err(FsError.TooLarge); }
     }
+    // Gives back the unused end of buf, the last allocation (they take multiples of 8 bytes).
+    unsafe { arena.offset = arena.offset - ((buf.len + 7) / 8 * 8 - (total + 7) / 8 * 8); }
     return Ok(bytes_view(bytes_sub(buf, 0, total)));
 }
 

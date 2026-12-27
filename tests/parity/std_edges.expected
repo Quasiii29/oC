@@ -1,0 +1,8 @@
+7 aabcdefg
+7 abcdefgg
+BadDigit
+Overflow
+-9223372036854775808
+small 56
+true
+exit 0

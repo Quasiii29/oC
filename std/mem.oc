@@ -295,6 +295,14 @@ pub fn bytes_copy(dst: MutBytes, src: string) -> usize!MemError {
         return Err(MemError.OutOfMemory);
     }
     let mut i: usize = 0;
+    if dst.ptr.as(usize) > src.ptr.as(usize) { // overlapping: from the end, before it is written over
+        i = src.len;
+        while i > 0 {
+            i = i - 1;
+            unsafe { dst.ptr[i] = src[i]; } // i < src.len <= dst.len checked above
+        }
+        return Ok(src.len);
+    }
     while i < src.len {
         unsafe { dst.ptr[i] = src[i]; } // i < src.len <= dst.len checked above
         i = i + 1;
