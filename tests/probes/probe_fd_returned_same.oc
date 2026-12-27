@@ -1,0 +1,14 @@
+// open_null gives its caller the descriptor, here through same. The caller did not learn of it.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+fn same(x: i32) -> i32 { return x; }
+
+fn open_null() -> i32 {
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_open("/dev/null".ptr, 0, 0); }
+    return same(fd);
+}
+
+fn main() {
+    let fd: i32 = open_null();
+    print("not closed");
+}

@@ -29,6 +29,7 @@ struct FdState {
 
 struct FdCtx {
     fx: *mut FnEffects,
+    slot: usize, // of the function
     srcmap: *SourceMap,
     names: [512]string,
     emit: bool,
@@ -283,6 +284,18 @@ fn fd_forget(st: *mut FdState, slot: usize) {
     fd_bit_clr(&mut st.source_bits, slot);
     fd_bit_clr(&mut st.closed_bits, slot);
     fd_alias_clear(st, slot);
+}
+
+// Whether e, or the value of the result e, is a descriptor that this function opened and has not closed.
+fn fd_gives(fx: *mut FnEffects, st: *mut FdState, e: *mut AstNode) -> bool {
+    if e.tag == NODE_STRUCT_INIT {
+        let mut f: *mut AstNode = (0).as(*mut AstNode);
+        if starts_with(e.tok.slice, "__ErrorUnion") { f = e.left; }
+        while f != (0).as(*mut AstNode) && !str_eq(f.tok.slice, "value") { f = f.next; }
+        return f != (0).as(*mut AstNode) && fd_gives(fx, st, f.left);
+    }
+    let o: i32 = fd_owner_slot(fx, st, e);
+    return expr_is_fd_acq(fx, e) || (o >= 0 && fd_bit_get(&st.source_bits, o.as(usize)) && fd_bit_get(&st.open_bits, o.as(usize)));
 }
 
 // The descriptor that e is, or those in a struct literal, are the caller's now.
@@ -751,6 +764,7 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                 if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
                     if !fd_eval_expr(ctx, st, stmt.left, check) { return false; }
                 }
+                if check && fd_gives(ctx.fx, st, stmt.left) { ctx.fx.fd_returns[ctx.slot] = true; }
                 fd_hand_out(ctx.fx, st, stmt.left);
             }
             if check {
@@ -1012,6 +1026,7 @@ fn cfg_has_fd_ops(cfg: *Cfg, fx: *mut FnEffects) -> bool {
 fn check_fd_cfg_in(f: *mut AstNode, cfg: *Cfg, fx: *mut FnEffects, m: *SourceMap, ws: *mut Arena, emit: bool) -> bool {
     let mut ctx: FdCtx = FdCtx {
         fx: fx,
+        slot: fx_lookup(fx, f.tok.slice).as(usize),
         srcmap: m,
         names: [""],
         emit: emit,
