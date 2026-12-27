@@ -1108,7 +1108,7 @@ fn main() -> i32 {
 
         <h3>Standard Aligned Structs</h3>
         <p>
-          Standard structs align fields to their natural boundary (e.g. 4-byte alignment for <code>i32</code>, 8-byte for pointers). When initializing a struct literal, <strong>all padding bytes are zero-filled</strong> by the compiler to prevent uninitialized memory leakage (CWE-200 Information Exposure):
+          Standard structs align fields to their natural boundary (e.g. 4-byte alignment for <code>i32</code>, 8-byte for pointers). A struct cannot contain itself, neither directly nor through an array or another struct: hold a pointer to it (<code>next: *Node</code>) or a slice. When initializing a struct literal, <strong>all padding bytes are zero-filled</strong> by the compiler to prevent uninitialized memory leakage (CWE-200 Information Exposure):
         </p>
         <p>
           Both backends use this C layout, so a struct, an array of numbers (a <code>[4]i32</code> takes 16 bytes) and pointer steps (<code>p + 1</code> on a <code>*i32</code> advances 4 bytes) are the same with <code>--backend c</code> and <code>--backend native</code>. Overlaying a struct on raw bytes from a file or socket works on both; use a <code>packed struct</code> when the bytes have no padding.

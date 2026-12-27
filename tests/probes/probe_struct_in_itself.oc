@@ -1,0 +1,19 @@
+// A struct that contains itself has no finite size. Native gave it one that was too small, so
+// writing to its fields overwrote other variables; C showed an error of the C compiler.
+struct Tree {
+    v: i64,
+    sub: [2]Tree,
+}
+
+struct A { b: B }
+struct B { v: i64, a: A }
+
+enum E { Bad }
+struct Job { next: Job!E }
+
+struct List { v: i64, next: *List, rest: []List } // a pointer or a slice is fine
+
+fn main() {
+    let t: Tree = Tree { v: 1 };
+    print(t.v);
+}
