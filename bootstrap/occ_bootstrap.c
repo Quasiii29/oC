@@ -40175,9 +40175,6 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     else if ((is_check__0 && str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("--symbols"), .len = sizeof("--symbols") - 1 }))) {
     want_symbols__0 = true;
     }
-    else if ((is_check__0 && str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 }))) {
-    in_file_str__0 = arg__0;
-    }
     else if (str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("--help"), .len = sizeof("--help") - 1 })) {
     print_usage__oc();
     return ((int32_t)0);
@@ -40187,7 +40184,7 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     return ((int32_t)0);
     }
     else if (__OC_SEQ(((arg__0).len), >, ((size_t)0))) {
-    if (__OC_SEQ(__oc_index_str(arg__0, 0), ==, ((uint8_t)45))) {
+    if ((__OC_SEQ(__oc_index_str(arg__0, 0), ==, ((uint8_t)45)) && (!(is_check__0 && str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("-"), .len = sizeof("-") - 1 }))))) {
     __oc_print_bytes("error: unknown option:", sizeof("error: unknown option:") - 1);
     __oc_print(arg__0);
     print_usage__oc();
