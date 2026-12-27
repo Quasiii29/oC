@@ -85,7 +85,7 @@ struct CfgBuilder {
     too_deep: bool,
 }
 
-fn cfg_expr_has_call(e: *mut AstNode) -> bool {
+pub fn cfg_expr_has_call(e: *mut AstNode) -> bool {
     if e == (0).as(*mut AstNode) { return false; }
     if e.tag == NODE_CALL { return true; }
     if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {

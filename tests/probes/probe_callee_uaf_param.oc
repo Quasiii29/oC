@@ -1,0 +1,13 @@
+// finish frees the arena, then uses its other parameter. Only the caller knows that it is in there.
+import "std/mem.oc";
+import "std/str.oc";
+
+fn finish(a: *mut Arena, name: string) {
+    arena_deinit(a);
+    print(name);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    finish(&mut a, str_concat(&mut a, "A", "da"));
+}

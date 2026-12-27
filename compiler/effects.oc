@@ -58,6 +58,10 @@ pub struct FnEffects {
     // kept[(cap * 3 + f) * 16 + m] the types of the memory further behind it. `all` selects them.
     writes: []u32,
     all: bool,
+    // after_reset[f * 16 + n]: what f may still use after it reset the arena behind its parameter n
+    // (check_mem.oc, collect). Bit m: memory that a pointer in its parameter m leads to; bit 16 + m:
+    // what m itself points to; bit 32 + m: memory that f took from the arena behind m.
+    after_reset: []u64,
     // The types of the memory of the arena behind parameter n to which f, or a function it calls, stores a
     // pointer in memory: bit i of the four words linked[(f * 16 + n) * 4 ..] for ty_name[i], bit 0 for any.
     linked: []u64,
