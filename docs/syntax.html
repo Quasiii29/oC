@@ -885,7 +885,7 @@ fn main() -> i32 {
               <td>Relational Comparisons</td>
               <td>Left-to-right</td>
               <td>
-                Evaluates to 1-byte <code>bool</code> (0 or 1). Right for every pair of integer types: a negative number is less than any unsigned one (C takes -1 for the largest). Bools compare too, with <code>false &lt; true</code>; they are not numbers otherwise (no arithmetic, and an index must be an integer: write <code>c.as(usize)</code>).
+                Evaluates to 1-byte <code>bool</code> (0 or 1). Right for every pair of integer types: a negative number is less than any unsigned one (C takes -1 for the largest). Bools compare too, with <code>false &lt; true</code>; they are not numbers otherwise (no arithmetic, and an index must be an integer: write <code>c.as(usize)</code>). A bool, a number and a pointer cannot be compared with each other: write <code>p.as(usize) == 0</code>.
               </td>
             </tr>
             <tr>
@@ -949,7 +949,7 @@ fn main() -> i32 {
               <td>Right-to-left</td>
               <td>
                 <code>*ptr</code> emits <code>__trap_null_deref</code> if <code>ptr == NULL</code>.<br>
-                Borrows registered in <code>EscapeValidator</code>.
+                Borrows registered in <code>EscapeValidator</code>. <code>!</code> takes a <code>bool</code>.
               </td>
             </tr>
             <tr>

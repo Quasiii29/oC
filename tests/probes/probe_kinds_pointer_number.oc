@@ -1,0 +1,8 @@
+// A bool, a number and a pointer are different kinds of values.
+fn main() {
+    let ready: bool = true;
+    let x: i64 = 1;
+    let p: *i64 = &x;
+    print(ready, *p);
+    print(p == 0);
+}
