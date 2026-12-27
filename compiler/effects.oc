@@ -1695,7 +1695,7 @@ fn fx_call_writes(fx: *mut FnEffects, c: *mut AstNode, params: *mut AstNode, out
             let f: usize = cf.as(usize);
             if ((fx.writes[f] >> i.as(u32)) & 1) != 0 {
                 let mut to: *mut AstNode = fx_slice_base(a);
-                if to.tag == NODE_FIELD_ACCESS && str_eq(to.tok.slice, "ptr") && to.left.tag == NODE_IDENT { to = to.left; } // s[1..]: what s points to
+                if to.tag == NODE_FIELD_ACCESS && str_eq(to.tok.slice, "ptr") && to.left.tag == NODE_IDENT && starts_with(fx_first_type(fx, to.left), "__Slice__") { to = to.left; } // s[1..]: what s points to
                 else if to.tag != NODE_ADDRESS_OF { to = a; }
                 fx_store_through(fx, params, to, 0, outs);
             }
