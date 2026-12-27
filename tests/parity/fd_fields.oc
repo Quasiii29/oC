@@ -47,6 +47,17 @@ fn from_same() -> i32 {
     return same(fd);
 }
 
+// The same for a struct that holds one.
+fn from_holder() -> Log {
+    let log: Log = Log { fd: open_null(), lines: 7 };
+    return log;
+}
+fn from_linked() -> Log {
+    let fd: i32 = open_null();
+    let log: Log = Log { fd: fd, lines: 8 };
+    return log;
+}
+
 fn main() {
     let a: Log = Log { fd: open_null(), lines: 1 };
     if a.fd < 0 { return; }
@@ -84,4 +95,10 @@ fn main() {
     close_fd(g);
     close_fd(h);
     close_fd(k);
+
+    let m: Log = from_holder();
+    let n: Log = from_linked();
+    print(m.lines + n.lines);
+    close_fd(m.fd);
+    stop(&n);
 }
