@@ -1,0 +1,6 @@
+// The arguments of the built-in functions are checked like those of any other.
+fn main() {
+    let n: i64 = 4;
+    print(n);
+    print(sqrt_f64(1.0, 2.0));
+}
