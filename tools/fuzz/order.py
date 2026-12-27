@@ -199,7 +199,7 @@ class Gen:
 
     def statement(self, n):
         """(source line, effect); n names its variables"""
-        c = self.rng.randrange(10)
+        c = self.rng.randrange(11)
         e, fe = self.expr(self.rng.randrange(1, 4))
         q, fq = self.expr(1)
         a, fa = self.array()
@@ -215,6 +215,14 @@ class Gen:
             if t.endswith("s") and self.rng.random() < 0.5:
                 return 'write(%s, " ", %s, %s, %s, "\\n");' % (e, q, t, e), line
             return 'print(%s, " ", %s, %s, %s);' % (e, q, t, e), line
+        if c == 10:
+            sign = self.rng.choice([1, -1])
+
+            def add(st):  # the place once, then its value, then the operand
+                whole, k = fa(st), fi(st)
+                old = whole[k]
+                whole[k] = old + sign * fe(st)
+            return "%s[%s] %s= %s;" % (a, i, "+" if sign == 1 else "-", e), add
         if c == 3:
             def store(st):
                 v = fe(st)

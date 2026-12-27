@@ -84,10 +84,12 @@ import copy
 import multiprocessing
 import os
 import random
+import re
 import subprocess
 import sys
 import tempfile
 import time
+import zlib
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import arith       # noqa: E402
@@ -127,10 +129,26 @@ ESCAPE_WORDS = ("live long enough", "escapes enclosing scope", "cannot return re
                 "use-after-free", "cross-arena escape")
 
 
+LONG_FORM = re.compile(r"(?<![\w.\])*])(\*?\w[\w.\[\]]*) = \1 (<<|>>|[-+*/%&|^]) ([^;]*);")
+
+
+def shorten(src):
+    """Writes some `x = x + y;` as `x += y;`. The text decides which, so that a smaller version of a
+    program, with the same line, is written the same way."""
+    def one(m):
+        depth = 0
+        for c in m.group(3):  # y has to be one operand: x - y + z is not x -= y + z
+            depth += (c in "([") - (c in ")]")
+            if c == " " and depth == 0:
+                return m.group(0)
+        return "%s %s= %s;" % m.groups() if zlib.crc32(m.group(0).encode()) % 2 else m.group(0)
+    return LONG_FORM.sub(one, src)
+
+
 def build(src, path, backend):
     """(ok, compiler output). The source is written to path + '.oc'."""
     with open(path + ".oc", "w") as f:
-        f.write(src)
+        f.write(shorten(src))
     p = subprocess.run([OCC, "build", path + ".oc", "-o", path, "--backend", backend, "--arena-poison"],
                        capture_output=True, text=True, cwd=ROOT, timeout=60)
     return p.returncode == 0, (p.stdout + p.stderr).strip()

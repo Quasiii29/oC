@@ -56,6 +56,8 @@ pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
     print_exact("'\n");
 }
 
+extern fn parser_at_compound(p: *Parser) -> bool;
+
 // "file:line:col: <msg> 'token'", and the program is wrong. Skipped for a token the lexer could not form: that
 // was already reported, and what follows it is usually noise.
 fn parser_error(p: *mut Parser, tok: Token, msg: string) {
@@ -69,6 +71,12 @@ fn parser_error(p: *mut Parser, tok: Token, msg: string) {
     p.err_line = tok.line;
     p.err_col = tok.col;
     print_src_loc(p.srcmap, tok);
+    if tok.line == p.current.line && tok.col == p.current.col && parser_at_compound(p) {
+        print_exact("parse error: ");
+        print_exact(tok.slice);
+        print_exact("= is a statement and gives no value\n");
+        return;
+    }
     print_exact(msg);
     print_exact(" '");
     if tok.tag == TOK_EOF { print_exact("end of input"); } else { print_exact(tok.slice); }
@@ -763,6 +771,14 @@ fn parse_unary_node(p: *mut Parser) -> *mut AstNode {
     return parse_postfix(p);
 }
 
+// At the + of `x += y`, or another operator that computes a number, with a = right after it. That is no
+// token of its own: in `let b: Box<Box<i32>>= x;` the same characters mean something else.
+fn parser_at_compound(p: *Parser) -> bool {
+    let prec: u32 = get_precedence(p.current.tag);
+    if prec < 3 || prec == 6 || prec == 7 { return false; } // && || and comparisons
+    return p.lex.index < p.lex.source.len && p.lex.source[p.lex.index] == 61;
+}
+
 fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
     let saved: u32 = p.depth;
     let mut left: *mut AstNode = parse_unary(p);
@@ -770,7 +786,7 @@ fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode {
     let mut running: bool = true;
     while running {
         let prec: u32 = get_precedence(p.current.tag);
-        if prec == 0 {
+        if prec == 0 || parser_at_compound(p) {
             running = false;
         } else if prec < min_prec {
             running = false;
@@ -1133,9 +1149,11 @@ fn parse_stmt_in(p: *mut Parser) -> *mut AstNode {
     }
 
     let expr: *mut AstNode = parse_expr(p, 0);
-    if p.current.tag == TOK_EQUAL {
-        let eq_tok: Token = p.current;
+    let compound: bool = parser_at_compound(p);
+    if p.current.tag == TOK_EQUAL || compound {
+        let eq_tok: Token = p.current; // = or the operator
         parser_advance(p);
+        if compound { parser_advance(p); }
         let val: *mut AstNode = parse_expr(p, 0);
         if p.current.tag == TOK_SEMICOLON {
             parser_advance(p);

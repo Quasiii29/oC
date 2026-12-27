@@ -1,0 +1,88 @@
+// x += y and the others mean x = x + y, with the parts of x computed once, before y (#227).
+enum E { Bad }
+struct S { v: [3]i64, n: i64 }
+struct Box<T> { v: T }
+
+fn at(i: usize) -> usize {
+    print("at ", i);
+    return i;
+}
+
+fn value(n: i64) -> i64 {
+    print("value ", n);
+    return n;
+}
+
+fn next(p: *mut usize) -> usize {
+    *p += 1;
+    return *p;
+}
+
+fn same(p: *mut i64) -> *mut i64 {
+    print("same");
+    return p;
+}
+
+fn small(n: usize) -> usize!E {
+    print("small ", n);
+    if n > 2 { return Err(E.Bad); }
+    return Ok(n);
+}
+
+fn add<T>(p: *mut T, x: T) { *p += x; }
+
+fn run() -> i64!E {
+    let mut a: [3]i64 = [1, 2, 3];
+    a[try small(1)] += (try small(2)).as(i64);
+    a[small(9) catch 0] *= 7;
+    let s: []i64 = a[..];
+    s[try small(2)] -= s[0];
+    print(a[0], " ", a[1], " ", a[2]);
+    a[try small(3)] += value(1);
+    return Ok(0);
+}
+
+fn main() {
+    let mut x: i64 = 7;
+    x += 3; write(x, " ");
+    x -= 4; write(x, " ");
+    x *= 5; write(x, " ");
+    x /= 4; write(x, " ");
+    x %= 4; write(x, " ");
+    x <<= 4; write(x, " ");
+    x >>= 1; write(x, " ");
+    x |= 3; write(x, " ");
+    x &= 9; write(x, " ");
+    x ^= 15; print(x);
+    x-=-1; x*= 2 + 3; print(x); // all of the right side is y
+
+    let mut s: S = S { v: [1, 2, 3], n: 4 };
+    let p: *mut S = &mut s;
+    p.n *= 3;
+    p.v[at(2)] += value(10);
+    *same(&mut p.n) <<= 2;
+    print(s.n, " ", s.v[2]);
+
+    let mut i: usize = 0;
+    let mut c: [3]usize = [10, 20, 30];
+    c[i] += next(&mut i); // c[0], although i is 1 when the value is added
+    c[next(&mut i)] += i;
+    i += next(&mut i); // i is read first
+    print(c[0], " ", c[1], " ", c[2], " ", i);
+
+    let mut f: f64 = 1.5;
+    f += 1;
+    f /= 2.0;
+    let mut b: u8 = 1;
+    add(&mut f, 0.25);
+    add(&mut b, 4);
+    print(f, " ", b);
+    let boxed: Box<Box<i32>>= Box<Box<i32>> { v: Box<i32> { v: 3 } }; // >>= is no operator here
+    print(boxed.v.v);
+
+    let mut total: i64 = 0;
+    for k in 0..5 { total += k; }
+    match small(2) { Ok(n) => total += n.as(i64), Err(e) => total -= 1, }
+    print(total, " ", run() catch 77);
+    b += 251; // panics like b = b + 251
+}
