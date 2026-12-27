@@ -1,0 +1,8 @@
+// A type of the program with the name of a built-in one: std uses these names as well.
+struct u8 { id: i64 }
+
+enum string { A }
+
+fn same<i64>(x: i64) -> i64 { return x; }
+
+fn main() { print(same("text")); }

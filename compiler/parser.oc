@@ -344,6 +344,14 @@ fn parser_check_name(p: *mut Parser, name: Token) {
     parser_error(p, name, "error: names starting with __ are reserved for the compiler:");
 }
 
+// A struct, an enum or a type parameter with the name of a built-in type would hide it, in std too.
+fn parser_check_type_name(p: *mut Parser, name: Token) {
+    parser_check_name(p, name);
+    if is_scalar_value_type(name.slice) || is_float_type_name(name.slice) || str_eq(name.slice, "string") || str_eq(name.slice, "void") {
+        parser_error(p, name, "error: this is the name of a built-in type; choose another one than");
+    }
+}
+
 // The names in a list of parameters, fields, variants or type parameters are different ones.
 fn parser_check_twice(p: *mut Parser, first: *mut AstNode, msg: string) {
     let n: usize = node_list_len(first);
@@ -376,7 +384,7 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
             }
         }
         let name: Token = parser_expect(p, TOK_IDENT);
-        parser_check_name(p, name);
+        parser_check_type_name(p, name);
         let node: *mut AstNode = ast_alloc_node(p.arena, NODE_PARAM, name);
         if is_const {
             parser_expect(p, TOK_COLON);
@@ -839,7 +847,7 @@ extern fn parse_stmt(p: *mut Parser) -> *mut AstNode;
 fn parse_enum_decl(p: *mut Parser) -> *mut AstNode {
     parser_expect(p, TOK_ENUM);
     let name: Token = parser_expect(p, TOK_IDENT);
-    parser_check_name(p, name);
+    parser_check_type_name(p, name);
     let node: *mut AstNode = ast_alloc_node(p.arena, NODE_ENUM, name);
     parser_expect(p, TOK_LBRACE);
     let mut last: *mut AstNode = (0).as(*mut AstNode);
@@ -1191,7 +1199,7 @@ fn parse_stmt_in(p: *mut Parser) -> *mut AstNode {
 
 fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
     let name_tok: Token = parser_expect(p, TOK_IDENT);
-    parser_check_name(p, name_tok);
+    parser_check_type_name(p, name_tok);
     let mut gparams: *mut AstNode = (0).as(*mut AstNode);
     if p.current.tag == TOK_LT { gparams = parse_generic_params(p); }
     parser_expect(p, TOK_LBRACE);
