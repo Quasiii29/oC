@@ -4,4 +4,5 @@
 -1
 refused
 true
+send failed: true, and the program goes on
 exit 0
