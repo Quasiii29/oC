@@ -1,0 +1,41 @@
+// Types whose internal names used to be the same: `*Node` was written PNode there, and the
+// arguments of a generic were joined with `__`.
+struct Node { v: i64 }
+struct PNode { v: i64, w: i64 }
+struct Box<T> { a: T }
+struct Box__i64 { v: i64 }
+struct A { v: i64 }
+struct A__B { v: i64 }
+struct B__C { v: i64 }
+struct C { v: i64 }
+struct Two<T, U> { a: T, b: U }
+enum Fail { X }
+
+fn first(s: []*Node) -> i64 { return s[0].v; }
+fn last(s: []PNode) -> i64 { return s[0].v; }
+fn size<T>() -> usize {
+    let mut n: usize = 0;
+    unsafe { n = ((64).as(*T) + 1).as(usize) - 64; }
+    return n;
+}
+fn id<T>(x: T) -> T { return x; }
+fn id__i64(x: i64) -> i64 { return x + 1; }
+fn found(n: *Node) -> *Node!Fail { return Ok(n); }
+fn made() -> PNode!Fail { return Ok(PNode { v: 6, w: 0 }); }
+
+fn main() {
+    let n: Node = Node { v: 3 };
+    let mut a: [1]*Node = [&n];
+    let mut b: [1]PNode = [PNode { v: 4, w: 0 }];
+    print(first(a[..]), " ", last(b[..]));
+    print(size<PNode>(), " ", size<*Node>());
+    let x: Box<i64> = Box<i64> { a: 1 };
+    let y: Box__i64 = Box__i64 { v: 2 };
+    print(x.a, " ", y.v);
+    print(id(1), " ", id__i64(1));
+    let p: Two<A, B__C> = Two<A, B__C> { a: A { v: 1 }, b: B__C { v: 2 } };
+    let q: Two<A__B, C> = Two<A__B, C> { a: A__B { v: 3 }, b: C { v: 4 } };
+    print(p.a.v, " ", p.b.v, " ", q.a.v, " ", q.b.v);
+    match found(&n) { Ok(f) => print(f.v), Err(_) => print("none"), }
+    match made() { Ok(f) => print(f.v), Err(_) => print("none"), }
+}
