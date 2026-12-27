@@ -1,0 +1,32 @@
+// The fields of a struct literal are evaluated in the order in which they are written. The C
+// backend took the order of the declaration.
+struct Pair { a: i64, b: i64 }
+struct Box<T> { low: T, high: T }
+struct In { x: i64, y: i64 }
+struct Out { i: In, list: [2]i64, z: i64, name: string }
+
+fn next(n: *mut i64) -> i64 { *n += 1; return *n; }
+fn say(s: string) -> i64 { print(s); return s.len.as(i64); }
+fn told(p: *[2]i64) -> *[2]i64 { print("list"); return p; }
+fn make(n: *mut i64) -> Out {
+    let two: [2]i64 = [7, 8];
+    return Out { z: next(n), name: "made", i: In { y: next(n), x: next(n) }, list: two };
+}
+fn show(p: Pair) { print(p.a, " ", p.b); }
+
+fn main() {
+    let mut n: i64 = 0;
+    show(Pair { b: next(&mut n), a: next(&mut n) }); // 2 1
+    show(Pair { b: next(&mut n), a: n });            // 3 3
+    show(Pair { a: next(&mut n), b: n });            // 4 4
+    let x: Box<i64> = Box<i64> { high: next(&mut n), low: next(&mut n) };
+    print(x.low, " ", x.high); // 6 5
+    let o: Out = make(&mut n);
+    print(o.z, " ", o.i.y, " ", o.i.x, " ", o.list[1], " ", o.name); // 7 8 9 8 made
+
+    // An array that is copied, and one that is written out.
+    let two: [2]i64 = [1, 2];
+    let p: Out = Out { z: say("z"), list: *told(&two), i: In { y: say("why"), x: 0 }, name: "p" };
+    let q: Out = Out { name: "q", list: [say("one"), say("a")], z: say("four") };
+    print(p.z, p.list[0], p.list[1], p.i.y, " ", q.list[0], q.list[1], q.z, q.i.x); // 1123 3140
+}

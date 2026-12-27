@@ -1291,69 +1291,31 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
     }
 
     if expr.tag == NODE_STRUCT_INIT {
-        let mut has_arr_copy: bool = false;
         let mut sd: *mut AstNode = (0).as(*mut AstNode);
         if out.program != (0).as(*mut AstNode) { sd = find_decl(out.decls, out.program, expr.tok.slice, NODE_STRUCT_DECL); }
-        if sd != (0).as(*mut AstNode) {
-            let mut fc: *mut AstNode = expr.left;
-            while fc != (0).as(*mut AstNode) {
-                if fc.left != (0).as(*mut AstNode) && fc.left.tag != NODE_ARRAY_INIT {
-                    let mut sf: *mut AstNode = sd.left;
-                    while sf != (0).as(*mut AstNode) {
-                        if str_eq(sf.tok.slice, fc.tok.slice) {
-                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { has_arr_copy = true; }
-                            break;
-                        }
-                        sf = sf.next;
-                    }
-                }
-                fc = fc.next;
-            }
+        let mut has_arr_copy: bool = false;
+        let mut f: *mut AstNode = expr.left;
+        while f != (0).as(*mut AstNode) {
+            if cg_copies_array(sd, f) { has_arr_copy = true; }
+            f = f.next;
         }
-        if has_arr_copy {
+        if has_arr_copy || cg_fields_ordered(sd, expr.left, out) {
+            // Field by field, as written: an initializer evaluates them as the struct declares them,
+            // and cannot copy an array.
             buf_append(out, "({ ");
             buf_append_c_type(out, expr.tok.slice);
-            buf_append(out, " _oc_s = {");
-            let mut f: *mut AstNode = expr.left;
-            let mut has_init: bool = false;
-            while f != (0).as(*mut AstNode) {
-                let mut is_arr_copy: bool = false;
-                if f.left != (0).as(*mut AstNode) && f.left.tag != NODE_ARRAY_INIT {
-                    let mut sf: *mut AstNode = sd.left;
-                    while sf != (0).as(*mut AstNode) {
-                        if str_eq(sf.tok.slice, f.tok.slice) {
-                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { is_arr_copy = true; }
-                            break;
-                        }
-                        sf = sf.next;
-                    }
-                }
-                if !is_arr_copy {
-                    if has_init { buf_append(out, ", "); } else { buf_append(out, " "); }
-                    buf_append(out, ".");
-                    buf_append_field(out, f.tok.slice);
-                    buf_append(out, " = ");
-                    codegen_expr(f.left, out);
-                    has_init = true;
-                }
-                f = f.next;
-            }
-            if !has_init { buf_append(out, "0"); } else { buf_append(out, " "); }
-            buf_append(out, "}; ");
+            buf_append(out, " _oc_s = {0}; ");
             f = expr.left;
             while f != (0).as(*mut AstNode) {
-                let mut is_arr_copy: bool = false;
-                if f.left != (0).as(*mut AstNode) && f.left.tag != NODE_ARRAY_INIT {
-                    let mut sf: *mut AstNode = sd.left;
-                    while sf != (0).as(*mut AstNode) {
-                        if str_eq(sf.tok.slice, f.tok.slice) {
-                            if starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]") { is_arr_copy = true; }
-                            break;
-                        }
-                        sf = sf.next;
-                    }
-                }
-                if is_arr_copy {
+                if f.left.tag == NODE_ARRAY_INIT {
+                    buf_append(out, "{ __typeof__(_oc_s.");
+                    buf_append_field(out, f.tok.slice);
+                    buf_append(out, ") _oc_a = ");
+                    codegen_expr(f.left, out);
+                    buf_append(out, "; memcpy(_oc_s.");
+                    buf_append_field(out, f.tok.slice);
+                    buf_append(out, ", _oc_a, sizeof(_oc_a)); } ");
+                } else if cg_copies_array(sd, f) {
                     buf_append(out, "memcpy(_oc_s.");
                     buf_append_field(out, f.tok.slice);
                     buf_append(out, ", ");
@@ -1367,6 +1329,12 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
                     buf_append(out, ", sizeof(_oc_s.");
                     buf_append_field(out, f.tok.slice);
                     buf_append(out, ")); ");
+                } else {
+                    buf_append(out, "_oc_s.");
+                    buf_append_field(out, f.tok.slice);
+                    buf_append(out, " = ");
+                    codegen_expr(f.left, out);
+                    buf_append(out, "; ");
                 }
                 f = f.next;
             }
@@ -1376,7 +1344,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
         buf_append(out, "(");
         buf_append_c_type(out, expr.tok.slice);
         buf_append(out, "){ ");
-        let mut f: *mut AstNode = expr.left;
+        f = expr.left;
         while f != (0).as(*mut AstNode) {
             buf_append(out, ".");
             buf_append_field(out, f.tok.slice);
@@ -1577,6 +1545,37 @@ fn cg_args_ordered(first: *mut AstNode, out: *mut CodeBuffer) -> bool {
         a = a.next;
     }
     return false;
+}
+
+// Whether field f of a literal of struct sd is an array copied from another place.
+fn cg_copies_array(sd: *mut AstNode, f: *mut AstNode) -> bool {
+    if sd == (0).as(*mut AstNode) || f.left.tag == NODE_ARRAY_INIT { return false; }
+    let mut sf: *mut AstNode = sd.left;
+    while sf != (0).as(*mut AstNode) {
+        if str_eq(sf.tok.slice, f.tok.slice) { return starts_with(sf.type_name, "[") && !starts_with(sf.type_name, "[]"); }
+        sf = sf.next;
+    }
+    return false;
+}
+
+// Whether the fields of a literal, from `first` on, stand in another order than struct sd declares
+// them, and it shows (see cg_args_ordered).
+fn cg_fields_ordered(sd: *mut AstNode, first: *mut AstNode, out: *mut CodeBuffer) -> bool {
+    if sd == (0).as(*mut AstNode) || first == (0).as(*mut AstNode) || first.next == (0).as(*mut AstNode) { return false; }
+    let mut turned: bool = false;
+    let mut shows: bool = false;
+    let mut before: u32 = 0;
+    let mut sf: *mut AstNode = sd.left; // declared at or after the last field seen
+    let mut f: *mut AstNode = first;
+    while f != (0).as(*mut AstNode) {
+        while sf != (0).as(*mut AstNode) && !str_eq(sf.tok.slice, f.tok.slice) { sf = sf.next; }
+        if sf == (0).as(*mut AstNode) { turned = true; }
+        let own: u32 = cg_effects(f.left, out);
+        if (own & CG_CALLS) != 0 || cg_order_shows(before, own) { shows = true; }
+        before = before | own;
+        f = f.next;
+    }
+    return turned && shows;
 }
 
 // Expressions that are bool in oC but plain `int` in C (literals before C23, comparisons, `!x`).
