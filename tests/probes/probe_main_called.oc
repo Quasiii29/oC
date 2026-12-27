@@ -1,0 +1,4 @@
+// The C backend gives main another signature, so a call of it did not build there.
+fn menu(again: bool) { if again { main(); } }
+
+fn main() { menu(false); }

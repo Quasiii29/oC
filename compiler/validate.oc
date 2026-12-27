@@ -1169,7 +1169,7 @@ fn check_main_signature(m: *SourceMap, f: *mut AstNode) -> bool {
         return false;
     }
     let r: string = f.type_name;
-    if r.len == 0 || str_eq(r, "void") || str_eq(r, "bool") || is_int_type_name(r) { return true; }
+    if r.len == 0 || str_eq(r, "void") || is_int_type_name(r) { return true; }
     print_src_loc(m, f.tok);
     print("error: main returns nothing or an integer, the exit status of the program");
     return false;

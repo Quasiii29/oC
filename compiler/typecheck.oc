@@ -606,7 +606,11 @@ pub fn check_calls_resolved(ix: DeclIndex, program: *mut AstNode, m: *SourceMap,
     let mut n: *mut AstNode = node;
     while n != (0).as(*mut AstNode) {
         if n.tag == NODE_CALL {
-            if !is_builtin_fn(n.tok.slice) {
+            if str_eq(n.tok.slice, "main") && find_decl(ix, program, "main", NODE_FN) != (0).as(*mut AstNode) {
+                print_src_loc(m, n.tok);
+                print("error: main is the start of the program and cannot be called; move its code into a function of its own");
+                ok = false;
+            } else if !is_builtin_fn(n.tok.slice) {
                 if find_decl(ix, program, n.tok.slice, NODE_FN) == (0).as(*mut AstNode) {
                     print_src_loc(m, n.tok);
                     if str_eq(n.tok.slice, "write") {
