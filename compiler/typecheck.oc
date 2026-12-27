@@ -409,7 +409,7 @@ pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
         let mut named: bool = d.tag == NODE_STRUCT_DECL || d.tag == NODE_LET;
         if d.tag == NODE_FN {
             named = d.right != (0).as(*mut AstNode); // not extern / forward
-            if is_builtin_fn(d.tok.slice) { // no call would reach it
+            if is_builtin_fn(d.tok.slice) || str_eq(d.tok.slice, "Ok") || str_eq(d.tok.slice, "Err") { // no call would reach it
                 print_src_loc(m, d.tok);
                 print_str_raw("error: '");
                 print_str_raw(d.tok.slice);
