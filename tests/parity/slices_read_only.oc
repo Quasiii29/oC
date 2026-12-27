@@ -28,4 +28,16 @@ fn main() {
     let mut b: [3]i64 = a;
     fill(b[1..]);
     print(b[0], " ", b[1], " ", b[2], " ", a[1]);
+
+    // A variable is as writable as the slice it holds now.
+    let mut now: []i64 = a[..];
+    print(now[0]);
+    now = b[..];
+    now[0] = 8;
+    print(b[0]);
+    while now.len > 0 {
+        now[0] = 3;
+        now = now[1..];
+    }
+    print(sum(b[..]));
 }

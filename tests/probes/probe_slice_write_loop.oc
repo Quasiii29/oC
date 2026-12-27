@@ -1,0 +1,11 @@
+// In the second round, s is a slice of a.
+fn main() {
+    let a: [2]i64 = [1, 2];
+    let mut b: [2]i64 = [3, 4];
+    let mut s: []i64 = b[..];
+    for i in 0..2 {
+        s[0] = 5;
+        s = a[..];
+    }
+    print(a[0]);
+}
