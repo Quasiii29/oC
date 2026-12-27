@@ -170,8 +170,7 @@ pub fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> str
         if total == buf.len {
             let mut more: usize = max_bytes - total;
             if more > total + 4096 { more = total + 4096; } // twice as much each time
-            let room: usize = arena_remaining(arena) / 8 * 8;
-            if more > room { more = room; }
+            if more > arena_remaining(arena) { more = arena_remaining(arena); }
             if more == 0 { break; }
             match arena_try_grow_bytes(arena, buf, total, total + more) {
                 Ok(b) => { buf = b; }
@@ -190,8 +189,12 @@ pub fn file_read_arena(arena: *mut Arena, path: string, max_bytes: usize) -> str
         if n < 0 { return Err(FsError.ReadFailed); }
         if n > 0 { return Err(FsError.TooLarge); }
     }
-    // Gives back the unused end of buf, the last allocation (they take multiples of 8 bytes).
-    unsafe { arena.offset = arena.offset - ((buf.len + 7) / 8 * 8 - (total + 7) / 8 * 8); }
+    if total < buf.len { // gives back the unused end of buf, the last allocation (they start at multiples of 8)
+        unsafe {
+            let end: usize = buf.ptr.as(usize) - arena.buffer.as(usize) + (total + 7) / 8 * 8;
+            if end < arena.offset { arena.offset = end; }
+        }
+    }
     return Ok(bytes_view(bytes_sub(buf, 0, total)));
 }
 
