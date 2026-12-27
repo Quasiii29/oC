@@ -1469,7 +1469,7 @@ fn main(argc: i32, argv: **u8) -> i32 {
         arena_deinit(&mut arena);
         return 1;
     }
-    if !order_structs(prog, &mut tree, &loader.map) || !check_type_sizes(prog, &mut tree, &loader.map) {
+    if !order_structs(prog, &mut tree, &loader.map) || !check_type_sizes(prog, &mut tree, &loader.map, &gen) {
         buf_deinit(&mut combined_buf);
         arena_deinit(&mut arena);
         return 1;

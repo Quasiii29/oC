@@ -1769,7 +1769,7 @@ fn lets_size(n: *mut AstNode, names: []string, by_name: *RowIndex, rows: []Layou
 }
 
 // The structs are in order (order_structs): each comes after those it holds.
-pub fn check_type_sizes(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
+pub fn check_type_sizes(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: *Generics) -> bool {
     let n: usize = node_list_len(root.left);
     let names: []string = arena_slice<string>(arena, n);
     let rows: []Layout = arena_slice<Layout>(arena, n);
@@ -1804,6 +1804,16 @@ pub fn check_type_sizes(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) ->
             k = k + 1;
         }
         d = d.next;
+    }
+    for i in 0..g.inst_count { // arena_new<[N]T> has no variable of the type
+        let args: GArgs = gx_split_arena(arena, g.inst_args[i]);
+        for j in 0..args.n {
+            if ok && type_layout(args.items[j], names, &by_name, rows).size > MAX_TYPE_SIZE {
+                print_src_loc(m, g.inst_site[i]);
+                print("error: compiler limit: this type is larger than 1 GiB");
+                ok = false;
+            }
+        }
     }
     d = root.left;
     while d != (0).as(*mut AstNode) {

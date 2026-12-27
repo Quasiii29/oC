@@ -1,0 +1,7 @@
+// arena_new<[3000000000]u8> has no variable of that type; the native backend panicked.
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(64);
+    let p: *mut [3000000000]u8 = arena_new<[3000000000]u8>(&mut a);
+}
