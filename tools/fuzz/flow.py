@@ -273,7 +273,7 @@ def text(block, ret, rets, ind):
         elif k == "while":
             t = "let mut %s: i32 = 0;\n%swhile %s < %d && %s %s" % (s[1], "    " * ind, s[1], s[2], ex(s[3]), body(s[4], ["%s = %s + 1;" % (s[1], s[1])]))
         elif k == "for":
-            t = "for %s in %s..(%s %% 5) %s" % (s[1], ex(s[2]), ex(s[3]), body(s[4]))
+            t = "for %s in %s..(%s %% 5).as(i32) %s" % (s[1], ex(s[2]), ex(s[3]), body(s[4]))
         elif k == "each":
             t = "for %s in %s %s" % (s[1], s[2], body(s[3]))
         elif k == "switch":
