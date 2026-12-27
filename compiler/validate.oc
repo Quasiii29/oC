@@ -878,8 +878,23 @@ fn validate_if(v: *mut Validator, stmt: *mut AstNode) -> bool {
     return true;
 }
 
+// From its second round on, a loop starts with the slices that it assigns.
+fn note_loop_slices(v: *mut Validator, n: *mut AstNode) {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if cur.tag == NODE_ASSIGN && cur.left.tag == NODE_IDENT && slice_is_read_only(v, cur.right) {
+            let i: i32 = validator_find_var(v, cur.left.tok.slice);
+            if i >= 0 { v.vars[i.as(usize)].read_only = true; }
+        }
+        note_loop_slices(v, cur.left);
+        note_loop_slices(v, cur.right);
+        cur = cur.next;
+    }
+}
+
 fn validate_while(v: *mut Validator, stmt: *mut AstNode) -> bool {
     let pre_vars_len: usize = v.vars_count;
+    note_loop_slices(v, stmt.right);
     if !check_condition(v, stmt) { return false; }
     let ok: bool = validate_stmt(v, stmt.right);
     v.vars_count = pre_vars_len;
@@ -1023,7 +1038,9 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     v.has_error = true;
                     return false;
                 }
-                if slice_is_read_only(v, stmt.right) { v.vars[lhs_idx.as(usize)].read_only = true; }
+                let to: *mut VarInfo = &mut v.vars[lhs_idx.as(usize)];
+                if slice_is_read_only(v, stmt.right) { to.read_only = true; }
+                else if v.scope_depth == to.scope_depth { to.read_only = false; } // in a deeper block, this may not run
             }
         }
         stamp_place(v, stmt.left);
