@@ -2338,8 +2338,9 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "}\n\n");
 
     // Array vs pointer is decided by the C type, so struct fields and shadowed names are covered too.
+    // The index comes first: that of an empty slice, whose pointer is 0, is out of bounds.
     // "+ 0" keeps -Wsizeof-pointer-div quiet in the branch that is discarded for pointers.
-    buf_append(out, "#define __OC_AT(a, i) (*__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), &(__oc_notnull(a))[i], ({ size_t _i = (size_t)(i); if (_i >= (sizeof(a) + 0) / sizeof((a)[0])) __oc_die(\"slice index out of bounds\"); &(a)[_i]; })))\n\n");
+    buf_append(out, "#define __OC_AT(a, i) (*__builtin_choose_expr(__builtin_types_compatible_p(__typeof__(a), __typeof__(&(a)[0])), ({ __auto_type _i = (i); &(__oc_notnull(a))[_i]; }), ({ size_t _i = (size_t)(i); if (_i >= (sizeof(a) + 0) / sizeof((a)[0])) __oc_die(\"slice index out of bounds\"); &(a)[_i]; })))\n\n");
 
     buf_append(out, "static inline int64_t __oc_div_check(int64_t a, int64_t b) {\n");
     buf_append(out, "    if (b == 0) __oc_die(\"division by zero\");\n");
