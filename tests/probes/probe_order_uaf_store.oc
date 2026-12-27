@@ -1,0 +1,13 @@
+// The value comes first, then the place: the index frees the arena that the value is in.
+import "std/mem.oc";
+import "std/str.oc";
+
+fn clear(a: *mut Arena) -> usize { arena_reset(a); return 0; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut names: [2]string = ["", ""];
+    names[clear(&mut a)] = str_concat(&mut a, "A", "da");
+    print(names[0]);
+    arena_deinit(&mut a);
+}

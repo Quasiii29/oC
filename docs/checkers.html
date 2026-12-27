@@ -222,7 +222,7 @@ fn main() {
         </div>
         <div class="example-card" id="a2">
           <div class="example-header"><span class="example-title">A2. Every path counts</span></div>
-          <p>Each branch of an <code>if</code> starts from the state before it; afterwards a variable is stale if it is stale on <em>either</em> path, so reallocating it in only one branch does not make it valid. A loop body is checked as if it ran zero, one and two times (a use in one iteration after a reset in the previous one).</p>
+          <p>Each branch of an <code>if</code> starts from the state before it; afterwards a variable is stale if it is stale on <em>either</em> path, so reallocating it in only one branch does not make it valid. A loop body is checked as if it ran zero, one and two times (a use in one iteration after a reset in the previous one). Within one statement, the order of evaluation counts: in <code>show(s, clear(&amp;mut a))</code> and <code>s[clear(&amp;mut a)]</code>, <code>s</code> is stale when it is used.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
 
@@ -248,7 +248,7 @@ fn main() {
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_cond_uaf</code>, <code>probe_loop_uaf</code>, <code>probe_while_3stage_uaf</code>; fuzz regressions <code>if_refresh_*</code>, <code>loop_refresh_zero_iterations</code></p>
+          <p class="tests">Tests: <code>probe_cond_uaf</code>, <code>probe_loop_uaf</code>, <code>probe_while_3stage_uaf</code>, <code>probe_order_uaf_arg</code>, <code>probe_order_uaf_index</code>, <code>probe_order_uaf_literal</code>, <code>probe_order_uaf_store</code>; parity <code>arena_order_clean</code>; fuzz regressions <code>if_refresh_*</code>, <code>loop_refresh_zero_iterations</code></p>
         </div>
         <div class="example-card" id="a3">
           <div class="example-header"><span class="example-title">A3. Calls reset what their summaries say</span></div>
@@ -448,7 +448,7 @@ fn main() {
     }
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_fd_double_close</code>, <code>probe_fd_double_close_copy</code>, <code>probe_fd_double_close_field</code>, <code>probe_fd_use_after_close</code>; parity <code>fd_copies</code></p>
+          <p class="tests">Tests: <code>probe_fd_double_close</code>, <code>probe_fd_double_close_copy</code>, <code>probe_fd_double_close_field</code>, <code>probe_fd_use_after_close</code>, <code>probe_order_fd_use</code>; parity <code>fd_copies</code></p>
         </div>
         <div class="example-card" id="f3">
           <div class="example-header"><span class="example-title">F3. Ownership moves to the caller or to a closing helper</span></div>

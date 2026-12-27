@@ -1,0 +1,15 @@
+// The text is made, then the next field resets the arena it is in. The variable counted as filled
+// after the reset.
+import "std/mem.oc";
+import "std/str.oc";
+
+struct User { name: string, id: usize }
+
+fn clear(a: *mut Arena) -> usize { arena_reset(a); return 7; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let u: User = User { name: str_concat(&mut a, "A", "da"), id: clear(&mut a) };
+    print(u.name);
+    arena_deinit(&mut a);
+}
