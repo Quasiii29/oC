@@ -1,0 +1,28 @@
+// / and % with one signed and one unsigned operand: the true result, as for + - and *. C takes
+// the negative operand for a huge number. What does not fit panics (probe_mixed_sign_div*.oc).
+struct Pair { a: i64, b: u64 }
+
+fn iu(a: i64, b: u64) { print(a, " / ", b, ": ", a / b, " ", a % b); }
+fn ui(a: u64, b: i64) { print(a, " / ", b, ": ", a % b); }
+
+fn main() {
+    iu(8, 3); iu(0, 5); iu(9223372036854775807, 18446744073709551615);
+    ui(7, -4); ui(7, 7); ui(3, -4); ui(18446744073709551615, -9223372036854775808); ui(0, -1);
+    let small: u64 = 3;
+    let below: i64 = -9223372036854775808;
+    print(small / below, " ", (-3).as(i64) / (4).as(u64), " ", (-8).as(i64) % (4).as(u64)); // 0 0 0
+
+    let i: i32 = -7;
+    let u: u32 = 4000000000;
+    print(i / u, " ", u % i, " ", u / (3).as(i32), " ", (-2147483648).as(i32) / u); // 0 3 1333333333 0
+    let b: i8 = -5;
+    print(u % b, " ", (17).as(u16) % b, " ", (17).as(u16) % (-1).as(i16), " ", (200).as(u8) % b); // 0 2 0 0
+
+    let mut p: Pair = Pair { a: 9, b: 4 };
+    p.b %= (-3).as(i64);
+    p.a = (p.a / p.b).as(i64);
+    print(p.a, " ", p.b); // 9 1
+
+    // Into a signed type that is wider than the unsigned one, a negative result fits.
+    print((-8).as(i64) / (3).as(u32), " ", (-8).as(i64) % (3).as(u32), " ", (-100).as(i32) / (7).as(u8)); // -2 -2 -14
+}

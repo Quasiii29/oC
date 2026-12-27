@@ -494,6 +494,8 @@ RUNTIME_TRAP=(
   "probe_addr_mut_arr_oob.oc"
   "probe_null_arr_ptr_slice.oc"
   "probe_mixed_sign_mul_ovf.oc"
+  "probe_mixed_sign_div.oc"
+  "probe_mixed_sign_rem.oc"
   "probe_block_ptr_shadow_cast.oc"
   "probe_struct_lit_field_ovf.oc"
 )
