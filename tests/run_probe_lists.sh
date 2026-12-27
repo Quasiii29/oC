@@ -33,6 +33,9 @@ for entry in "${COMPILE_REJECT[@]}"; do
     if out="$("$OCC" build "$ROOT/tests/probes/$p" -o "$WORK/probe" --backend "$backend" 2>&1)"; then
       echo "  [FAIL] $p (--backend $backend) unexpectedly compiled!"
       failed=$((failed + 1))
+    elif grep -q "^panic: " <<<"$out"; then
+      echo "  [FAIL] $p (--backend $backend): the compiler panicked: $out"
+      failed=$((failed + 1))
     elif grep -qF -- "$want" <<<"$out"; then
       echo "  [PASS] $p (--backend $backend) rejected: $want"
       pass=$((pass + 1))
