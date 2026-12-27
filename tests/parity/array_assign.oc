@@ -29,7 +29,7 @@ fn main() {
     set(&mut nums, 7);
     print(nums[1]);
     print(nums[2]);
-    for i in 0..3 { nums = [nums[1], nums[2], i]; }
+    for i in 0..3 { nums = [nums[1], nums[2], i.as(i32)]; }
     print(nums[1]);
 
     let mut h: H = H { a: ["", ""], n: 5 };

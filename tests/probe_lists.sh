@@ -155,6 +155,7 @@ COMPILE_REJECT=(
   "probe_fd_lost_condition.oc|probe_fd_lost_condition.oc:7:17: security error: file descriptor returned by 'sys_open' leaked (CWE-775): store it in a variable and close it"
   "probe_fd_lost_argument.oc|probe_fd_lost_argument.oc:9:38: security error: file descriptor returned by 'sys_open' leaked (CWE-775)"
   "probe_struct_missing_fields.oc|probe_struct_missing_fields.oc:6:22: error: fields missing in this Account literal: limit, owner"
+  "probe_range_literal.oc|probe_range_literal.oc:4:17: error: integer literal 300 in a range does not fit u8"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"

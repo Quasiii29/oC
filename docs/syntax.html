@@ -1305,7 +1305,7 @@ Squared: 49 | 5! = 120</code></pre>
 
         <h3>Loops: <code>while</code> and <code>for</code></h3>
         <p>
-          <code>while</code> executes repeatedly while its condition is <code>true</code>. Bounded iteration uses <code>for</code> with half-open integer ranges (<code>for i in lo..hi</code>) or arrays/slices (<code>for x in slice_or_array</code>), with full <code>break</code>/<code>continue</code> support:
+          <code>while</code> executes repeatedly while its condition is <code>true</code>. Bounded iteration uses <code>for</code> with half-open integer ranges (<code>for i in lo..hi</code>) or arrays/slices (<code>for x in slice_or_array</code>), with full <code>break</code>/<code>continue</code> support. In a range, <code>i</code> has the type of the bound that has one (<code>0..n</code> counts in the type of <code>n</code>); between two literals it is an <code>i64</code>, as in <code>let i = 0;</code>.
         </p>
         <pre><code>let mut idx: usize = 0;
 while idx &lt; 10 {

@@ -1,0 +1,5 @@
+// The message used to speak of a variable initializer, of which there is none here.
+fn main() {
+    let n: u8 = 2;
+    for i in n..300 { print(i); }
+}

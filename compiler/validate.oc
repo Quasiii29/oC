@@ -876,7 +876,9 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         }
-        if !validator_check_conversion(v, inferred_type, stmt.left, "a variable initializer") { return false; }
+        let mut place: string = "a variable initializer";
+        if starts_with(stmt.tok.slice, "__range") { place = "a range"; } // of a for loop
+        if !validator_check_conversion(v, inferred_type, stmt.left, place) { return false; }
 
         // A name is declared once per block (docs/syntax.html, scope rules); `let _ = e;`
         // discards e and may repeat.

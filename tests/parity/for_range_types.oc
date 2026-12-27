@@ -1,0 +1,15 @@
+// The variable of a loop has the type of a bound that has one. Two literals count in i64, as in
+// let i = 0; or in u64 if they need it.
+fn show(x: u8) { print(x); }
+
+fn main() {
+    let mut sum: i64 = 0;
+    for i in 1..100001 { sum += i * i; }
+    print(sum);
+    for i in 3000000000..3000000002 { print(i); }
+    for i in 9223372036854775808..9223372036854775810 { print(i); }
+    for i in -1..1 { print(i); }
+    let n: u8 = 2;
+    for i in 0..n { show(i); }
+    for i in n..4 { show(i); }
+}
