@@ -69,6 +69,29 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== CLI: an output that is one of the source files is refused (#255) ==="
+WORK="$(mktemp -d)"
+printf 'import "lib.oc";\nfn main() { print(twice(21)); }\n' > "$WORK/prog.oc"
+printf 'pub fn twice(x: i64) -> i64 { return x * 2; }\n' > "$WORK/lib.oc"
+mkdir "$WORK/sub"
+ln -s ../lib.oc "$WORK/sub/link"
+cp "$WORK/prog.oc" "$WORK/prog.keep"
+cp "$WORK/lib.oc" "$WORK/lib.keep"
+for args in "-o prog.oc" "-o ./sub/../prog.oc --backend native" "-o $WORK/lib.oc" "-o sub/link" "-o out --emit-c prog.oc"; do
+  TOTAL=$((TOTAL + 1))
+  rc=0
+  # shellcheck disable=SC2086  # several arguments
+  got="$(cd "$WORK" && "$OCC" build prog.oc $args 2>&1)" || rc=$?
+  if [ "$rc" = 1 ] && grep -q "is a source file of this program" <<<"$got" && cmp -s "$WORK/prog.oc" "$WORK/prog.keep" && cmp -s "$WORK/lib.oc" "$WORK/lib.keep"; then
+    echo "  [PASS] occ build prog.oc ${args/$WORK/...} leaves the source alone"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] occ build prog.oc $args: exit $rc, printed: $got"
+    exit 1
+  fi
+done
+rm -rf "$WORK"
+
 echo "=== CLI: occ run forwards the arguments after -- to the program ==="
 for backend in c native; do
   TOTAL=$((TOTAL + 1))
