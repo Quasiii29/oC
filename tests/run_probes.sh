@@ -117,6 +117,7 @@ build prog.oc -o prog --emit-c missing/x.c|cannot write 'missing/x.c'
 build prog.oc -o prog --backend native --emit-c x.c|--emit-c writes the C code of --backend c; the native backend makes none
 build prog.oc --backend native -o missing/prog|cannot write 'missing/prog'
 check prog.oc other.oc|two input files, 'prog.oc' and 'other.oc': occ takes the file with main and finds the others by their imports
+check prog.oc - --assume-path x.oc|two input files, 'prog.oc' and '-': occ takes the file with main and finds the others by their imports
 EOF2
 rm -rf "$WORK"
 
