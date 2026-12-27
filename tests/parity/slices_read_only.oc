@@ -40,4 +40,16 @@ fn main() {
         now = now[1..];
     }
     print(sum(b[..]));
+
+    // The inner `now` is another variable.
+    now = b[..];
+    for i in 0..2 {
+        if i == 0 {
+            let mut now: []i64 = b[..];
+            print(now.len);
+            now = a[..];
+        }
+        now[i] = 6;
+    }
+    print(sum(b[..]));
 }
