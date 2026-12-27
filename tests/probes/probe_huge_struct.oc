@@ -1,0 +1,6 @@
+// The native backend panicked on an integer overflow of its own, and C stopped in the C compiler.
+struct Big { id: i64, data: [2147483647]i32 }
+
+fn id(b: *Big) -> i64 { return b.id; }
+
+fn main() { print(1); }

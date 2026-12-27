@@ -245,6 +245,7 @@ fn parse_type_args(p: *mut Parser) -> usize {
         return p.current.slice.ptr.as(usize);
     }
     let close: Token = parser_expect(p, TOK_GT);
+    if close.slice.len == 0 { return p.lex.source.ptr.as(usize) + p.lex.index; } // the end of the file, reported
     return close.slice.ptr.as(usize) + close.slice.len;
 }
 
