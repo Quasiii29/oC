@@ -1,0 +1,6 @@
+// The remainder has the sign of the left operand: -7 % 4 is -3, which no u32 holds.
+fn main() {
+    let a: i32 = -7;
+    let b: u32 = 4;
+    print(a % b);
+}

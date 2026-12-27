@@ -920,6 +920,18 @@ fn ng_binary_unsigned(ng: *mut NativeGen, left: *mut AstNode, right: *mut AstNod
     return cr == 1;
 }
 
+// The signed operand of an unsigned operation (i64 with u64, i32 with u32): 1 is the left one,
+// 2 the right one, 0 neither. Its register holds the value sign-extended to 64 bits.
+fn ng_signed_side(ng: *mut NativeGen, left: *mut AstNode, right: *mut AstNode) -> i32 {
+    if !ng_binary_unsigned(ng, left, right) { return 0; }
+    let lt: string = ng_expr_type(ng, left);
+    let rt: string = ng_expr_type(ng, right);
+    if !is_int_type_name(lt) || !is_int_type_name(rt) { return 0; }
+    if lt[0] == 'i' { return 1; }
+    if rt[0] == 'i' { return 2; }
+    return 0;
+}
+
 fn ng_is_expr_slice(ng: *mut NativeGen, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
     if expr.tag == NODE_STRING { return true; }
@@ -1657,7 +1669,8 @@ fn ng_emit_signed_div(ng: *mut NativeGen, code: *mut CodeBuffer, res_type: strin
     ng_add_fixup(ng, code.len, "__trap_overflow", true);
     buf_append_u8(code, 15); buf_append_u8(code, 128); // jo (64-bit MIN)
     elf_append_u32(code, 0);
-    ng_emit_range_check(ng, code, res_type, "__trap_overflow"); // narrower MIN
+    // The narrower MIN. u8 % i8 is computed here too, and x % -1 is 0 for any u8.
+    if !rem || !is_unsigned_type_name(res_type) { ng_emit_range_check(ng, code, res_type, "__trap_overflow"); }
     if rem {
         buf_append_u8(code, 49); buf_append_u8(code, 192); // xor %eax, %eax
     }
@@ -2785,6 +2798,39 @@ fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
     return pos;
 }
 
+// %rax / %rbx or %rax % %rbx, unsigned, with one signed operand (side, see ng_signed_side):
+// computed without the signs. A negative result, which is any but 0, does not fit.
+fn ng_emit_mixed_div(ng: *mut NativeGen, code: *mut CodeBuffer, rem: bool, side: i32, narrow: bool) {
+    if narrow {
+        buf_append_u8(code, 137);
+        if side == 1 { buf_append_u8(code, 219); } else { buf_append_u8(code, 192); } // mov %ebx, %ebx / %eax, %eax
+    }
+    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 219); // test %rbx, %rbx
+    ng_add_fixup(ng, code.len, "__trap_div_zero", true);
+    buf_append_u8(code, 15); buf_append_u8(code, 132); // jz
+    elf_append_u32(code, 0);
+    if side == 1 {
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 193);                       // mov %rax, %rcx
+        buf_append_u8(code, 72); buf_append_u8(code, 247); buf_append_u8(code, 216);                       // neg %rax
+        buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 193); // cmovs %rcx, %rax
+    } else {
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 217);                       // mov %rbx, %rcx
+        buf_append_u8(code, 72); buf_append_u8(code, 247); buf_append_u8(code, 219);                       // neg %rbx
+        buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 217); // cmovs %rcx, %rbx
+    }
+    buf_append_u8(code, 49); buf_append_u8(code, 210); // xor %edx, %edx
+    buf_append_u8(code, 72); buf_append_u8(code, 247); buf_append_u8(code, 243); // div %rbx
+    if rem {
+        buf_append_u8(code, 72); buf_append_u8(code, 137); buf_append_u8(code, 208); // mov %rdx, %rax
+        if side == 2 { return; } // the sign of a remainder is that of the left operand
+    }
+    buf_append_u8(code, 72); buf_append_u8(code, 193); buf_append_u8(code, 249); buf_append_u8(code, 63); // sar $63, %rcx
+    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 193); // test %rax, %rcx
+    ng_add_fixup(ng, code.len, "__trap_overflow", true);
+    buf_append_u8(code, 15); buf_append_u8(code, 133); // jnz
+    elf_append_u32(code, 0);
+}
+
 fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer, expr: *mut AstNode) {
     let jump: bool = ng.jump_if; // for this comparison only, not for its operands
     let jump_when: bool = ng.jump_when;
@@ -3102,6 +3148,7 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         ng_emit_range_check(ng, code, res_type, "__trap_overflow");
         return;
     }
+    let side: i32 = ng_signed_side(ng, expr.left, expr.right);
     let setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
     if setcc != 0 {
         if mixed && ng_scalar_width(res_type) < 8 {
@@ -3127,6 +3174,11 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
         buf_append_u8(code, 15); buf_append_u8(code, setcc); buf_append_u8(code, 192); // setcc %al
         buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+        return;
+    }
+    if is_divmod && side != 0 {
+        ng_emit_mixed_div(ng, code, expr.tok.tag == TOK_PERCENT, side, ng_scalar_width(res_type) < 8);
+        ng_emit_range_check(ng, code, res_type, "__trap_overflow");
         return;
     }
     if expr.tok.tag == TOK_SLASH {

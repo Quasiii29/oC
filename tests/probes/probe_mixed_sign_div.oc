@@ -1,0 +1,6 @@
+// -8 / 4 is -2, which no u64 holds. C and earlier versions computed 4611686018427387902.
+fn main() {
+    let a: i64 = -8;
+    let b: u64 = 4;
+    print(a / b);
+}

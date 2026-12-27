@@ -18,11 +18,11 @@ fn main() {
     if a == c { print(1); } else { print(0); }
     let u: u64 = 1;
     let sn: i64 = -1;
-    print(u / sn);
-    print(u % sn);
+    print((u - 1) / sn); // 0; u / sn is -1 and panics
+    print(u % sn); // 0
     let m: i32 = -1;
     let d: u32 = 2;
-    print(m / d);
+    print(m / d); // 0
     let k: i32 = 10;
     let r: u32 = 5;
     print(k + r);
