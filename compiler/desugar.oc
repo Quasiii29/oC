@@ -627,16 +627,6 @@ fn dz_expr(e: *mut Errs, x: *mut AstNode) {
                     x.resolved_type = en.tok.slice; // for gx_enum_place
                     return;
                 }
-                if dz_bang(dz_sym(e, x.left.tok.slice)) >= 0 {
-                    let mut internal: bool = str_eq(x.tok.slice, "code");
-                    if str_eq(x.tok.slice, "value") { internal = true; }
-                    if internal {
-                        if !starts_with(x.left.tok.slice, "__err") {
-                            dz_err(e, x.tok, "the payload of an error union is read with match, try or catch, not .", x.tok.slice, "");
-                            return;
-                        }
-                    }
-                }
             }
         }
     }

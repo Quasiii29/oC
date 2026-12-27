@@ -224,6 +224,7 @@ fn parse_array_len(p: *mut Parser) {
 }
 
 extern fn parse_type_text(p: *mut Parser) -> string;
+extern fn parser_check_union(p: *mut Parser, name: Token);
 
 // `<T, 16, Pair<i32, u8>>`: types and integers. Returns the address of what follows the `>`.
 fn parse_type_args(p: *mut Parser) -> usize {
@@ -290,6 +291,7 @@ fn parse_type_text(p: *mut Parser) -> string {
         return "";
     }
     end_off = p.current.slice.ptr.as(usize) - base + p.current.slice.len;
+    parser_check_union(p, p.current);
     parser_advance(p);
     if p.current.tag == TOK_LT { // a generic struct type: Pair<i32, u8>
         end_off = parse_type_args(p) - base;
@@ -349,6 +351,11 @@ extern fn parse_expr(p: *mut Parser, min_prec: u32) -> *mut AstNode;
 fn parser_check_name(p: *mut Parser, name: Token) {
     if !starts_with(name.slice, "__") || in_std_module(p.srcmap, name) { return; }
     parser_error(p, name, "error: names starting with __ are reserved for the compiler:");
+}
+
+// The struct behind a T!E: made by hand, it could hold an error code that E does not have.
+fn parser_check_union(p: *mut Parser, name: Token) {
+    if str_eq(name.slice, "__ErrorUnion") { parser_check_name(p, name); }
 }
 
 // A struct, an enum or a type parameter with the name of a built-in type would hide it, in std too.
@@ -557,6 +564,7 @@ fn parse_primary(p: *mut Parser) -> *mut AstNode {
         if p.current.tag == TOK_LT { type_args = parser_try_type_args(p); }
         if p.allow_struct_init {
             if p.current.tag == TOK_LBRACE {
+                parser_check_union(p, tok);
                 parser_advance(p);
                 let s_node: *mut AstNode = ast_alloc_node(p.arena, NODE_STRUCT_INIT, tok);
                 s_node.type_name = type_args; // Pair<i32, u8> { ... }

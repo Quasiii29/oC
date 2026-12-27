@@ -120,6 +120,15 @@ pub fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
         v.has_error = true;
         return false;
     }
+    // The code that match, try and catch become reads a result from a variable of its own (__err1).
+    if starts_with(base, "__ErrorUnion") && !(expr.left.tag == NODE_IDENT && starts_with(expr.left.tok.slice, "__")) {
+        print_src_loc(v.srcmap, expr.tok);
+        print_str_raw("error: the payload of an error union is read with match, try or catch, not .");
+        print_str_raw(expr.tok.slice);
+        print_str_raw("\n");
+        v.has_error = true;
+        return false;
+    }
     let mut has_fields: bool = str_eq(base, "string");
     if validator_is_struct_type(v, base) { has_fields = true; }
     if base.len > 0 {
