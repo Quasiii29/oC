@@ -361,6 +361,7 @@ COMPILE_REJECT=(
   "probe_escape_kept_arena_ptr.oc|probe_escape_kept_arena_ptr.oc:11:5: error: cannot return reference to local stack variable 'c'"
   "probe_escape_local_or_param.oc|probe_escape_local_or_param.oc:16:9: error: borrowed argument 'b' does not live long enough"
   "probe_escape_returned_ptr_caller.oc|probe_escape_returned_ptr_caller.oc:11:13: error: borrowed pointer escapes enclosing scope"
+  "probe_unsafe_arena_buffer.oc|probe_unsafe_arena_buffer.oc:9:8: error: reading the \`buffer\` of an Arena requires an \`unsafe\` block"
   "probe_unsafe_raw_index.oc|error: indexing a raw pointer requires an"
   "probe_unsafe_null_index.oc|error: indexing a raw pointer requires an"
   "probe_unsafe_ptr_arith.oc|error: pointer arithmetic requires an"

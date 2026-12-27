@@ -228,6 +228,13 @@ fn check_bound_type(v: *mut Validator, b: *mut AstNode, at: Token) -> bool {
     return false;
 }
 
+// a.buffer of an Arena: writing a byte through it can change a value of any type, such as a pointer.
+fn is_arena_buffer(v: *mut Validator, e: *mut AstNode) -> bool {
+    if e.tag != NODE_FIELD_ACCESS || !str_eq(e.tok.slice, "buffer") { return false; }
+    let t: string = validator_expr_type(v, e.left);
+    return str_eq(t, "Arena") || (is_ptr_type_name(t) && str_eq(strip_ptr_type(t), "Arena"));
+}
+
 // check_expr_use is a small dispatcher, so that the frames of a deep expression (a long chain
 // of binary operators) stay small; the work is in check_binary_use and check_expr_use_node.
 fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
@@ -504,6 +511,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     }
 
     if expr.tag == NODE_FIELD_ACCESS {
+        if is_arena_buffer(v, expr) && !validator_need_unsafe(v, expr.tok, "reading the `buffer` of an Arena requires an `unsafe` block (use `arena_new<T>`, `arena_slice<T>` or `arena_bytes`)") { return false; }
         if !validator_check_field(v, expr) { return false; }
         return check_expr_use(v, expr.left);
     }
@@ -564,6 +572,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr.tag == NODE_CAST {
         bind_to_target(expr.type_name, expr.left); // (0.1).as(f32) is the f32 nearest to 0.1
         if !validator_check_cast(v, expr) { return false; }
+        if is_int_type_name(expr.type_name) && is_arena_buffer(v, expr.left) { return check_expr_use(v, expr.left.left); } // only its address
         if validator_is_struct_type(v, expr.type_name) { // its own type: native passes no cast by value
             let after: *mut AstNode = expr.next;
             *expr = *expr.left;

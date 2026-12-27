@@ -1,0 +1,12 @@
+// The first byte of an arena belongs to the first value in it. Through a.buffer, safe code could
+// write it, and so change a pointer or an enum there to anything.
+import "std/mem.oc";
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let p: *mut *i64 = arena_new<*i64>(&mut a);
+    print(a.buffer.as(usize) == p.as(usize)); // its address alone does no harm
+    *a.buffer = 8;
+    print(**p);
+    arena_deinit(&mut a);
+}
