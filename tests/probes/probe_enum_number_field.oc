@@ -1,0 +1,6 @@
+enum E { A, B }
+struct S { e: E }
+fn main() {
+    let s: S = S { e: 7 };
+    print(s.e.as(u32));
+}

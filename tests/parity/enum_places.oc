@@ -1,0 +1,58 @@
+// Values of an enum in every place, also in generic functions. A match without `_` runs one arm for any
+// value: here the last one, for a number that `unsafe` code read as an E.
+enum E { A, B }
+enum F { C, D, G }
+enum One { Only }
+struct S { e: E, n: u32 }
+struct Box<T> { v: T }
+
+fn same<T>(x: T) -> T { return x; }
+fn set<T>(p: *mut T, x: T) { *p = x; }
+
+fn name(e: E) -> string {
+    match e {
+        A => { return "a"; }
+        B => { return "b"; }
+    }
+}
+
+fn letter(f: F) -> string {
+    match f {
+        G => { return "g"; }
+        C => { return "c"; }
+        D => { return "d"; }
+    }
+}
+
+fn only(o: One) -> i64 { match o { Only => { return 5; } } }
+
+fn second(a: [2]E) -> E { return a[1]; }
+
+fn part<T>(x: T, n: i64) -> T!F {
+    if n > 1 { return Err(F.G); }
+    let mut e: E = E.A;
+    if n == 1 { e = E.B; }
+    match e {
+        A => { return Ok(x); }
+        B => { return Err(F.D); }
+    }
+}
+
+fn main() {
+    let mut e: E = E.B;
+    let s: S = S { e: e, n: E.B.as(u32) };
+    let a: [2]E = [s.e, E.A];
+    print(name(e), name(s.e), name(second(a)), name(same(E.B)), name(Box<E> { v: a[1] }.v), " ", s.n);
+    set(&mut e, E.A);
+    let p: *mut E = &mut e;
+    print(name(*p), " ", e == E.A, " ", (1).as(E) == E.B);
+    print(letter(F.C), letter(F.D), letter(F.G), only(One.Only));
+    print((part<E>(E.B, 0) catch E.A) == E.B, " ", part<i64>(4, 0) catch 9);
+    match part<i64>(4, 1) { Ok(v) => print(v), Err(f) => print(letter(f)), }
+    match part<string>("x", 2) { Ok(v) => print(v), Err(f) => print(letter(f)), }
+    let n: u32 = 77;
+    unsafe {
+        let q = (&n).as(*E);
+        print(name(*q));
+    }
+}

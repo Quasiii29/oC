@@ -1,0 +1,7 @@
+enum E { A, B }
+fn set(p: *mut u32) { *p = 7; }
+fn main() {
+    let mut e: E = E.A;
+    set(&mut e);
+    print(e.as(u32));
+}
