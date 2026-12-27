@@ -1693,7 +1693,12 @@ fn fx_call_writes(fx: *mut FnEffects, c: *mut AstNode, params: *mut AstNode, out
             if !literal && !str_eq(t, "string") && (t.len == 0 || !fx_is_plain(fx, t)) && !fx_only_read(fx, p) { fx_store_through(fx, params, a, 0, outs); }
         } else {
             let f: usize = cf.as(usize);
-            if ((fx.writes[f] >> i.as(u32)) & 1) != 0 { fx_store_through(fx, params, a, 0, outs); }
+            if ((fx.writes[f] >> i.as(u32)) & 1) != 0 {
+                let mut to: *mut AstNode = fx_slice_base(a);
+                if to.tag == NODE_FIELD_ACCESS && str_eq(to.tok.slice, "ptr") && to.left.tag == NODE_IDENT { to = to.left; } // s[1..]: what s points to
+                else if to.tag != NODE_ADDRESS_OF { to = a; }
+                fx_store_through(fx, params, to, 0, outs);
+            }
             let first: u32 = fx.kept[(fx.cap * 3 + f) * 16 + i];
             if first != 0 {
                 let mask: u32 = fx_params_of(fx, fx_target_name(fx, fx_slice_base(a)));

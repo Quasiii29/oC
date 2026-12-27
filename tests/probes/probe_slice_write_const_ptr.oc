@@ -1,0 +1,12 @@
+// read got a read-only pointer, and changed what it points to.
+struct Config { limits: [2]i64 }
+
+fn read(c: *Config) {
+    let s: []i64 = c.limits[..];
+    s[1..][0] = 5;
+}
+
+fn main() {
+    let c: Config = Config { limits: [1, 2] };
+    read(&c);
+}

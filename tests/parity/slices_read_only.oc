@@ -1,0 +1,31 @@
+// A slice of an array without `mut` can be read and passed on to functions that only read.
+struct Config { limits: [3]i64 }
+struct Node { v: i64 }
+
+fn sum(s: []i64) -> i64 {
+    let mut total: i64 = 0;
+    for x in s { total += x; }
+    return total;
+}
+fn tail(s: []i64) -> i64 { return sum(s[1..]); }
+fn of_config(c: *Config) -> i64 { return sum(c.limits[..]) + tail(c.limits[..]); }
+fn rename(nodes: []*mut Node) { nodes[0].v = 9; }
+fn fill(s: []i64) { for i in 0..s.len { s[i] = 7; } }
+
+fn main() {
+    let a: [3]i64 = [1, 2, 3];
+    let s: []i64 = a[..];
+    print(sum(s), " ", tail(s), " ", s[2]);
+    let c: Config = Config { limits: [4, 5, 6] };
+    print(of_config(&c));
+
+    // The array of pointers stays as it is; what they point to may change.
+    let mut n: Node = Node { v: 1 };
+    let nodes: [1]*mut Node = [&mut n];
+    rename(nodes[..]);
+    print(n.v);
+
+    let mut b: [3]i64 = a;
+    fill(b[1..]);
+    print(b[0], " ", b[1], " ", b[2], " ", a[1]);
+}

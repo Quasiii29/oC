@@ -1,0 +1,8 @@
+// clear writes into its slice, two calls further down.
+fn zero(s: []i64) { s[0] = 0; }
+fn clear(s: []i64) { if s.len > 0 { zero(s); clear(s[1..]); } }
+
+fn main() {
+    let a: [2]i64 = [1, 2];
+    clear(a[..]);
+}
