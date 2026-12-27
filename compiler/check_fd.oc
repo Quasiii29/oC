@@ -311,6 +311,10 @@ fn fd_hand_out(fx: *mut FnEffects, st: *mut FdState, e: *mut AstNode) {
     }
     let mut o: i32 = fd_err_union_value_slot(e);
     if o < 0 { o = fd_owner_slot(fx, st, e); }
+    if e.tag == NODE_IDENT && o >= 0 { // let log = Log { fd: fd }; return log;
+        let ai: i32 = fd_alias_find(st, o.as(usize));
+        if ai >= 0 { o = st.alias_owner[ai.as(usize)].as(i32) - 1; }
+    }
     if o >= 0 { fd_bit_clr(&mut st.open_bits, o.as(usize)); }
 }
 
