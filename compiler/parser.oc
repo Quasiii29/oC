@@ -359,8 +359,9 @@ fn parser_check_type_name(p: *mut Parser, name: Token) {
     }
 }
 
-// The names in a list of parameters, fields, variants or type parameters are different ones.
-fn parser_check_twice(p: *mut Parser, first: *mut AstNode, msg: string) {
+// The names in a list of parameters, fields, variants or type parameters are different ones; if
+// `unused`, any number of them may be `_`.
+fn parser_check_twice(p: *mut Parser, first: *mut AstNode, unused: bool, msg: string) {
     let n: usize = node_list_len(first);
     if n < 2 { return; }
     let names: []string = arena_slice<string>(p.arena, n);
@@ -368,6 +369,7 @@ fn parser_check_twice(p: *mut Parser, first: *mut AstNode, msg: string) {
     let mut d: *mut AstNode = first;
     let mut k: usize = 0;
     while d != (0).as(*mut AstNode) {
+        if unused && str_eq(d.tok.slice, "_") { d = d.next; continue; }
         if row_index_find(&ix, names, d.tok.slice) >= 0 { parser_error(p, d.tok, msg); }
         names[k] = d.tok.slice;
         row_index_add(&mut ix, d.tok.slice, k);
@@ -406,7 +408,7 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
         if p.current.tag == TOK_COMMA { parser_advance(p); } else { break; }
     }
     parser_expect(p, TOK_GT);
-    parser_check_twice(p, first, "error: two type parameters have the name");
+    parser_check_twice(p, first, false, "error: two type parameters have the name");
     return first;
 }
 
@@ -861,12 +863,13 @@ fn parse_enum_decl(p: *mut Parser) -> *mut AstNode {
     while p.current.tag != TOK_RBRACE {
         if p.current.tag == TOK_EOF { break; }
         let v: *mut AstNode = ast_alloc_node(p.arena, NODE_PARAM, parser_expect(p, TOK_IDENT));
+        if str_eq(v.tok.slice, "_") { parser_error(p, v.tok, "error: a variant needs a name, since a match takes every other one with"); }
         if last == (0).as(*mut AstNode) { node.left = v; } else { last.next = v; }
         last = v;
         if p.current.tag == TOK_COMMA { parser_advance(p); } else { break; }
     }
     if last == (0).as(*mut AstNode) { parser_error(p, name, "error: no value could have the type of an enum without variants:"); }
-    parser_check_twice(p, node.left, "error: two variants have the name");
+    parser_check_twice(p, node.left, false, "error: two variants have the name");
     parser_expect(p, TOK_RBRACE);
     return node;
 }
@@ -1241,7 +1244,7 @@ fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
         while p.current.tag != TOK_RBRACE && p.current.tag != TOK_EOF { parser_advance(p); }
     }
     parser_expect(p, TOK_RBRACE);
-    parser_check_twice(p, first_f, "error: two fields have the name");
+    parser_check_twice(p, first_f, false, "error: two fields have the name");
     node.left = first_f;
     if gparams != (0).as(*mut AstNode) {
         let g: *mut AstNode = ast_alloc_node(p.arena, NODE_GENERIC, name_tok);
@@ -1285,7 +1288,7 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
         }
     }
     parser_expect(p, TOK_RPAREN);
-    parser_check_twice(p, first_param, "error: two parameters have the name");
+    parser_check_twice(p, first_param, true, "error: two parameters have the name");
 
     if p.current.tag == TOK_ARROW {
         parser_advance(p);

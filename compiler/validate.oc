@@ -857,6 +857,12 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
             }
             if !check_place_writable(v, stmt.left, stmt.tok) { return false; }
         } else {
+            if str_eq(stmt.left.tok.slice, "_") {
+                print_src_loc(v.srcmap, stmt.left.tok);
+                print("error: '_' is not a variable; `let _ = x;` discards a value");
+                v.has_error = true;
+                return false;
+            }
             let lhs_idx: i32 = validator_find_var(v, stmt.left.tok.slice);
             if lhs_idx < 0 && validator_find_decl(v, stmt.left.tok.slice, NODE_LET) != (0).as(*mut AstNode) {
                 print_src_loc(v.srcmap, stmt.tok); // native ignored it, C did not compile it (#130)

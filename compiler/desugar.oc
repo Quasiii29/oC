@@ -773,6 +773,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
                 if err_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "Err is matched twice", "", ""); }
                 err_arm = a;
             } else if str_eq(a.tok.slice, "_") {
+                if any_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "`_` is matched twice", "", ""); }
                 any_arm = a;
             } else {
                 dz_err(e, a.tok, "a match on an error union has Ok(..) and Err(..) arms, not ", a.tok.slice, "");
@@ -838,6 +839,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     while a != (0).as(*mut AstNode) {
         if a.type_name.len > 0 { dz_err(e, a.tok, "an enum variant holds no value: ", a.tok.slice, str_concat(e.arena, str_concat(e.arena, "(", a.type_name), ")")); }
         if str_eq(a.tok.slice, "_") && a.right == (0).as(*mut AstNode) {
+            if any_arm != (0).as(*mut AstNode) { dz_err(e, a.tok, "`_` is matched twice", "", ""); }
             any_arm = a;
         } else {
             if a.right != (0).as(*mut AstNode) {

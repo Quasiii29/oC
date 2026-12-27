@@ -1,0 +1,21 @@
+// Parameters that a function does not need, and a `_` arm that is not the last one.
+struct Pair { a: i64, b: i64 }
+enum Key { Up, Down, Quit }
+
+fn on_click(_: i64, _: i64, name: string) { print("clicked ", name); }
+fn last<T>(_: T, _: T, x: T) -> T { return x; }
+fn of_pair(_: Pair, p: *Pair, _: [2]i64) -> i64 { return p.b; }
+
+fn main(_: i32, _: **u8) {
+    on_click(1, 2, "ok");
+    print(last("a", "b", "c"));
+    let p: Pair = Pair { a: 1, b: 2 };
+    print(of_pair(p, &p, [3, 4]));
+    for _ in 0..2 { print("again"); }
+    let k: Key = Key.Quit;
+    match k {
+        Up => print("up"),
+        _ => print("other"),
+        Quit => print("quit"),
+    }
+}

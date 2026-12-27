@@ -1625,7 +1625,7 @@ pub fn is_u8_array_type(t: string) -> bool {
     return t[t.len - 1] == 56;                // '8'
 }
 
-// The C name a let declares. `let _ = e;` discards e and may be repeated in one block, so
+// The C name a let or a parameter declares. `let _ = e;` discards e and may be repeated in one block, so
 // each one gets its own name (from its position: deterministic, unlike a counter per run).
 fn cg_let_name(out: *mut CodeBuffer, tok: Token) {
     if str_eq(tok.slice, "_") {
@@ -2477,7 +2477,7 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     while param != (0).as(*mut AstNode) {
                         emit_c_type(param.type_name, out);
                         buf_append(out, " ");
-                        buf_append_local(out, param.tok.slice);
+                        cg_let_name(out, param.tok);
                         if param.next != (0).as(*mut AstNode) {
                             buf_append(out, ", ");
                         }
@@ -2539,7 +2539,7 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     buf_append(out, "    ");
                     emit_c_type(mp.type_name, out);
                     buf_append(out, " ");
-                    buf_append_local(out, mp.tok.slice);
+                    cg_let_name(out, mp.tok);
                     buf_append(out, " = (");
                     emit_c_type(mp.type_name, out);
                     if mp == decl.left { buf_append(out, ")argc;\n"); } else { buf_append(out, ")argv;\n"); }
@@ -2570,7 +2570,7 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                     while param != (0).as(*mut AstNode) {
                         emit_c_type(param.type_name, out);
                         buf_append(out, " ");
-                        buf_append_local(out, param.tok.slice);
+                        cg_let_name(out, param.tok);
                         if param.next != (0).as(*mut AstNode) {
                             buf_append(out, ", ");
                         }
