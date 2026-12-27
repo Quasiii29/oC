@@ -1,0 +1,9 @@
+// Binary and hexadecimal literals, with either case of the prefix, and separators.
+fn main() {
+    print(0b101, " ", 0B101, " ", 0x1F, " ", 0X1f, " ", 0b_1_0, " ", 0XA_B);
+    let f: f64 = 0B11;
+    print(f);
+    let a: [0B10]u8 = [0B1, 0x2];
+    print(a[1]);
+    for i in 0B0..0B10 { print(i.as(u8), " ", 1e2, " ", 1.5.as(f32)); }
+}

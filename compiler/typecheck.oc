@@ -944,6 +944,7 @@ fn int_literal_converts_exactly(text: string, bits: u64) -> bool {
             if text[1] == 120 { base = 16; i = 2; }
             if text[1] == 88 { base = 16; i = 2; }
             if text[1] == 98 { base = 2; i = 2; }
+            if text[1] == 66 { base = 2; i = 2; }
         }
     }
     let mut val: u64 = 0;

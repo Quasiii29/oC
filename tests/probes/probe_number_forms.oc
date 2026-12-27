@@ -1,0 +1,8 @@
+// 0x and 0b need a digit, and a number ends before a letter or another digit: 0b12 was read as
+// 0b1 and a statement 2, so b was 1.
+fn main() {
+    let a: i64 = 0x_;
+    let b: i64 = 0b12;
+    let c: i64 = 5c;
+    print(a + b + c);
+}
