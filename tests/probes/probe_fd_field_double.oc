@@ -1,0 +1,12 @@
+// The descriptor has no variable of its own: the field is its first place.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, lines: i64 }
+
+fn main() {
+    unsafe {
+        let log: Log = Log { fd: sys_open("/dev/null".ptr, 0, 0), lines: 0 };
+        let _ = sys_close(log.fd);
+        let _ = sys_close(log.fd);
+    }
+}

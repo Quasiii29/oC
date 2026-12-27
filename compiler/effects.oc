@@ -116,6 +116,9 @@ pub struct FnEffects {
     esc_now: bool, // set by fx_find_escapes: the parameter is stored where no parameter names the memory
     fd_closes: []bool,
     fd_returns: []bool,
+    // Noted after a function is checked (check_fd.oc, fd_note_params); 0 and false until then.
+    fd_same: []i8,  // its result is always this parameter, from 1
+    fd_lost: []bool, // [f * 16 + i]: it neither closes parameter i nor lets it out
     ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
     // Taint summaries recorded while each function is checked (callees are checked first):
     // masks over the function's parameters as in VarInfo.cmd_taint. ret_*: what the result

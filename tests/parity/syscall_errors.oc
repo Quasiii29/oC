@@ -16,7 +16,9 @@ fn null_dev() -> *u8 {
 fn main() {
     unsafe {
         print(sys_close(12345));
-        print(sys_open("/nonexistent/x".ptr, 0, 0));
+        let none: i32 = sys_open("/nonexistent/x".ptr, 0, 0);
+        print(none);
+        if none >= 0 { let _ = sys_close(none); }
         let mut b: [4]u8 = [0];
         print(sys_read(-3, (&mut b).as(*mut u8), 4));
         print(sys_unlink("/nonexistent/x".ptr));

@@ -1,0 +1,8 @@
+// Compared and lost: nothing can close it any more.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, lines: i64 }
+
+fn main() {
+    unsafe { if sys_open("/dev/null".ptr, 0, 0) >= 0 { print("it exists"); } }
+}

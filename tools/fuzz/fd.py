@@ -2,7 +2,8 @@
 
 A program is a list of independent episodes. Each opens one descriptor and does something
 with it: opened directly, through a helper that returns it, through `catch -1`, a `match`, a
-`try` in a helper, or a socket from tcp_listen; then maybe copied or stored in a struct field,
+`try` in a helper, or a socket from tcp_listen, into a variable or straight into the field of a
+struct; then maybe copied, also through a function that gives it back, or stored in a struct field,
 maybe returned from early, and closed directly, through a copy or field, by a helper that
 always closes (directly, chained, in a defer), by one that closes only sometimes, in a defer,
 twice, or not at all, maybe used after the close; some episodes run in a loop, and may leave it
@@ -40,6 +41,8 @@ fn fz_open(ok: bool) -> i32!FzErr {
         return Ok(fd);
     }
 }
+
+fn fz_same(fd: i32) -> i32 { return fd; }
 
 fn fz_opener() -> i32 { unsafe { return sys_open(fz_null(), 0, 0); } }
 
@@ -84,7 +87,7 @@ class Gen:
         k = self.n
         opening = rng.choice(OPENS)
         closing = rng.choices(CLOSES, weights=[4, 3, 2, 2, 1, 1, 1, 1, 3, 1, 1, 2])[0]
-        alias = rng.choice(["none", "none", "copy", "field"])
+        alias = rng.choice(["none", "none", "copy", "field", "same", "through"])
         early = rng.random() < 0.3
         early_close = rng.random() < 0.5
         use_after = rng.random() < 0.15
@@ -94,12 +97,27 @@ class Gen:
         if in_loop and opening != "try":       # a try episode is a function called in the loop
             ret = rng.choice([ret, "break;", "continue;"])
 
-        d = "d%d" % k
+        # The descriptor's first place: a variable, or the field of a struct, set at once or later.
+        place = "var" if opening == "match" else rng.choice(["var", "var", "held", "assigned"])
+        d = "d%d" % k if place == "var" else "d%d.fd" % k
+
+        def store(value):
+            if place == "var":
+                return ["let %s: i32 = %s;" % (d, value)]
+            if place == "held":
+                return ["let d%d: FzFd = FzFd { fd: %s, n: 1 };" % (k, value)]
+            return ["let mut d%d: FzFd = FzFd { fd: -1, n: 1 };" % k, "%s = %s;" % (d, value)]
+
         body = []
         h = d                              # the name the descriptor is closed through
         if alias == "copy":
             body.append("let c%d: i32 = %s;" % (k, d))
             h = "c%d" % k
+        elif alias == "same":
+            body.append("let c%d: i32 = fz_same(%s);" % (k, d))
+            h = "c%d" % k
+        elif alias == "through":
+            h = "fz_same(%s)" % d
         elif alias == "field":
             body.append("let s%d: FzFd = FzFd { fd: %s, n: 1 };" % (k, d))
             h = "s%d.fd" % k
@@ -146,13 +164,13 @@ class Gen:
         funcs = []
         if opening in ("direct", "opener", "socket", "catch"):
             if opening == "direct":
-                head = ["let %s: i32 = sys_open(fz_null(), 0, 0);" % d]
+                head = store("sys_open(fz_null(), 0, 0)")
             elif opening == "opener":
-                head = ["let %s: i32 = fz_opener();" % d]
+                head = store("fz_opener()")
             elif opening == "socket":
-                head = ["let %s: i32 = tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1;" % d]
+                head = store("tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1")
             else:
-                head = ["let %s: i32 = fz_open(%s) catch -1;" % (d, rng.choice(["true", "false"]))]
+                head = store("fz_open(%s) catch -1" % rng.choice(["true", "false"]))
             if opening == "direct":
                 lines = ["unsafe {"] + ["    " + l for l in head + ["if %s < 0 { return; }" % d] + body] + ["}"]
             elif opening == "opener":
@@ -164,8 +182,8 @@ class Gen:
                      "    Ok(%s) => {" % d] + ["        " + l for l in body] + ["    }", "    Err(_) => {}", "}"]
         else:  # try, in a helper of its own
             name = "fz_ep%d" % k
-            funcs.append("fn %s() -> i32!FzErr {\n    let %s: i32 = try fz_open(true);\n%s    return Ok(0);\n}"
-                         % (name, d, "".join("    %s\n" % l for l in body)))
+            funcs.append("fn %s() -> i32!FzErr {\n%s    return Ok(0);\n}"
+                         % (name, "".join("    %s\n" % l for l in store("try fz_open(true)") + body)))
             lines = ["let _ = %s() catch 0;" % name]
         if in_loop:
             n = rng.choice([0, 1, 2])
