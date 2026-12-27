@@ -285,7 +285,7 @@ fn fd_forget(st: *mut FdState, slot: usize) {
     fd_alias_clear(st, slot);
 }
 
-// The descriptors in a returned struct literal are the caller's now.
+// The descriptor that e is, or those in a struct literal, are the caller's now.
 fn fd_hand_out(fx: *mut FnEffects, st: *mut FdState, e: *mut AstNode) {
     if e == (0).as(*mut AstNode) { return; }
     if e.tag == NODE_STRUCT_INIT {
@@ -751,18 +751,7 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                 if (op.flags & CFG_FLAG_RHS_SPLIT) == 0 {
                     if !fd_eval_expr(ctx, st, stmt.left, check) { return false; }
                 }
-                let idn: *mut AstNode = fd_expr_ident_node(stmt.left);
-                if idn != (0).as(*mut AstNode) {
-                    let mut r_idx: i32 = fd_ident_slot(idn);
-                    if r_idx >= 0 {
-                        let ai: i32 = fd_alias_find(st, r_idx.as(usize));
-                        if ai >= 0 && st.alias_field[ai.as(usize)].len == 0 {
-                            r_idx = st.alias_owner[ai.as(usize)].as(i32) - 1;
-                        }
-                    }
-                    if r_idx >= 0 { fd_bit_clr(&mut st.open_bits, r_idx.as(usize)); }
-                }
-                if stmt.left.tag == NODE_STRUCT_INIT { fd_hand_out(ctx.fx, st, stmt.left); }
+                fd_hand_out(ctx.fx, st, stmt.left);
             }
             if check {
                 if !fd_check_leaks_range(ctx, st, 0, op.hi.as(usize), stmt.tok, "before return") { return false; }

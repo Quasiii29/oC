@@ -2327,6 +2327,13 @@ fn fx_is_fd_value(fx: *mut FnEffects, e: *mut AstNode, depth: usize) -> bool {
     if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, "value") {
         return fx_is_fd_value(fx, x.left, depth + 1);
     }
+    if x.tag == NODE_FIELD_ACCESS && x.left.tag == NODE_IDENT { // log.fd, after let log = Log { fd: open() };
+        let init: *mut AstNode = fx_let_init(fx.cur_fn.right, x.left.tok.slice);
+        if init == (0).as(*mut AstNode) || init.tag != NODE_STRUCT_INIT { return false; }
+        let mut f: *mut AstNode = init.left;
+        while f != (0).as(*mut AstNode) && !str_eq(f.tok.slice, x.tok.slice) { f = f.next; }
+        return f != (0).as(*mut AstNode) && fx_is_fd_value(fx, f.left, depth + 1);
+    }
     if x.tag != NODE_IDENT { return false; }
     return fx_is_fd_value(fx, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);
 }

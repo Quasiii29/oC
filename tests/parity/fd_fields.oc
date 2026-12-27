@@ -32,6 +32,21 @@ fn serve() -> i64!NetError {
     return Ok(log.lines);
 }
 
+// The caller gets the descriptor: from a field, or through a function.
+fn from_field() -> i32 {
+    let log: Log = Log { fd: open_null(), lines: 0 };
+    return log.fd;
+}
+fn from_assigned() -> i32 {
+    let mut log: Log = Log { fd: -1, lines: 0 };
+    log.fd = open_null();
+    return log.fd;
+}
+fn from_same() -> i32 {
+    let fd: i32 = open_null();
+    return same(fd);
+}
+
 fn main() {
     let a: Log = Log { fd: open_null(), lines: 1 };
     if a.fd < 0 { return; }
@@ -61,4 +76,12 @@ fn main() {
     close_fd(f.fd);
     print(f.lines);
     print(serve() catch 0);
+
+    let g: i32 = from_field();
+    let h: i32 = from_assigned();
+    let k: i32 = from_same();
+    print(g >= 0 && h >= 0 && k >= 0);
+    close_fd(g);
+    close_fd(h);
+    close_fd(k);
 }

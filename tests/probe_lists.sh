@@ -159,6 +159,7 @@ COMPILE_REJECT=(
   "probe_slice_write_immut.oc|probe_slice_write_immut.oc:5:10: error: cannot write here: the array of this slice may not be changed"
   "probe_slice_write_const_ptr.oc|probe_slice_write_const_ptr.oc:6:15: error: cannot write here: the array of this slice may not be changed"
   "probe_slice_pass_writer.oc|probe_slice_pass_writer.oc:7:16: error: 'clear' writes into this slice, whose array may not be changed"
+  "probe_fd_returned_field.oc|security error: file descriptor 'fd' leaked at end of scope"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"

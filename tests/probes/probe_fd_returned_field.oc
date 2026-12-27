@@ -1,0 +1,15 @@
+// open_log gives its caller the descriptor in a field, so the caller has to close it.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+struct Log { fd: i32, lines: i64 }
+
+fn open_log() -> i32 {
+    unsafe {
+        let log: Log = Log { fd: sys_open("/dev/null".ptr, 0, 0), lines: 0 };
+        return log.fd;
+    }
+}
+
+fn main() {
+    let fd: i32 = open_log();
+    print("not closed");
+}
