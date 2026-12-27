@@ -101,6 +101,36 @@ fn analyze_place(v: *mut Validator, e: *mut AstNode) -> PlaceInfo {
     };
 }
 
+// Whether slice e leads into an array that may not be changed: a[..] of an array declared without
+// `mut` or behind a read-only pointer, a part of such a slice, or a variable that holds one. The
+// type does not say it, so what is stored in a struct or returned by a function is not followed.
+fn slice_is_read_only(v: *mut Validator, e: *mut AstNode) -> bool {
+    if e == (0).as(*mut AstNode) { return false; }
+    if e.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, e.tok.slice);
+        return i >= 0 && v.vars[i.as(usize)].read_only;
+    }
+    if e.tag != NODE_STRUCT_INIT || !starts_with(e.tok.slice, "__Slice") { return false; }
+    let mut p: *mut AstNode = e.left; // { ptr: first + range, len: ... }
+    while p != (0).as(*mut AstNode) && !str_eq(p.tok.slice, "ptr") { p = p.next; }
+    if p == (0).as(*mut AstNode) || p.left.tag != NODE_BINARY || !p.left.is_unsafe { return false; }
+    let first: *mut AstNode = p.left.left;
+    if first.tag == NODE_FIELD_ACCESS && str_eq(first.tok.slice, "ptr") { return slice_is_read_only(v, first.left); }
+    return first.tag == NODE_CAST && first.left.tag == NODE_ADDRESS_OF && place_is_read_only(v, first.left.left);
+}
+
+// Whether a place is in an array or struct that may not be changed.
+fn place_is_read_only(v: *mut Validator, place: *mut AstNode) -> bool {
+    let pl: PlaceInfo = analyze_place(v, place);
+    if pl.via_ptr != (0).as(*mut AstNode) {
+        let p: *mut AstNode = pl.via_ptr;
+        if p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") && slice_is_read_only(v, p.left) { return true; }
+        if p.tag == NODE_IDENT && starts_with(p.tok.slice, "__") { return slice_is_read_only(v, p); } // a temporary: &place
+        return is_ptr_type_name(pl.via_type) && !is_mut_ptr_type_name(pl.via_type);
+    }
+    return pl.root_idx >= 0 && !v.vars[pl.root_idx.as(usize)].is_mut && !starts_with(pl.root_name, "__");
+}
+
 // A write into a place must reach writable memory (#131): a string (and []u8, the same type)
 // is read-only, and so is what a *T or &T points to; *mut T, &mut T and other slices are not.
 fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
@@ -113,6 +143,12 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
         return false;
     }
     let pl: PlaceInfo = analyze_place(v, e);
+    if pl.via_ptr != (0).as(*mut AstNode) && pl.via_ptr.tag == NODE_FIELD_ACCESS && str_eq(pl.via_ptr.tok.slice, "ptr") && slice_is_read_only(v, pl.via_ptr.left) {
+        print_src_loc(v.srcmap, at);
+        print("error: cannot write here: the array of this slice may not be changed (declared without `mut`, or behind a read-only pointer)");
+        v.has_error = true;
+        return false;
+    }
     if pl.via_ptr != (0).as(*mut AstNode) { // the write lands in what via_ptr points to
         let bt: string = pl.via_type;
         let mut why: string = "";
@@ -583,11 +619,20 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
             if np != na { return report_arg_count(v, expr.tok, called, np, na); } // native would read a missing argument from a stale register
             let mut prm: *mut AstNode = callee.left;
             let mut arg_v: *mut AstNode = expr.left;
+            let f: i32 = fx_lookup(v.fx, expr.tok.slice);
+            let mut pi: u32 = 0;
             while prm != (0).as(*mut AstNode) {
                 if arg_v == (0).as(*mut AstNode) { break; }
                 if !validator_check_conversion(v, prm.type_name, arg_v, "a function argument") { return false; }
+                if f >= 0 && pi < 16 && ((v.fx.writes[f.as(usize)] >> pi) & 1) != 0 && slice_is_read_only(v, arg_v) {
+                    print_src_loc(v.srcmap, arg_v.tok);
+                    print("error: '", called, "' writes into this slice, whose array may not be changed (declared without `mut`, or behind a read-only pointer)");
+                    v.has_error = true;
+                    return false;
+                }
                 prm = prm.next;
                 arg_v = arg_v.next;
+                pi = pi + 1;
             }
         }
         return true;
@@ -909,6 +954,7 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             scope_depth: v.scope_depth,
             is_stack_local: true,
             is_mut: stmt.tok.tag == TOK_MUT,
+            read_only: slice_is_read_only(v, stmt.left) || (stmt.left.tag == NODE_ADDRESS_OF && starts_with(stmt.tok.slice, "__") && place_is_read_only(v, stmt.left.left)),
         };
         v.vars_count = v.vars_count + 1;
         stmt.var_id = v.vars_count.as(u16);
@@ -977,6 +1023,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
                     v.has_error = true;
                     return false;
                 }
+                if slice_is_read_only(v, stmt.right) { v.vars[lhs_idx.as(usize)].read_only = true; }
             }
         }
         stamp_place(v, stmt.left);
@@ -1123,6 +1170,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             scope_depth: 0,
             is_stack_local: false,
             is_mut: false,
+            read_only: false,
         }],
         vars_count: 0,
         scope_depth: 1,
@@ -1162,6 +1210,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             scope_depth: 1, // the block of the body: a let there cannot declare the name again
             is_stack_local: param_is_local,
             is_mut: param_is_mut,
+            read_only: false,
         };
         v.vars_count = v.vars_count + 1;
         p.var_id = v.vars_count.as(u16);

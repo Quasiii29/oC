@@ -1,0 +1,7 @@
+// a was declared without `mut`, but a slice of it could be written.
+fn main() {
+    let a: [2]i64 = [1, 2];
+    let s: []i64 = a[..];
+    s[0] = 5;
+    print(a[0]);
+}

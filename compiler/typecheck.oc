@@ -71,6 +71,7 @@ pub struct VarInfo {
     scope_depth: u32,
     is_stack_local: bool,
     is_mut: bool,
+    read_only: bool, // a slice of an array that may not be changed (slice_is_read_only), or a temporary with the address of one
 }
 
 pub struct Validator {
