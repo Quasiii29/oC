@@ -488,6 +488,8 @@ RUNTIME_TRAP=(
   "probe_unsafe_still_slice_bounds.oc"
   "probe_bytes_from_array_null.oc"
   "probe_null_str_ptr_len.oc"
+  "probe_empty_slice_ptr.oc"
+  "probe_empty_string_ptr.oc"
   "probe_addr_mut_arr_oob.oc"
   "probe_null_arr_ptr_slice.oc"
   "probe_mixed_sign_mul_ovf.oc"

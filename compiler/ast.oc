@@ -66,6 +66,11 @@ pub struct AstNode {
 // A file that another one imports: the to-th file loaded. `import "x.oc" as name;` has the token name.
 pub struct Import { to: u32, is_pub: bool, name: Token, next: *mut Import }
 
+// The offset of s[lo..hi], which desugar adds to the first element: __oc_range(lo, hi, len).
+pub fn is_part_offset(e: *mut AstNode) -> bool {
+    return e.tag == NODE_CALL && str_eq(e.tok.slice, "__oc_range");
+}
+
 // The name s, to be kept in the tree or as long as it. Its text is there, even if s was read from a table
 // in a temporary arena, where the checker takes it to be.
 pub fn lasting_name(s: string) -> string {

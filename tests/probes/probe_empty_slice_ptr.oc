@@ -1,0 +1,11 @@
+// The pointer of an empty slice at the end of an array was the address behind the array: this
+// wrote over the next field, without unsafe. It is 0 now.
+struct Item { data: [2]i64, next: *i64 }
+
+fn main() {
+    let x: i64 = 4;
+    let mut it: Item = Item { data: [1, 2], next: &x };
+    let rest: []i64 = it.data[2..];
+    *rest.ptr = 4096;
+    print(*it.next);
+}

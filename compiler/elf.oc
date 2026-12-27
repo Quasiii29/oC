@@ -2609,6 +2609,13 @@ fn ng_var_reg(ng: *mut NativeGen, e: *mut AstNode) -> u8 {
     return ng.var_reg[idx.as(usize)].as(u8);
 }
 
+// A slice in %rax (pointer) and %rdx (length): an empty one gets the pointer 0. After the last
+// element, *p would leave the memory that was sliced.
+fn ng_null_if_empty(code: *mut CodeBuffer) {
+    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 210); // test %rdx, %rdx
+    buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 68); buf_append_u8(code, 194); // cmovz %rdx, %rax
+}
+
 // ALU operation `opn` (ng_alu_op) on %rax with $imm (imm_ok), %r12.. (src_r) or %rbx.
 fn ng_emit_alu(code: *mut CodeBuffer, opn: i32, imm_ok: bool, imm: u64, src_r: u8) {
     let o: u8 = opn.as(u8);
@@ -2857,6 +2864,22 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         }
         buf_append_u8(code, 192);
         buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
+        return;
+    }
+    if expr.tok.tag == TOK_PLUS && is_part_offset(expr.right) { // the pointer of s[lo..hi]; 0 if that is empty
+        ng_emit_expr(ng, code, data, expr.left);
+        buf_append_u8(code, 80); // push %rax
+        ng_emit_expr(ng, code, data, expr.right); // lo in %rax, hi in %rcx, and the flags of lo - hi
+        buf_append_u8(code, 91); // pop %rbx
+        buf_append_u8(code, 185); elf_append_u32(code, 0); // mov $0, %ecx (keeps the flags)
+        buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 68); buf_append_u8(code, 217); // cmove %rcx, %rbx
+        buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 68); buf_append_u8(code, 193); // cmove %rcx, %rax
+        let step: i32 = ng_stride(ng, ng_strip_ptr_type(ng_expr_type(ng, expr.left)));
+        if step > 1 {
+            buf_append_u8(code, 72); buf_append_u8(code, 105); buf_append_u8(code, 192); // imul $step, %rax, %rax
+            elf_append_i32(code, step);
+        }
+        buf_append_u8(code, 72); buf_append_u8(code, 1); buf_append_u8(code, 216); // add %rbx, %rax
         return;
     }
     let mut is_uns: bool = ng_binary_unsigned(ng, expr.left, expr.right);
@@ -3779,6 +3802,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
     if expr.tag == NODE_SLICE {
         let base_t: string = ng_expr_type(ng, expr.left);
         let mut is_array: bool = false;
+        let mut arr_len: u64 = 0;
         if base_t.len > 0 {
             if base_t[0] == 91 { is_array = true; }
             if base_t[0] == 42 { ng_fail(ng, "native codegen error: cannot slice a raw pointer (it has no length)"); }
@@ -3787,6 +3811,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         if is_array {
             // Fixed-size array: slice { ptr: &a[0], len: N bytes }
             let arr_bytes: usize = ng_parse_array_len(base_t) * ng_stride(ng, ng_parse_array_elem(base_t)).as(usize);
+            arr_len = arr_bytes.as(u64);
             ng_emit_lvalue_addr(ng, code, data, expr.left);
             buf_append_u8(code, 72); buf_append_u8(code, 199); buf_append_u8(code, 194); // mov $len, %rdx
             elf_append_u32(code, arr_bytes.as(u32));
@@ -3824,6 +3849,9 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
                 buf_append_u8(code, 72); buf_append_u8(code, 129); buf_append_u8(code, 234); // sub $lo, %rdx
                 elf_append_u32(code, lo_c.as(u32));
             }
+            let mut end: u64 = arr_len;
+            if hi_given { end = hi_c; }
+            if lo_c >= end { ng_null_if_empty(code); } // else known not to be empty
             return;
         }
 
@@ -3900,6 +3928,7 @@ fn ng_emit_expr_node(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeB
         buf_append_u8(code, 72);
         buf_append_u8(code, 1);
         buf_append_u8(code, 216);
+        ng_null_if_empty(code);
         return;
     }
 

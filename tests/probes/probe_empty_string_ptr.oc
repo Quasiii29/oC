@@ -1,0 +1,8 @@
+// As probe_empty_slice_ptr.oc, for strings and with a bound that is not constant.
+fn rest(s: string, n: usize) -> string { return s[n..]; }
+
+fn main() {
+    let s: string = "ab";
+    print(rest(s, 1), rest(s, 2).len);
+    print(*rest(s, 2).ptr);
+}

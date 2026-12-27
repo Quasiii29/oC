@@ -1,0 +1,35 @@
+// An empty part of a slice, string or array has the pointer 0, wherever it is cut out; one that
+// is not empty points to its first element.
+import "std/mem.oc";
+import "std/str.oc";
+
+struct P { a: i64, b: i64, c: i64 }
+
+fn at<T>(s: []T, lo: usize, hi: usize) -> []T { return s[lo..hi]; }
+fn whole<const N: usize>(a: *mut [N]i64) -> []i64 { return a[..]; }
+
+fn main() {
+    let mut nums: [4]i64 = [1, 2, 3, 4];
+    let mut none: [0]i64 = [];
+    let bytes: [3]u8 = [97, 98, 99];
+    let text: string = "abc";
+    let one: usize = 1;
+
+    print(nums[4..].ptr.as(usize), nums[one..one].ptr.as(usize), nums[2..2].ptr.as(usize));
+    print(bytes[3..].ptr.as(usize), text[3..].ptr.as(usize), text[one..one].ptr.as(usize), text[0..0].ptr.as(usize));
+    print(none[..].ptr.as(usize), whole(&mut none).ptr.as(usize), at(nums[..], 4, 4).ptr.as(usize), at(text, 3, 3).ptr.as(usize));
+
+    print(*nums[3..].ptr, " ", *nums[one..2].ptr, " ", *text[2..].ptr, " ", *bytes[one..].ptr, " ", *at(nums[..], 1, 2).ptr);
+    let mut ps: [3]P = [P { a: 1, b: 2, c: 3 }, P { a: 4, b: 5, c: 6 }, P { a: 7, b: 8, c: 9 }];
+    let two: []P = ps[one..];
+    print(two[1].c, " ", two[one..].len, " ", two[2..].len);
+
+    // Empty parts work everywhere a string does.
+    let mut a: Arena = arena_init(4096);
+    let e: string = text[3..];
+    print("[", e, trim(e), str_concat(&mut a, e, text[0..0]), "] ", str_eq(e, ""), " ", find(text, e));
+    for c in e { print(c); }
+    for n in nums[4..] { print(n); }
+    print(str_split(&mut a, e, ",").len, str_join_slice(&mut a, str_split(&mut a, text, "b"), e));
+    arena_deinit(&mut a);
+}
