@@ -870,6 +870,21 @@ pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: 
         }
         d = d.next;
     }
+    // The types in `<...>` exist, also if the function or struct does not use them.
+    let mut i: usize = 0;
+    while i < g.inst_count && g.ok {
+        let args: GArgs = gx_split(g, g.inst_args[i]);
+        let mut k: usize = 0;
+        while k < args.n && g.ok {
+            let t: string = args.items[k];
+            if t.len > 0 && !is_digit(t[0]) && (str_eq(t, "void") || !is_known_type(g.decls, root, t)) {
+                report_unknown_type(m, g, i.as(i32), g.inst_site[i], t);
+                g.ok = false;
+            }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
     if root.right != (0).as(*mut AstNode) { enum_types_to_u32(g, root.left); }
     root.right = (0).as(*mut AstNode);
     return g.ok;
