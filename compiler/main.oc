@@ -191,6 +191,13 @@ fn file_id(path: string) -> FileId {
     return FileId { exists: rc == 0, dev: id[0], num: id[1] };
 }
 
+// Whether two paths lead to the same file; false if the file system does not number its files.
+fn same_file(a: string, b: string) -> bool {
+    let x: FileId = file_id(a);
+    let y: FileId = file_id(b);
+    return x.exists && y.exists && x.num != 0 && x.num == y.num && x.dev == y.dev;
+}
+
 // Whether `path` is a file of the standard library: below a directory std with sys/linux.oc in it.
 // The name of the directory is not enough, a program may be in /home/me/std/app.
 fn is_std_path(arena: *mut Arena, path: string) -> bool {
@@ -201,7 +208,15 @@ fn is_std_path(arena: *mut Arena, path: string) -> bool {
         }
         i = i + 1;
     }
-    return false;
+    // The current directory may be std or std/sys, and `path` only rand.oc: editors check files that way.
+    // Then ../std/rand.oc or ../../std/sys/rand.oc is the same file.
+    let mut n: usize = path.len;
+    while n > 0 && !is_path_sep(path[n - 1]) { n = n - 1; }
+    let name: string = path[n..path.len];
+    let up: string = str_concat(arena, path[0..n], "../std/");
+    if file_id(str_concat(arena, up, "sys/linux.oc")).exists && same_file(path, str_concat(arena, up, name)) { return true; }
+    let up2: string = str_concat(arena, path[0..n], "../../std/sys/");
+    return file_id(str_concat(arena, up2, "linux.oc")).exists && same_file(path, str_concat(arena, up2, name));
 }
 
 // The path without "." and "dir/..", for a file that does not exist yet: only its name tells it.

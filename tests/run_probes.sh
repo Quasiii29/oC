@@ -384,7 +384,38 @@ for case in "close:error: file descriptor 'fd' leaked at end of scope without sy
     fi
   done
 done
+# ... nor is one next to a sys/linux.oc of its own, named without its directory as editors do.
+# linked/lib is next to a std and has a link to its sys/linux.oc (where links work).
+mkdir -p "$WORK/lib/sys" "$WORK/linked/lib/sys" "$WORK/linked/std/sys"
+touch "$WORK/lib/sys/linux.oc" "$WORK/linked/std/sys/linux.oc"
+ln -s ../../std/sys/linux.oc "$WORK/linked/lib/sys/linux.oc" 2>/dev/null || touch "$WORK/linked/lib/sys/linux.oc"
+for dir in std/app lib lib/sys linked/lib linked/lib/sys; do
+  TOTAL=$((TOTAL + 1))
+  printf 'fn __own() { }\nfn main() { __own(); }\n' > "$WORK/$dir/own.oc"
+  got="$(cd "$WORK/$dir" && "$OCC" check - --assume-path own.oc < own.oc 2>&1 || true)"
+  if grep -q "^own.oc:1:4: error: names starting with __ are reserved for the compiler: '__own'" <<<"$got"; then
+    echo "  [PASS] $dir/own.oc cannot use a reserved name"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] $dir/own.oc printed: $got"
+    exit 1
+  fi
+done
 rm -rf "$WORK"
+
+echo "=== The files of the standard library have no errors, also when named without their directory ==="
+TOTAL=$((TOTAL + 1))
+n=0
+for file in std/*.oc std/sys/*.oc; do
+  got="$(cd "$(dirname "$file")" && "$OCC" check - --assume-path "$(basename "$file")" < "$(basename "$file")" 2>&1 || true)"
+  if [ -n "$got" ]; then
+    echo "  [FAIL] $file printed: $got"
+    exit 1
+  fi
+  n=$((n + 1))
+done
+echo "  [PASS] $n files"
+PASS=$((PASS + 1))
 
 echo "=== Enums, generics and variables: no entry of a full table is dropped silently ==="
 WORK="$(mktemp -d)"
