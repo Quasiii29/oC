@@ -130,6 +130,8 @@ COMPILE_REJECT=(
   "probe_underscore_assigned.oc|probe_underscore_assigned.oc:2:28: error: '_' is not a variable;"
   "probe_underscore_arms.oc|probe_underscore_arms.oc:10:9: error: \`_\` is matched twice"
   "probe_underscore_arms.oc|probe_underscore_arms.oc:14:9: error: \`_\` is matched twice"
+  "probe_unknown_type_arg.oc|probe_unknown_type_arg.oc:4:13: error: unknown type 'Nope' (in hello<Nope>)"
+  "probe_void_type_arg.oc|error: unknown type 'void' (in Tagged<void>)"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"

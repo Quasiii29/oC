@@ -474,7 +474,7 @@ pub fn check_unique_names(root: *mut AstNode, m: *SourceMap) -> bool {
 
 // Whether `t` names a type: a built-in, a struct or enum of the program, or a pointer, array
 // or slice of one.
-fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
+pub fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
     let mut base: string = t;
     let mut peeling: bool = true;
     while peeling {
@@ -503,7 +503,7 @@ fn is_known_type(ix: DeclIndex, program: *mut AstNode, t: string) -> bool {
 }
 
 // `inst` >= 0: the type is in that generic instantiation, reported where it was requested.
-fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: string) {
+pub fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t: string) {
     if inst >= 0 {
         let i: usize = inst.as(usize);
         print_src_loc(m, g.inst_site[i]);

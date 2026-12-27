@@ -1,0 +1,4 @@
+// hello does not use T, so nothing else would ask what Nope is.
+fn hello<T>() { print("hello"); }
+
+fn main() { hello<Nope>(); }

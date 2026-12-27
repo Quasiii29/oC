@@ -1,0 +1,7 @@
+// There is no value of the type void.
+struct Tagged<T> { id: i64 }
+
+fn main() {
+    let t: Tagged<void> = Tagged<void> { id: 1 };
+    print(t.id);
+}
