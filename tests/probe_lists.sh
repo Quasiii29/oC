@@ -107,6 +107,8 @@ COMPILE_REJECT=(
   "probe_slice_escape.oc|error: cannot return reference to local stack variable 'a'"
   "probe_missing_return_union.oc|probe_missing_return_union.oc:5:4: error: missing return: f can reach its end without returning a value (it returns i32!E)"
   "probe_missing_return.oc|probe_missing_return.oc:2:4: error: missing return: g can reach its end without returning a value (it returns i32)"
+  "probe_return_value.oc|probe_return_value.oc:4:17: error: this function returns string: \`return\` needs a value here"
+  "probe_return_value.oc|probe_return_value.oc:9:5: error: this function has no return type: \`return\` takes no value here"
   "probe_missing_return_break.oc|probe_missing_return_break.oc:2:4: error: missing return: g can reach its end without returning a value"
   "probe_ok_wrong_type.oc|probe_ok_wrong_type.oc:6:15: error: Ok(...) expects i64, got string"
   "probe_err_wrong_type.oc|probe_err_wrong_type.oc:5:16: error: Err(...) expects E, got string"

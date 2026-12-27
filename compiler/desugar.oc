@@ -1546,6 +1546,15 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     if s.tag == NODE_RETURN {
+        let gives: bool = e.fn_ret.len > 0 && !str_eq(e.fn_ret, "void");
+        if gives && s.left == (0).as(*mut AstNode) {
+            dz_err(e, s.tok, "this function returns ", e.fn_ret, ": `return` needs a value here");
+            return s;
+        }
+        if !gives && s.left != (0).as(*mut AstNode) {
+            dz_err(e, s.tok, "this function has no return type: `return` takes no value here", "", "");
+            return s;
+        }
         if s.left != (0).as(*mut AstNode) {
             if s.left.tag == NODE_TRY {
                 if dz_bang(e.fn_ret) >= 0 { // `return try u;` returns Ok(the value)

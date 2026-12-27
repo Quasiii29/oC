@@ -1,0 +1,15 @@
+// `return;` was accepted here, and the caller got whatever the registers held: a string with a
+// random address and length.
+fn name(known: bool) -> string {
+    if !known { return; }
+    return "Ada";
+}
+
+fn show() {
+    return 5;
+}
+
+fn main() {
+    print(name(false).len);
+    show();
+}
