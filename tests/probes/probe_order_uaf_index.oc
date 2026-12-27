@@ -1,0 +1,12 @@
+// s is evaluated, then the index frees the arena it is in, then the byte is read.
+import "std/mem.oc";
+import "std/str.oc";
+
+fn clear(a: *mut Arena) -> usize { arena_reset(a); return 0; }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let s: string = str_concat(&mut a, "A", "da");
+    print(s[clear(&mut a)]);
+    arena_deinit(&mut a);
+}

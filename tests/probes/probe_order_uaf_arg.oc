@@ -1,0 +1,12 @@
+// The first argument is evaluated, then the second one frees the arena it is in, then show runs.
+import "std/mem.oc";
+import "std/str.oc";
+
+fn clear(a: *mut Arena) -> usize { arena_deinit(a); return 0; }
+fn show(s: string, n: usize) { print(s, n); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let s: string = str_concat(&mut a, "A", "da");
+    show(s, clear(&mut a));
+}

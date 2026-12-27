@@ -1,0 +1,34 @@
+// Resets inside an expression that are right: what is used after them was made after them, or is a
+// number, a literal, or in another arena.
+import "std/mem.oc";
+import "std/str.oc";
+
+struct User { id: usize, name: string, first: u8 }
+
+fn clear(a: *mut Arena) -> usize { arena_reset(a); return 1; }
+fn show(n: usize, s: string) { print(s, n); }
+fn both(s: string, n: usize) { print(s, n); }
+fn make(a: *mut Arena, n: usize) -> string { return str_repeat(a, "ab", n); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    show(clear(&mut a), str_concat(&mut a, "x", "y"));
+    both("literal", clear(&mut a));
+    both(str_concat(&mut b, "other", " arena"), clear(&mut a));
+    print(make(&mut a, clear(&mut a) + 1));
+    let s: string = str_concat(&mut a, "A", "da");
+    print(s.len + clear(&mut a), " ");
+    let t: string = str_concat(&mut a, "A", "da");
+    let u: User = User { first: t[0], id: clear(&mut a), name: str_concat(&mut a, "B", "ob") };
+    print(u.name, " ", u.id, " ", u.first);
+    let nums: []i64 = arena_slice<i64>(&mut b, 3);
+    nums[clear(&mut a)] = 7;
+    print(nums[0], nums[1], nums[2]);
+    for i in 0..2 {
+        let line: string = make(&mut a, 2);
+        both(make(&mut b, 1), line.len + clear(&mut a));
+    }
+    arena_deinit(&mut a);
+    arena_deinit(&mut b);
+}

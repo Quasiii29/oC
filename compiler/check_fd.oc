@@ -528,6 +528,12 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
             if !fd_eval_expr(ctx, st, arg, check) { return false; }
             arg = arg.next;
         }
+        // The callee gets them after the last is evaluated: in use(fd, finish(fd)), fd is closed.
+        arg = expr.left;
+        while arg != (0).as(*mut AstNode) {
+            if (arg.tag == NODE_IDENT || arg.tag == NODE_FIELD_ACCESS) && !fd_eval_expr(ctx, st, arg, check) { return false; }
+            arg = arg.next;
+        }
         // Mark closed AFTER validating arguments (so `sys_close(fd)` does not see itself closed).
         let mut ca2: *mut AstNode = expr.left;
         let mut ci2: usize = 0;

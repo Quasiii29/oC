@@ -76,6 +76,8 @@ struct MemCtx {
     late: *mut AstNode, // the first use of late_var after late_arena was freed and its block ended
     late_var: string,
     late_arena: string,
+    now: u32,         // counts the arenas freed or reset, in the order of evaluation
+    freed_at: []u32,  // when each arena slot was last, 0 for never
 }
 
 struct MemPlace {
@@ -1680,6 +1682,47 @@ fn mem_check_set_fresh(ctx: *mut MemCtx, st: *mut MemWork, set: *[8]u64, at: *mu
     return true;
 }
 
+// Operand e was evaluated when ctx.now was `since`, and its value is used after the operands behind
+// it: reports memory of an arena that one of those has freed, as in show(s, clear(&mut a)).
+fn mem_check_kept(ctx: *mut MemCtx, st: *MemWork, e: *mut AstNode, since: u32) -> bool {
+    if ctx.now == since || !ctx.check || e == (0).as(*mut AstNode) { return true; }
+    let t: string = mem_expr_type(ctx, st, e);
+    if t.len > 0 && !pt_may_point(t) { return true; } // a number was read before
+    let mut from: [8]u64 = [0];
+    mem_expr_arena_borrow(ctx, st, e, &mut from);
+    let mut i: usize = 0;
+    while i < ctx.v_cnt {
+        if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+        if pt_has(&from, i) && ctx.freed_at[i] > since {
+            if ctx.emit {
+                let mut name: string = "a temporary";
+                let root: i32 = mem_ident_slot(e);
+                if root >= 0 && root.as(usize) < ctx.v_cnt { name = mem_slot_name(ctx, st, root.as(usize)); }
+                print_src_loc(ctx.srcmap, e.tok);
+                if mem_bit_get(st.deinit, 0, i, ctx.words) { print_err_uaf_deinit(name, mem_slot_name(ctx, st, i)); }
+                else { print_err_uaf_reset(name, mem_slot_name(ctx, st, i)); }
+            }
+            ctx.has_error = true;
+            return false;
+        }
+        i = i + 1;
+    }
+    return true;
+}
+
+// The same for the operands from `first` up to `last`, which has just been evaluated (of a struct
+// literal: its fields).
+fn mem_check_kept_all(ctx: *mut MemCtx, st: *MemWork, first: *mut AstNode, last: *mut AstNode, fields: bool, since: u32) -> bool {
+    let mut e: *mut AstNode = first;
+    while ctx.now != since && e != last {
+        let mut value: *mut AstNode = e;
+        if fields { value = e.left; }
+        if !mem_check_kept(ctx, st, value, since) { return false; }
+        e = e.next;
+    }
+    return true;
+}
+
 // Split out of mem_check_expr so deep binary expression chains keep tiny -O0 stack frames.
 fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> bool {
     let fn_name: string = expr.tok.slice;
@@ -1921,7 +1964,8 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
     // 6. Check all argument expressions.
     let mut a: *mut AstNode = expr.left;
     while a != (0).as(*mut AstNode) {
-        if !mem_check_expr(ctx, st, a) { return false; }
+        let since: u32 = ctx.now;
+        if !mem_check_expr(ctx, st, a) || !mem_check_kept_all(ctx, st, expr.left, a, false, since) { return false; }
         let mut to: [8]u64 = [0]; // the callee may read whatever the argument leads to
         if ctx.check { mem_reached(ctx, st, a, &mut to); }
         if !mem_check_set_fresh(ctx, st, &to, a) { return false; }
@@ -1935,12 +1979,14 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
         if eff > 0 {
             let mut aslots: [8]u64 = [0];
             mem_arena_arg_slots(ctx, st, ea2, &mut aslots);
+            ctx.now = ctx.now + 1;
             let mut w: usize = 0;
             while w < ctx.words {
                 let mut bits: u64 = aslots[w];
                 let mut ai: usize = w << 6;
                 while bits != 0 {
                     if (bits & 1) != 0 && ai < ctx.v_cnt {
+                        ctx.freed_at[ai] = ctx.now;
                         if eff == 2 {
                             mem_bit_set(st.deinit, 0, ai, ctx.words);
                         } else {
@@ -1966,7 +2012,8 @@ fn mem_check_expr(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
     }
     if expr.tag == NODE_BINARY {
         if !mem_check_expr(ctx, st, expr.left) { return false; }
-        return mem_check_expr(ctx, st, expr.right);
+        let since: u32 = ctx.now;
+        return mem_check_expr(ctx, st, expr.right) && mem_check_kept(ctx, st, expr.left, since);
     }
     if expr.tag == NODE_CALL {
         return mem_check_call(ctx, st, expr);
@@ -1997,30 +2044,24 @@ fn mem_check_expr(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
     if expr.tag == NODE_UNARY || expr.tag == NODE_DEREF || expr.tag == NODE_CAST || expr.tag == NODE_ADDRESS_OF || expr.tag == NODE_FIELD_ACCESS {
         return mem_check_expr(ctx, st, expr.left);
     }
-    if expr.tag == NODE_INDEX {
+    if expr.tag == NODE_INDEX || expr.tag == NODE_SLICE {
         if !mem_check_expr(ctx, st, expr.left) { return false; }
-        return mem_check_expr(ctx, st, expr.right);
-    }
-    if expr.tag == NODE_SLICE {
-        if !mem_check_expr(ctx, st, expr.left) { return false; }
-        if expr.right != (0).as(*mut AstNode) {
-            if !mem_check_expr(ctx, st, expr.right.left) { return false; }
-            return mem_check_expr(ctx, st, expr.right.right);
+        let since: u32 = ctx.now;
+        if expr.tag == NODE_INDEX {
+            if !mem_check_expr(ctx, st, expr.right) { return false; }
+        } else if expr.right != (0).as(*mut AstNode) {
+            if !mem_check_expr(ctx, st, expr.right.left) || !mem_check_expr(ctx, st, expr.right.right) { return false; }
         }
-        return true;
+        return mem_check_kept(ctx, st, expr.left, since);
     }
-    if expr.tag == NODE_STRUCT_INIT {
-        let mut f: *mut AstNode = expr.left;
-        while f != (0).as(*mut AstNode) {
-            if !mem_check_expr(ctx, st, f.left) { return false; }
-            f = f.next;
-        }
-        return true;
-    }
-    if expr.tag == NODE_ARRAY_INIT {
+    if expr.tag == NODE_STRUCT_INIT || expr.tag == NODE_ARRAY_INIT {
+        let fields: bool = expr.tag == NODE_STRUCT_INIT;
         let mut el: *mut AstNode = expr.left;
         while el != (0).as(*mut AstNode) {
-            if !mem_check_expr(ctx, st, el) { return false; }
+            let mut value: *mut AstNode = el;
+            if fields { value = el.left; }
+            let since: u32 = ctx.now;
+            if !mem_check_expr(ctx, st, value) || !mem_check_kept_all(ctx, st, expr.left, el, fields, since) { return false; }
             el = el.next;
         }
         return true;
@@ -2233,6 +2274,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             }
             let is_direct: bool = n.left != (0).as(*mut AstNode) && n.left.tag == NODE_IDENT;
             if is_direct { mem_note_own(ctx, st, n.right, mem_ident_slot(n.left)); } else { mem_note_own(ctx, st, n.right, -1); }
+            let since: u32 = ctx.now; // the value comes first, then the place
             if !is_direct {
                 if mem_stack_place_type(ctx, st, n.left).len > 0 {
                     let mut place: *mut AstNode = n.left;
@@ -2253,6 +2295,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     if p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX || p.tag == NODE_DEREF { p = p.left; }
                     if !mem_check_expr(ctx, st, p) { return false; }
                 }
+                if !mem_check_kept(ctx, st, n.right, since) { return false; }
             }
             let mut src_s: i32 = mem_addr_in_slot(ctx, st, n.right);
             if src_s < 0 { src_s = mem_local_array_slice_slot(ctx, st, n.right); }
@@ -2726,6 +2769,9 @@ fn check_mem_cfg_in(
     decl_meta[0] = MemDecl { name: "", type_name: "", depth: 0, is_local: false };
     let mut decl_n: usize = 1;
 
+    let freed_at: []u32 = arena_slice<u32>(ws, v_cnt); // (the scratch arena is not cleared)
+    let mut fi: usize = 0;
+    while fi < v_cnt { freed_at[fi] = 0; fi = fi + 1; }
     let mut p: *mut AstNode = f.left;
     let mut pi: usize = 0;
     while p != (0).as(*mut AstNode) && pi < v_cnt {
@@ -2870,6 +2916,8 @@ fn check_mem_cfg_in(
         late: (0).as(*mut AstNode),
         late_var: "",
         late_arena: "",
+        now: 0,
+        freed_at: freed_at,
     };
 
     // Phase 1: monotonic fixed-point iteration over dirty reachable blocks. A fact crosses one
@@ -2984,7 +3032,7 @@ pub fn check_mem_cfg(
     let mut limit: usize = 268435456;
     if pt_needed(f) { row_bytes = 40; limit = 447392426; } // the same functions fit as without `points`
     let need: usize = decl_cap * 64
-        + (v_cnt + op_decl_len) * 4
+        + (v_cnt * 2 + op_decl_len) * 4
         + n * 2
         + (n + 1) * words * 24
         + (n + 1) * v_cnt * 16

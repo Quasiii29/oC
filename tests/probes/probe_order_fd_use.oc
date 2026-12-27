@@ -1,0 +1,18 @@
+// fd is evaluated, then finish closes it, then use reads from it.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+fn finish(fd: i32) -> i32 {
+    let mut rc: i32 = 0;
+    unsafe { rc = sys_close(fd); }
+    return rc;
+}
+fn use(fd: i32, n: i32) { print(fd >= 0, n); }
+
+fn main() {
+    unsafe {
+        let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+        if fd < 0 { return; }
+        use(fd, finish(fd));
+    }
+}
