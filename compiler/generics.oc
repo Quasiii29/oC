@@ -203,18 +203,6 @@ fn gx_subst(g: *mut Generics, t: string, params: *mut AstNode, args: GArgs) -> s
     return gx_subst_arena(g.arena, t, params, args);
 }
 
-fn gx_clone(g: *mut Generics, n: *mut AstNode) -> *mut AstNode {
-    if n == (0).as(*mut AstNode) { return n; }
-    let c: *mut AstNode = ast_alloc_node(g.arena, n.tag, n.tok);
-    c.is_unsafe = n.is_unsafe;
-    c.type_name = n.type_name;
-    c.resolved_type = n.resolved_type; // see gx_enum_place
-    c.left = gx_clone(g, n.left);
-    c.right = gx_clone(g, n.right);
-    c.next = gx_clone(g, n.next);
-    return c;
-}
-
 // Fills in the parameters through a cloned subtree: every type text, and every use of a
 // `const` parameter as a value (it becomes an integer literal).
 fn gx_fill(g: *mut Generics, n: *mut AstNode, params: *mut AstNode, args: GArgs) {
@@ -326,7 +314,7 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
     g.inst_depth[g.inst_count] = g.depth + 1;
     row_index_add(&mut g.inst_index, name, g.inst_count);
     g.inst_count = g.inst_count + 1;
-    let copy: *mut AstNode = gx_clone(g, t.right);
+    let copy: *mut AstNode = ast_clone(g.arena, t.right);
     copy.next = (0).as(*mut AstNode);
     copy.tok.slice = name;
     let struct_kind: string = copy.type_name; // struct: "packed" or ""

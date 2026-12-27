@@ -13,7 +13,7 @@ pub let NODE_WHILE: u32 = 7;
 // print(x). Up to desugar: with several values (left and its nexts), and write(...), whose tok is an
 // identifier. After it: a piece of a line has a tok with TOK_COMMA, and becomes a call when validated.
 pub let NODE_PRINT: u32 = 8;
-pub let NODE_ASSIGN: u32 = 9;
+pub let NODE_ASSIGN: u32 = 9; // x = y; up to desugar also x += y, whose tok is the operator
 pub let NODE_CALL: u32 = 10;
 pub let NODE_BINARY: u32 = 11;
 pub let NODE_IDENT: u32 = 12;
@@ -94,6 +94,19 @@ pub fn srcmap_file(m: *SourceMap, line: u32) -> i32 {
         if m.first_line[mid] <= line { lo = mid; } else { hi = mid; }
     }
     return lo.as(i32);
+}
+
+// n and all below and after it, in new nodes.
+pub fn ast_clone(arena: *mut Arena, n: *mut AstNode) -> *mut AstNode {
+    if n == (0).as(*mut AstNode) { return n; }
+    let c: *mut AstNode = ast_alloc_node(arena, n.tag, n.tok);
+    c.is_unsafe = n.is_unsafe;
+    c.type_name = n.type_name;
+    c.resolved_type = n.resolved_type; // see gx_enum_place
+    c.left = ast_clone(arena, n.left);
+    c.right = ast_clone(arena, n.right);
+    c.next = ast_clone(arena, n.next);
+    return c;
 }
 
 pub fn ast_alloc_node(arena: *mut Arena, tag: u32, tok: Token) -> *mut AstNode {

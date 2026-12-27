@@ -1454,6 +1454,16 @@ fn dz_print(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     return block;
 }
 
+// x += y is x = x + y. If something in it calls a function, which place x is gets settled first, once.
+fn dz_compound(e: *mut Errs, s: *mut AstNode) {
+    if dz_calls(s.left) || dz_call_writes(e, s.right) {
+        dz_expr(e, s.left);
+        dz_settle_place(e, s.left);
+    }
+    s.right = dz_bin(e, s.tok.tag, s.tok.slice, ast_clone(e.arena, s.left), s.right, s.tok);
+    s.tok = dz_tok(s.tok, TOK_EQUAL, "=");
+}
+
 // One statement, lowered; may become several.
 fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     if s.tag == NODE_BLOCK {
@@ -1528,6 +1538,7 @@ fn dz_stmt_in(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         return s;
     }
     if s.tag == NODE_ASSIGN {
+        if s.tok.tag != TOK_EQUAL { dz_compound(e, s); }
         dz_expect(e, s.right, dz_type_of(e, s.left));
         let before: *mut AstNode = dz_operand(e); // the value comes first, then the place
         dz_expr(e, s.left);

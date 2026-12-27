@@ -1,0 +1,19 @@
+10 6 30 7 3 48 24 27 9 6
+35
+at 2
+value 10
+same
+48 13
+11 20 32 5
+1.500000 5
+3
+small 2
+small 1
+small 2
+small 9
+small 2
+7 4 -4
+small 3
+12 77
+panic: integer overflow
+exit 1
