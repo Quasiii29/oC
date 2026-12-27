@@ -116,7 +116,7 @@ pub struct FnEffects {
     esc_now: bool, // set by fx_find_escapes: the parameter is stored where no parameter names the memory
     fd_closes: []bool,
     fd_returns: []bool,
-    // Noted after a function is checked (check_fd.oc, fd_note_params); 0 and false until then.
+    // Noted when a function is checked (check_fd.oc, fd_note_params); 0 and false until then.
     fd_same: []i8,  // its result is always this parameter, from 1
     fd_lost: []bool, // [f * 16 + i]: it neither closes parameter i nor lets it out
     ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
@@ -2326,13 +2326,6 @@ fn fx_is_fd_value(fx: *mut FnEffects, e: *mut AstNode, depth: usize) -> bool {
     if depth >= 4 || fx.cur_fn == (0).as(*mut AstNode) { return false; }
     if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, "value") {
         return fx_is_fd_value(fx, x.left, depth + 1);
-    }
-    if x.tag == NODE_FIELD_ACCESS && x.left.tag == NODE_IDENT { // log.fd, after let log = Log { fd: open() };
-        let init: *mut AstNode = fx_let_init(fx.cur_fn.right, x.left.tok.slice);
-        if init == (0).as(*mut AstNode) || init.tag != NODE_STRUCT_INIT { return false; }
-        let mut f: *mut AstNode = init.left;
-        while f != (0).as(*mut AstNode) && !str_eq(f.tok.slice, x.tok.slice) { f = f.next; }
-        return f != (0).as(*mut AstNode) && fx_is_fd_value(fx, f.left, depth + 1);
     }
     if x.tag != NODE_IDENT { return false; }
     return fx_is_fd_value(fx, fx_let_init(fx.cur_fn.right, x.tok.slice), depth + 1);

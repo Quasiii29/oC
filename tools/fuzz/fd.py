@@ -45,6 +45,19 @@ fn fz_open(ok: bool) -> i32!FzErr {
 fn fz_same(fd: i32) -> i32 { return fd; }
 
 fn fz_opener() -> i32 { unsafe { return sys_open(fz_null(), 0, 0); } }
+fn fz_opener_field() -> i32 {
+    let d: FzFd = FzFd { fd: fz_opener(), n: 1 };
+    return d.fd;
+}
+fn fz_opener_set() -> i32 {
+    let mut d: FzFd = FzFd { fd: -1, n: 1 };
+    d.fd = fz_opener();
+    return d.fd;
+}
+fn fz_opener_same() -> i32 {
+    let fd: i32 = fz_opener();
+    return fz_same(fd);
+}
 
 fn fz_closer(fd: i32) { unsafe { let _ = sys_close(fd); } }
 
@@ -166,7 +179,7 @@ class Gen:
             if opening == "direct":
                 head = store("sys_open(fz_null(), 0, 0)")
             elif opening == "opener":
-                head = store("fz_opener()")
+                head = store("fz_opener%s()" % rng.choice(["", "_field", "_set", "_same"]))
             elif opening == "socket":
                 head = store("tcp_listen(ipv4_addr(127, 0, 0, 1), 0, 4) catch -1")
             else:
