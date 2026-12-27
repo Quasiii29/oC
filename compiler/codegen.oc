@@ -1304,7 +1304,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             // and cannot copy an array.
             buf_append(out, "({ ");
             buf_append_c_type(out, expr.tok.slice);
-            buf_append(out, " _oc_s = {0}; ");
+            buf_append(out, " _oc_s = {}; ");
             f = expr.left;
             while f != (0).as(*mut AstNode) {
                 if f.left.tag == NODE_ARRAY_INIT {
