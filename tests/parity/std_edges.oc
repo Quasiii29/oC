@@ -28,4 +28,7 @@ fn main() {
     print(file_read_arena(&mut a, path, 1000000) catch "error", " ", arena_remaining(&a));
     match file_read_arena(&mut a, path, 4) { Ok(_) => print("read"), Err(e) => print(e == FsError.TooLarge), }
     arena_deinit(&mut a);
+    let mut tight: Arena = arena_init(5); // as large as the file
+    print(file_read_arena(&mut tight, path, 5) catch "error");
+    arena_deinit(&mut tight);
 }
