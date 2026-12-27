@@ -978,11 +978,12 @@ fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         dz_expr(e, end);
         let mut rt: string = dz_type_of(e, start);
         if rt.len == 0 { rt = dz_type_of(e, end); }
-        if rt.len == 0 { rt = "i32"; }
+        if rt.len == 0 { rt = untyped_int_type(end); } // two literals: an i64, as in let i = 0;
+        if str_eq(rt, "i64") && is_untyped_int(start) && is_untyped_int(end) { rt = untyped_int_type(start); }
         dz_expect(e, start, rt);
         dz_expect(e, end, rt);
-        let idx_v: string = dz_tmp(e);
-        let end_v: string = dz_tmp(e);
+        let idx_v: string = dz_tmp_name(e, "__range");
+        let end_v: string = dz_tmp_name(e, "__range");
         let init_i: *mut AstNode = dz_let(e, idx_v, rt, start, true, at);
         let init_e: *mut AstNode = dz_let(e, end_v, rt, end, false, at);
         let cond: *mut AstNode = dz_bin(e, TOK_LT, "<", dz_ident(e, idx_v, at), dz_ident(e, end_v, at), at);
