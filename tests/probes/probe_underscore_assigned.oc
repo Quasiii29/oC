@@ -1,0 +1,2 @@
+// `_` holds nothing: native accepted this and dropped the value, the C compiler did not know `_`.
+fn main() { let mut _ = 5; _ = 6; }

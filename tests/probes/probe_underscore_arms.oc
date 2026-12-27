@@ -1,0 +1,16 @@
+// Of two `_` arms the last one ran, although the first one stands first.
+enum Side { Left, Right }
+
+fn read() -> i64!Side { return Ok(1); }
+
+fn main() {
+    let s: Side = Side.Right;
+    match s {
+        _ => print("first"),
+        _ => print("second"),
+    }
+    match read() {
+        _ => print("first"),
+        _ => print("second"),
+    }
+}
