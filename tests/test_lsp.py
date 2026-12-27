@@ -121,6 +121,13 @@ def run(work):
         m = c.wait(lambda m: "error" in m and m.get("id", 0) is None, "an error reply")
         check("a Content-Length that is %s: error -32700" % what, m["error"]["code"] == -32700, m)
 
+    # A file of the standard library may use names that programs cannot.
+    for p in ("std/rand.oc", "std/sys/linux.oc"):
+        lib = ROOT / p
+        c.notify("textDocument/didOpen", {"textDocument": {"uri": lib.as_uri(), "languageId": "oc", "version": 1, "text": lib.read_text(encoding="utf-8")}})
+        ds = c.diagnostics(lib.as_uri())
+        check("%s has no errors" % p, ds == [], ds)
+
     # An unsaved buffer with an error: reported at the token, with severity, code and source.
     bad = "fn main() {\n    let x: i32 = 1;\n    print(y);\n}\n"
     c.notify("textDocument/didOpen", {"textDocument": {"uri": app.as_uri(), "languageId": "oc", "version": 1, "text": bad}})
