@@ -1,0 +1,15 @@
+// The first character of each line, and the number on the line after them (#227).
+import "std/io.oc";
+
+fn main() {
+    for i in 0..7 {
+        let c: u8 = stdin_char() catch 'E';
+        if c == '\n' { write("- "); } else { write(c, " "); }
+    }
+    print(stdin_i64() catch 0);
+    print(stdin_char() catch 'E'); // a last line without a line break
+    match stdin_char() {
+        Ok(c) => print("not the end: ", c),
+        Err(e) => print(e == StdinError.Eof),
+    }
+}

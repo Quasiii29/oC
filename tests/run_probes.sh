@@ -1825,7 +1825,7 @@ for backend in c native; do
 done
 rm -rf "$WORK"
 
-echo "=== Standard input: stdin_line, stdin_i64, stdin_all (and the deprecated read_*) ==="
+echo "=== Standard input: stdin_line, stdin_i64, stdin_char, stdin_all (and the deprecated read_*) ==="
 WORK="$(mktemp -d)"
 { printf '  Ada \r\n-42\n7x\n-2147483649\nabc\r\n\n'; head -c 100000 /dev/zero | tr '\0' x; printf '\ntail1\ntail2'; } > "$WORK/input"
 head -c 2000 /dev/zero | tr '\0' y > "$WORK/long"
@@ -1848,6 +1848,15 @@ for backend in c native; do
   else
     echo "  [FAIL] stdin_union.oc (--backend $backend) printed:"
     "$WORK/stdin_union" < "$WORK/input" | head -20
+    exit 1
+  fi
+  TOTAL=$((TOTAL + 1))
+  "$OCC" build "$ROOT/tests/stdin/stdin_char.oc" -o "$WORK/stdin_char" --backend "$backend" >/dev/null
+  if [ "$(printf 'h\n  yes please\n\n \t \r\n\x27x\n\303\251\n\000a\n42\nz' | "$WORK/stdin_char")" = "$(cat "$ROOT/tests/stdin/stdin_char.expected")" ]; then
+    echo "  [PASS] stdin_char.oc (--backend $backend): the first character of a line, empty lines, EOF"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] stdin_char.oc (--backend $backend)"
     exit 1
   fi
   TOTAL=$((TOTAL + 1))
