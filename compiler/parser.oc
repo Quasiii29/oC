@@ -344,6 +344,23 @@ fn parser_check_name(p: *mut Parser, name: Token) {
     parser_error(p, name, "error: names starting with __ are reserved for the compiler:");
 }
 
+// The names in a list of parameters, fields, variants or type parameters are different ones.
+fn parser_check_twice(p: *mut Parser, first: *mut AstNode, msg: string) {
+    let n: usize = node_list_len(first);
+    if n < 2 { return; }
+    let names: []string = arena_slice<string>(p.arena, n);
+    let mut ix: RowIndex = row_index_init(p.arena, n);
+    let mut d: *mut AstNode = first;
+    let mut k: usize = 0;
+    while d != (0).as(*mut AstNode) {
+        if row_index_find(&ix, names, d.tok.slice) >= 0 { parser_error(p, d.tok, msg); }
+        names[k] = d.tok.slice;
+        row_index_add(&mut ix, d.tok.slice, k);
+        d = d.next;
+        k = k + 1;
+    }
+}
+
 // `<T, U, const N: usize>` after a fn or struct name: a list of NODE_PARAM.
 fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
     parser_expect(p, TOK_LT);
@@ -374,6 +391,7 @@ fn parse_generic_params(p: *mut Parser) -> *mut AstNode {
         if p.current.tag == TOK_COMMA { parser_advance(p); } else { break; }
     }
     parser_expect(p, TOK_GT);
+    parser_check_twice(p, first, "error: two type parameters have the name");
     return first;
 }
 
@@ -832,6 +850,8 @@ fn parse_enum_decl(p: *mut Parser) -> *mut AstNode {
         last = v;
         if p.current.tag == TOK_COMMA { parser_advance(p); } else { break; }
     }
+    if last == (0).as(*mut AstNode) { parser_error(p, name, "error: no value could have the type of an enum without variants:"); }
+    parser_check_twice(p, node.left, "error: two variants have the name");
     parser_expect(p, TOK_RBRACE);
     return node;
 }
@@ -1206,6 +1226,7 @@ fn parse_struct_decl(p: *mut Parser, is_packed: bool) -> *mut AstNode {
         while p.current.tag != TOK_RBRACE && p.current.tag != TOK_EOF { parser_advance(p); }
     }
     parser_expect(p, TOK_RBRACE);
+    parser_check_twice(p, first_f, "error: two fields have the name");
     node.left = first_f;
     if gparams != (0).as(*mut AstNode) {
         let g: *mut AstNode = ast_alloc_node(p.arena, NODE_GENERIC, name_tok);
@@ -1249,6 +1270,7 @@ fn parse_fn_decl(p: *mut Parser, is_unsafe: bool) -> *mut AstNode {
         }
     }
     parser_expect(p, TOK_RPAREN);
+    parser_check_twice(p, first_param, "error: two parameters have the name");
 
     if p.current.tag == TOK_ARROW {
         parser_advance(p);

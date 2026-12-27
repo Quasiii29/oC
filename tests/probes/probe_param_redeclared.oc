@@ -1,0 +1,8 @@
+// The parameters belong to the block of the body: an inner block may use the name again.
+fn half(n: i64) -> i64 {
+    if n > 100 { let n: i64 = 100; return n / 2; }
+    let n: i64 = 4;
+    return n;
+}
+
+fn main() { print(half(8)); }

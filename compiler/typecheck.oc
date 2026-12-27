@@ -1259,16 +1259,6 @@ fn validator_check_kind(v: *mut Validator, target: string, value: *mut AstNode, 
     return false;
 }
 
-pub fn node_list_len(n: *mut AstNode) -> usize {
-    let mut k: usize = 0;
-    let mut cur: *mut AstNode = n;
-    while cur != (0).as(*mut AstNode) {
-        k = k + 1;
-        cur = cur.next;
-    }
-    return k;
-}
-
 // A pointer to [M]T may stand for a pointer to [N]T with N <= M: it views a prefix.
 fn array_prefix_of(short: string, long: string) -> bool {
     if !starts_with(short, "[") || starts_with(short, "[]") { return false; }

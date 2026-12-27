@@ -1,0 +1,13 @@
+// The second name of a list of parameters, fields, variants or type parameters. The C compiler
+// refused some of these, and native took one of the two.
+fn area(w: i64, h: i64, w: i64) -> i64 { return w * h; }
+
+struct Point { x: i64, y: i64, x: i64 }
+
+enum Color { Red, Green, Red }
+
+fn first<T, T>(a: T) -> T { return a; }
+
+enum Empty { }
+
+fn main() { print(area(1, 2, 3)); }
