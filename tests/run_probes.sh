@@ -92,6 +92,34 @@ for args in "-o prog.oc" "-o ./sub/../prog.oc --backend native" "-o $WORK/lib.oc
 done
 rm -rf "$WORK"
 
+echo "=== CLI: an option without its value, or one that has no effect, is an error (#256) ==="
+WORK="$(mktemp -d)"
+printf 'fn main() { print(1); }\n' > "$WORK/prog.oc"
+while IFS='|' read -r args want; do
+  TOTAL=$((TOTAL + 1))
+  rc=0
+  # shellcheck disable=SC2086  # several arguments
+  got="$(cd "$WORK" && "$OCC" $args 2>&1)" || rc=$?
+  if [ "$rc" = 1 ] && [ "$(head -1 <<<"$got")" = "error: $want" ] && [ "$(ls "$WORK")" = prog.oc ]; then
+    echo "  [PASS] occ $args: $want"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] occ $args: exit $rc, files $(ls "$WORK" | tr '\n' ' '), printed: $got"
+    exit 1
+  fi
+done <<'EOF2'
+build prog.oc --backend nativ|unknown --backend 'nativ' (expected c or native)
+build prog.oc --backend|--backend requires a value
+build prog.oc -o|-o requires a value
+build prog.oc -o --backend native|-o requires a value
+build prog.oc --emit-c|--emit-c requires a value
+build prog.oc -o prog --emit-c missing/x.c|cannot write 'missing/x.c'
+build prog.oc -o prog --backend native --emit-c x.c|--emit-c writes the C code of --backend c; the native backend makes none
+build prog.oc --backend native -o missing/prog|cannot write 'missing/prog'
+check prog.oc other.oc|two input files, 'prog.oc' and 'other.oc': occ takes the file with main and finds the others by their imports
+EOF2
+rm -rf "$WORK"
+
 echo "=== CLI: occ run forwards the arguments after -- to the program ==="
 for backend in c native; do
   TOTAL=$((TOTAL + 1))
