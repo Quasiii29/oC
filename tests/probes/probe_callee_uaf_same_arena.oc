@@ -1,0 +1,18 @@
+// Right for two arenas, wrong if both parameters are the same one.
+import "std/mem.oc";
+import "std/str.oc";
+
+fn copy_out(out: *mut Arena, scratch: *mut Arena) -> string {
+    let s: string = str_concat(out, "x", "y");
+    arena_reset(scratch);
+    return str_concat(out, s, "!");
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    print(copy_out(&mut a, &mut b));
+    print(copy_out(&mut a, &mut a));
+    arena_deinit(&mut a);
+    arena_deinit(&mut b);
+}

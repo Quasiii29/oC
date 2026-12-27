@@ -1,0 +1,20 @@
+// Two calls deep, with a struct: end resets the arena, and close still reads the text of the job.
+import "std/mem.oc";
+import "std/str.oc";
+
+struct Job { arena: *mut Arena, name: string, id: i64 }
+
+fn end(a: *mut Arena) { arena_reset(a); }
+fn close(j: *mut Job) {
+    let before: string = trim(j.name);
+    end(j.arena);
+    print(before);
+}
+fn all(j: *mut Job) { close(j); }
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut j: Job = Job { arena: &mut a, name: str_concat(&mut a, "A", "da"), id: 1 };
+    all(&mut j);
+    arena_deinit(&mut a);
+}

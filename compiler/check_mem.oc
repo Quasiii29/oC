@@ -78,6 +78,14 @@ struct MemCtx {
     late_arena: string,
     now: u32,         // counts the arenas freed or reset, in the order of evaluation
     freed_at: []u32,  // when each arena slot was last, 0 for never
+    // The second run over a function that resets the arena of a parameter: it finds what the function
+    // may use after that (fx.after_reset), since only the caller knows whether it is in that arena.
+    // Behind the v_cnt variables, a row of st.arenas then has two bits per parameter n: from + n, it
+    // holds memory that came with n; stale + n, it holds its value since before n's arena was reset.
+    from: usize, // 0 in the first run
+    stale: usize,
+    collect: bool, // the states are final: note what is used
+    fn_slot: i32,
 }
 
 struct MemPlace {
@@ -1682,16 +1690,129 @@ fn mem_check_set_fresh(ctx: *mut MemCtx, st: *mut MemWork, set: *[8]u64, at: *mu
     return true;
 }
 
+// (collect) The function uses memory of `set` after the reset of parameter n's arena; near: what a
+// pointer to it points to, not what a pointer read there leads to.
+fn mem_note_use(ctx: *mut MemCtx, n: usize, set: *[8]u64, near: bool) {
+    if ctx.fn_slot < 0 { return; }
+    let key: usize = ctx.fn_slot.as(usize) * 16 + n;
+    let mut k: usize = 0;
+    while k < ctx.params {
+        if pt_has(set, ctx.from + k) {
+            let mut at: usize = k;
+            if near { at = 16 + k; }
+            ctx.fx.after_reset[key] = ctx.fx.after_reset[key] | ((1).as(u64) << at.as(u64));
+        }
+        if k != n && pt_has(set, k) { ctx.fx.after_reset[key] = ctx.fx.after_reset[key] | ((1).as(u64) << (32 + k).as(u64)); }
+        k = k + 1;
+    }
+}
+
+// (collect) Variable i is used: notes each parameter whose arena was reset while it held its value.
+fn mem_note_var(ctx: *mut MemCtx, st: *MemWork, i: usize, near: bool) {
+    let mut set: [8]u64 = [0];
+    mem_arr_or_row(&mut set, st.arenas, i, ctx.words);
+    let mut n: usize = 0;
+    while n < ctx.params {
+        if pt_has(&set, ctx.stale + n) { mem_note_use(ctx, n, &set, near && i < ctx.params); } // let q = p.next; q is not p
+        n = n + 1;
+    }
+}
+
+// (collect) A place of type t is read or written. If it is behind a pointer variable and t holds no
+// pointer, or only one to an arena, that touches what the variable points to and nothing further;
+// in a variable, it touches no arena. True if this was such a place.
+fn mem_note_place(ctx: *mut MemCtx, st: *MemWork, place: *mut AstNode, t: string) -> bool {
+    if t.len == 0 || !(fx_is_plain(ctx.fx, t) || str_eq(t, "Arena") || is_arena_ptr_type(t)) { return false; }
+    let mut e: *mut AstNode = place;
+    while e.tag == NODE_FIELD_ACCESS && !mem_place_goes_through(ctx, st, e) { e = e.left; }
+    let through: bool = e.tag == NODE_FIELD_ACCESS || e.tag == NODE_DEREF;
+    if through { e = e.left; }
+    if e.tag != NODE_IDENT || e.var_id == 0 || e.var_id.as(usize) > ctx.v_cnt { return false; }
+    if through { mem_note_var(ctx, st, e.var_id.as(usize) - 1, true); }
+    return true;
+}
+
+// Before call c takes effect: function f resets the arena behind some of its arguments, and may then
+// use others. Reports one that is in that arena; in the second run, notes the caller's parameters.
+fn mem_check_after_reset(ctx: *mut MemCtx, st: *MemWork, c: *mut AstNode, f: usize) -> bool {
+    let mut n: usize = 0;
+    let mut reset: *mut AstNode = c.left;
+    while reset != (0).as(*mut AstNode) && n < 16 {
+        let effect: u8 = fx_param_effect(ctx.fx, c.tok.slice, n);
+        let mut uses: u64 = ctx.fx.after_reset[f * 16 + n];
+        // A call back into a function that is still being checked; its own summary, check_mem_cfg repeats.
+        if !ctx.fx.checked[f] && f.as(i32) != ctx.fn_slot { uses = 0xffff; }
+        if effect == 0 || uses == 0 { reset = reset.next; n = n + 1; continue; }
+        let mut freed: [8]u64 = [0];
+        mem_arena_arg_slots(ctx, st, reset, &mut freed);
+        let mut m: usize = 0;
+        let mut a: *mut AstNode = c.left;
+        while a != (0).as(*mut AstNode) && m < 16 {
+            let mut set: [8]u64 = [0];
+            let near: bool = ((uses >> (16 + m).as(u64)) & 1) != 0 && !mem_is_address_of_var(ctx, st, a);
+            if (near || ((uses >> m.as(u64)) & 1) != 0) && pt_may_point(mem_expr_type(ctx, st, a)) { mem_expr_arena_borrow(ctx, st, a, &mut set); }
+            if ((uses >> (32 + m).as(u64)) & 1) != 0 {
+                let mut taken: [8]u64 = [0];
+                mem_arena_arg_slots(ctx, st, a, &mut taken);
+                let mut w: usize = 0;
+                while w < 8 { set[w] = set[w] | taken[w]; w = w + 1; }
+            }
+            let mut i: usize = 0;
+            while i < ctx.v_cnt {
+                if freed[i >> 6] == 0 { i = (i | 63) + 1; continue; }
+                if pt_has(&freed, i) && ctx.collect && i < ctx.params { mem_note_use(ctx, i, &set, false); }
+                if pt_has(&freed, i) && pt_has(&set, i) && ctx.check {
+                    if ctx.emit {
+                        print_src_loc(ctx.srcmap, a.tok);
+                        write("error: use-after-free: '", c.tok.slice, "' ");
+                        if effect == 2 { write("frees"); } else { write("resets"); }
+                        print(" arena '", mem_slot_name(ctx, st, i), "' and then uses this argument, whose memory is in it");
+                    }
+                    ctx.has_error = true;
+                    return false;
+                }
+                i = i + 1;
+            }
+            a = a.next;
+            m = m + 1;
+        }
+        reset = reset.next;
+        n = n + 1;
+    }
+    return true;
+}
+
+// (second run) The arena behind parameter n is reset: what holds memory from the caller, or from the
+// arena of another parameter, may hold memory of it.
+fn mem_mark_stale(ctx: *MemCtx, st: *mut MemWork, n: usize) {
+    let mut i: usize = 0;
+    while i < ctx.v_cnt {
+        let mut set: [8]u64 = [0];
+        mem_arr_or_row(&mut set, st.arenas, i, ctx.words);
+        let mut k: usize = 0;
+        while k < ctx.params {
+            if pt_has(&set, ctx.from + k) || (k != n && pt_has(&set, k)) { mem_bit_set(st.arenas, i * ctx.words, ctx.stale + n, ctx.words); break; }
+            k = k + 1;
+        }
+        i = i + 1;
+    }
+}
+
 // Operand e was evaluated when ctx.now was `since`, and its value is used after the operands behind
 // it: reports memory of an arena that one of those has freed, as in show(s, clear(&mut a)).
 fn mem_check_kept(ctx: *mut MemCtx, st: *MemWork, e: *mut AstNode, since: u32) -> bool {
-    if ctx.now == since || !ctx.check || e == (0).as(*mut AstNode) { return true; }
+    if ctx.now == since || (!ctx.check && !ctx.collect) || e == (0).as(*mut AstNode) { return true; }
     let t: string = mem_expr_type(ctx, st, e);
     if t.len > 0 && !pt_may_point(t) { return true; } // a number was read before
     let mut from: [8]u64 = [0];
     mem_expr_arena_borrow(ctx, st, e, &mut from);
     let mut i: usize = 0;
-    while i < ctx.v_cnt {
+    while ctx.collect && i < ctx.params {
+        if ctx.freed_at[i] > since { mem_note_use(ctx, i, &from, false); }
+        i = i + 1;
+    }
+    i = 0;
+    while ctx.check && i < ctx.v_cnt {
         if from[i >> 6] == 0 { i = (i | 63) + 1; continue; }
         if pt_has(&from, i) && ctx.freed_at[i] > since {
             if ctx.emit {
@@ -1726,6 +1847,16 @@ fn mem_check_kept_all(ctx: *mut MemCtx, st: *MemWork, first: *mut AstNode, last:
 // Split out of mem_check_expr so deep binary expression chains keep tiny -O0 stack frames.
 fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> bool {
     let fn_name: string = expr.tok.slice;
+    // 0. The arguments as they are passed: before what the callee stores in them, but after the calls in them.
+    let slot: i32 = fx_lookup(ctx.fx, fn_name);
+    let mut nested: bool = false;
+    let mut in_arg: *mut AstNode = expr.left;
+    while in_arg != (0).as(*mut AstNode) {
+        if cfg_expr_has_call(in_arg) { nested = true; }
+        in_arg = in_arg.next;
+    }
+    let looks: bool = (ctx.check || ctx.collect) && slot >= 0;
+    if looks && !nested && !mem_check_after_reset(ctx, st, expr, slot.as(usize)) { return false; }
     // 1. What the callee stores through a pointer argument is in the variables behind it: views of other
     // arguments (split_once(line, "=", &mut kv)), and memory it allocates (put(&mut slot, &mut a)).
     pt_call(&mut st.points, expr);
@@ -1785,7 +1916,6 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
     // 2. An argument it stores elsewhere may be in anything that the arguments it got there from lead to.
     let mut kept: *mut AstNode = expr.left;
     let mut ki: usize = 0;
-    let slot: i32 = fx_lookup(ctx.fx, fn_name);
     while slot >= 0 && ki < 16 && kept != (0).as(*mut AstNode) {
         let key: usize = slot.as(usize) * 16 + ki;
         if ctx.fx.kept[key] != 0 {
@@ -1967,11 +2097,17 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
         let since: u32 = ctx.now;
         if !mem_check_expr(ctx, st, a) || !mem_check_kept_all(ctx, st, expr.left, a, false, since) { return false; }
         let mut to: [8]u64 = [0]; // the callee may read whatever the argument leads to
-        if ctx.check { mem_reached(ctx, st, a, &mut to); }
+        if ctx.check || ctx.collect { mem_reached(ctx, st, a, &mut to); }
+        let mut i: usize = 0;
+        while ctx.collect && i < ctx.v_cnt {
+            if pt_has(&to, i) { mem_note_var(ctx, st, i, false); }
+            i = i + 1;
+        }
         if !mem_check_set_fresh(ctx, st, &to, a) { return false; }
         a = a.next;
     }
     // 7. Arena reset / deinit effects.
+    if looks && nested && !mem_check_after_reset(ctx, st, expr, slot.as(usize)) { return false; }
     let mut ea2: *mut AstNode = expr.left;
     let mut ei2: usize = 0;
     while ea2 != (0).as(*mut AstNode) {
@@ -1987,6 +2123,7 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                 while bits != 0 {
                     if (bits & 1) != 0 && ai < ctx.v_cnt {
                         ctx.freed_at[ai] = ctx.now;
+                        if ctx.from > 0 && ai < ctx.params { mem_mark_stale(ctx, st, ai); }
                         if eff == 2 {
                             mem_bit_set(st.deinit, 0, ai, ctx.words);
                         } else {
@@ -2019,6 +2156,7 @@ fn mem_check_expr(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
         return mem_check_call(ctx, st, expr);
     }
     if expr.tag == NODE_IDENT {
+        if ctx.collect && expr.var_id > 0 && expr.var_id.as(usize) <= ctx.v_cnt { mem_note_var(ctx, st, expr.var_id.as(usize) - 1, false); }
         if !ctx.check || expr.var_id == 0 { return true; }
         let i: usize = expr.var_id.as(usize) - 1;
         if i >= ctx.v_cnt { return true; }
@@ -2032,6 +2170,7 @@ fn mem_check_expr(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
         }
         return mem_check_fresh(ctx, st, i, expr);
     }
+    if ctx.collect && (expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_DEREF) && mem_note_place(ctx, st, expr, mem_expr_type(ctx, st, expr)) { return true; }
     if (expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF) && ctx.check && st.points.on {
         // What is read through the pointer may be stale, though the pointer is not.
         if mem_place_goes_through(ctx, st, expr) && pt_may_point(mem_expr_type(ctx, st, expr)) {
@@ -2293,7 +2432,8 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     }
                     if p.tag == NODE_INDEX && !mem_check_expr(ctx, st, p.right) { return false; }
                     if p.tag == NODE_FIELD_ACCESS || p.tag == NODE_INDEX || p.tag == NODE_DEREF { p = p.left; }
-                    if !mem_check_expr(ctx, st, p) { return false; }
+                    if ctx.collect && p.tag == NODE_IDENT && p.var_id > 0 { mem_note_var(ctx, st, p.var_id.as(usize) - 1, true); }
+                    else if !mem_check_expr(ctx, st, p) { return false; }
                 }
                 if !mem_check_kept(ctx, st, n.right, since) { return false; }
             }
@@ -2753,10 +2893,11 @@ fn check_mem_cfg_in(
     ws: *mut Arena,
     emit: bool,
     let_count: usize,
+    extra: usize, // two for each parameter in the second run (see MemCtx.from), 0 in the first
 ) -> bool {
     let n: usize = cfg.block_count;
     let v_cnt: usize = cfg.max_vars;
-    let words: usize = (v_cnt + 63) >> 6;
+    let words: usize = (v_cnt + extra + 63) >> 6;
 
     let decl_cap: usize = 1 + cfg.param_count + let_count;
     let decl_meta: []MemDecl = arena_slice<MemDecl>(ws, decl_cap);
@@ -2918,7 +3059,22 @@ fn check_mem_cfg_in(
         late_arena: "",
         now: 0,
         freed_at: freed_at,
+        from: 0,
+        stale: 0,
+        collect: false,
+        fn_slot: fx_lookup(fx, f.tok.slice),
     };
+    if extra > 0 {
+        ctx.from = v_cnt;
+        ctx.stale = v_cnt + extra / 2;
+        let mut prm: *mut AstNode = f.left;
+        let mut k: usize = 0;
+        while prm != (0).as(*mut AstNode) && k < cfg.param_count {
+            if fx_can_point(prm.type_name) { mem_bit_set(in_arenas, k * words, ctx.from + k, words); }
+            prm = prm.next;
+            k = k + 1;
+        }
+    }
 
     // Phase 1: monotonic fixed-point iteration over dirty reachable blocks. A fact crosses one
     // back edge per round, so a chain of copies in a loop needs a round per variable.
@@ -2970,7 +3126,8 @@ fn check_mem_cfg_in(
     }
 
     // Phase 2: single diagnostic pass on converged block entry states.
-    ctx.check = true;
+    ctx.check = extra == 0;
+    ctx.collect = extra > 0;
     ctx.emit = emit;
     let mut b2: usize = 0;
     while b2 < n {
@@ -2980,7 +3137,7 @@ fn check_mem_cfg_in(
             let mut oi: usize = blk.op_start.as(usize);
             let oend: usize = oi + blk.op_count.as(usize);
             while oi < oend {
-                if !mem_exec_op(&mut ctx, &mut work, oi, cfg.ops[oi]) {
+                if !mem_exec_op(&mut ctx, &mut work, oi, cfg.ops[oi]) && ctx.check {
                     return false;
                 }
                 oi = oi + 1;
@@ -3012,7 +3169,46 @@ pub fn check_mem_cfg(
     let v_cnt: usize = cfg.max_vars;
     if n == 0 || v_cnt == 0 { return true; }
     if mem_cfg_can_skip(f, cfg) { return true; }
+    // First what it may use after it resets the arena of a parameter: until that is final, in case it
+    // calls itself.
+    let slot: i32 = fx_lookup(fx, f.tok.slice);
+    let mut resets: bool = false;
+    let mut k: usize = 0;
+    while slot >= 0 && k < cfg.param_count && k < 16 {
+        if fx_param_effect(fx, f.tok.slice, k) > 0 { resets = true; }
+        k = k + 1;
+    }
+    let mut again: bool = resets;
+    while again {
+        let mut before: [16]u64 = [0];
+        let mut fits: bool = v_cnt + cfg.param_count * 2 <= 512;
+        k = 0;
+        while k < 16 { before[k] = fx.after_reset[slot.as(usize) * 16 + k]; k = k + 1; }
+        if fits { fits = check_mem_cfg_run(f, cfg, fx, program, decls, m, scratch, false, cfg.param_count * 2); }
+        again = false;
+        k = 0;
+        while k < 16 {
+            if !fits { fx.after_reset[slot.as(usize) * 16 + k] = 0xffff; } // anything
+            else if fx.after_reset[slot.as(usize) * 16 + k] != before[k] { again = true; }
+            k = k + 1;
+        }
+    }
+    return check_mem_cfg_run(f, cfg, fx, program, decls, m, scratch, emit, 0);
+}
 
+fn check_mem_cfg_run(
+    f: *mut AstNode,
+    cfg: *Cfg,
+    fx: *mut FnEffects,
+    program: *mut AstNode,
+    decls: DeclIndex,
+    m: *SourceMap,
+    scratch: *mut Arena,
+    emit: bool,
+    extra: usize,
+) -> bool {
+    let n: usize = cfg.block_count;
+    let v_cnt: usize = cfg.max_vars;
     let mut let_count: usize = 0;
     let mut oi0: usize = 0;
     while oi0 < cfg.op_count {
@@ -3023,7 +3219,7 @@ pub fn check_mem_cfg(
         oi0 = oi0 + 1;
     }
 
-    let words: usize = (v_cnt + 63) >> 6;
+    let words: usize = (v_cnt + extra + 63) >> 6;
     let decl_cap: usize = 1 + cfg.param_count + let_count;
     let mut op_decl_len: usize = cfg.op_count;
     if op_decl_len == 0 { op_decl_len = 1; }
@@ -3047,12 +3243,12 @@ pub fn check_mem_cfg(
     }
     if need <= arena_remaining(scratch) {
         let mark: usize = scratch.offset;
-        let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, scratch, emit, let_count);
+        let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, scratch, emit, let_count, extra);
         unsafe { scratch.offset = mark; }
         return ok;
     }
     let mut spill: Arena = arena_init(need);
-    let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, &mut spill, emit, let_count);
+    let ok: bool = check_mem_cfg_in(f, cfg, fx, program, decls, m, &mut spill, emit, let_count, extra);
     arena_deinit(&mut spill);
     return ok;
 }

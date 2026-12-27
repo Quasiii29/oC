@@ -252,7 +252,7 @@ fn main() {
         </div>
         <div class="example-card" id="a3">
           <div class="example-header"><span class="example-title">A3. Calls reset what their summaries say</span></div>
-          <p>A function that resets or deinitializes an arena parameter, directly, through a callee, or through a local copy of the pointer, does so for its callers.</p>
+          <p>A function that resets or deinitializes an arena parameter, directly, through a callee, or through a local copy of the pointer, does so for its callers. If it goes on to use another parameter after that, each caller is checked: <code>finish(&amp;mut a, name)</code> is an error if <code>name</code> is in <code>a</code>, and so is passing one arena twice to a function that uses memory of the first after it resets the second.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>import &quot;std/mem.oc&quot;;
 
@@ -281,7 +281,7 @@ fn main() {
     arena_deinit(&amp;mut a);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_indirect_reset_uaf</code>, <code>probe_indirect_deinit_uaf</code>, <code>probe_arena_helper_alias_reset</code>, <code>probe_arena_alias_alloc</code>; parity <code>arena_aliases</code></p>
+          <p class="tests">Tests: <code>probe_indirect_reset_uaf</code>, <code>probe_indirect_deinit_uaf</code>, <code>probe_arena_helper_alias_reset</code>, <code>probe_arena_alias_alloc</code>, <code>probe_callee_uaf_param</code>, <code>probe_callee_uaf_deep</code>, <code>probe_callee_uaf_same_arena</code>; parity <code>arena_aliases</code>, <code>arena_callee_clean</code></p>
         </div>
         <div class="example-card" id="a4">
           <div class="example-header"><span class="example-title">A4. A view borrows; a copy into another arena does not</span></div>

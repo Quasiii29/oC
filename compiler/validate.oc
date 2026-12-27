@@ -1388,6 +1388,7 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.recasts = arena_slice<u32>(fa, n_fns);
     fx.kept = arena_slice<u32>(fa, n_fns * 64);
     fx.writes = arena_slice<u32>(fa, n_fns);
+    fx.after_reset = arena_slice<u64>(fa, n_fns * 16);
     fx.linked = arena_slice<u64>(fa, n_fns * 64);
     fx.ty_count = 1;
     fx.kept_to = arena_slice<u32>(fa, n_fns * 16);

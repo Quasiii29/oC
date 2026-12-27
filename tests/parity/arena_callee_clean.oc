@@ -1,0 +1,49 @@
+// Functions that reset an arena they are given and go on: right as long as what they use then is
+// not in that arena, whatever their other parameters are.
+import "std/mem.oc";
+import "std/str.oc";
+
+struct Job { arena: *mut Arena, name: string, id: i64 }
+struct Node { v: i64, next: *mut Node }
+
+fn upper_all(scratch: *mut Arena, words: []string) {
+    for w in words {
+        print(str_to_upper(scratch, w));
+        arena_reset(scratch);
+    }
+}
+fn show_then_clear(a: *mut Arena, s: string) { print(s); arena_reset(a); }
+fn clear_then_count(a: *mut Arena, s: string, n: i64) { arena_reset(a); print(n); }
+fn length(a: *mut Arena, s: string) -> usize { let n: usize = s.len; arena_reset(a); return n; }
+fn close(j: *mut Job) { arena_reset(j.arena); j.name = ""; j.id += 1; }
+fn sum(a: *mut Arena, nums: *[3]i64) -> i64 { arena_reset(a); return nums[0] + nums[1] + nums[2]; }
+fn touch(a: *mut Arena, n: *mut Node) { arena_reset(a); n.v = 5; }
+fn copy_out(out: *mut Arena, scratch: *mut Arena) -> string {
+    let s: string = str_concat(out, "x", "y");
+    arena_reset(scratch);
+    return str_concat(out, s, "!");
+}
+fn down(a: *mut Arena, path: string, n: i64) {
+    print(path);
+    if n > 0 { down(a, str_concat(a, path, "/d"), n - 1); }
+    arena_reset(a);
+}
+
+fn main() {
+    let mut a: Arena = arena_init(4096);
+    let mut b: Arena = arena_init(4096);
+    upper_all(&mut b, str_split(&mut a, "one,two", ","));
+    show_then_clear(&mut a, str_concat(&mut a, "A", "da"));
+    clear_then_count(&mut a, str_concat(&mut a, "A", "da"), 7);
+    print(length(&mut a, str_concat(&mut a, "A", "da")));
+    let mut j: Job = Job { arena: &mut a, name: str_concat(&mut a, "A", "da"), id: 1 };
+    close(&mut j);
+    let nums: [3]i64 = [1, 2, 3];
+    print(sum(&mut a, &nums));
+    let mut n: Node = Node { v: 1, next: arena_new<Node>(&mut a) };
+    touch(&mut a, &mut n);
+    print(copy_out(&mut a, &mut b));
+    down(&mut a, "root", 2);
+    arena_deinit(&mut a);
+    arena_deinit(&mut b);
+}
