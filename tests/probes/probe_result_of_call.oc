@@ -1,0 +1,6 @@
+// A failed call gave 0 without a word. For a variable, .value was refused already.
+enum E { NotFound }
+
+fn price(name: string) -> i64!E { return Err(E.NotFound); }
+
+fn main() { print("costs ", price("lamp").value); }

@@ -1,0 +1,7 @@
+// The type of x is known only for each copy of show.
+enum E { NotFound }
+
+fn price() -> i64!E { return Err(E.NotFound); }
+fn show<T>(x: T) { print(x.code); }
+
+fn main() { show(price()); }

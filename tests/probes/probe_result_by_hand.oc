@@ -1,0 +1,7 @@
+// This code is none of the variants of E.
+enum E { A, B }
+
+fn main() {
+    let r: i64!E = __ErrorUnion<i64, u32> { code: 99, value: 5 };
+    match r { Ok(v) => print(v), Err(e) => print(e.as(u32)), }
+}
