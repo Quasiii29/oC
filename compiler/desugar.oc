@@ -1644,8 +1644,9 @@ pub fn enum_to_u32(a: *mut Arena, ix: DeclIndex, root: *mut AstNode, t: string) 
 // Puts struct definitions in an order where each comes after the structs it holds by value: a
 // generic instance such as __Slice__i64 is appended after its first use, but both backends lay
 // a struct out, and C defines it, from the ones before it (#125). The other declarations keep
-// their places; the structs take the places structs had.
-pub fn order_structs(root: *mut AstNode, arena: *mut Arena) {
+// their places; the structs take the places structs had. False if a struct contains itself by
+// value: there is no such order, and no size it could have.
+pub fn order_structs(root: *mut AstNode, arena: *mut Arena, m: *SourceMap) -> bool {
     let mut total: usize = 0;
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -1654,7 +1655,7 @@ pub fn order_structs(root: *mut AstNode, arena: *mut Arena) {
         if d.tag == NODE_STRUCT_DECL { n = n + 1; }
         d = d.next;
     }
-    if n < 2 { return; }
+    if n == 0 { return true; }
     let all: []*mut AstNode = arena_slice<*mut AstNode>(arena, total);
     let structs: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
     let sorted: []*mut AstNode = arena_slice<*mut AstNode>(arena, n);
@@ -1676,11 +1677,13 @@ pub fn order_structs(root: *mut AstNode, arena: *mut Arena) {
         d = d.next;
     }
     let mut done: usize = 0;
+    let mut ok: bool = true;
     k = 0;
     while k < n {
-        order_struct_visit(structs, names, &by_name, state, k, sorted, &mut done);
+        order_struct_visit(structs, names, &by_name, state, k, sorted, &mut done, m, &mut ok);
         k = k + 1;
     }
+    if !ok { return false; }
     k = 0;
     i = 0;
     while i < total {
@@ -1697,11 +1700,15 @@ pub fn order_structs(root: *mut AstNode, arena: *mut Arena) {
         i = i + 1;
     }
     all[total - 1].next = (0).as(*mut AstNode);
+    return true;
 }
 
-fn order_struct_visit(structs: []*mut AstNode, names: []string, by_name: *RowIndex, state: []i8, at: usize, sorted: []*mut AstNode, done: *mut usize) {
-    if state[at] != 0 { return; } // placed, or being placed (a struct cannot hold itself by value)
+// Places struct `at` after the ones it holds. False if that leads back to a struct which is
+// still being placed; the field that does it is then reported by its struct (ok = false).
+fn order_struct_visit(structs: []*mut AstNode, names: []string, by_name: *RowIndex, state: []i8, at: usize, sorted: []*mut AstNode, done: *mut usize, m: *SourceMap, ok: *mut bool) -> bool {
+    if state[at] != 0 { return state[at] == 2; }
     state[at] = 1;
+    let mut fits: bool = true;
     let mut f: *mut AstNode = structs[at].left;
     while f != (0).as(*mut AstNode) {
         let mut t: string = f.type_name; // [N]S holds S by value too
@@ -1711,12 +1718,23 @@ fn order_struct_visit(structs: []*mut AstNode, names: []string, by_name: *RowInd
             t = el;
         }
         let held: i32 = row_index_find(by_name, names, t);
-        if held >= 0 { order_struct_visit(structs, names, by_name, state, held.as(usize), sorted, done); }
+        if held >= 0 && !order_struct_visit(structs, names, by_name, state, held.as(usize), sorted, done, m, ok) {
+            if starts_with(names[at], "__") {
+                fits = false; // the struct behind T!E: the field of that type is the place to name
+            } else {
+                print_src_loc(m, f.tok);
+                print_str_raw("error: a struct cannot contain itself, but field '");
+                print_str_raw(f.tok.slice);
+                print_str_raw("' leads back to it; use a pointer or a slice there\n");
+                *ok = false;
+            }
+        }
         f = f.next;
     }
     state[at] = 2;
     sorted[*done] = structs[at];
     *done = *done + 1;
+    return fits;
 }
 
 // Slice types: "[]u8" is string; any other "[]T" is the struct __Slice<T> { ptr, len }.
