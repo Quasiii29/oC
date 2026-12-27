@@ -206,7 +206,11 @@ fn dz_written_type(e: *mut Errs, x: *mut AstNode) -> string {
         if str_eq(x.type_name, "mut") { return str_concat(e.arena, "*mut ", of); }
         return str_concat(e.arena, "*", of);
     }
-    if x.tag == NODE_INDEX { return dz_elem_type(dz_type_of(e, x.left)); }
+    if x.tag == NODE_INDEX {
+        let bt: string = dz_type_of(e, x.left);
+        if str_eq(bt, "*string") || str_eq(bt, "*mut string") { return "string"; } // also s[i] after dz_lower_index
+        return dz_elem_type(bt);
+    }
     if x.tag == NODE_SLICE {
         let bt: string = dz_type_of(e, x.left);
         let el: string = dz_elem_type(bt);
