@@ -1,0 +1,11 @@
+// A message shows a type as it is written, not the internal name of the copy of a generic.
+enum E { A }
+struct Box<T> { a: T }
+
+fn slices(s: []*i64) -> i64 { return *s[0]; }
+fn result() -> i64!E { return Ok(1); }
+
+fn main() {
+    let b: Box<*mut i64> = Box<*mut i64> { a: (0).as(*mut i64) };
+    print(slices(b));
+}

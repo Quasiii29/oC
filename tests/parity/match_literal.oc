@@ -1,0 +1,11 @@
+// A variant and a text written in place have a type, too.
+enum Level { Low, High }
+
+fn main() {
+    match Level.High {
+        Low => print("low"),
+        High => print("high"),
+    }
+    for c in "ab" { print(c); }
+    for i, c in "xy" { print(i, " ", c); }
+}

@@ -1,0 +1,5 @@
+enum E { A }
+
+fn result() -> string!E { return Ok("a"); }
+
+fn main() { print(result()); }
