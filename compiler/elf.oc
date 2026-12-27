@@ -5594,6 +5594,7 @@ fn ng_write_pe(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer,
 
     let pe_str: string = buf_to_string(pe);
     let ok: bool = write_file(out_file_str, pe_str);
+    if !ok { print("error: cannot write '", out_file_str, "'"); }
     buf_deinit(pe);
     return ok;
 }
@@ -6489,6 +6490,7 @@ fn ng_write_elf(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuffer
     }
     let elf_str: string = buf_to_string(elf);
     let ok: bool = write_file(out_file_str, elf_str);
+    if !ok { print("error: cannot write '", out_file_str, "'"); }
     buf_deinit(elf);
     return ok;
 }
