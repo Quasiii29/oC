@@ -2,7 +2,8 @@ import "std/mem.oc";
 
 fn main() {
     let mut a: Arena = arena_init(4096);
-    let saved: *mut u8 = a.buffer;
+    let mut saved: *mut u8 = (0).as(*mut u8);
+    unsafe { saved = a.buffer; }
     arena_deinit(&mut a);
     *saved = 1;
 }
