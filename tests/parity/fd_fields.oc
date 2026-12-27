@@ -1,13 +1,20 @@
 // Descriptors whose first place is the field of a struct, or that go through functions: closed
 // once on every path.
 import "std/net.oc";
+import "std/os.oc";
 
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;
 
 struct Log { fd: i32, lines: i64 }
 
-fn open_null() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+fn open_null() -> i32 {
+    let mut name: string = "/dev/null";
+    unsafe {
+        if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { name = "NUL"; }
+        return sys_open(name.ptr, 0, 0);
+    }
+}
 fn close_fd(fd: i32) { unsafe { let _ = sys_close(fd); } }
 fn same(fd: i32) -> i32 { return fd; }
 fn larger(a: i32, b: i32) -> i32 { if a > b { return a; } return b; }
