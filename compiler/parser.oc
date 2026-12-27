@@ -48,7 +48,14 @@ pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
         return;
     }
     if tok.slice.len > 1 && is_digit(tok.slice[0]) {
-        print_exact("error: a whole number cannot start with 0 (C reads 010 as 8), and 0x and 0b need digits: '");
+        let octal: bool = is_digit(tok.slice[1]) || tok.slice[1] == 95; // 010; else 0x or 0x_
+        let mut k: usize = 2;
+        while k < tok.slice.len && (tok.slice[k] == 95 || (octal && is_digit(tok.slice[k]))) { k = k + 1; }
+        if tok.slice[0] == 48 && k == tok.slice.len {
+            print_exact("error: a whole number cannot start with 0 (C reads 010 as 8), and 0x and 0b need digits: '");
+        } else {
+            print_exact("error: this is not a number: '");
+        }
     } else {
         print_exact("error: unexpected character '");
     }

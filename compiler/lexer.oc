@@ -105,6 +105,19 @@ fn check_keyword(s: string) -> u32 {
     return TOK_IDENT;
 }
 
+// The number from `start` to here. If it runs into a letter or digit (0b12, 5x), all of that is
+// one error: read as 0b1 and 2, the 2 would be a statement of its own.
+fn lexer_number(lex: *mut Lexer, tag: u32, start: usize, line: u32, col: u32) -> Token {
+    let mut t: Token = Token { tag: tag, slice: "", line: line, col: col };
+    while lex.index < lex.source.len && is_ident_char(lex.source[lex.index]) {
+        t.tag = TOK_ERROR;
+        lex.index = lex.index + 1;
+        lex.col = lex.col + 1;
+    }
+    t.slice = lex.source[start..lex.index];
+    return t;
+}
+
 pub fn lexer_next(lex: *mut Lexer) -> Token {
     let mut skipping: bool = true;
     while skipping {
@@ -187,75 +200,23 @@ pub fn lexer_next(lex: *mut Lexer) -> Token {
         if c == 48 {
             if lex.index + 1 < lex.source.len {
                 let nc: u8 = lex.source[lex.index + 1];
-                if nc == 120 { // 'x'
+                let hex: bool = nc == 120 || nc == 88; // 0x, 0X
+                if hex || nc == 98 || nc == 66 {       // 0b, 0B
                     lex.index = lex.index + 2;
                     lex.col = lex.col + 2;
+                    let mut digits: usize = 0;
                     while lex.index < lex.source.len {
-                        let hc: u8 = lex.source[lex.index];
-                        if is_hex_digit(hc) {
-                            lex.index = lex.index + 1;
-                            lex.col = lex.col + 1;
-                        } else {
-                            break;
+                        let dc: u8 = lex.source[lex.index];
+                        if dc != 95 { // '_'
+                            if hex { if !is_hex_digit(dc) { break; } } else if dc != 48 && dc != 49 { break; }
+                            digits = digits + 1;
                         }
+                        lex.index = lex.index + 1;
+                        lex.col = lex.col + 1;
                     }
-                    let slice: string = lex.source[start_idx..lex.index];
                     let mut num_tag: u32 = TOK_INT;
-                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
-                    return Token {
-                        tag: num_tag,
-                        slice: slice,
-                        line: tok_line,
-                        col: tok_col,
-                    };
-                } else if nc == 88 { // 'X'
-                    lex.index = lex.index + 2;
-                    lex.col = lex.col + 2;
-                    while lex.index < lex.source.len {
-                        let hc: u8 = lex.source[lex.index];
-                        if is_hex_digit(hc) {
-                            lex.index = lex.index + 1;
-                            lex.col = lex.col + 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    let slice: string = lex.source[start_idx..lex.index];
-                    let mut num_tag: u32 = TOK_INT;
-                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
-                    return Token {
-                        tag: num_tag,
-                        slice: slice,
-                        line: tok_line,
-                        col: tok_col,
-                    };
-                } else if nc == 98 { // 'b'
-                    lex.index = lex.index + 2;
-                    lex.col = lex.col + 2;
-                    while lex.index < lex.source.len {
-                        let bc: u8 = lex.source[lex.index];
-                        if bc == 48 {
-                            lex.index = lex.index + 1;
-                            lex.col = lex.col + 1;
-                        } else if bc == 49 {
-                            lex.index = lex.index + 1;
-                            lex.col = lex.col + 1;
-                        } else if bc == 95 {
-                            lex.index = lex.index + 1;
-                            lex.col = lex.col + 1;
-                        } else {
-                            break;
-                        }
-                    }
-                    let slice: string = lex.source[start_idx..lex.index];
-                    let mut num_tag: u32 = TOK_INT;
-                    if slice.len == 2 { num_tag = TOK_ERROR; } // 0x: reported by the parser
-                    return Token {
-                        tag: num_tag,
-                        slice: slice,
-                        line: tok_line,
-                        col: tok_col,
-                    };
+                    if digits == 0 { num_tag = TOK_ERROR; } // 0x, 0x_: reported by the parser
+                    return lexer_number(lex, num_tag, start_idx, tok_line, tok_col);
                 }
             }
         }
@@ -310,16 +271,10 @@ pub fn lexer_next(lex: *mut Lexer) -> Token {
                 }
             }
         }
-        let slice: string = lex.source[start_idx..lex.index];
         let mut num_tag: u32 = TOK_INT;
         if is_float { num_tag = TOK_FLOAT; }
-        else if slice.len > 1 && c == 48 { num_tag = TOK_ERROR; } // 010: reported by the parser
-        return Token {
-            tag: num_tag,
-            slice: slice,
-            line: tok_line,
-            col: tok_col,
-        };
+        else if lex.index > start_idx + 1 && c == 48 { num_tag = TOK_ERROR; } // 010: reported by the parser
+        return lexer_number(lex, num_tag, start_idx, tok_line, tok_col);
     }
 
     if c == 34 {
