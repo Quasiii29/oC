@@ -2753,7 +2753,7 @@ fn ng_emit_jump_if(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuf
     if c.tag == NODE_BINARY && ng_cmp_setcc(c.tok.tag, false) != 0 {
         let lr: u8 = ng_var_reg(ng, c.left);
         let lt: string = ng_expr_type(ng, c.left);
-        if lr != 0 && (is_int_type_name(lt) || (lt.len > 0 && (lt[0] == 42 || lt[0] == 38))) {
+        if lr != 0 && (is_int_type_name(lt) || (lt.len > 0 && (lt[0] == 42 || lt[0] == 38))) && ng_signed_side(ng, c.left, c.right) == 0 {
             // A register local against a literal or another one: cmp on the register itself.
             let rr: u8 = ng_var_reg(ng, c.right);
             let mut imm_ok: bool = false;
@@ -3149,19 +3149,29 @@ fn ng_emit_binary(ng: *mut NativeGen, code: *mut CodeBuffer, data: *mut CodeBuff
         return;
     }
     let side: i32 = ng_signed_side(ng, expr.left, expr.right);
-    let setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
+    let mut setcc: u8 = ng_cmp_setcc(expr.tok.tag, is_uns);
     if setcc != 0 {
-        if mixed && ng_scalar_width(res_type) < 8 {
-            let cw: i32 = ng_scalar_width(res_type);
-            if cw == 4 {
-                buf_append_u8(code, 137); buf_append_u8(code, 192); // mov %eax, %eax
-                buf_append_u8(code, 137); buf_append_u8(code, 219); // mov %ebx, %ebx
-            } else if cw == 2 {
-                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 192); // movzwl %ax, %eax
-                buf_append_u8(code, 15); buf_append_u8(code, 183); buf_append_u8(code, 219); // movzwl %bx, %ebx
-            } else if cw == 1 {
-                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 192); // movzbl %al, %eax
-                buf_append_u8(code, 15); buf_append_u8(code, 182); buf_append_u8(code, 219); // movzbl %bl, %ebx
+        if side != 0 {
+            let mut wide: *mut AstNode = expr.right; // the unsigned operand
+            if side == 2 { wide = expr.left; }
+            if ng_scalar_width(ng_expr_type(ng, wide)) < 8 {
+                // i32 with u32: both fit an i64.
+                buf_append_u8(code, 137);
+                if side == 1 { buf_append_u8(code, 219); } else { buf_append_u8(code, 192); } // mov %ebx, %ebx / %eax, %eax
+                setcc = ng_cmp_setcc(expr.tok.tag, false);
+            } else {
+                // A negative number is less than any unsigned one: compare 0 with 1 instead.
+                buf_append_u8(code, 185); elf_append_u32(code, 0); // mov $0, %ecx
+                buf_append_u8(code, 186); elf_append_u32(code, 1); // mov $1, %edx
+                if side == 1 {
+                    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 192);                       // test %rax, %rax
+                    buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 193); // cmovs %rcx, %rax
+                    buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 218); // cmovs %rdx, %rbx
+                } else {
+                    buf_append_u8(code, 72); buf_append_u8(code, 133); buf_append_u8(code, 219);                       // test %rbx, %rbx
+                    buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 217); // cmovs %rcx, %rbx
+                    buf_append_u8(code, 72); buf_append_u8(code, 15); buf_append_u8(code, 72); buf_append_u8(code, 194); // cmovs %rdx, %rax
+                }
             }
         }
         ng_emit_alu(code, 7, imm_ok, imm_v, src_r); // cmp
