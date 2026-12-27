@@ -27,6 +27,6 @@ fn main() {
     // An array that is copied, and one that is written out.
     let two: [2]i64 = [1, 2];
     let p: Out = Out { z: say("z"), list: *told(&two), i: In { y: say("why"), x: 0 }, name: "p" };
-    let q: Out = Out { name: "q", list: [say("one"), say("a")], z: say("four") };
+    let q: Out = Out { name: "q", list: [say("one"), say("a")], z: say("four"), i: In { y: 0, x: 0 } };
     print(p.z, p.list[0], p.list[1], p.i.y, " ", q.list[0], q.list[1], q.z, q.i.x); // 1123 3140
 }

@@ -1117,6 +1117,7 @@ fn main() -> i32 {
 
         <h3>Standard Aligned Structs</h3>
         <p>
+          A struct literal gives a value to every field, in any order; a missing one is an error.
           Standard structs align fields to their natural boundary (e.g. 4-byte alignment for <code>i32</code>, 8-byte for pointers). A struct cannot contain itself, neither directly nor through an array or another struct: hold a pointer to it (<code>next: *Node</code>) or a slice. When initializing a struct literal, <strong>all padding bytes are zero-filled</strong> by the compiler to prevent uninitialized memory leakage (CWE-200 Information Exposure):
         </p>
         <p>
