@@ -87,7 +87,7 @@
 import "std/mem.oc"   // OC-MEM(3):   Arena, arena_init/alloc/reset/deinit, MutBytes, arena_bytes
 import "std/fs.oc"    // OC-FS(3):    FsError, sanitize_path, file_read_bytes, file_read_arena, file_read, file_write
 import "std/str.oc"   // OC-STR(3):   trim, find, str_split, str_lines, str_cmp, pad_left, utf8_len, StrBuf, str_to_i64
-import "std/io.oc"    // OC-IO(3):    stdin_line, stdin_all, stdin_i64, StreamError, stdin_bytes, stdout_write, stderr_write
+import "std/io.oc"    // OC-IO(3):    stdin_line, stdin_all, stdin_i64, stdin_char, StreamError, stdin_bytes, stdout_write, stderr_write
 import "std/rand.oc"  // OC-RAND(3):  RandError, fill_random, random_u64, random_range, siphash24
 import "std/net.oc"   // OC-NET(3):   NetError, tcp_listen/accept/connect, net_recv/exact/send_all, read/write_u*_be
 import "std/math.oc"  // OC-MATH(3):  min/max/clamp, gcd, pow, isqrt, bit ops, saturating and Q15 math, CRCs
@@ -734,6 +734,14 @@ fn main() {
           <div class="fn-sig">fn stdin_i64() -&gt; i64!StdinError<br>deprecated: fn read_i64() -&gt; ParsedI64 &nbsp; fn read_int() -&gt; i32</div>
           <p>
             <code>stdin_i64</code> reads one line and parses it with <code>str_to_i64</code>, ignoring spaces around the number: <code>Err(StdinError.Eof)</code> at end of input, <code>BadNumber</code> for a line that is not a number (<code>"7x"</code>), <code>TooLong</code> for a line longer than 64 bytes; the whole line is consumed in every case. <code>read_i64</code> is the deprecated version with <code>ok = false</code> for any error. <code>read_int</code> is deprecated because it cannot report failure: it returns the same number, or 0 at end of input, for a non-number, or for a value outside <code>i32</code>. The values are ordinary data: validate them before using them as a length, index or path.
+          </p>
+        </div>
+
+        <div class="fn-box">
+          <h3>stdin_char</h3>
+          <div class="fn-sig">fn stdin_char() -&gt; u8!StdinError</div>
+          <p>
+            <code>stdin_char</code> reads one line and returns its first character that is not a space, for a question with a short answer: <code>if answer == 'y'</code>. The rest of the line is skipped. A line without one gives <code>'\n'</code>, and the end of the input <code>Err(StdinError.Eof)</code>. The result is one byte: of a character such as <code>é</code>, the first of its two.
           </p>
         </div>
 
