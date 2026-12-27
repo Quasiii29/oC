@@ -4,6 +4,7 @@
   "patterns": [
     { "include": "#comment" },
     { "include": "#string" },
+    { "include": "#character" },
     { "include": "#number" },
     { "include": "#keyword" },
     { "include": "#type" },
@@ -16,6 +17,10 @@
       "begin": "\"",
       "end": "\"",
       "patterns": [{ "name": "constant.character.escape.oc", "match": "\\\\." }]
+    },
+    "character": {
+      "name": "string.quoted.single.oc",
+      "match": "'(\\\\x[0-9A-Fa-f]{2}|\\\\.|[^'\\\\])'"
     },
     "number": {
       "name": "constant.numeric.oc",

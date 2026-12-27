@@ -14,6 +14,7 @@ syn keyword ocType    i8 i16 i32 i64 u8 u16 u32 u64 usize f32 f64 bool string vo
 syn match  ocComment  "//.*$"
 syn region ocString   start=+"+ skip=+\\.+ end=+"+ contains=ocEscape
 syn match  ocEscape   contained "\\[ntr0\\\"]\|\\x[0-9a-fA-F]\{2}"
+syn match  ocChar     "'\(\\x[0-9a-fA-F]\{2}\|\\.\|[^'\\]\)'"
 syn match  ocNumber   "\<\(0[xX][0-9a-fA-F_]\+\|0[bB][01_]\+\|[0-9][0-9_]*\(\.[0-9_]\+\)\?\([eE][+-]\?[0-9_]\+\)\?\)\>"
 
 hi def link ocControl Conditional
@@ -24,6 +25,7 @@ hi def link ocType    Type
 hi def link ocComment Comment
 hi def link ocString  String
 hi def link ocEscape  SpecialChar
+hi def link ocChar    Character
 hi def link ocNumber  Number
 
 let b:current_syntax = "oc"

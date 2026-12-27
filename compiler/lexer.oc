@@ -371,6 +371,24 @@ pub fn lexer_next(lex: *mut Lexer) -> Token {
         };
     }
 
+    if c == 39 { // a character: up to the next ' of the line
+        let mut end: usize = lex.index + 1;
+        let mut char_tag: u32 = TOK_ERROR; // reported by the parser
+        while end < lex.source.len && lex.source[end] != 10 && lex.source[end] != 0 {
+            end = end + 1;
+            if lex.source[end - 1] == 39 { char_tag = TOK_CHAR; break; }
+            if lex.source[end - 1] == 92 && end < lex.source.len && lex.source[end] != 10 && lex.source[end] != 0 { end = end + 1; }
+        }
+        lex.col = lex.col + (end - lex.index).as(u32);
+        lex.index = end;
+        return Token {
+            tag: char_tag,
+            slice: lex.source[start_idx..end],
+            line: tok_line,
+            col: tok_col,
+        };
+    }
+
     if lex.index + 1 < lex.source.len {
         let next_c: u8 = lex.source[lex.index + 1];
         if c == 45 {

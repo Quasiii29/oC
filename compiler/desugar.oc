@@ -522,7 +522,7 @@ fn dz_call_writes(e: *mut Errs, x: *mut AstNode) -> bool {
 // the address of, a field or an address of one, or a struct or array literal of these.
 fn dz_stable(e: *mut Errs, x: *mut AstNode) -> bool {
     if x == (0).as(*mut AstNode) { return true; }
-    if x.tag == NODE_STRING || x.tag == NODE_BOOL || x.tag == NODE_FLOAT || is_untyped_int(x) { return true; }
+    if x.tag == NODE_STRING || x.tag == NODE_BOOL || x.tag == NODE_FLOAT || is_untyped_int(x) || x.tok.tag == TOK_CHAR { return true; }
     if x.tag == NODE_STRUCT_INIT || x.tag == NODE_ARRAY_INIT {
         let mut el: *mut AstNode = x.left;
         while el != (0).as(*mut AstNode) {
