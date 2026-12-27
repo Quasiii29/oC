@@ -61,7 +61,7 @@ pub fn clamp<T>(x: T, lo: T, hi: T) -> T {
 // |x|. For a signed integer type the most negative value has no positive counterpart, so
 // abs of it panics with "integer overflow".
 pub fn abs<T>(x: T) -> T {
-    if x < 0 { return -x; }
+    if x <= 0 { return 0 - x; } // also -0.0
     return x;
 }
 
@@ -557,7 +557,7 @@ pub fn approx_eq(a: f64, b: f64, eps: f64) -> bool {
 }
 
 pub fn fabs_f64(x: f64) -> f64 {
-    if x < 0.0 { return -x; }
+    if x <= 0.0 { return 0.0 - x; } // also -0.0
     return x;
 }
 
@@ -575,10 +575,10 @@ pub fn fmax_f64(a: f64, b: f64) -> f64 {
     return b;
 }
 
-// Magnitude of x with the sign of y. A negative zero y counts as positive.
+// Magnitude of x with the sign of y, which -0.0 has, too.
 pub fn copysign_f64(x: f64, y: f64) -> f64 {
     let mag: f64 = fabs_f64(x);
-    if y < 0.0 { return -mag; }
+    if (f64_to_bits(y) >> 63) == 1 { return -mag; }
     return mag;
 }
 
@@ -586,7 +586,9 @@ pub fn copysign_f64(x: f64, y: f64) -> f64 {
 // comparison is false for NaN, so those (and infinities) are returned unchanged.
 pub fn trunc_f64(x: f64) -> f64 {
     if fabs_f64(x) < 4503599627370496.0 {
-        return x.as(i64).as(f64);
+        let whole: i64 = x.as(i64);
+        if whole == 0 { return x * 0.0; } // a zero with the sign of x
+        return whole.as(f64);
     }
     return x;
 }
@@ -618,6 +620,7 @@ pub fn pow2_f64(n: i64) -> f64 {
     let mut b: f64 = 2.0;
     let mut k: i64 = n;
     if n < 0 {
+        if n < -1100 { return 0.0; } // the smallest f64 is 2^-1074
         b = 0.5;
         k = -n;
     }
@@ -727,50 +730,33 @@ pub fn atan_f64(x: f64) -> f64 {
     if reduced {
         r = hi - (((t * (s1 + s2)) - lo) - t);
     }
-    if x < 0.0 { return -r; }
-    return r;
+    return copysign_f64(r, x);
 }
 
 // Angle of the point (x, y), in (-pi, pi].
 pub fn atan2_f64(y: f64, x: f64) -> f64 {
     if is_nan(x) { return x; }
     if is_nan(y) { return y; }
-    let mut x_zero: bool = false;
-    if x >= 0.0 { x_zero = x <= 0.0; }
-    let mut y_zero: bool = false;
-    if y >= 0.0 { y_zero = y <= 0.0; }
+    let x_neg: bool = (f64_to_bits(x) >> 63) == 1;
     let mut r: f64 = 0.0;
     if is_inf(x) {
         if is_inf(y) {
             r = 0.7853981633974483;
-            if x < 0.0 { r = 2.356194490192345; }
-        } else if x < 0.0 {
+            if x_neg { r = 2.356194490192345; }
+        } else if x_neg {
             r = 3.141592653589793;
         }
-        if y < 0.0 { return -r; }
-        return r;
+        return copysign_f64(r, y);
     }
-    if x_zero {
-        if y_zero { return 0.0; }
-        if y < 0.0 { return -1.5707963267948966; }
-        return 1.5707963267948966;
+    if y >= 0.0 && y <= 0.0 { // on the x axis, of which -0.0 is the left side
+        if x_neg { r = 3.141592653589793; }
+        return copysign_f64(r, y);
     }
-    if y_zero {
-        if x > 0.0 { return 0.0; }
-        return 3.141592653589793;
-    }
-    if is_inf(y) {
-        if y < 0.0 { return -1.5707963267948966; }
-        return 1.5707963267948966;
-    }
+    if is_inf(y) || (x >= 0.0 && x <= 0.0) { return copysign_f64(1.5707963267948966, y); }
     let z: f64 = atan_f64(fabs_f64(y / x));
-    if x > 0.0 {
-        if y < 0.0 { return -z; }
-        return z;
-    }
+    if !x_neg { return copysign_f64(z, y); }
     // Second and third quadrant: pi is added in two pieces to keep the last bits.
-    if y < 0.0 { return (z - 1.2246467991473532e-16) - 3.141592653589793; }
-    return 3.141592653589793 - (z - 1.2246467991473532e-16);
+    return copysign_f64(3.141592653589793 - (z - 1.2246467991473532e-16), y);
 }
 
 pub fn exp_f64(x: f64) -> f64 {
@@ -869,33 +855,27 @@ fn powi_f64(x: f64, n: i64) -> f64 {
 // exp(y * log(x)), accurate to about 1e-13 relative. A negative base with a non-integer
 // exponent gives NaN; anything to the power 0 is 1.
 pub fn pow_f64(x: f64, y: f64) -> f64 {
-    let mut y_zero: bool = false;
-    if y >= 0.0 { y_zero = y <= 0.0; }
-    if y_zero { return 1.0; }
+    if y >= 0.0 && y <= 0.0 { return 1.0; }
+    if x >= 1.0 && x <= 1.0 { return 1.0; } // also if y is NaN
     if is_nan(x) { return x; }
     if is_nan(y) { return y; }
-    let ty: f64 = trunc_f64(y);
-    let mut y_int: bool = true;
-    if ty < y { y_int = false; }
-    if ty > y { y_int = false; }
-    if y_int {
-        if fabs_f64(y) <= 1024.0 { return powi_f64(x, y.as(i64)); }
-    }
-    if x < 0.0 {
-        if !y_int { return 0.0 / 0.0; }
-        let mag: f64 = exp_f64(y * log_f64(-x));
-        let half: f64 = ty * 0.5;
-        let mut odd: bool = false;
-        if trunc_f64(half) < half { odd = true; }
-        if trunc_f64(half) > half { odd = true; }
-        if odd { return -mag; }
-        return mag;
-    }
-    if x <= 0.0 { // zero base
-        if y < 0.0 { return 1.0 / 0.0; }
+    let mag: f64 = fabs_f64(x);
+    if is_inf(y) {
+        if mag >= 1.0 && mag <= 1.0 { return 1.0; }
+        if (mag > 1.0) == (y > 0.0) { return 1.0 / 0.0; }
         return 0.0;
     }
-    return exp_f64(y * log_f64(x));
+    let y_int: bool = !(trunc_f64(y) < y) && !(trunc_f64(y) > y);
+    if y_int && fabs_f64(y) <= 1024.0 { return powi_f64(x, y.as(i64)); }
+    if x < 0.0 && !y_int && !is_inf(x) { return 0.0 / 0.0; }
+    let mut r: f64 = 0.0;
+    if mag <= 0.0 { if y < 0.0 { r = 1.0 / 0.0; } }
+    else if is_inf(mag) { if y > 0.0 { r = mag; } }
+    else { r = exp_f64(y * log_f64(mag)); }
+    let half: f64 = trunc_f64(y) * 0.5;
+    let odd: bool = y_int && (trunc_f64(half) < half || trunc_f64(half) > half);
+    if odd { return copysign_f64(r, x); }
+    return r;
 }
 
 // sqrt(x^2 + y^2) without overflowing when x or y is large.

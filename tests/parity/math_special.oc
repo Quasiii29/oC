@@ -1,0 +1,39 @@
+// Zeros with a sign, infinities and NaN, as in C (IEEE 754). 1/x tells -0.0 from 0.0.
+import "std/math.oc";
+
+fn show(name: string, x: f64) {
+    if x >= 0.0 && x <= 0.0 {
+        if 1.0 / x < 0.0 { print(name, " -0"); } else { print(name, " +0"); }
+    } else {
+        print(name, " ", x);
+    }
+}
+
+fn main() {
+    let zero: f64 = 0.0;
+    let neg: f64 = -0.0;
+    let inf: f64 = 1.0 / zero;
+    let nan: f64 = inf - inf;
+    show("ceil(-0.5)", ceil_f64(-0.5));
+    show("floor(-0.0)", floor_f64(neg));
+    show("round(-0.3)", round_f64(-0.3));
+    show("trunc(0.7)", trunc_f64(0.7));
+    show("abs(-0.0)", abs(neg));
+    show("fabs(-0.0)", fabs_f64(neg));
+    show("copysign(2, -0.0)", copysign_f64(2.0, neg));
+    show("atan(-0.0)", atan_f64(neg));
+    show("atan2(-0.0, -1)", atan2_f64(neg, -1.0));
+    show("atan2(0.0, -0.0)", atan2_f64(zero, neg));
+    show("atan2(-0.0, 1)", atan2_f64(neg, 1.0));
+    show("pow(-inf, 0.5)", pow_f64(-inf, 0.5));
+    show("pow(-inf, 3)", pow_f64(-inf, 3.0));
+    show("pow(1, inf)", pow_f64(1.0, inf));
+    show("pow(1, nan)", pow_f64(1.0, nan));
+    show("pow(-1, -inf)", pow_f64(-1.0, -inf));
+    show("pow(0.5, -inf)", pow_f64(0.5, -inf));
+    show("pow(-0.0, 1025)", pow_f64(neg, 1025.0));
+    show("pow(-2, 0.5)", pow_f64(-2.0, 0.5));
+    show("pow2(min)", pow2_f64(-9223372036854775808));
+    show("pow2(-1074)", pow2_f64(-1074) * 1e300);
+    print(abs(-3), " ", abs(-2.5));
+}
