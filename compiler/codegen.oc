@@ -753,6 +753,13 @@ fn cg_chain_flat(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
     return true;
 }
 
+// Whether one operand of a comparison is signed and the other is not, as in i < s.len.
+fn cg_signs_differ(expr: *mut AstNode, out: *mut CodeBuffer) -> bool {
+    let lt: string = cg_expr_type(expr.left, out);
+    let rt: string = cg_expr_type(expr.right, out);
+    return is_int_type_name(lt) && is_int_type_name(rt) && (lt[0] == 'i') != (rt[0] == 'i');
+}
+
 fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
     if expr.tok.tag == TOK_PLUS && is_part_offset(expr.right) { // the pointer of s[lo..hi]; 0 if that is empty
         buf_append(out, "__OC_SUB_PTR(");
@@ -854,7 +861,7 @@ fn codegen_binary(expr: *mut AstNode, out: *mut CodeBuffer) {
     if is_comparison_tok(expr.tok.tag) {
         // Left operand first, as on the native backend (C leaves the order unspecified,
         // which matters when both sides can panic).
-        buf_append(out, "__OC_SEQ(");
+        if cg_signs_differ(expr, out) { buf_append(out, "__OC_CMP("); } else { buf_append(out, "__OC_SEQ("); }
         codegen_expr(expr.left, out);
         buf_append(out, ", ");
         buf_append(out, expr.tok.slice);
@@ -2355,10 +2362,12 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     // it must fit. A divisor of -1 is 0 - a (MIN / -1 overflows instead of faulting in C), and
     // MIN % -1 overflows too.
     // One operand signed, the other unsigned: C would take the negative one for a huge number.
-    // / and % compute without the signs (a negative result, any but 0, does not fit the unsigned type).
+    // A comparison knows better, and / and % compute without the signs (a negative result, any
+    // but 0, does not fit the unsigned type).
     buf_append(out, "#define __OC_NEG(x) ((__typeof__(x))-1 < 0 && (x) < 0)\n");
     buf_append(out, "#define __OC_MAG(x) (__OC_NEG(x) ? 0 - (uint64_t)(x) : (uint64_t)(x))\n");
     buf_append(out, "#define __OC_MIXED(a, b) ((__OC_RANK(a, b))-1 > 0 && ((__typeof__(a))-1 < 0 || (__typeof__(b))-1 < 0))\n");
+    buf_append(out, "#define __OC_CMP(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); __OC_NEG(_a) ? 0 op 1 : __OC_NEG(_b) ? 1 op 0 : _a op _b; })\n");
     buf_append(out, "#define __OC_DIV(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) __oc_die(\"division by zero\"); __OC_RANK(_a, _b) _r; if (__OC_MIXED(_a, _b)) { uint64_t _m = __OC_MAG(_a) / __OC_MAG(_b); if ((_m && (__OC_NEG(_a) || __OC_NEG(_b))) || __builtin_add_overflow(_m, 0, &_r)) __oc_die(\"integer overflow\"); } else if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a / _b, 0, &_r)) __oc_die(\"integer overflow\"); _r; })\n");
     buf_append(out, "#define __OC_MOD(a, b) ({ __auto_type _a = (a); __auto_type _b = (b); if (_b == 0) __oc_die(\"division by zero\"); __OC_RANK(_a, _b) _r; if (__OC_MIXED(_a, _b)) { uint64_t _m = __OC_MAG(_a) % __OC_MAG(_b); if ((_m && __OC_NEG(_a)) || __builtin_add_overflow(_m, 0, &_r)) __oc_die(\"integer overflow\"); } else if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1 ? __builtin_sub_overflow(0, _a, &_r) : __builtin_add_overflow(_a % _b, 0, &_r)) __oc_die(\"integer overflow\"); if ((__OC_RANK(_a, _b))-1 < 0 && (__typeof__(_b))-1 < 0 && _b == -1) { _r = 0; } _r; })\n");
     buf_append(out, "#define __OC_SEQ(a, op, b) ({ __auto_type _a = (a); __auto_type _b = (b); _a op _b; })\n");

@@ -15,7 +15,7 @@ fn main() {
     let b: u32 = 0;
     print(a | b);
     let c: u32 = 4294967295;
-    if a == c { print(1); } else { print(0); }
+    if a == c { print(1); } else { print(0); } // -1 is not 4294967295
     let u: u64 = 1;
     let sn: i64 = -1;
     print((u - 1) / sn); // 0; u / sn is -1 and panics

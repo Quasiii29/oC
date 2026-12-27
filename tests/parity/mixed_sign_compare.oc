@@ -1,0 +1,37 @@
+// A comparison of a signed and an unsigned integer is right for every pair of types: a negative
+// number is less than any unsigned one. C compares -1 as the largest unsigned number.
+struct S { i: i64, u: u64 }
+
+fn all(a: i64, b: usize) { print(a < b, " ", a <= b, " ", a > b, " ", a >= b, " ", a == b, " ", a != b); }
+fn turned(a: usize, b: i64) { print(a < b, " ", a <= b, " ", a > b, " ", a >= b, " ", a == b, " ", a != b); }
+fn narrow(a: i32, b: u32) { print(a < b, " ", a <= b, " ", a > b, " ", a >= b, " ", a == b, " ", a != b); }
+
+// The index is checked although i < s.len holds: i can be negative.
+fn first_from(s: string, start: i64) -> i64 {
+    let mut i: i64 = start;
+    let mut seen: i64 = 0;
+    while i < s.len && seen < 3 {
+        if i >= 0 && s[i] == 'c' { return i; }
+        i += 1;
+        seen += 1;
+    }
+    return -1;
+}
+
+fn main() {
+    all(-1, 3); all(3, 3); all(4, 3); all(-9223372036854775808, 9223372036854775808); all(-1, 18446744073709551615);
+    turned(3, -1); turned(3, 3); turned(0, -9223372036854775808); turned(18446744073709551615, 9223372036854775807);
+    narrow(-1, 4294967295); narrow(-2147483648, 2147483648); narrow(5, 5); narrow(2147483647, 2147483648);
+
+    let b: i8 = -1;
+    let w: u16 = 65535;
+    let d: u32 = 1;
+    print(b < w, " ", b < d, " ", w > b, " ", (255).as(u8) == b); // true true true false
+    let s: S = S { i: -5, u: 0 };
+    if s.i < s.u && !(s.u <= s.i) { print("fields"); }
+    let mut k: i64 = -2;
+    let mut turns: i64 = 0;
+    while k < s.u { k += 1; turns += 1; }
+    print(turns); // 2
+    print(first_from("abc", -1), " ", first_from("abc", 1)); // -1 2
+}
