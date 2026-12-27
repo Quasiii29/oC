@@ -42,6 +42,11 @@ pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
             return;
         }
     }
+    if tok.slice.len > 0 && tok.slice[0] == 39 {
+        print_exact("error: a character without its closing quote: ");
+        print(tok.slice);
+        return;
+    }
     if tok.slice.len > 1 && is_digit(tok.slice[0]) {
         print_exact("error: a whole number cannot start with 0 (C reads 010 as 8), and 0x and 0b need digits: '");
     } else {
@@ -421,6 +426,35 @@ fn parser_try_type_args(p: *mut Parser) -> string {
     return canon_type(p.arena, p.lex.source[start_off..end_off]);
 }
 
+// 'h' is (104).as(u8): the token has the text with its quotes.
+fn parse_char(p: *mut Parser, tok: Token) -> *mut AstNode {
+    let text: string = tok.slice[1..tok.slice.len - 1];
+    let mut value: u8 = 39;
+    let mut good: bool = str_eq(text, "\\'"); // strings do not have this escape
+    if !good && text.len > 0 {
+        let first: LitByte = lit_next_byte(text, 0);
+        value = first.b;
+        good = first.next == text.len && text[0] < 128 && (text[0] != 92 || first.next > 1);
+    }
+    if !good {
+        print_src_loc(p.srcmap, tok);
+        print_exact("error: ");
+        print_exact(tok.slice);
+        if text.len == 0 { print(" holds no character; a quote is '\\''"); }
+        else if text[0] == 92 { print(" is not one character (the escapes are \\n \\t \\r \\0 \\\\ \\' \\\" and \\xNN)"); }
+        else if text[0] >= 128 { print(" needs more than one byte, but a character is a u8: write it as text in double quotes"); }
+        else { print(" is more than one character: write text in double quotes"); }
+        p.has_error = true;
+    }
+    let node: *mut AstNode = ast_alloc_node(p.arena, NODE_CAST, tok);
+    node.type_name = "u8";
+    let mut number: Token = tok;
+    number.tag = TOK_INT;
+    number.slice = u64_to_str(p.arena, value.as(u64));
+    node.left = ast_alloc_node(p.arena, NODE_INT, number);
+    return node;
+}
+
 fn parse_primary(p: *mut Parser) -> *mut AstNode {
     let tok: Token = p.current;
     if tok.tag == TOK_INT {
@@ -430,6 +464,10 @@ fn parse_primary(p: *mut Parser) -> *mut AstNode {
     if tok.tag == TOK_STRING {
         parser_advance(p);
         return ast_alloc_node(p.arena, NODE_STRING, tok);
+    }
+    if tok.tag == TOK_CHAR {
+        parser_advance(p);
+        return parse_char(p, tok);
     }
     if tok.tag == TOK_FLOAT {
         parser_advance(p);

@@ -383,6 +383,44 @@ pub fn is_int_type_name(t: string) -> bool {
     return !str_eq(t, "bool");
 }
 
+// One byte of a string literal's text (the part between the quotes) starting at raw[k], with
+// escapes decoded: \n \t \r \0 \\ \" and \xNN. The validator has already rejected any other
+// escape. Both backends decode through this, so a literal means the same bytes on both.
+pub struct LitByte {
+    b: u8,
+    next: usize,
+}
+
+fn hex_digit_value(c: u8) -> u8 {
+    if c >= 48 { if c <= 57 { return c - 48; } }
+    if c >= 97 { if c <= 102 { return c - 87; } }
+    if c >= 65 { if c <= 70 { return c - 55; } }
+    return 255;
+}
+
+pub fn lit_next_byte(raw: string, k: usize) -> LitByte {
+    let c: u8 = raw[k];
+    if c != 92 { return LitByte { b: c, next: k + 1 }; }
+    if k + 1 >= raw.len { return LitByte { b: c, next: k + 1 }; }
+    let e: u8 = raw[k + 1];
+    if e == 110 { return LitByte { b: 10, next: k + 2 }; } // \n
+    if e == 116 { return LitByte { b: 9, next: k + 2 }; }  // \t
+    if e == 114 { return LitByte { b: 13, next: k + 2 }; } // \r
+    if e == 48 { return LitByte { b: 0, next: k + 2 }; }   // \0
+    if e == 92 { return LitByte { b: 92, next: k + 2 }; }  // \\
+    if e == 34 { return LitByte { b: 34, next: k + 2 }; }  // \"
+    if e == 120 {                                           // \xNN
+        if k + 3 < raw.len {
+            let hi: u8 = hex_digit_value(raw[k + 2]);
+            let lo: u8 = hex_digit_value(raw[k + 3]);
+            if hi < 16 {
+                if lo < 16 { return LitByte { b: (hi * 16) + lo, next: k + 4 }; }
+            }
+        }
+    }
+    return LitByte { b: c, next: k + 1 };
+}
+
 // The value of an integer literal ("1_000", "0xff", "0b101"); false if it exceeds u64.
 pub fn int_literal_mag(text: string, out: *mut u64) -> bool {
     let mut base: u64 = 10;

@@ -1,0 +1,51 @@
+// 'h' is the number 104 with the type u8, in every place a value can stand (#227).
+enum E { Bad }
+
+let UNDERSCORE: u8 = '_';
+let WIDE: i32 = 'w';
+
+struct Pair { a: u8, b: u8 }
+
+fn is_word(c: u8) -> bool {
+    return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == UNDERSCORE;
+}
+
+fn words(s: string) -> i64 {
+    let mut n: i64 = 0;
+    let mut inside: bool = false;
+    for c in s {
+        if is_word(c) && !inside { n = n + 1; }
+        inside = is_word(c);
+    }
+    return n;
+}
+
+fn larger<T>(a: T, b: T) -> T {
+    if a > b { return a; }
+    return b;
+}
+
+fn answer(n: i64) -> u8!E {
+    if n > 1 { return Err(E.Bad); }
+    return Ok('y');
+}
+
+fn main() {
+    print('\n' + 0, " ", '\t' + 0, " ", '\r' + 0, " ", '\0' + 0, " ", '\\' + 0, " ", '\'' + 0, " ", '\"' + 0);
+    print('\x41' + 0, " ", '\xff' + 0, " ", ' ' + 0, " ", '~' + 0, " ", '"' + 0, " ", '/' + 0);
+    let c = 'h';
+    print(c, " ", UNDERSCORE, " ", WIDE);
+    let text: [4]u8 = ['o', 'C', '\'', '"']; // it's text
+    print(text);
+    print(words("it's a_b, 'c' and \"d\""));
+    print(larger('a', 'd'), " ", larger('a', 5), " ", 'z' - 'a', " ", ~'a');
+    let a: u8 = answer(1) catch 'q';
+    print(a, " ", answer(2) catch 'q');
+    let p: Pair = Pair { a: '(', b: ')' };
+    if p.a == '(' && !(p.b != ')') { print("a pair"); }
+    let digit: i64 = "7"[0].as(i64) - '0';
+    print(digit, " ", 'a'.as(i32) + 1000);
+    for d in 'a'..'d' { write(d, " "); }
+    print("");
+    print('a' - 'b'); // panics: a u8 is never negative
+}

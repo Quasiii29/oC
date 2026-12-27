@@ -4,6 +4,7 @@ pub let TOK_IDENT: u32 = 1;
 pub let TOK_INT: u32 = 2;
 pub let TOK_STRING: u32 = 3;
 pub let TOK_FLOAT: u32 = 4;
+pub let TOK_CHAR: u32 = 5; // 'h', with its quotes
 
 // Keywords
 pub let TOK_FN: u32 = 10;

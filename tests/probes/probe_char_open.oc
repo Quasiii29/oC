@@ -1,0 +1,4 @@
+fn main() {
+    let c: u8 = 'a;
+    print(c);
+}

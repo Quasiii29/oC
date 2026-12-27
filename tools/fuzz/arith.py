@@ -29,6 +29,8 @@ def int_lit(rng, t):
     v = max(lo, min(hi, v))
     if v > 2**63 - 1:   # an untyped literal above the i64 maximum is a u64 only on its own
         return "(%d).as(u64)" % v
+    if t == "u8" and 32 <= v < 127 and rng.random() < 0.5:
+        return "'%s%s'" % ("\\" if chr(v) in "'\\" else "", chr(v))
     if v < 0:
         if v == lo:   # -128 is written (-127 - 1): 128 alone does not fit i8
             return "(-%d - 1)" % (-v - 1)
@@ -113,7 +115,8 @@ class Arith:
         k = r.randint(0, 9)
         if k <= 4:
             t = r.choice(list(INTS))
-            return "print(%s);" % self.int_expr(t, r.randint(1, 4))
+            shown = self.int_expr(t, r.randint(1, 4))
+            return "print(%s);" % (shown + " + 0" if len(shown) < 5 and shown[0] == "'" else shown) # not a character
         if k <= 6:
             t = r.choice(FLOATS)
             return "print(%s);" % self.float_expr(t, r.randint(1, 3))

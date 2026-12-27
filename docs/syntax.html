@@ -146,6 +146,26 @@ let x: i32 = 10; // Inline comments are also supported</code></pre>
           </tbody>
         </table>
 
+        <h3>Character Literals</h3>
+        <p>
+          A character in single quotes is its number with the type <code>u8</code>: <code>'h'</code> means <code>(104).as(u8)</code>, which is what an index into text gives.
+        </p>
+        <pre><code>fn is_word(c: u8) -&gt; bool {
+    return c &gt;= 'a' &amp;&amp; c &lt;= 'z' || c == '_';
+}
+
+fn main() {
+    let text: string = "a_b c";
+    let mut n: i64 = 0;
+    for c in text {
+        if is_word(c) { n = n + 1; }
+    }
+    print(n); // 4
+}</code></pre>
+        <p>
+          The escapes are those of strings, and <code>\'</code> for the quote itself. A character that needs more than one byte, such as <code>'é'</code>, is an error: write it as text. So is <code>print('h')</code>, which would show 104; <code>print("h")</code> prints the letter.
+        </p>
+
         <h3>String Literals</h3>
         <p>
           String literals are surrounded by double quotes <code>"..."</code>. At runtime, every string literal in <code>oC</code> evaluates to a 16-byte fat slice (<code>string</code>, structurally equivalent to <code>[]u8</code>) storing a 64-bit pointer (<code>ptr: *u8</code>) and a 64-bit length (<code>len: usize</code>). The lexer processes the following escape sequences:
