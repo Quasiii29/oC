@@ -233,6 +233,17 @@ fn check_bound_type(v: *mut Validator, b: *mut AstNode, at: Token) -> bool {
 fn check_expr_use(v: *mut Validator, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return true; }
 
+    if expr.tag == NODE_INT && expr.type_name.len == 0 { // no context gave it a type and checked it
+        let mut mag: u64 = 0;
+        if !int_literal_mag(expr.tok.slice, &mut mag) {
+            print_src_loc(v.srcmap, expr.tok);
+            print_str_raw("error: integer literal ");
+            print_str_raw(expr.tok.slice);
+            print_str_raw(" does not fit u64\n");
+            v.has_error = true;
+            return false;
+        }
+    }
     let mut ok: bool = false;
     if expr.tag == NODE_BINARY { // own frame: a long a + b + c ... recurses through here
         ok = check_binary_use(v, expr);
