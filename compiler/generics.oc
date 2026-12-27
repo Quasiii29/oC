@@ -276,8 +276,22 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
             }
         }
     }
-    let name: string = gx_mangled(g, t.tok.slice, args);
-    if gx_find_inst(g, name) >= 0 { return name; }
+    let joined: string = gx_join(g, args);
+    let mut name: string = gx_mangled(g, t.tok.slice, args);
+    let mut row: i32 = gx_find_inst(g, name);
+    let mut taken: bool = true;
+    while taken { // Box<PNode>, Box<*Node> and a struct Box__PNode of the program have one name
+        taken = row < 0 && find_decl(g.decls, g.root, name, 0) != (0).as(*mut AstNode);
+        if row >= 0 {
+            let i: usize = row.as(usize);
+            if str_eq(g.inst_tmpl[i], t.tok.slice) && str_eq(g.inst_args[i], joined) { return name; }
+            taken = true;
+        }
+        if taken {
+            name = str_concat(g.arena, name, "_2");
+            row = gx_find_inst(g, name);
+        }
+    }
     // The table has more rows than the source has room to write types, so only templates that use
     // each other fill it.
     if g.depth >= 64 || name.len > 65536 || g.inst_count >= g.inst_name.len {
@@ -309,7 +323,7 @@ fn gx_instantiate(g: *mut Generics, t: *mut AstNode, args: GArgs, site: Token) -
     }
     g.inst_name[g.inst_count] = name;
     g.inst_tmpl[g.inst_count] = t.tok.slice;
-    g.inst_args[g.inst_count] = gx_join(g, args);
+    g.inst_args[g.inst_count] = joined;
     g.inst_site[g.inst_count] = site;
     g.inst_depth[g.inst_count] = g.depth + 1;
     row_index_add(&mut g.inst_index, name, g.inst_count);
