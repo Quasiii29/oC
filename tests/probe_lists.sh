@@ -142,6 +142,8 @@ COMPILE_REJECT=(
   "probe_result_of_call.oc|probe_result_of_call.oc:6:43: error: the payload of an error union is read with match, try or catch, not .value"
   "probe_result_generic_field.oc|probe_result_generic_field.oc:5:28: error: the payload of an error union is read with match, try or catch, not .code"
   "probe_result_by_hand.oc|probe_result_by_hand.oc:5:20: error: names starting with __ are reserved for the compiler: '__ErrorUnion'"
+  "probe_result_other_enum.oc|probe_result_other_enum.oc:6:35: error: expected "
+  "probe_compare_enums.oc|probe_compare_enums.oc:5:29: error: '==' cannot compare values of two enums, Color and Fruit"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"

@@ -1,0 +1,5 @@
+// Both have the number 0, which made this true.
+enum Color { Red }
+enum Fruit { Apple }
+
+fn main() { print(Color.Red == Fruit.Apple); }

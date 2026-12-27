@@ -646,6 +646,16 @@ fn gx_enum_place(g: *mut Generics, v: *mut Validator, want_t: string, x: *mut As
 
 // The places in statement or expression n that hold a value: gx_enum_place for each.
 fn gx_enum_places(g: *mut Generics, v: *mut Validator, n: *mut AstNode) {
+    if n.tag == NODE_BINARY && is_comparison_tok(n.tok.tag) {
+        let l: string = gx_canon(g, validator_expr_type(v, n.left));
+        let r: string = gx_canon(g, validator_expr_type(v, n.right));
+        let enums: bool = find_decl(g.decls, g.root, l, NODE_ENUM) != (0).as(*mut AstNode) && find_decl(g.decls, g.root, r, NODE_ENUM) != (0).as(*mut AstNode);
+        if enums && !str_eq(l, r) {
+            print_src_loc(g.m, n.tok);
+            print("error: '", n.tok.slice, "' cannot compare values of two enums, ", l, " and ", r);
+            g.ok = false;
+        }
+    }
     if n.tag == NODE_LET { gx_enum_place(g, v, n.type_name, n.left); }
     if n.tag == NODE_ASSIGN { gx_enum_place(g, v, validator_expr_type(v, n.left), n.right); }
     if n.tag == NODE_RETURN { gx_enum_place(g, v, v.ret_type, n.left); }
