@@ -198,6 +198,19 @@ fn same_file(a: string, b: string) -> bool {
     return x.exists && y.exists && x.num != 0 && x.num == y.num && x.dev == y.dev;
 }
 
+// Whether `path` is one of the files that were loaded, under any name: writing to it would lose it.
+fn is_source_file(loader: *ModuleLoader, path: string) -> bool {
+    if path.len == 0 { return false; }
+    let id: FileId = file_id(path);
+    if !id.exists || id.num == 0 { return false; }
+    let mut i: usize = 0;
+    while i < loader.visited_count {
+        if loader.visited[i].num == id.num && loader.visited[i].dev == id.dev { return true; }
+        i = i + 1;
+    }
+    return false;
+}
+
 // Whether `path` is a file of the standard library: below a directory std with sys/linux.oc in it.
 // The name of the directory is not enough, a program may be in /home/me/std/app.
 fn is_std_path(arena: *mut Arena, path: string) -> bool {
@@ -1507,6 +1520,16 @@ fn main(argc: i32, argv: **u8) -> i32 {
     }
     if !is_safe_path(out_file_str, host_is_windows) {
         print("error: unsafe characters in output file path");
+        buf_deinit(&mut combined_buf);
+        remove_private_tmp_dir(&mut arena, tmp_dir);
+        arena_deinit(&mut arena);
+        return 1;
+    }
+    let mut lost: string = "";
+    if is_source_file(&loader, emit_c_str) { lost = emit_c_str; }
+    if is_source_file(&loader, out_file_str) { lost = out_file_str; }
+    if lost.len > 0 {
+        print("error: the output '", lost, "' is a source file of this program; give it another name");
         buf_deinit(&mut combined_buf);
         remove_private_tmp_dir(&mut arena, tmp_dir);
         arena_deinit(&mut arena);
