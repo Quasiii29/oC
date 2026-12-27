@@ -125,6 +125,8 @@ COMPILE_REJECT=(
   "probe_number_forms.oc|probe_number_forms.oc:4:18: error: a whole number cannot start with 0 (C reads 010 as 8), and 0x and 0b need digits: '0x_'"
   "probe_number_forms.oc|probe_number_forms.oc:5:18: error: this is not a number: '0b12'"
   "probe_number_forms.oc|probe_number_forms.oc:6:18: error: this is not a number: '5c'"
+  "probe_main_called.oc|probe_main_called.oc:2:35: error: main is the start of the program and cannot be called"
+  "probe_main_returns_bool.oc|probe_main_returns_bool.oc:2:4: error: main returns nothing or an integer, the exit status of the program"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"
