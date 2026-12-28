@@ -1,0 +1,29 @@
+// The condition of a loop says what is open, as that of an if does.
+import "std/net.oc";
+import "std/os.oc";
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+
+fn open_null() -> i32 {
+    let mut name: string = "/dev/null";
+    unsafe {
+        if sys_host_target() == OC_TARGET_WINDOWS_X86_64 { name = "NUL"; }
+        return sys_open(name.ptr, 0, 0);
+    }
+}
+
+fn main() {
+    let mut fd: i32 = -1;
+    let mut tries: i64 = 0;
+    while fd < 0 && tries < 3 {
+        fd = open_null();
+        tries += 1;
+    }
+    print(tries);
+    while fd >= 0 {
+        net_close(fd);
+        fd = -1;
+        if tries > 0 { fd = open_null(); }
+        tries -= 1;
+    }
+    print(tries);
+}

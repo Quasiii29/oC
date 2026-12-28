@@ -1,0 +1,9 @@
+// The break leaves the loop while fd is open.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+
+fn main() {
+    let mut fd: i32 = -1;
+    unsafe { fd = sys_open("/dev/null".ptr, 0, 0); }
+    while fd >= 0 { break; }
+    print("not closed");
+}
