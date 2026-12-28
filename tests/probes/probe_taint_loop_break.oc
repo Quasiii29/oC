@@ -1,0 +1,17 @@
+// The loop ends with p checked, or with a break. Only the first way makes it safe.
+extern fn sys_argv(idx: i32) -> *u8;
+extern fn system(c: *u8) -> i32;
+fn is_safe_path(p: *u8) -> bool { return p != (0).as(*u8); }
+
+fn main() {
+    unsafe {
+        let mut n: i32 = 1;
+        let mut p: *u8 = sys_argv(n);
+        while !is_safe_path(p) {
+            n += 1;
+            if n > 3 { break; }
+            p = sys_argv(n);
+        }
+        system(p);
+    }
+}

@@ -169,6 +169,8 @@ COMPILE_REJECT=(
   "probe_escape_inner_copy.oc|probe_escape_inner_copy.oc:9:14: error: borrowed pointer escapes enclosing scope"
   "probe_fd_moved_out.oc|security error: file descriptor 'log.fd' leaked at end of scope"
   "probe_fd_moved_out_loop.oc|probe_fd_moved_out_loop.oc:10:18: security error: open file descriptor 'last' overwritten without sys_close"
+  "probe_taint_loop_break.oc|probe_taint_loop_break.oc:15:9: security error: tainted external input passed to command sink 'system'"
+  "probe_fd_loop_break.oc|security error: file descriptor 'fd' leaked at end of scope"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"
