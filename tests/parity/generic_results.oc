@@ -1,0 +1,38 @@
+// try, catch and match on a call of a generic function find its type arguments, too.
+enum E { Empty, No }
+struct Box<T> { value: T, full: bool }
+
+fn first<T>(s: []T) -> T!E {
+    if s.len == 0 { return Err(E.Empty); }
+    return Ok(s[0]);
+}
+fn open<T>(b: *Box<T>) -> T!E {
+    if !b.full { return Err(E.No); }
+    return Ok(b.value);
+}
+fn larger<T>(a: T, b: T) -> T!E {
+    if a > b { return Ok(a); }
+    return Ok(b);
+}
+fn first_or<T>(s: []T, other: T) -> T { return first(s) catch other; }
+
+fn sum(s: []i64) -> i64!E {
+    let a: i64 = try first(s);
+    return Ok(a + try first(s[1..]));
+}
+
+fn main() {
+    let nums: [2]i64 = [7, 8];
+    print(first(nums[..]) catch 0);
+    print(first("abc") catch 0);
+    match first(nums[..0]) {
+        Ok(n) => print(n),
+        Err(e) => print(e == E.Empty),
+    }
+    let b: Box<string> = Box<string> { value: "in the box", full: true };
+    print(open(&b) catch "nothing");
+    let n: i32 = 9;
+    let m: i32 = larger(5, n) catch 0;
+    print(m, " ", larger(1.5, 0.5) catch 0.0);
+    print(first_or(nums[..0], 3), " ", sum(nums[..]) catch 0);
+}

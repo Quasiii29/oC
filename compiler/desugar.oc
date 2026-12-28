@@ -149,6 +149,47 @@ fn dz_enum_value(e: *mut Errs, name: string) -> *mut AstNode {
 
 // Declared type of an expression, as far as the error constructs need it: variables,
 // calls, and enum values.
+// The type arguments of a call to the generic function g without any, from the types of its arguments
+// (gx_infer reports what does not fit). "" if one is not known here.
+fn dz_infer(e: *mut Errs, g: *mut AstNode, call: *mut AstNode) -> string {
+    let mut b: GBind = GBind { n: 0, b_name: [""], b_val: [""], conflict: "" };
+    let mut literals: GBind = GBind { n: 0, b_name: [""], b_val: [""], conflict: "" };
+    let mut prm: *mut AstNode = g.right.left;
+    let mut arg: *mut AstNode = call.left;
+    while prm != (0).as(*mut AstNode) && arg != (0).as(*mut AstNode) {
+        let t: string = dz_type_of(e, arg);
+        if t.len > 0 {
+            if !gx_unify(e.arena, (0).as(*Generics), g.left, prm.type_name, t, &mut b) { return ""; }
+        } else if gx_param_index(g.left, prm.type_name) >= 0 {
+            if is_untyped_int(arg) { gx_bind(&mut literals, prm.type_name, "i64"); }
+            else if is_untyped_float(arg) { gx_bind(&mut literals, prm.type_name, "f64"); }
+        }
+        prm = prm.next;
+        arg = arg.next;
+    }
+    let mut args: string = "";
+    let mut p: *mut AstNode = g.left;
+    while p != (0).as(*mut AstNode) {
+        let mut found: string = "";
+        for i in 0..literals.n { if str_eq(literals.b_name[i], p.tok.slice) { found = literals.b_val[i]; } }
+        for i in 0..b.n { if str_eq(b.b_name[i], p.tok.slice) { found = b.b_val[i]; } }
+        if found.len == 0 { return ""; }
+        if args.len > 0 { args = str_concat(e.arena, args, ", "); }
+        args = str_concat(e.arena, args, found);
+        p = p.next;
+    }
+    return args;
+}
+
+// Reports a call to a generic function whose type arguments cannot be found from the arguments.
+fn dz_err_infer(e: *mut Errs, x: *mut AstNode) -> bool {
+    if x.tag != NODE_CALL || x.type_name.len > 0 { return false; }
+    let g: *mut AstNode = find_decl(e.decls, e.root, x.tok.slice, NODE_GENERIC);
+    if g == (0).as(*mut AstNode) || g.right.tag != NODE_FN || dz_infer(e, g, x).len > 0 { return false; }
+    dz_err(e, x.tok, "cannot infer the type arguments of '", x.tok.slice, "' here; write them: f<i64>(...)");
+    return true;
+}
+
 fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     let t: string = dz_written_type(e, x);
     if starts_with(t, "[]") && !dz_is_slice_type(t) { return "string"; } // []u8
@@ -165,8 +206,10 @@ fn dz_written_type(e: *mut Errs, x: *mut AstNode) -> string {
         if f == (0).as(*mut AstNode) { return ""; }
         let g: *mut AstNode = find_decl(e.decls, e.root, x.tok.slice, NODE_GENERIC);
         if g == (0).as(*mut AstNode) { return f.type_name; }
-        if x.type_name.len == 0 { return ""; }
-        return gx_subst_arena(e.arena, f.type_name, g.left, gx_split_arena(e.arena, x.type_name));
+        let mut args: string = x.type_name;
+        if args.len == 0 { args = dz_infer(e, g, x); }
+        if args.len == 0 { return ""; }
+        return gx_subst_arena(e.arena, f.type_name, g.left, gx_split_arena(e.arena, args));
     }
     if x.tag == NODE_FIELD_ACCESS {
         if x.left != (0).as(*mut AstNode) {
@@ -812,7 +855,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     }
     let en: *mut AstNode = dz_enum(e, st);
     if en == (0).as(*mut AstNode) {
-        dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", "");
+        if !dz_err_infer(e, s.left) { dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", ""); }
         return s;
     }
     // Enum: one `if` per arm, `_` (or the last arm, when every variant has one) as the else.
@@ -906,7 +949,7 @@ fn dz_try(e: *mut Errs, t: *mut AstNode) {
     dz_expr(e, call);
     let ut: string = dz_type_of(e, call);
     if dz_bang(ut) < 0 {
-        dz_err(e, at, "try needs an error union (T!E)", "", "");
+        if !dz_err_infer(e, call) { dz_err(e, at, "try needs an error union (T!E)", "", ""); }
         return;
     }
     if dz_bang(e.fn_ret) < 0 {
@@ -939,7 +982,7 @@ fn dz_catch(e: *mut Errs, c: *mut AstNode) {
     dz_expr(e, c.left);
     let ut: string = dz_type_of(e, c.left);
     if dz_bang(ut) < 0 {
-        dz_err(e, at, "catch needs an error union (T!E) on its left", "", "");
+        if !dz_err_infer(e, c.left) { dz_err(e, at, "catch needs an error union (T!E) on its left", "", ""); }
         return;
     }
     let ok_t: string = dz_ok_type(ut);
