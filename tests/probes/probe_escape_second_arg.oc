@@ -1,0 +1,12 @@
+// The same for a function that gives back one of its parameters, and for the elements of an array.
+fn pick(a: *i64, b: *i64, first: bool) -> *i64 { if first { return a; } return b; }
+
+fn main() {
+    let x: i64 = 5;
+    let mut p: *i64 = &x;
+    if x == 5 {
+        let y: i64 = 7;
+        p = pick(&x, &y, false);
+    }
+    print(*p);
+}

@@ -1,0 +1,39 @@
+// A reference may go through a variable of an inner block: what counts is where the local lives.
+struct Node { value: i64, next: *Node }
+struct Pair { a: *i64, b: *i64 }
+fn pick(a: *i64, b: *i64, first: bool) -> *i64 { if first { return a; } return b; }
+
+fn main() {
+    let mut data: [3]i64 = [3, 4, 5];
+    let mut rest: []i64 = data[..];
+    let mut sum: i64 = 0;
+    while rest.len > 0 {
+        let tail: []i64 = rest[1..];
+        sum += rest[0];
+        rest = tail;
+    }
+    print(sum);
+
+    let last: Node = Node { value: 2, next: (0).as(*Node) };
+    let first: Node = Node { value: 1, next: &last };
+    let mut p: *Node = &first;
+    while p != (0).as(*Node) {
+        let next: *Node = p.next;
+        print(p.value);
+        p = next;
+    }
+
+    let x: i64 = 10;
+    let y: i64 = 20;
+    let mut q: *i64 = &x;
+    let mut pair: Pair = Pair { a: &x, b: &x };
+    for i in 0..2 {
+        let inner: i64 = 7;
+        let one: *i64 = pick(&y, q, i == 1);
+        let both: Pair = Pair { a: one, b: &y };
+        q = one;
+        pair = both;
+        print(inner + *q);
+    }
+    print(*pair.a + *pair.b);
+}

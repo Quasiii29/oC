@@ -1,0 +1,12 @@
+// t may lead to the inner array, on one of two paths.
+fn main() {
+    let mut data: [2]i64 = [3, 4];
+    let mut rest: []i64 = data[..];
+    if data[0] == 3 {
+        let mut inner: [2]i64 = [5, 6];
+        let mut t: []i64 = data[..];
+        if inner[0] == 5 { t = inner[..]; }
+        rest = t;
+    }
+    print(rest[0]);
+}
