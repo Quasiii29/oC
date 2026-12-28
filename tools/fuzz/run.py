@@ -60,9 +60,15 @@ wrong: programs of tests/parity and examples with an unknown name put somewhere 
 
 refs: references to locals of nested blocks, copied through pointers, slices, structs with two of
   them, arrays and calls (tools/fuzz/refs.py), labeled by the model. Only checked, not run.
-    accepted + escape       -> hole
+    accepted + wrong        -> hole
     rejected + safe         -> false-positive (false-positive-whole-struct is known: the checker
                                looks at a struct as a whole)
+
+copies: descriptors in variables and fields, copied, closed and opened again in nested blocks
+  (tools/fuzz/copies.py), labeled by an interpreter that follows every path. Only checked, not run.
+    accepted + wrong        -> hole
+    rejected + safe         -> false-positive-some-path (known: after a branch, the checker keeps
+                               what holds on either path)
 
 kinds: every operation on every kind of value, most of them wrong (tools/fuzz/kinds.py), without
   unsafe.
@@ -104,6 +110,7 @@ import fd as fdgen # noqa: E402
 import flow        # noqa: E402
 import kinds       # noqa: E402
 import refs        # noqa: E402
+import copies      # noqa: E402
 import lifetime    # noqa: E402
 import modules     # noqa: E402
 import order       # noqa: E402
@@ -126,7 +133,7 @@ LIFETIME_WORDS = ("use-after-free", "arena", "escape", "borrow", "live long enou
 # A callee that stores through a pointer it reads from memory is assumed to keep the reference
 # anywhere (docs/checkers.html, escape checker, conservative).
 # A helper that closes its descriptor in every branch of an if does not take ownership (F3).
-KNOWN = {"false-positive-whole-struct", "false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches",
+KNOWN = {"false-positive-whole-struct", "false-positive-some-path", "false-positive-aggregate", "false-positive-nested-holder", "false-positive-close-in-branches",
          # docs/checkers.html, taint: a struct is tainted as a whole.
          "false-positive-struct-field",
          # docs/checkers.html, arenas: a pointer read from an arena's memory, judged by its type.
@@ -662,24 +669,37 @@ def kinds_verdict(src, work):
     return None, "", True
 
 
-def refs_job(args):
-    seed, = args
-    src, lab, whole = refs.generate(seed)
+def check_only(mode, src, seed, wrong, wanted, known):
+    """A program whose model says whether it is wrong. wanted: in every message that it may get;
+    known: the category if the checker may refuse it although it is right."""
     with tempfile.TemporaryDirectory() as work:
-        path = os.path.join(work, "refs.oc")
+        path = os.path.join(work, mode + ".oc")
         with open(path, "w") as f:
             f.write(src)
         p = subprocess.run([OCC, "check", path], capture_output=True, text=True, cwd=ROOT, timeout=60)
     msg = p.stdout + p.stderr
     cat = None
     if p.returncode == 0:
-        cat = "hole" if lab == refs.ESCAPE else None
-    elif "escapes enclosing scope" not in msg:
+        cat = "hole" if wrong else None
+    elif p.returncode != 1 or "panic: " in msg:
+        cat = "crash"
+    elif wanted not in msg:
         cat = "gen-error"
-    elif lab == refs.SAFE:
-        cat = "false-positive-whole-struct" if whole else "false-positive"
-    return {"mode": "refs", "seed": seed, "label": lab, "accepted": p.returncode == 0, "category": cat,
+    elif not wrong:
+        cat = known
+    return {"mode": mode, "seed": seed, "label": "wrong" if wrong else "safe", "accepted": p.returncode == 0, "category": cat,
             "details": first_error(msg), "src": src}
+
+
+def refs_job(args):
+    src, lab, whole = refs.generate(*args)
+    return check_only("refs", src, args[0], lab == refs.ESCAPE, "escapes enclosing scope",
+                      "false-positive-whole-struct" if whole else "false-positive")
+
+
+def copies_job(args):
+    src, lab = copies.generate(*args)
+    return check_only("copies", src, args[0], lab == copies.WRONG, "file descriptor", "false-positive-some-path")
 
 
 def kinds_job(args):
@@ -758,7 +778,7 @@ def modules_minimize(files, category):
 # ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stored": stored_job, "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job, "refs": refs_job}
+         "stored": stored_job, "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job, "refs": refs_job, "copies": copies_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -830,7 +850,7 @@ def main():
                     src = stack.render(fns, depth)   # small already: one chain
                 elif mode == "wrong":
                     src = wrong.generate(r["seed"])
-                elif mode in ("kinds", "refs"):
+                elif mode in ("kinds", "refs", "copies"):
                     src = r["src"]                   # small already
                 elif mode == "modules":
                     src = modules_minimize(modules.generate(r["seed"]), cat)

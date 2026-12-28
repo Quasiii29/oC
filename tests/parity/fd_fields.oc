@@ -131,4 +131,23 @@ fn main() {
     start_log(&mut t);
     close_fd(t.fd);
     print(o.lines + t.lines);
+
+    // A copy keeps the descriptor when the variable gets another one.
+    let mut now: i32 = open_null();
+    let before: i32 = now;
+    now = open_null();
+    close_fd(before);
+    close_fd(now);
+    let mut last: i32 = open_null();
+    for i in 0..3 {
+        let next: i32 = open_null();
+        close_fd(last);
+        last = next;
+    }
+    let other: i32 = open_null();
+    let mut used: i32 = last;
+    if o.lines > 9 { used = other; }
+    print(used >= 0);
+    close_fd(last);
+    close_fd(other);
 }
