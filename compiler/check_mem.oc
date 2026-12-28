@@ -29,6 +29,7 @@ struct MemDecl {
 struct MemWork {
     deinit: []u64,       // W words: deinitialized arena slots
     pts_stack: []u64,    // W words: points_to_stack_local
+    ends: []u16,         // V entries: for those, the depth of the block where the first of these locals ends
     deref_stack: []u64,  // W words: deref_stack
     inv_arena: []i32,    // V entries: 0 = valid, >0 = decl_id of reset arena
     inv_var: []i32,      // V entries: 0 = valid, >0 = decl_id of mutated var
@@ -553,6 +554,7 @@ fn mem_returns_no_ref(called: string) -> bool {
     return str_eq(fn_name, "__lin_recvfrom") || str_eq(fn_name, "win_call5") || str_eq(fn_name, "win_call5_i32") || str_eq(fn_name, "sys_rmdir") || str_eq(fn_name, "system");
 }
 
+extern fn mem_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> StackRef;
 extern fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32;
 extern fn mem_pointee_depth(ctx: *MemCtx, st: *MemWork, ptr: *mut AstNode) -> i64;
 extern fn mem_place_holds_stack(ctx: *MemCtx, st: *MemWork, e: *mut AstNode) -> bool;
@@ -728,52 +730,71 @@ fn mem_is_stack_address(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> bool {
     return mem_slot_local(ctx, st, i);
 }
 
+// The variable through which the value of expr refers to a local of this function, and where that local
+// ends: of several, the one that ends first. (slot -1: it refers to none.)
+struct StackRef { slot: i32, end: u16 }
+
+fn mem_first_to_end(a: StackRef, b: StackRef) -> StackRef {
+    if a.slot < 0 || (b.slot >= 0 && b.end > a.end) { return b; }
+    return a;
+}
+
+fn mem_ref_to(ctx: *MemCtx, st: *MemWork, slot: i32) -> StackRef {
+    return StackRef { slot: slot, end: mem_slot_depth(ctx, st, slot.as(usize)) };
+}
+
 fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32 {
-    if expr == (0).as(*mut AstNode) { return -1; }
+    return mem_ref(ctx, st, expr).slot;
+}
+
+fn mem_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> StackRef {
+    let none: StackRef = StackRef { slot: -1, end: 0 };
+    if expr == (0).as(*mut AstNode) { return none; }
     let bytes: bool = expr.tag == NODE_SLICE && starts_with(mem_expr_type(ctx, st, expr.left), "["); // of an array: an address in it
     if expr.tag == NODE_SLICE && !bytes {
         let arr: i32 = mem_local_array_slice_slot(ctx, st, expr);
-        if arr >= 0 { return arr; }
-        return mem_contains_stack_ref(ctx, st, expr.left);
+        if arr >= 0 { return mem_ref_to(ctx, st, arr); }
+        return mem_ref(ctx, st, expr.left);
     }
     if expr.tag == NODE_ADDRESS_OF || bytes {
         let pl: MemPlace = mem_analyze_place(ctx, st, expr.left);
-        if pl.via_ptr != (0).as(*mut AstNode) { return mem_contains_stack_ref(ctx, st, pl.via_ptr); } // &p.f points where p does
+        if pl.via_ptr != (0).as(*mut AstNode) { return mem_ref(ctx, st, pl.via_ptr); } // &p.f points where p does
         let id: i32 = mem_ident_slot(expr.left);
-        if id >= 0 && id.as(usize) < ctx.v_cnt { return id; }
-        return -1;
+        if id >= 0 && id.as(usize) < ctx.v_cnt { return mem_ref_to(ctx, st, id); }
+        return none;
     }
     if expr.tag == NODE_IDENT {
-        if expr.var_id == 0 { return -1; }
+        if expr.var_id == 0 { return none; }
         let i: usize = expr.var_id.as(usize) - 1;
         if i < ctx.v_cnt && mem_bit_get(st.pts_stack, 0, i, ctx.words) {
-            return i.as(i32);
+            return StackRef { slot: i.as(i32), end: st.ends[i] };
         }
-        return -1;
+        return none;
     }
-    if expr.tag == NODE_CAST { return mem_contains_stack_ref(ctx, st, expr.left); }
+    if expr.tag == NODE_CAST { return mem_ref(ctx, st, expr.left); }
     if expr.tag == NODE_STRUCT_INIT {
+        let mut first: StackRef = none;
         let mut f: *mut AstNode = expr.left;
         while f != (0).as(*mut AstNode) {
-            let s: i32 = mem_contains_stack_ref(ctx, st, f.left);
-            if s >= 0 { return s; }
+            first = mem_first_to_end(first, mem_ref(ctx, st, f.left));
             f = f.next;
         }
-        return -1;
+        return first;
     }
     if expr.tag == NODE_ARRAY_INIT {
+        let mut first: StackRef = none;
         let mut el: *mut AstNode = expr.left;
         while el != (0).as(*mut AstNode) {
-            let s: i32 = mem_contains_stack_ref(ctx, st, el);
-            if s >= 0 { return s; }
+            first = mem_first_to_end(first, mem_ref(ctx, st, el));
             el = el.next;
         }
-        return -1;
+        return first;
     }
     if expr.tag == NODE_CALL {
         let fn_name: string = expr.tok.slice;
         let has_def: bool = fx_lookup(ctx.fx, fn_name) >= 0; // its summary says what it returns
-        if !has_def && mem_returns_no_ref(fn_name) { return -1; }
+        if !has_def && mem_returns_no_ref(fn_name) { return none; }
+        let mut first: StackRef = none;
         let mut a: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while a != (0).as(*mut AstNode) {
@@ -784,41 +805,39 @@ fn mem_contains_stack_ref(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode) -> i32
                     if mem_is_stack_address(ctx, st, a) { can_ret = fx_param_views_addr(ctx.fx, fn_name, ai); }
                 }
                 if can_ret {
-                    let s: i32 = mem_contains_stack_ref(ctx, st, a);
-                    if s >= 0 && (!has_def || mem_call_kinds(ctx, st, expr, a, ai) != 0) { return s; }
+                    let s: StackRef = mem_ref(ctx, st, a);
+                    if s.slot >= 0 && (!has_def || mem_call_kinds(ctx, st, expr, a, ai) != 0) { first = mem_first_to_end(first, s); }
                 }
             }
             a = a.next;
             ai = ai + 1;
         }
-        return -1;
+        return first;
     }
     if expr.tag == NODE_FIELD_ACCESS || expr.tag == NODE_INDEX || expr.tag == NODE_DEREF {
         let t: string = mem_expr_type(ctx, st, expr);
         if is_scalar_value_type(t) || is_float_type_name(t) {
             // a number next to the reference, unless an address was stored as one
             let r: i32 = mem_root_slot(expr);
-            if r < 0 || r.as(usize) >= ctx.v_cnt || (st.srk[r.as(usize)] & 8) == 0 { return -1; }
+            if r < 0 || r.as(usize) >= ctx.v_cnt || (st.srk[r.as(usize)] & 8) == 0 { return none; }
         } else if st.points.on && t.len > 0 {
             // a value of another type than the references held there: q.p.s, a string, where q.p is &h
             let r: *mut AstNode = mem_root_node(expr);
-            if r != (0).as(*mut AstNode) && !mem_type_holds(ctx, t, mem_held_kinds(ctx, st, r) | mem_expr_srk(ctx, st, r)) { return -1; }
+            if r != (0).as(*mut AstNode) && !mem_type_holds(ctx, t, mem_held_kinds(ctx, st, r) | mem_expr_srk(ctx, st, r)) { return none; }
         }
         if mem_place_goes_through(ctx, st, expr) {
-            if !mem_pointee_holds_stack(ctx, st, expr.left) { return -1; }
+            if !mem_pointee_holds_stack(ctx, st, expr.left) { return none; }
         }
-        return mem_contains_stack_ref(ctx, st, expr.left);
+        return mem_ref(ctx, st, expr.left);
     }
     if expr.tag == NODE_BINARY {
         if expr.tok.tag == TOK_EQEQ || expr.tok.tag == TOK_NEQ || expr.tok.tag == TOK_LT || expr.tok.tag == TOK_LTE || expr.tok.tag == TOK_GT || expr.tok.tag == TOK_GTE {
-            return -1;
+            return none;
         }
-        let s1: i32 = mem_contains_stack_ref(ctx, st, expr.left);
-        if s1 >= 0 { return s1; }
-        return mem_contains_stack_ref(ctx, st, expr.right);
+        return mem_first_to_end(mem_ref(ctx, st, expr.left), mem_ref(ctx, st, expr.right));
     }
-    if expr.tag == NODE_UNARY { return mem_contains_stack_ref(ctx, st, expr.left); }
-    return -1;
+    if expr.tag == NODE_UNARY { return mem_ref(ctx, st, expr.left); }
+    return none;
 }
 
 // What a stack reference of pointer type t is: 1 into bytes (a string view), 2 to an Arena, 16 and up
@@ -1076,13 +1095,19 @@ fn mem_expr_mmd(ctx: *MemCtx, st: *MemWork, expr: *mut AstNode, top_arg: bool) -
     return 0;
 }
 
-fn mem_set_holds_stack(ctx: *MemCtx, st: *mut MemWork, set: *[8]u64, kinds: u16) {
+// Variable i holds, or may also hold, a reference of these kinds to a local that ends with a block of depth end.
+fn mem_add_ref(ctx: *MemCtx, st: *mut MemWork, i: usize, kinds: u16, end: u16) {
+    if !mem_bit_get(st.pts_stack, 0, i, ctx.words) || end > st.ends[i] { st.ends[i] = end; }
+    mem_bit_set(st.pts_stack, 0, i, ctx.words);
+    st.srk[i] = st.srk[i] | kinds;
+}
+
+fn mem_set_holds_stack(ctx: *MemCtx, st: *mut MemWork, set: *[8]u64, kinds: u16, end: u16) {
     let mut i: usize = 0;
     while i < ctx.v_cnt {
         if set[i >> 6] == 0 { i = (i | 63) + 1; continue; }
         if pt_has(set, i) && mem_slot_local(ctx, st, i) && !str_eq(mem_slot_type(ctx, st, i), "Arena") {
-            mem_bit_set(st.pts_stack, 0, i, ctx.words);
-            st.srk[i] = st.srk[i] | kinds;
+            mem_add_ref(ctx, st, i, kinds, end);
         }
         i = i + 1;
     }
@@ -1111,7 +1136,7 @@ fn mem_check_arenas_outlive(ctx: *mut MemCtx, st: *MemWork, set: *[8]u64, mem: s
         while pt_has(arenas, a) && mem_slot_local(ctx, st, a) && t < ctx.v_cnt {
             if set[t >> 6] == 0 { t = (t | 63) + 1; continue; }
             let tt: string = mem_slot_type(ctx, st, t);
-            if pt_has(set, t) && mem_ends_after(ctx, st, t, a) && !str_eq(tt, "Arena") && fx_is_part(ctx.fx, tt, mem, !mem_slot_local(ctx, st, t)) {
+            if pt_has(set, t) && mem_ends_after(ctx, st, t, mem_slot_depth(ctx, st, a)) && !str_eq(tt, "Arena") && fx_is_part(ctx.fx, tt, mem, !mem_slot_local(ctx, st, t)) {
                 if ctx.emit {
                     print_src_loc(ctx.srcmap, at.tok);
                     print_err_cross_arena(mem_slot_name(ctx, st, a), mem_slot_name(ctx, st, t));
@@ -1178,7 +1203,7 @@ fn mem_check_arenas_stay(ctx: *mut MemCtx, st: *MemWork, set: *[8]u64, into: *[8
         let mut t: usize = 0;
         while pt_has(arenas, a) && mem_slot_local(ctx, st, a) && t < ctx.v_cnt {
             let to_param: bool = pt_has(set, t) && t < ctx.params && mem_takes_pointers(ctx, mem_slot_type(ctx, st, t));
-            if to_param || (pt_has(into, t) && mem_ends_after(ctx, st, t, a)) {
+            if to_param || (pt_has(into, t) && mem_ends_after(ctx, st, t, mem_slot_depth(ctx, st, a))) {
                 if ctx.emit {
                     print_src_loc(ctx.srcmap, at.tok);
                     print_err_cross_arena(mem_slot_name(ctx, st, a), mem_slot_name(ctx, st, t));
@@ -1393,17 +1418,18 @@ fn mem_check_stored(ctx: *mut MemCtx, st: *MemWork, src: *mut AstNode, itself: b
     return mem_check_arenas_stay(ctx, st, set, into, &own, at);
 }
 
-// Whether variable t (for a pointer parameter: what it points to) lives longer than local variable x.
-fn mem_ends_after(ctx: *MemCtx, st: *MemWork, t: usize, x: usize) -> bool {
-    return !mem_slot_local(ctx, st, t) || mem_slot_depth(ctx, st, t) < mem_slot_depth(ctx, st, x);
+// Whether variable t (for a pointer parameter: what it points to) lives longer than a local that ends
+// with a block of depth end.
+fn mem_ends_after(ctx: *MemCtx, st: *MemWork, t: usize, end: u16) -> bool {
+    return !mem_slot_local(ctx, st, t) || mem_slot_depth(ctx, st, t) < end;
 }
 
-// Whether one of the variables in set that a `mem` ("": not known) is in, or part of, lives longer than x.
-fn mem_any_ends_after(ctx: *MemCtx, st: *MemWork, set: *[8]u64, mem: string, x: usize) -> bool {
+// Whether one of the variables in set that a `mem` ("": not known) is in, or part of, lives longer than that.
+fn mem_any_ends_after(ctx: *MemCtx, st: *MemWork, set: *[8]u64, mem: string, end: u16) -> bool {
     let mut t: usize = 0;
     while t < ctx.v_cnt {
         if set[t >> 6] == 0 { t = (t | 63) + 1; continue; }
-        if pt_has(set, t) && mem_ends_after(ctx, st, t, x) && fx_is_part(ctx.fx, mem_slot_type(ctx, st, t), mem, !mem_slot_local(ctx, st, t)) { return true; }
+        if pt_has(set, t) && mem_ends_after(ctx, st, t, end) && fx_is_part(ctx.fx, mem_slot_type(ctx, st, t), mem, !mem_slot_local(ctx, st, t)) { return true; }
         t = t + 1;
     }
     return false;
@@ -1450,32 +1476,30 @@ fn mem_held_kinds(ctx: *MemCtx, st: *MemWork, arg: *mut AstNode) -> u16 {
     return kinds;
 }
 
-extern fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNode, kinds: u16);
+extern fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNode, kinds: u16, end: u16);
 
-fn mem_mark_place_holds_stack(ctx: *MemCtx, st: *mut MemWork, e: *mut AstNode, kinds: u16) {
+fn mem_mark_place_holds_stack(ctx: *MemCtx, st: *mut MemWork, e: *mut AstNode, kinds: u16, end: u16) {
     let mut rk: u16 = kinds;
     if rk == 0 { rk = 7; }
     let mut to: [8]u64 = [0];
     pt_storage(&st.points, e, &mut to);
-    mem_set_holds_stack(ctx, st, &to, rk);
+    mem_set_holds_stack(ctx, st, &to, rk, end);
     let pl: MemPlace = mem_analyze_place(ctx, st, e);
     if pl.via_ptr == (0).as(*mut AstNode) {
         if pl.root_slot >= 0 && pl.root_slot.as(usize) < ctx.v_cnt {
-            let u: usize = pl.root_slot.as(usize);
-            mem_bit_set(st.pts_stack, 0, u, ctx.words);
-            st.srk[u] = st.srk[u] | rk;
+            mem_add_ref(ctx, st, pl.root_slot.as(usize), rk, end);
         }
         return;
     }
-    mem_mark_pointee_holds_stack(ctx, st, pl.via_ptr, rk);
+    mem_mark_pointee_holds_stack(ctx, st, pl.via_ptr, rk, end);
 }
 
 // The memory that pointer or slice `ptr` points to holds a stack reference of these kinds now.
-fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNode, kinds: u16) {
+fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNode, kinds: u16, end: u16) {
     let rk: u16 = kinds;
     let mut to: [8]u64 = [0];
     pt_of(&st.points, ptr, &mut to);
-    mem_set_holds_stack(ctx, st, &to, rk);
+    mem_set_holds_stack(ctx, st, &to, rk, end);
     let mut p: *mut AstNode = fx_slice_base(ptr);
     while p != (0).as(*mut AstNode) && p.tag == NODE_CAST { p = p.left; }
     if p != (0).as(*mut AstNode) && p.tag == NODE_FIELD_ACCESS && str_eq(p.tok.slice, "ptr") { p = p.left; }
@@ -1491,8 +1515,7 @@ fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNod
                 let mut bi: usize = w << 6;
                 while bits != 0 {
                     if (bits & 1) != 0 && bi < ctx.v_cnt {
-                        mem_bit_set(st.pts_stack, 0, bi, ctx.words);
-                        st.srk[bi] = st.srk[bi] | rk;
+                        mem_add_ref(ctx, st, bi, rk, end);
                     }
                     bits = bits >> 1;
                     bi = bi + 1;
@@ -1501,7 +1524,7 @@ fn mem_mark_pointee_holds_stack(ctx: *MemCtx, st: *mut MemWork, ptr: *mut AstNod
             }
         }
     } else if p.tag == NODE_ADDRESS_OF {
-        mem_mark_place_holds_stack(ctx, st, p.left, rk);
+        mem_mark_place_holds_stack(ctx, st, p.left, rk, end);
     }
 }
 
@@ -1922,7 +1945,8 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             let mut b: [8]u64 = [0];
             mem_expr_arena_borrow(ctx, st, kept, &mut b);
             let kinds: u16 = mem_held_kinds(ctx, st, kept);
-            let held: bool = mem_contains_stack_ref(ctx, st, kept) >= 0 && !mem_is_stack_address(ctx, st, kept) && mem_kept_holds(ctx, key, kinds);
+            let ref: StackRef = mem_ref(ctx, st, kept);
+            let held: bool = ref.slot >= 0 && !mem_is_stack_address(ctx, st, kept) && mem_kept_holds(ctx, key, kinds);
             let mut to: [8]u64 = [0];
             let mut far: [8]u64 = [0];
             let mut into: [8]u64 = [0];
@@ -1940,7 +1964,7 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
             }
             if !mem_check_stored(ctx, st, kept, ((ctx.fx.esc_addr[slot.as(usize)] >> ki.as(u32)) & 1) != 0, key, &far, &into, expr) { return false; }
             mem_set_holds_arenas(ctx, st, &to, &b);
-            if held { mem_set_holds_stack(ctx, st, &to, kinds); }
+            if held { mem_set_holds_stack(ctx, st, &to, kinds, ref.end); }
         }
         kept = kept.next;
         ki = ki + 1;
@@ -1967,10 +1991,11 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                 loose_hit = mem_kept_holds(ctx, fs * 16 + ei.as(usize), rk);
             }
             if hit || loose_hit {
-                let origin: i32 = mem_contains_stack_ref(ctx, st, ea);
+                let ref: StackRef = mem_ref(ctx, st, ea);
+                let origin: i32 = ref.slot;
                 if origin >= 0 && origin.as(usize) < ctx.v_cnt {
                     let mut may_outlive: bool = true;
-                    if !hit && call_min_d >= mem_slot_depth(ctx, st, origin.as(usize)).as(i16) {
+                    if !hit && call_min_d >= ref.end.as(i16) {
                         may_outlive = false;
                     }
                     if may_outlive {
@@ -2025,12 +2050,13 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
                 let mut si: u32 = 0;
                 while src != (0).as(*mut AstNode) {
                     if src != tgt_arg && (!call_has_def || mem_call_stores(ctx, st, fn_name, ti, src, si) != 0) {
-                        let origin_s: i32 = mem_contains_stack_ref(ctx, st, src);
+                        let ref: StackRef = mem_ref(ctx, st, src);
+                        let origin_s: i32 = ref.slot;
                         let mut escapes: bool = false;
                         let mut origin_name: string = "";
                         if origin_s >= 0 && origin_s.as(usize) < ctx.v_cnt {
                             origin_name = mem_slot_name(ctx, st, origin_s.as(usize));
-                            escapes = tgt_depth == -1 || mem_slot_depth(ctx, st, origin_s.as(usize)).as(i64) > tgt_depth || mem_any_ends_after(ctx, st, &to, strip_ptr_type(mem_expr_type(ctx, st, tgt_arg)), origin_s.as(usize));
+                            escapes = tgt_depth == -1 || ref.end.as(i64) > tgt_depth || mem_any_ends_after(ctx, st, &to, strip_ptr_type(mem_expr_type(ctx, st, tgt_arg)), ref.end);
                         } else if is_mut_ref && tgt_slot >= 0 && tgt_slot.as(usize) < ctx.v_cnt {
                             let mut s_slot: i32 = mem_ident_slot(src);
                             if src.tag == NODE_ADDRESS_OF { s_slot = mem_ident_slot(src.left); }
@@ -2081,9 +2107,10 @@ fn mem_check_call(ctx: *mut MemCtx, st: *mut MemWork, expr: *mut AstNode) -> boo
         let mut src: *mut AstNode = expr.left;
         let mut si: u32 = 0;
         while outs != 0 && src != (0).as(*mut AstNode) {
-            if src != tgt_arg && mem_contains_stack_ref(ctx, st, src) >= 0 {
+            let ref: StackRef = mem_ref(ctx, st, src);
+            if src != tgt_arg && ref.slot >= 0 {
                 let kinds: u16 = mem_call_stores(ctx, st, fn_name, ti, src, si);
-                if kinds != 0 { mem_mark_pointee_holds_stack(ctx, st, tgt_arg, kinds); }
+                if kinds != 0 { mem_mark_pointee_holds_stack(ctx, st, tgt_arg, kinds, ref.end); }
             }
             src = src.next;
             si = si + 1;
@@ -2231,6 +2258,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             st.mmd[s] = MEM_NO_MUT_DEPTH;
             mem_bit_clr(st.deinit, 0, s, ctx.words);
             mem_bit_clr(st.pts_stack, 0, s, ctx.words);
+            st.ends[s] = 0;
             mem_bit_clr(st.deref_stack, 0, s, ctx.words);
             mem_row_clear(st.arenas, s, ctx.words);
             mem_row_clear(st.vars, s, ctx.words);
@@ -2339,6 +2367,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             mem_expr_arena_borrow(ctx, st, n.left, &mut new_arenas);
 
             let mut pts: bool = false;
+            let init_ref: StackRef = mem_ref(ctx, st, n.left);
             let src_addr: i32 = mem_addr_in_slot(ctx, st, n.left);
             if src_addr >= 0 && src_addr.as(usize) < ctx.v_cnt {
                 pts = true;
@@ -2347,7 +2376,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                     let id_u: usize = n.left.var_id.as(usize) - 1;
                     if id_u < ctx.v_cnt && mem_bit_get(st.pts_stack, 0, id_u, ctx.words) { pts = true; }
                 }
-            } else if mem_contains_stack_ref(ctx, st, n.left) >= 0 {
+            } else if init_ref.slot >= 0 {
                 if !is_scalar_value_type(inferred_type) { pts = true; }
             }
 
@@ -2399,7 +2428,9 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             mem_row_copy_arr(st.arenas, slot, &new_arenas, ctx.words);
             mem_row_copy_arr(st.vars, slot, &new_vars, ctx.words);
             mem_row_copy_arr(st.arena_ref, slot, &new_aref, ctx.words);
-            if pts { mem_bit_set(st.pts_stack, 0, slot, ctx.words); } else { mem_bit_clr(st.pts_stack, 0, slot, ctx.words); }
+            let mut new_end: u16 = 0;
+            if pts { mem_bit_set(st.pts_stack, 0, slot, ctx.words); new_end = init_ref.end; } else { mem_bit_clr(st.pts_stack, 0, slot, ctx.words); }
+            st.ends[slot] = new_end;
             if let_deref { mem_bit_set(st.deref_stack, 0, slot, ctx.words); } else { mem_bit_clr(st.deref_stack, 0, slot, ctx.words); }
             st.srk[slot] = new_srk;
             st.mmd[slot] = new_mmd;
@@ -2447,12 +2478,12 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             if !is_direct {
                 let rt: string = mem_expr_type(ctx, st, n.right);
                 if !is_scalar_value_type(rt) && !is_float_type_name(rt) {
-                    let held: i32 = mem_contains_stack_ref(ctx, st, n.right);
-                    if held >= 0 && held.as(usize) < ctx.v_cnt {
+                    let ref: StackRef = mem_ref(ctx, st, n.right);
+                    if ref.slot >= 0 {
                         let pd: i64 = mem_place_mem_depth(ctx, st, n.left);
                         let mut to: [8]u64 = [0]; // all that the pointer may point to
                         pt_storage(&st.points, n.left, &mut to);
-                        if ctx.check && (pd == -1 || mem_slot_depth(ctx, st, held.as(usize)).as(i64) > pd || mem_any_ends_after(ctx, st, &to, mem_expr_type(ctx, st, n.left), held.as(usize))) {
+                        if ctx.check && (pd == -1 || ref.end.as(i64) > pd || mem_any_ends_after(ctx, st, &to, mem_expr_type(ctx, st, n.left), ref.end)) {
                             if ctx.emit {
                                 print_src_loc(ctx.srcmap, n.tok);
                                 print("error: borrowed pointer escapes enclosing scope");
@@ -2460,7 +2491,7 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                             ctx.has_error = true;
                             return false;
                         }
-                        mem_mark_place_holds_stack(ctx, st, n.left, mem_expr_srk(ctx, st, n.right));
+                        mem_mark_place_holds_stack(ctx, st, n.left, mem_expr_srk(ctx, st, n.right), ref.end);
                     }
                 }
             }
@@ -2509,15 +2540,9 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
             }
 
             // Snapshot RHS properties BEFORE overwriting lhs slot (handles self-assign cleanly).
-            let mut val_was_pts: bool = false;
-            let mut val_old_srk: u16 = 0;
-            if val_s >= 0 && val_s.as(usize) < ctx.v_cnt {
-                val_was_pts = mem_bit_get(st.pts_stack, 0, val_s.as(usize), ctx.words);
-                val_old_srk = st.srk[val_s.as(usize)];
-            }
             let rhs_srk: u16 = mem_expr_srk(ctx, st, n.right);
-            let rhs_stack_src: i32 = mem_contains_stack_ref(ctx, st, n.right);
-            let rhs_deref: bool = n.right != (0).as(*mut AstNode) && mem_pointee_holds_stack(ctx, st, n.right) && rhs_stack_src >= 0;
+            let rhs_ref: StackRef = mem_ref(ctx, st, n.right);
+            let rhs_deref: bool = n.right != (0).as(*mut AstNode) && mem_pointee_holds_stack(ctx, st, n.right) && rhs_ref.slot >= 0;
             let rhs_mmd: i16 = mem_expr_mmd(ctx, st, n.right, false);
 
             if !is_direct {
@@ -2579,68 +2604,25 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
                 pt_assign(&mut st.points, li, mem_slot_type(ctx, st, li), n.right);
                 pt_assign(&mut st.own, li, mem_slot_type(ctx, st, li), n.right);
                 mem_bit_clr(st.pts_stack, 0, li, ctx.words);
+                st.ends[li] = 0;
                 st.srk[li] = 0;
                 if rhs_deref { mem_bit_set(st.deref_stack, 0, li, ctx.words); } else { mem_bit_clr(st.deref_stack, 0, li, ctx.words); }
             }
 
             // Stack-pointer escape check and pts_stack/srk propagation on assignment.
-            if src_s >= 0 && src_s.as(usize) < ctx.v_cnt {
-                let su: usize = src_s.as(usize);
-                if tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
-                    let tu: usize = tgt_s.as(usize);
-                    if ctx.check {
-                        let mut esc: bool = mem_slot_depth(ctx, st, tu) < mem_slot_depth(ctx, st, su);
-                        if !esc && !mem_slot_local(ctx, st, tu) { esc = true; }
-                        if esc {
-                            if ctx.emit {
-                                print_src_loc(ctx.srcmap, n.tok);
-                                print("error: borrowed pointer escapes enclosing scope");
-                            }
-                            ctx.has_error = true;
-                            return false;
-                        }
+            if rhs_ref.slot >= 0 && tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt && (src_s >= 0 || val_s >= 0 || fx_can_point(mem_expr_type(ctx, st, n.right))) {
+                let tu: usize = tgt_s.as(usize);
+                if ctx.check && mem_ends_after(ctx, st, tu, rhs_ref.end) {
+                    if ctx.emit {
+                        print_src_loc(ctx.srcmap, n.tok);
+                        print("error: borrowed pointer escapes enclosing scope");
                     }
-                    mem_bit_set(st.pts_stack, 0, tu, ctx.words);
-                    if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
+                    ctx.has_error = true;
+                    return false;
                 }
-            } else if val_s >= 0 && val_s.as(usize) < ctx.v_cnt {
-                let vu: usize = val_s.as(usize);
-                if val_was_pts && tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
-                    let tu: usize = tgt_s.as(usize);
-                    if ctx.check {
-                        let mut esc: bool = mem_slot_depth(ctx, st, tu) < mem_slot_depth(ctx, st, vu);
-                        if !esc && !mem_slot_local(ctx, st, tu) { esc = true; }
-                        if esc {
-                            if ctx.emit {
-                                print_src_loc(ctx.srcmap, n.tok);
-                                print("error: borrowed pointer escapes enclosing scope");
-                            }
-                            ctx.has_error = true;
-                            return false;
-                        }
-                    }
-                    mem_bit_set(st.pts_stack, 0, tu, ctx.words);
-                    if val_old_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | val_old_srk; }
-                }
-            } else if fx_can_point(mem_expr_type(ctx, st, n.right)) {
-                if rhs_stack_src >= 0 && rhs_stack_src.as(usize) < ctx.v_cnt && tgt_s >= 0 && tgt_s.as(usize) < ctx.v_cnt {
-                    let su: usize = rhs_stack_src.as(usize);
-                    let tu: usize = tgt_s.as(usize);
-                    if ctx.check {
-                        let mut esc: bool = mem_slot_depth(ctx, st, tu) < mem_slot_depth(ctx, st, su);
-                        if !esc && !mem_slot_local(ctx, st, tu) { esc = true; }
-                        if esc {
-                            if ctx.emit {
-                                print_src_loc(ctx.srcmap, n.tok);
-                                print("error: borrowed pointer escapes enclosing scope");
-                            }
-                            ctx.has_error = true;
-                            return false;
-                        }
-                    }
-                    mem_bit_set(st.pts_stack, 0, tu, ctx.words);
-                    if rhs_srk == 0 { st.srk[tu] = 7; } else { st.srk[tu] = st.srk[tu] | rhs_srk; }
-                }
+                let mut kinds: u16 = rhs_srk;
+                if kinds == 0 { kinds = 7; }
+                mem_add_ref(ctx, st, tu, kinds, rhs_ref.end);
             }
             return true;
         }
@@ -2655,40 +2637,54 @@ fn mem_exec_op(ctx: *mut MemCtx, st: *mut MemWork, op_idx: usize, op: CfgOp) -> 
     return true;
 }
 
-fn mem_load_block(
-    bb: usize,
-    v_cnt: usize,
-    words: usize,
-    has_reuse: bool,
-    in_deinit: []u64,
-    in_pts: []u64,
-    in_deref: []u64,
-    in_inv_a: []i32,
-    in_inv_v: []i32,
-    in_srk: []u16,
-    in_mmd: []i16,
-    in_arenas: []u64,
-    in_vars: []u64,
-    in_aref: []u64,
-    in_decl: []u32,
-    work: *mut MemWork,
-) {
+// Room for the state of this many blocks (the points keep theirs themselves).
+fn mem_state(ws: *mut Arena, blocks: usize, v_cnt: usize, words: usize, has_reuse: bool, points: Points, own: Points) -> MemWork {
+    let nw: usize = blocks * words;
+    let nv: usize = blocks * v_cnt;
+    let mut decls: usize = 1;
+    if has_reuse { decls = nv; }
+    return MemWork {
+        deinit: arena_slice<u64>(ws, nw),
+        pts_stack: arena_slice<u64>(ws, nw),
+        ends: arena_slice<u16>(ws, nv),
+        deref_stack: arena_slice<u64>(ws, nw),
+        inv_arena: arena_slice<i32>(ws, nv),
+        inv_var: arena_slice<i32>(ws, nv),
+        srk: arena_slice<u16>(ws, nv),
+        mmd: arena_slice<i16>(ws, nv),
+        arenas: arena_slice<u64>(ws, nv * words),
+        vars: arena_slice<u64>(ws, nv * words),
+        points: points,
+        own: own,
+        arena_ref: arena_slice<u64>(ws, nv * words),
+        decl_id: arena_slice<u32>(ws, decls),
+        v_cnt: v_cnt,
+        words: words,
+        has_reuse: has_reuse,
+    };
+}
+
+// saved: the state on entry to each block, one after the other in the slices of a MemWork.
+fn mem_load_block(bb: usize, saved: *MemWork, work: *mut MemWork) {
+    let v_cnt: usize = work.v_cnt;
+    let words: usize = work.words;
     let wb: usize = bb * words;
     let mut w: usize = 0;
     while w < words {
-        work.deinit[w] = in_deinit[wb + w];
-        work.pts_stack[w] = in_pts[wb + w];
-        work.deref_stack[w] = in_deref[wb + w];
+        work.deinit[w] = saved.deinit[wb + w];
+        work.pts_stack[w] = saved.pts_stack[wb + w];
+        work.deref_stack[w] = saved.deref_stack[wb + w];
         w = w + 1;
     }
     let vb: usize = bb * v_cnt;
     let mut i: usize = 0;
     while i < v_cnt {
-        work.inv_arena[i] = in_inv_a[vb + i];
-        work.inv_var[i] = in_inv_v[vb + i];
-        work.srk[i] = in_srk[vb + i];
-        work.mmd[i] = in_mmd[vb + i];
-        if has_reuse { work.decl_id[i] = in_decl[vb + i]; }
+        work.inv_arena[i] = saved.inv_arena[vb + i];
+        work.inv_var[i] = saved.inv_var[vb + i];
+        work.srk[i] = saved.srk[vb + i];
+        work.ends[i] = saved.ends[vb + i];
+        work.mmd[i] = saved.mmd[vb + i];
+        if work.has_reuse { work.decl_id[i] = saved.decl_id[vb + i]; }
         i = i + 1;
     }
     pt_load(&mut work.points, bb);
@@ -2697,30 +2693,14 @@ fn mem_load_block(
     let rb: usize = bb * rlen;
     let mut k: usize = 0;
     while k < rlen {
-        work.arenas[k] = in_arenas[rb + k];
-        work.vars[k] = in_vars[rb + k];
-        work.arena_ref[k] = in_aref[rb + k];
+        work.arenas[k] = saved.arenas[rb + k];
+        work.vars[k] = saved.vars[rb + k];
+        work.arena_ref[k] = saved.arena_ref[rb + k];
         k = k + 1;
     }
 }
 
-fn mem_join_edge(
-    succ: i32,
-    work: *MemWork,
-    has_in: []bool,
-    dirty: []bool,
-    in_deinit: []u64,
-    in_pts: []u64,
-    in_deref: []u64,
-    in_inv_a: []i32,
-    in_inv_v: []i32,
-    in_srk: []u16,
-    in_mmd: []i16,
-    in_arenas: []u64,
-    in_vars: []u64,
-    in_aref: []u64,
-    in_decl: []u32,
-) -> bool {
+fn mem_join_edge(succ: i32, work: *MemWork, saved: *mut MemWork, has_in: []bool, dirty: []bool) -> bool {
     if succ < 0 { return false; }
     let u: usize = succ.as(usize);
     let v_cnt: usize = work.v_cnt;
@@ -2732,25 +2712,26 @@ fn mem_join_edge(
     if !has_in[u] {
         let mut w: usize = 0;
         while w < words {
-            in_deinit[wb + w] = work.deinit[w];
-            in_pts[wb + w] = work.pts_stack[w];
-            in_deref[wb + w] = work.deref_stack[w];
+            saved.deinit[wb + w] = work.deinit[w];
+            saved.pts_stack[wb + w] = work.pts_stack[w];
+            saved.deref_stack[wb + w] = work.deref_stack[w];
             w = w + 1;
         }
         let mut i: usize = 0;
         while i < v_cnt {
-            in_inv_a[vb + i] = work.inv_arena[i];
-            in_inv_v[vb + i] = work.inv_var[i];
-            in_srk[vb + i] = work.srk[i];
-            in_mmd[vb + i] = work.mmd[i];
-            if work.has_reuse { in_decl[vb + i] = work.decl_id[i]; }
+            saved.inv_arena[vb + i] = work.inv_arena[i];
+            saved.inv_var[vb + i] = work.inv_var[i];
+            saved.srk[vb + i] = work.srk[i];
+            saved.ends[vb + i] = work.ends[i];
+            saved.mmd[vb + i] = work.mmd[i];
+            if work.has_reuse { saved.decl_id[vb + i] = work.decl_id[i]; }
             i = i + 1;
         }
         let mut k: usize = 0;
         while k < rlen {
-            in_arenas[rb + k] = work.arenas[k];
-            in_vars[rb + k] = work.vars[k];
-            in_aref[rb + k] = work.arena_ref[k];
+            saved.arenas[rb + k] = work.arenas[k];
+            saved.vars[rb + k] = work.vars[k];
+            saved.arena_ref[rb + k] = work.arena_ref[k];
             k = k + 1;
         }
         let _ = pt_join(&work.points, u);
@@ -2763,45 +2744,46 @@ fn mem_join_edge(
     if pt_join(&work.own, u) { changed = true; }
     let mut w: usize = 0;
     while w < words {
-        let nd: u64 = in_deinit[wb + w] | work.deinit[w];
-        if nd != in_deinit[wb + w] { in_deinit[wb + w] = nd; changed = true; }
-        let np: u64 = in_pts[wb + w] | work.pts_stack[w];
-        if np != in_pts[wb + w] { in_pts[wb + w] = np; changed = true; }
-        let nf: u64 = in_deref[wb + w] | work.deref_stack[w];
-        if nf != in_deref[wb + w] { in_deref[wb + w] = nf; changed = true; }
+        let nd: u64 = saved.deinit[wb + w] | work.deinit[w];
+        if nd != saved.deinit[wb + w] { saved.deinit[wb + w] = nd; changed = true; }
+        let np: u64 = saved.pts_stack[wb + w] | work.pts_stack[w];
+        if np != saved.pts_stack[wb + w] { saved.pts_stack[wb + w] = np; changed = true; }
+        let nf: u64 = saved.deref_stack[wb + w] | work.deref_stack[w];
+        if nf != saved.deref_stack[wb + w] { saved.deref_stack[wb + w] = nf; changed = true; }
         w = w + 1;
     }
     let mut i: usize = 0;
     while i < v_cnt {
         if work.inv_arena[i] > 0 {
-            if in_inv_a[vb + i] == 0 || work.inv_arena[i] < in_inv_a[vb + i] {
-                in_inv_a[vb + i] = work.inv_arena[i];
+            if saved.inv_arena[vb + i] == 0 || work.inv_arena[i] < saved.inv_arena[vb + i] {
+                saved.inv_arena[vb + i] = work.inv_arena[i];
                 changed = true;
             }
         }
         if work.inv_var[i] > 0 {
-            if in_inv_v[vb + i] == 0 || work.inv_var[i] < in_inv_v[vb + i] {
-                in_inv_v[vb + i] = work.inv_var[i];
+            if saved.inv_var[vb + i] == 0 || work.inv_var[i] < saved.inv_var[vb + i] {
+                saved.inv_var[vb + i] = work.inv_var[i];
                 changed = true;
             }
         }
-        let ns: u16 = in_srk[vb + i] | work.srk[i];
-        if ns != in_srk[vb + i] { in_srk[vb + i] = ns; changed = true; }
-        if work.mmd[i] < in_mmd[vb + i] { in_mmd[vb + i] = work.mmd[i]; changed = true; }
-        if work.has_reuse && in_decl[vb + i] == 0 && work.decl_id[i] != 0 {
-            in_decl[vb + i] = work.decl_id[i];
+        let ns: u16 = saved.srk[vb + i] | work.srk[i];
+        if ns != saved.srk[vb + i] { saved.srk[vb + i] = ns; changed = true; }
+        if work.ends[i] > saved.ends[vb + i] { saved.ends[vb + i] = work.ends[i]; changed = true; }
+        if work.mmd[i] < saved.mmd[vb + i] { saved.mmd[vb + i] = work.mmd[i]; changed = true; }
+        if work.has_reuse && saved.decl_id[vb + i] == 0 && work.decl_id[i] != 0 {
+            saved.decl_id[vb + i] = work.decl_id[i];
             changed = true;
         }
         i = i + 1;
     }
     let mut k: usize = 0;
     while k < rlen {
-        let na: u64 = in_arenas[rb + k] | work.arenas[k];
-        if na != in_arenas[rb + k] { in_arenas[rb + k] = na; changed = true; }
-        let nv: u64 = in_vars[rb + k] | work.vars[k];
-        if nv != in_vars[rb + k] { in_vars[rb + k] = nv; changed = true; }
-        let nr: u64 = in_aref[rb + k] | work.arena_ref[k];
-        if nr != in_aref[rb + k] { in_aref[rb + k] = nr; changed = true; }
+        let na: u64 = saved.arenas[rb + k] | work.arenas[k];
+        if na != saved.arenas[rb + k] { saved.arenas[rb + k] = na; changed = true; }
+        let nv: u64 = saved.vars[rb + k] | work.vars[k];
+        if nv != saved.vars[rb + k] { saved.vars[rb + k] = nv; changed = true; }
+        let nr: u64 = saved.arena_ref[rb + k] | work.arena_ref[k];
+        if nr != saved.arena_ref[rb + k] { saved.arena_ref[rb + k] = nr; changed = true; }
         k = k + 1;
     }
     if changed { dirty[u] = true; }
@@ -2955,79 +2937,47 @@ fn check_mem_cfg_in(
     let mut zi: usize = 0;
     while zi < n { has_in[zi] = false; dirty[zi] = false; zi = zi + 1; }
 
-    let nw: usize = n * words;
-    let nv: usize = n * v_cnt;
     let rlen: usize = v_cnt * words;
-    let nr: usize = n * rlen;
-    let in_deinit: []u64 = arena_slice<u64>(ws, nw);
-    let in_pts: []u64 = arena_slice<u64>(ws, nw);
-    let in_deref: []u64 = arena_slice<u64>(ws, nw);
-    let in_inv_a: []i32 = arena_slice<i32>(ws, nv);
-    let in_inv_v: []i32 = arena_slice<i32>(ws, nv);
-    let in_srk: []u16 = arena_slice<u16>(ws, nv);
-    let in_mmd: []i16 = arena_slice<i16>(ws, nv);
-    let in_arenas: []u64 = arena_slice<u64>(ws, nr);
-    let in_vars: []u64 = arena_slice<u64>(ws, nr);
-    let in_aref: []u64 = arena_slice<u64>(ws, nr);
-    let mut decl_in_len: usize = 1;
-    let mut decl_w_len: usize = 1;
-    if has_reuse { decl_in_len = nv; decl_w_len = v_cnt; }
-    let in_decl: []u32 = arena_slice<u32>(ws, decl_in_len);
-
-    // Explicitly initialize entry block (bb = 0) state.
-    let mut iw: usize = 0;
-    while iw < words {
-        in_deinit[iw] = 0;
-        in_pts[iw] = 0;
-        in_deref[iw] = 0;
-        iw = iw + 1;
-    }
-    let mut iv: usize = 0;
-    while iv < v_cnt {
-        in_inv_a[iv] = 0;
-        in_inv_v[iv] = 0;
-        in_srk[iv] = 0;
-        in_mmd[iv] = 0;
-        if iv >= cfg.param_count { in_mmd[iv] = MEM_NO_MUT_DEPTH; }
-        if has_reuse {
-            if iv < cfg.param_count { in_decl[iv] = (iv + 1).as(u32); } else { in_decl[iv] = 0; }
-        }
-        iv = iv + 1;
-    }
-    let mut ir: usize = 0;
-    while ir < rlen {
-        in_arenas[ir] = 0;
-        in_vars[ir] = 0;
-        in_aref[ir] = 0;
-        ir = ir + 1;
-    }
-    has_in[0] = true;
-    dirty[0] = true;
-
     let mut has_own: bool = false;
     let mut di: usize = 1;
     while di < decl_n && !has_own {
         has_own = decl_meta[di].is_local && fx_is_arena(fx, decl_meta[di].type_name);
         di = di + 1;
     }
-    let mut work: MemWork = MemWork {
-        deinit: arena_slice<u64>(ws, words),
-        pts_stack: arena_slice<u64>(ws, words),
-        deref_stack: arena_slice<u64>(ws, words),
-        inv_arena: arena_slice<i32>(ws, v_cnt),
-        inv_var: arena_slice<i32>(ws, v_cnt),
-        srk: arena_slice<u16>(ws, v_cnt),
-        mmd: arena_slice<i16>(ws, v_cnt),
-        arenas: arena_slice<u64>(ws, rlen),
-        vars: arena_slice<u64>(ws, rlen),
-        arena_ref: arena_slice<u64>(ws, rlen),
-        points: pt_init(fx, f, cfg, ws, true, false),
-        own: pt_init(fx, f, cfg, ws, has_own, true),
-        decl_id: arena_slice<u32>(ws, decl_w_len),
-        v_cnt: v_cnt,
-        words: words,
-        has_reuse: has_reuse,
-    };
+    let mut work: MemWork = mem_state(ws, 1, v_cnt, words, has_reuse, pt_init(fx, f, cfg, ws, true, false), pt_init(fx, f, cfg, ws, has_own, true));
+    let mut saved: MemWork = mem_state(ws, n, v_cnt, words, has_reuse, work.points, work.own);
+
+    // Explicitly initialize entry block (bb = 0) state.
+    let mut iw: usize = 0;
+    while iw < words {
+        saved.deinit[iw] = 0;
+        saved.pts_stack[iw] = 0;
+        saved.deref_stack[iw] = 0;
+        iw = iw + 1;
+    }
+    let mut iv: usize = 0;
+    while iv < v_cnt {
+        saved.inv_arena[iv] = 0;
+        saved.inv_var[iv] = 0;
+        saved.srk[iv] = 0;
+        saved.ends[iv] = 0;
+        saved.mmd[iv] = 0;
+        if iv >= cfg.param_count { saved.mmd[iv] = MEM_NO_MUT_DEPTH; }
+        if has_reuse {
+            if iv < cfg.param_count { saved.decl_id[iv] = (iv + 1).as(u32); } else { saved.decl_id[iv] = 0; }
+        }
+        iv = iv + 1;
+    }
+    let mut ir: usize = 0;
+    while ir < rlen {
+        saved.arenas[ir] = 0;
+        saved.vars[ir] = 0;
+        saved.arena_ref[ir] = 0;
+        ir = ir + 1;
+    }
+    has_in[0] = true;
+    dirty[0] = true;
+
 
     let mut hi: usize = 0;
     while hi < 12 { fx.held[hi] = ""; hi = hi + 1; }
@@ -3070,7 +3020,7 @@ fn check_mem_cfg_in(
         let mut prm: *mut AstNode = f.left;
         let mut k: usize = 0;
         while prm != (0).as(*mut AstNode) && k < cfg.param_count {
-            if fx_can_point(prm.type_name) { mem_bit_set(in_arenas, k * words, ctx.from + k, words); }
+            if fx_can_point(prm.type_name) { mem_bit_set(saved.arenas, k * words, ctx.from + k, words); }
             prm = prm.next;
             k = k + 1;
         }
@@ -3096,7 +3046,7 @@ fn check_mem_cfg_in(
         while b < n {
             if dirty[b] && (cfg.blocks[b].flags & CFG_BLK_REACHABLE) != 0 && has_in[b] {
                 dirty[b] = false;
-                mem_load_block(b, v_cnt, words, has_reuse, in_deinit, in_pts, in_deref, in_inv_a, in_inv_v, in_srk, in_mmd, in_arenas, in_vars, in_aref, in_decl, &mut work);
+                mem_load_block(b, &saved, &mut work);
                 let blk: CfgBlock = cfg.blocks[b];
                 let mut oi: usize = blk.op_start.as(usize);
                 let oend: usize = oi + blk.op_count.as(usize);
@@ -3105,12 +3055,12 @@ fn check_mem_cfg_in(
                     oi = oi + 1;
                 }
                 if blk.succ0 >= 0 {
-                    if mem_join_edge(blk.succ0, &work, has_in, dirty, in_deinit, in_pts, in_deref, in_inv_a, in_inv_v, in_srk, in_mmd, in_arenas, in_vars, in_aref, in_decl) {
+                    if mem_join_edge(blk.succ0, &work, &mut saved, has_in, dirty) {
                         if blk.succ0.as(usize) <= b { again = true; }
                     }
                 }
                 if blk.succ1 >= 0 {
-                    if mem_join_edge(blk.succ1, &work, has_in, dirty, in_deinit, in_pts, in_deref, in_inv_a, in_inv_v, in_srk, in_mmd, in_arenas, in_vars, in_aref, in_decl) {
+                    if mem_join_edge(blk.succ1, &work, &mut saved, has_in, dirty) {
                         if blk.succ1.as(usize) <= b { again = true; }
                     }
                 }
@@ -3132,7 +3082,7 @@ fn check_mem_cfg_in(
     let mut b2: usize = 0;
     while b2 < n {
         if (cfg.blocks[b2].flags & CFG_BLK_REACHABLE) != 0 && has_in[b2] {
-            mem_load_block(b2, v_cnt, words, has_reuse, in_deinit, in_pts, in_deref, in_inv_a, in_inv_v, in_srk, in_mmd, in_arenas, in_vars, in_aref, in_decl, &mut work);
+            mem_load_block(b2, &saved, &mut work);
             let blk: CfgBlock = cfg.blocks[b2];
             let mut oi: usize = blk.op_start.as(usize);
             let oend: usize = oi + blk.op_count.as(usize);

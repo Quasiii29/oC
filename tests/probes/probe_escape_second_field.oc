@@ -1,0 +1,12 @@
+// Only the first reference of a value was checked: x lives long enough, y does not.
+struct Pair { a: *i64, b: *i64 }
+
+fn main() {
+    let x: i64 = 5;
+    let mut p: Pair = Pair { a: &x, b: &x };
+    if x == 5 {
+        let y: i64 = 7;
+        p = Pair { a: &x, b: &y };
+    }
+    print(*p.b);
+}

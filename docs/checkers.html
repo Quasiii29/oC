@@ -99,7 +99,7 @@ fn main() {
         </div>
         <div class="example-card" id="e2">
           <div class="example-header"><span class="example-title">E2. A reference is not stored where it outlives the local</span></div>
-          <p>A reference may be kept in anything that ends no later than the local: a variable of the same or an inner block, or a function that only reads it. Storing it into a variable of an outer block, or into something a call stores it into (a holder passed by pointer), is rejected.</p>
+          <p>A reference may be kept in anything that ends no later than the local: a variable of the same or an inner block, or a function that only reads it. Storing it into a variable of an outer block, or into something a call stores it into (a holder passed by pointer), is rejected. What counts is where the local lives, not the variable that the reference is copied from: <code>let next: *Node = p.next; ... p = next;</code> in a loop is accepted if the nodes live longer than <code>p</code>. Of a value with several references, the local that ends first counts.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>struct B { v: []u8 }
 
@@ -123,7 +123,7 @@ fn main() {
     print(1);
 }</code></pre></div>
           </div>
-          <p class="tests">Tests: <code>probe_escape_param_store</code>, <code>probe_escape_inner_block</code>, <code>probe_escape_local_alias</code>, <code>probe_escape_slice_param</code>; parity <code>borrow_stores</code>, <code>store_paths</code></p>
+          <p class="tests">Tests: <code>probe_escape_param_store</code>, <code>probe_escape_inner_block</code>, <code>probe_escape_local_alias</code>, <code>probe_escape_slice_param</code>, <code>probe_escape_second_field</code>, <code>probe_escape_second_arg</code>, <code>probe_escape_inner_copy</code>; parity <code>borrow_stores</code>, <code>borrow_inner_copies</code>, <code>store_paths</code></p>
         </div>
         <div class="example-card" id="e3">
           <div class="example-header"><span class="example-title">E3. Stores through aliases and holders inside callees count</span></div>
@@ -180,6 +180,7 @@ fn main() {
         <h3>Conservative (safe, but rejected)</h3>
         <ul>
           <li><strong>Flow-insensitive.</strong> A store counts even if the condition guarding it is never true at run time: <code>if c { p = &amp;x; }</code> into an outer <code>p</code> is rejected whatever <code>c</code> is, and a callee that stores only under a condition is treated as storing.</li>
+          <li><strong>A struct or array is looked at as a whole.</strong> If it holds a reference to a local of an inner block, none of its references can be copied out of that block.</li>
           <li><strong>A store in a loop body</strong> into an outer target is rejected even when the loop exits before the target is used.</li>
           <li><strong>Stores through a pointer read out of memory.</strong> A callee that stores an argument through a pointer it loads from a parameter (<code>h.b.v = v</code>, a holder of a holder) may put it anywhere, so passing it any stack reference is rejected ("may store it through a pointer that outlives it"), whatever the lifetimes. That includes a callee that walks a list (<code>while c.next != null { c = c.next; } c.v = v;</code>). Within one function, a pointer read from a field (<code>c = l.next; c.v = &amp;x;</code>) counts as leading anywhere, too.</li>
         </ul>
