@@ -1,0 +1,16 @@
+// current is first, unless n is larger: then this closes first twice, and never closes second.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+fn f(n: i64) {
+    unsafe {
+        let first: i32 = sys_open("/dev/null".ptr, 0, 0);
+        let second: i32 = sys_open("/dev/zero".ptr, 0, 0);
+        let mut current: i32 = first;
+        if n > 1 { current = second; }
+        sys_close(first);
+        sys_close(current);
+    }
+}
+
+fn main() { f(1); }
