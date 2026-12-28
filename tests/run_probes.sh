@@ -1355,7 +1355,11 @@ cp "$ROOT/tests/probes/probe_native_big_struct_return.oc" "$ROOT/tests/probes/pr
 { echo 'fn main() {'; for b in 0 1 2 3 4; do echo '    {'; s=$((b*420)); e=$((s+419)); for i in $(seq $s $e); do echo "        let v$i: i64 = $i;"; done; if [ "$b" = "4" ]; then echo '        print(v2048);'; fi; echo '    }'; done; echo '}'; } > "$WORK/vars.oc"
 { for i in $(seq 0 2055); do echo "let C$i: i64 = $i;"; done; echo 'fn main() { print(C2048); }'; } > "$WORK/consts.oc"
 { for i in $(seq 0 512); do echo "struct S$i { x: i64 }"; done; echo 'fn main() { let s: S512 = S512 { x: 512 }; print(s.x); }'; } > "$WORK/structs.oc"
-for entry in "consts.oc|2048" "structs.oc|512"; do # sized to the program since 1.1.9
+{ echo 'import "std/mem.oc"; fn main() { let mut a: Arena = arena_init(64); let s: []i64 = arena_slice<i64>(&mut a, 2);'
+  for i in $(seq 0 99); do echo "let mut v$i: i64 = $i;"; done
+  for i in $(seq 0 899); do echo "if v$((i % 100)) > $i { let t: i64 = $i; v$((i % 100)) = t; }"; done
+  echo 'print(s.len + 898); }'; } > "$WORK/branches.oc" # needs all the memory that the checker counts on
+for entry in "consts.oc|2048" "structs.oc|512" "branches.oc|900"; do # sized to the program since 1.1.9
   IFS='|' read -r f want <<<"$entry"
   for backend in c native; do
     TOTAL=$((TOTAL + 1))
