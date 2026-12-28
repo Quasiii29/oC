@@ -517,10 +517,6 @@ pub fn report_unknown_type(m: *SourceMap, g: *Generics, inst: i32, tok: Token, t
     if inst >= 0 {
         let i: usize = inst.as(usize);
         print_src_loc(m, g.inst_site[i]);
-        if find(t, "!") >= 0 {
-            print("error: a result cannot be a type argument yet: ", t);
-            return;
-        }
         print_str_raw("error: unknown type '");
         print_type_as_written(g, t, false);
         print_str_raw("' (in ");

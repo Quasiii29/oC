@@ -1,0 +1,8 @@
+// The declared type had a message of its own, the literal gave three parse errors.
+enum E { Missing }
+struct Box<T> { value: T }
+
+fn main() {
+    let r: string!E = Ok("hi");
+    let b = Box<string!E> { value: r };
+}

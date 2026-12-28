@@ -226,13 +226,22 @@ fn parse_array_len(p: *mut Parser) {
 extern fn parse_type_text(p: *mut Parser) -> string;
 extern fn parser_check_union(p: *mut Parser, name: Token);
 
+fn parser_check_arg(p: *mut Parser, at: Token, t: string) {
+    let bang: i64 = find(t, "!");
+    if bang < 0 || find(t[bang.as(usize)..], ">") >= 0 { return; } // in Box<Box<string!E>>, once
+    print_src_loc(p.srcmap, at);
+    print("error: a result cannot be a type argument yet: ", t);
+    p.has_error = true;
+}
+
 // `<T, 16, Pair<i32, u8>>`: types and integers. Returns the address of what follows the `>`.
 fn parse_type_args(p: *mut Parser) -> usize {
     if parse_deeper(p) {
         parser_advance(p);
         let mut more: bool = true;
         while more {
-            if p.current.tag == TOK_INT { parser_advance(p); } else { let _ = parse_type_text(p); }
+            let first: Token = p.current;
+            if p.current.tag == TOK_INT { parser_advance(p); } else { parser_check_arg(p, first, parse_type_text(p)); }
             more = p.current.tag == TOK_COMMA;
             if more { parser_advance(p); }
         }
@@ -432,9 +441,13 @@ fn parser_try_type_args(p: *mut Parser) -> string {
     let mut depth: i32 = 0;
     let mut ok: bool = true;
     let mut scanning: bool = true;
+    let mut before: u32 = TOK_LT;
     while scanning {
         let t: u32 = p.current.tag;
         let mut allowed: bool = false;
+        // string!E, for which parser_check_arg has the message; no expression has a ! there
+        if t == TOK_BANG { allowed = before == TOK_IDENT || before == TOK_GT || before == TOK_SHR; }
+        before = t;
         if t == TOK_LT { depth = depth + 1; allowed = true; }
         if t == TOK_GT {
             depth = depth - 1;
