@@ -147,12 +147,11 @@ fn dz_enum_value(e: *mut Errs, name: string) -> *mut AstNode {
     return dz_enum(e, name);
 }
 
-// Declared type of an expression, as far as the error constructs need it: variables,
-// calls, and enum values.
 // The type arguments of a call to the generic function g without any, from the types of its arguments
 // (gx_infer reports what does not fit). "" if one is not known here.
 fn dz_infer(e: *mut Errs, g: *mut AstNode, call: *mut AstNode) -> string {
     let mut b: GBind = GBind { n: 0, b_name: [""], b_val: [""], conflict: "" };
+    let no_names: GArgs = GArgs { n: 8, items: [""] };
     let mut literals: GBind = GBind { n: 0, b_name: [""], b_val: [""], conflict: "" };
     let mut prm: *mut AstNode = g.right.left;
     let mut arg: *mut AstNode = call.left;
@@ -160,9 +159,10 @@ fn dz_infer(e: *mut Errs, g: *mut AstNode, call: *mut AstNode) -> string {
         let t: string = dz_type_of(e, arg);
         if t.len > 0 {
             if !gx_unify(e.arena, (0).as(*Generics), g.left, prm.type_name, t, &mut b) { return ""; }
-        } else if gx_param_index(g.left, prm.type_name) >= 0 {
-            if is_untyped_int(arg) { gx_bind(&mut literals, prm.type_name, "i64"); }
-            else if is_untyped_float(arg) { gx_bind(&mut literals, prm.type_name, "f64"); }
+        } else if gx_param_index(g.left, prm.type_name) >= 0 && (is_untyped_int(arg) || is_untyped_float(arg)) {
+            if is_untyped_float(arg) { gx_bind(&mut literals, prm.type_name, "f64"); } else { gx_bind(&mut literals, prm.type_name, "i64"); }
+        } else if !str_eq(gx_subst_arena(e.arena, prm.type_name, g.left, no_names), prm.type_name) {
+            return ""; // gx_infer may find another type for it than the other arguments tell here
         }
         prm = prm.next;
         arg = arg.next;
@@ -190,6 +190,8 @@ fn dz_err_infer(e: *mut Errs, x: *mut AstNode) -> bool {
     return true;
 }
 
+// Declared type of an expression, as far as the error constructs need it: variables,
+// calls, and enum values.
 fn dz_type_of(e: *mut Errs, x: *mut AstNode) -> string {
     let t: string = dz_written_type(e, x);
     if starts_with(t, "[]") && !dz_is_slice_type(t) { return "string"; } // []u8
