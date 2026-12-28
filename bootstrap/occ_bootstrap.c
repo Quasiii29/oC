@@ -26136,7 +26136,7 @@ bool check_mem_cfg_run__oc(AstNode__oc* f__0, Cfg__oc* cfg__0, FnEffects__oc* fx
     row_bytes__0 = ((size_t)40);
     limit__0 = ((size_t)447392426);
     }
-    size_t need__0 = __OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_MUL(decl_cap__0, ((size_t)64)), __OC_MUL(__OC_ADD(__OC_MUL(v_cnt__0, ((size_t)2)), op_decl_len__0), ((size_t)4))), __OC_MUL(n__0, ((size_t)2))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), words__0), ((size_t)24))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), v_cnt__0), ((size_t)16))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), rlen__0), row_bytes__0)), ((size_t)4096));
+    size_t need__0 = __OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_ADD(__OC_MUL(decl_cap__0, ((size_t)64)), __OC_MUL(__OC_ADD(__OC_MUL(v_cnt__0, ((size_t)2)), op_decl_len__0), ((size_t)4))), __OC_MUL(n__0, ((size_t)2))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), words__0), ((size_t)24))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), v_cnt__0), ((size_t)18))), __OC_MUL(__OC_MUL(__OC_ADD(n__0, ((size_t)1)), rlen__0), row_bytes__0)), ((size_t)4096));
     if ((__OC_SEQ(n__0, >, ((size_t)2000000)) || __OC_SEQ(need__0, >, limit__0))) {
     if (emit__0) {
     print_src_loc__oc(m__0, ((__oc_notnull(f__0))->tok__0));

@@ -3181,7 +3181,7 @@ fn check_mem_cfg_run(
         + (v_cnt * 2 + op_decl_len) * 4
         + n * 2
         + (n + 1) * words * 24
-        + (n + 1) * v_cnt * 16
+        + (n + 1) * v_cnt * 18 // inv_arena, inv_var, decl_id, srk, ends, mmd
         + (n + 1) * rlen * row_bytes
         + 4096;
     if n > 2000000 || need > limit {
