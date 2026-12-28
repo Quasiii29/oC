@@ -1,0 +1,8 @@
+// Nothing says what T is. The message used to be that catch needs an error union.
+enum E { No }
+fn make<T>() -> T!E { return Err(E.No); }
+
+fn main() {
+    let x: i64 = make() catch 0;
+    print(x);
+}

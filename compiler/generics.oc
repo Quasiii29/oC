@@ -422,14 +422,14 @@ fn gx_resolve(g: *mut Generics, t: string, site: Token) -> string {
     return gx_done(sb);
 }
 
-struct GBind {
+pub struct GBind {
     n: usize,
     b_name: [8]string,
     b_val: [8]string,
     conflict: string, // parameter bound to two different types
 }
 
-fn gx_param_index(params: *mut AstNode, word: string) -> i32 {
+pub fn gx_param_index(params: *mut AstNode, word: string) -> i32 {
     let mut p: *mut AstNode = params;
     let mut k: i32 = 0;
     while p != (0).as(*mut AstNode) {
@@ -440,7 +440,7 @@ fn gx_param_index(params: *mut AstNode, word: string) -> i32 {
     return -1;
 }
 
-fn gx_bind(b: *mut GBind, name: string, val: string) -> bool {
+pub fn gx_bind(b: *mut GBind, name: string, val: string) -> bool {
     let mut i: usize = 0;
     while i < b.n {
         if str_eq(b.b_name[i], name) {
@@ -460,26 +460,28 @@ fn gx_bind(b: *mut GBind, name: string, val: string) -> bool {
 
 // Matches a parameter type of a template (pattern, e.g. "*mut T" or "[N]T") against the
 // type of an argument, binding the template parameters it mentions.
-fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b: *mut GBind) -> bool {
+// (g: null before the copies of generic structs have names; then con is Pair<i32, u8>, as written.)
+pub fn gx_unify(arena: *mut Arena, g: *Generics, params: *mut AstNode, pat: string, con: string, b: *mut GBind) -> bool {
     if gx_param_index(params, pat) >= 0 { return gx_bind(b, pat, con); }
     let mut prefixes: [4]string = ["*mut ", "&mut ", "*", "&"];
     if starts_with(pat, "*mut[") {
         if !starts_with(con, "*mut[") { return false; }
-        return gx_unify(g, params, pat[4..pat.len], con[4..con.len], b);
+        return gx_unify(arena, g, params, pat[4..pat.len], con[4..con.len], b);
     }
     if starts_with(pat, "&mut[") {
         if !starts_with(con, "&mut[") { return false; }
-        return gx_unify(g, params, pat[4..pat.len], con[4..con.len], b);
+        return gx_unify(arena, g, params, pat[4..pat.len], con[4..con.len], b);
     }
     let mut k: usize = 0;
     while k < 4 {
         if starts_with(pat, prefixes[k]) {
             if !starts_with(con, prefixes[k]) { return false; }
-            return gx_unify(g, params, pat[prefixes[k].len..pat.len], con[prefixes[k].len..con.len], b);
+            return gx_unify(arena, g, params, pat[prefixes[k].len..pat.len], con[prefixes[k].len..con.len], b);
         }
         k = k + 1;
     }
     if starts_with(pat, "[") {
+        if str_eq(con, "string") && starts_with(pat, "[]") { return gx_unify(arena, g, params, pat[2..pat.len], "u8", b); }
         if !starts_with(con, "[") { return false; }
         let pe: i64 = find(pat, "]");
         let ce: i64 = find(con, "]");
@@ -492,21 +494,31 @@ fn gx_unify(g: *mut Generics, params: *mut AstNode, pat: string, con: string, b:
         } else if !str_eq(plen, clen) {
             return false;
         }
-        return gx_unify(g, params, pat[pe.as(usize) + 1..pat.len], con[ce.as(usize) + 1..con.len], b);
+        return gx_unify(arena, g, params, pat[pe.as(usize) + 1..pat.len], con[ce.as(usize) + 1..con.len], b);
     }
     let lt: i64 = find(pat, "<");
     if lt > 0 { // Pair<T,U> against an instantiation name: compare template and arguments
-        if str_eq(con, "string") && starts_with(pat, "__Slice<") { return gx_unify(g, params, pat[8..pat.len - 1], "u8", b); }
-        let row: i32 = gx_find_inst(g, con);
-        if row < 0 { return false; }
-        let i: usize = row.as(usize);
-        if !str_eq(g.inst_tmpl[i], pat[0..lt.as(usize)]) { return false; }
-        let pa: GArgs = gx_split(g, pat[lt.as(usize) + 1..pat.len - 1]);
-        let ca: GArgs = gx_split(g, g.inst_args[i]);
+        if str_eq(con, "string") && starts_with(pat, "__Slice<") { return gx_unify(arena, g, params, pat[8..pat.len - 1], "u8", b); }
+        let mut name: string = "";
+        let mut args: string = "";
+        let c: i64 = find(con, "<");
+        if c > 0 {
+            name = con[0..c.as(usize)];
+            args = con[c.as(usize) + 1..con.len - 1];
+        } else {
+            if g == (0).as(*Generics) { return false; }
+            let row: i32 = gx_find_inst(g, con);
+            if row < 0 { return false; }
+            name = g.inst_tmpl[row.as(usize)];
+            args = g.inst_args[row.as(usize)];
+        }
+        if !str_eq(name, pat[0..lt.as(usize)]) { return false; }
+        let pa: GArgs = gx_split_arena(arena, pat[lt.as(usize) + 1..pat.len - 1]);
+        let ca: GArgs = gx_split_arena(arena, args);
         if pa.n != ca.n { return false; }
         let mut j: usize = 0;
         while j < pa.n {
-            if !gx_unify(g, params, pa.items[j], ca.items[j], b) { return false; }
+            if !gx_unify(arena, g, params, pa.items[j], ca.items[j], b) { return false; }
             j = j + 1;
         }
         return true;
@@ -541,7 +553,7 @@ fn gx_infer(g: *mut Generics, v: *mut Validator, t: *mut AstNode, call: *mut Ast
             if is_int_literal(arg) {
                 if gx_param_index(t.left, pat) >= 0 { gx_bind(&mut defaults, pat, "i64"); }
             }
-        } else if !gx_unify(g, t.left, pat, con, &mut b) {
+        } else if !gx_unify(g.arena, g, t.left, pat, con, &mut b) {
             print_src_loc(g.m, arg.tok);
             print_str_raw("error: argument of type ");
             print_str_raw(con);
