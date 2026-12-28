@@ -497,7 +497,7 @@ pub fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         }
     }
 
-    // Exact upper bounds: every if adds <= 3 blocks & 3 ops, while <= 3 blocks & 1 op,
+    // Exact upper bounds: every if adds <= 3 blocks & 3 ops, while <= 4 blocks & 4 ops,
     // short-circuit <= 2 blocks & 2 ops, each stmt <= 2 ops (+ entry/exit slack).
     let max_blocks: usize = 4 + counts.ifs * 3 + counts.whiles * 4 + counts.scs * 2;
     let max_ops: usize = 8 + counts.stmts * 2 + counts.ifs * 4 + counts.whiles * 4 + counts.scs * 4;

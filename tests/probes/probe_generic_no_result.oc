@@ -1,0 +1,7 @@
+// The hint to write the type arguments would not help: id returns no result.
+fn id<T>(x: T) -> T { return x; }
+
+fn main() {
+    let a: i64 = 1;
+    print(id(a + 1) catch 0);
+}
