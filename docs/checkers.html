@@ -453,7 +453,7 @@ fn main() {
         </div>
         <div class="example-card" id="f3">
           <div class="example-header"><span class="example-title">F3. Ownership moves to the caller or to a closing helper</span></div>
-          <p>Returning a descriptor moves it to the caller, who must close it; returned in a struct, it is not followed there. Passing it to a function that closes its parameter on every path (a close at the top level of its body before any return, directly, through another such function, or in a <code>defer</code>) moves it to that function. A helper that closes only on some paths does not take it.</p>
+          <p>A descriptor whose variable ends with its block belongs to the variable further out that it was stored in: after <code>Ok(fd) =&gt; { log.fd = fd; }</code>, it is <code>log.fd</code> that has to be closed. Returning a descriptor moves it to the caller, who must close it; returned in a struct, it is not followed there. Passing it to a function that closes its parameter on every path (a close at the top level of its body before any return, directly, through another such function, or in a <code>defer</code>) moves it to that function. A helper that closes only on some paths does not take it.</p>
           <div class="example-grid">
           <div class="code-pane"><div class="pane-label"><span>ACCEPTED</span></div><pre><code>extern fn sys_open(path: *u8, flags: i32, mode: u32) -&gt; i32;
 extern fn sys_close(fd: i32) -&gt; i32;
@@ -490,7 +490,7 @@ fn main() {
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
-          <li>Descriptors stored in arrays, written through pointers (<code>*slot = sys_open(...)</code>), or held by a struct together with a second descriptor are not followed: whatever happens to them is unchecked. The same for the descriptor in a struct that a function returns.</li>
+          <li>Descriptors stored in arrays, written through pointers (<code>*slot = sys_open(...)</code>, <code>log.fd = fd</code> with <code>log: *mut Log</code>), or held by a struct together with a second descriptor are not followed: whatever happens to them is unchecked. The same for the descriptor in a struct that a function returns.</li>
           <li>A leak of the descriptor in a struct, once the whole struct was copied or passed to a function (<code>stop(&amp;log)</code>), which may have closed it.</li>
           <li>A number computed from a descriptor (<code>fd + 0</code>, <code>max(a, b)</code>) is not a copy of it.</li>
           <li>Descriptors handed to C code (<code>extern fn</code>) other than the closers above.</li>

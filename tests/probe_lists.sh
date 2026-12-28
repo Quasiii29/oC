@@ -167,6 +167,8 @@ COMPILE_REJECT=(
   "probe_escape_second_field.oc|probe_escape_second_field.oc:9:11: error: borrowed pointer escapes enclosing scope"
   "probe_escape_second_arg.oc|probe_escape_second_arg.oc:9:11: error: borrowed pointer escapes enclosing scope"
   "probe_escape_inner_copy.oc|probe_escape_inner_copy.oc:9:14: error: borrowed pointer escapes enclosing scope"
+  "probe_fd_moved_out.oc|security error: file descriptor 'log.fd' leaked at end of scope"
+  "probe_fd_moved_out_loop.oc|probe_fd_moved_out_loop.oc:10:18: security error: open file descriptor 'last' overwritten without sys_close"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"

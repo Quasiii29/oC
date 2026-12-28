@@ -155,27 +155,34 @@ fn fd_state_join(dst: *mut FdState, src: *FdState) -> bool {
     return changed;
 }
 
-// Kill slots [lo..hi) when leaving a lexical or loop scope. If an outer direct alias
-// referenced a closed inner slot, propagate its closed state before clearing the inner slot.
+// The variables [lo..hi) end with their block. A descriptor of theirs that a variable further out
+// holds, too, belongs to that one from here on: x = fd; or log.fd = fd;
+fn fd_pass_out(st: *mut FdState, lo: usize, hi: usize) {
+    let mut i: usize = 0;
+    while i < st.alias_n.as(usize) {
+        let to: usize = st.alias_var[i].as(usize) - 1;
+        let from: usize = st.alias_owner[i].as(usize) - 1;
+        if from < lo || from >= hi || (to >= lo && to < hi) { i = i + 1; continue; }
+        if fd_bit_get(&st.open_bits, from) { fd_bit_set(&mut st.open_bits, to); } else { fd_bit_clr(&mut st.open_bits, to); }
+        if fd_bit_get(&st.source_bits, from) { fd_bit_set(&mut st.source_bits, to); } else { fd_bit_clr(&mut st.source_bits, to); }
+        if fd_bit_get(&st.closed_bits, from) { fd_bit_set(&mut st.closed_bits, to); } else { fd_bit_clr(&mut st.closed_bits, to); }
+        fd_bit_clr(&mut st.open_bits, from);
+        let mut k: usize = 0;
+        while k < st.alias_n.as(usize) { // the other copies are copies of that one
+            if st.alias_owner[k].as(usize) == from + 1 { st.alias_owner[k] = (to + 1).as(u16); }
+            k = k + 1;
+        }
+        if st.alias_field[i].len == 0 { fd_alias_clear(st, to); } // else: the holder, its own owner
+        i = 0;
+    }
+}
+
+// Kill slots [lo..hi) when leaving a lexical or loop scope.
 fn fd_state_kill_range(st: *mut FdState, lo: usize, hi: usize) {
     let mut i: usize = 0;
     while i < st.alias_n.as(usize) {
         let v_slot: usize = st.alias_var[i].as(usize) - 1;
-        let o_slot: usize = st.alias_owner[i].as(usize) - 1;
         if v_slot >= lo && v_slot < hi {
-            let last: usize = st.alias_n.as(usize) - 1;
-            if i != last {
-                st.alias_var[i] = st.alias_var[last];
-                st.alias_owner[i] = st.alias_owner[last];
-                st.alias_field[i] = st.alias_field[last];
-            }
-            st.alias_n = last.as(u16);
-            continue;
-        }
-        if o_slot >= lo && o_slot < hi {
-            if st.alias_field[i].len == 0 && fd_bit_get(&st.closed_bits, o_slot) {
-                fd_bit_set(&mut st.closed_bits, v_slot);
-            }
             let last: usize = st.alias_n.as(usize) - 1;
             if i != last {
                 st.alias_var[i] = st.alias_var[last];
@@ -755,6 +762,7 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
         } else if op.kind == CFG_OP_SCOPE_EXIT {
             let lo: usize = op.lo.as(usize);
             let hi: usize = op.hi.as(usize);
+            fd_pass_out(st, lo, hi);
             if check {
                 let mut msg: string = "at end of scope";
                 if op.flags == CFG_EXIT_BREAK { msg = "across loop break"; }
@@ -840,6 +848,8 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                 } else {
                     if !fd_eval_lhs(ctx, st, stmt.left, check) { return false; }
                     let opens: bool = expr_is_fd_acq(ctx.fx, stmt.right) || fd_take_slot(st, stmt.right, false);
+                    let base: *mut AstNode = stmt.left.left; // in a place that is not followed, the descriptor is nobody's leak
+                    if stmt.left.tag != NODE_FIELD_ACCESS || base.tag != NODE_IDENT || is_ptr_type_name(base.resolved_type) { fd_hand_out(ctx.fx, st, stmt.right); }
                     if stmt.left != (0).as(*mut AstNode) && stmt.left.tag == NODE_FIELD_ACCESS {
                         if stmt.left.left != (0).as(*mut AstNode) && stmt.left.left.tag == NODE_IDENT {
                             let hi: i32 = fd_ident_slot(stmt.left.left);
