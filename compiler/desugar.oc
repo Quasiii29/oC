@@ -182,10 +182,12 @@ fn dz_infer(e: *mut Errs, g: *mut AstNode, call: *mut AstNode) -> string {
 }
 
 // Reports a call to a generic function whose type arguments cannot be found from the arguments.
-fn dz_err_infer(e: *mut Errs, x: *mut AstNode) -> bool {
+// (result: it has to return one, with other type arguments as well.)
+fn dz_err_infer(e: *mut Errs, x: *mut AstNode, result: bool) -> bool {
     if x.tag != NODE_CALL || x.type_name.len > 0 { return false; }
     let g: *mut AstNode = find_decl(e.decls, e.root, x.tok.slice, NODE_GENERIC);
     if g == (0).as(*mut AstNode) || g.right.tag != NODE_FN || dz_infer(e, g, x).len > 0 { return false; }
+    if result && dz_bang(g.right.type_name) < 0 { return false; }
     dz_err(e, x.tok, "cannot infer the type arguments of '", x.tok.slice, "' here; write them: f<i64>(...)");
     return true;
 }
@@ -857,7 +859,7 @@ fn dz_match(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     }
     let en: *mut AstNode = dz_enum(e, st);
     if en == (0).as(*mut AstNode) {
-        if !dz_err_infer(e, s.left) { dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", ""); }
+        if !dz_err_infer(e, s.left, false) { dz_err(e, at, "match needs an enum value or an error union (T!E); this value's type is not known to be one", "", ""); }
         return s;
     }
     // Enum: one `if` per arm, `_` (or the last arm, when every variant has one) as the else.
@@ -951,7 +953,7 @@ fn dz_try(e: *mut Errs, t: *mut AstNode) {
     dz_expr(e, call);
     let ut: string = dz_type_of(e, call);
     if dz_bang(ut) < 0 {
-        if !dz_err_infer(e, call) { dz_err(e, at, "try needs an error union (T!E)", "", ""); }
+        if !dz_err_infer(e, call, true) { dz_err(e, at, "try needs an error union (T!E)", "", ""); }
         return;
     }
     if dz_bang(e.fn_ret) < 0 {
@@ -984,7 +986,7 @@ fn dz_catch(e: *mut Errs, c: *mut AstNode) {
     dz_expr(e, c.left);
     let ut: string = dz_type_of(e, c.left);
     if dz_bang(ut) < 0 {
-        if !dz_err_infer(e, c.left) { dz_err(e, at, "catch needs an error union (T!E) on its left", "", ""); }
+        if !dz_err_infer(e, c.left, true) { dz_err(e, at, "catch needs an error union (T!E) on its left", "", ""); }
         return;
     }
     let ok_t: string = dz_ok_type(ut);

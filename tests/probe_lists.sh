@@ -175,6 +175,7 @@ COMPILE_REJECT=(
   "probe_result_type_arg.oc|probe_result_type_arg.oc:7:17: error: a result cannot be a type argument yet: string!E"
   "probe_fd_copy_reopened.oc|probe_fd_copy_reopened.oc:11:15: security error: file descriptor 'old' used after sys_close"
   "probe_fd_one_of_two.oc|probe_fd_one_of_two.oc:12:9: security error: double close of file descriptor 'current'"
+  "probe_generic_no_result.oc|probe_generic_no_result.oc:6:21: error: catch needs an error union (T!E) on its left"
   "probe_declared_twice.oc|probe_declared_twice.oc:3:25: error: two parameters have the name 'w'"
   "probe_declared_twice.oc|probe_declared_twice.oc:5:32: error: two fields have the name 'x'"
   "probe_declared_twice.oc|probe_declared_twice.oc:7:26: error: two variants have the name 'Red'"
