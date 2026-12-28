@@ -1,0 +1,14 @@
+// The second round loses the descriptor of the first one.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+fn main() {
+    let mut last: i32 = -1;
+    unsafe {
+        for i in 0..2 {
+            let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+            last = fd;
+        }
+        sys_close(last);
+    }
+}

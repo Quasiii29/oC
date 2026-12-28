@@ -58,6 +58,19 @@ fn from_linked() -> Log {
     return log;
 }
 
+// The descriptor of an inner block goes to a variable further out, or behind a pointer.
+fn open_checked(ok: bool) -> i32!NetError {
+    let fd: i32 = open_null();
+    if fd < 0 { return Err(NetError.IoFailed); }
+    if !ok { close_fd(fd); return Err(NetError.IoFailed); }
+    return Ok(fd);
+}
+fn start_log(log: *mut Log) {
+    let fd: i32 = open_null();
+    if fd < 0 { return; }
+    log.fd = fd;
+}
+
 fn main() {
     let a: Log = Log { fd: open_null(), lines: 1 };
     if a.fd < 0 { return; }
@@ -101,4 +114,21 @@ fn main() {
     print(m.lines + n.lines);
     close_fd(m.fd);
     stop(&n);
+
+    let mut o: Log = Log { fd: -1, lines: 9 };
+    match open_checked(true) {
+        Ok(fd) => { o.fd = fd; }
+        Err(_) => { print("not open"); }
+    }
+    if o.fd >= 0 { close_fd(o.fd); }
+    let mut r: i32 = -1;
+    if o.lines == 9 {
+        let first: i32 = open_null();
+        r = first;
+    }
+    close_fd(r);
+    let mut t: Log = Log { fd: -1, lines: 10 };
+    start_log(&mut t);
+    close_fd(t.fd);
+    print(o.lines + t.lines);
 }

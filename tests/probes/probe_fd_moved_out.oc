@@ -1,0 +1,13 @@
+// The descriptor belongs to `log` when the block ends, so it is `log` that leaks it.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+struct Log { fd: i32, lines: i64 }
+
+fn main() {
+    let mut log: Log = Log { fd: -1, lines: 0 };
+    if log.lines == 0 {
+        let mut fd: i32 = -1;
+        unsafe { fd = sys_open("/dev/null".ptr, 0, 0); }
+        log.fd = fd;
+    }
+    print(log.lines);
+}
