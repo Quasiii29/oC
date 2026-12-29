@@ -1,0 +1,48 @@
+// Slices of arrays that may be changed, next to ones that may not: through functions, struct
+// fields, pointers and loops.
+struct Pair { s: []i64, t: []i64, n: i64 }
+struct Row { s: []i64 }
+
+fn id(s: []i64) -> []i64 { return s; }
+fn poke(s: []i64, v: i64) { s[0] = v; }
+fn make(s: []i64) -> Row { return Row { s: s }; }
+fn set(r: *mut Row, s: []i64) { r.s = s; }
+fn bump(p: *mut Pair) { p.n += 1; }
+fn first(s: []i64) -> i64 { return s[0]; }
+
+fn main() {
+    let fixed: [2]i64 = [1, 2];
+    let mut a: [2]i64 = [10, 20];
+    let mut b: [2]i64 = [30, 40];
+
+    poke(id(a[..]), 11);
+    id(a[..])[1] = 21;
+    print(a[0], " ", a[1]);
+
+    let mut p: Pair = Pair { s: fixed[..], t: b[..], n: 0 };
+    p.t[0] = 31;
+    p.n = 4;
+    bump(&mut p);
+    print(first(p.s), " ", first(p.t), " ", p.n);
+    p.s = a[..]; // now it may be written to
+    p.s[0] = 12;
+
+    let mut r: Row = make(fixed[..]);
+    print(first(r.s));
+    r = make(b[..]);
+    r.s[1] = 41;
+    set(&mut r, a[..]);
+    r.s[1] = 22;
+    let q: *mut Row = &mut r;
+    q.s[0] = 13;
+
+    let mut rows: [2]Row = [make(a[..]), make(b[..])];
+    for row in rows { row.s[0] = row.s[0] + 100; }
+    let mut s: []i64 = a[..];
+    for i in 0..3 {
+        s[1] = s[1] + i;
+        s = b[..];
+    }
+    rows[0] = make(fixed[..]);
+    print(first(rows[0].s), " ", a[0], " ", a[1], " ", b[0], " ", b[1], " ", fixed[0]);
+}

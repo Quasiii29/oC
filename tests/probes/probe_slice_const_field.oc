@@ -1,0 +1,12 @@
+// w.s is a slice of a, which is not mut; w.t may be written to.
+struct Pair { s: []i64, t: []i64 }
+
+fn main() {
+    let a: [2]i64 = [1, 2];
+    let mut b: [2]i64 = [3, 4];
+    let mut w: Pair = Pair { s: b[..], t: b[..] };
+    if b[0] == 3 { w.s = a[..]; }
+    w.t[0] = 5;
+    w.s[0] = 5;
+    print(a[0]);
+}
