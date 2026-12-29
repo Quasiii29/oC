@@ -41749,8 +41749,10 @@ void print_version__oc(void) {
 }
 
 void print_usage__oc(void) {
-    __oc_print_bytes("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]", sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]") - 1);
+    __oc_print_bytes("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [-l <library>] [--no-console] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]", sizeof("Usage: occ [run|build] <input.oc> [-o <output>] [--backend c|native] [--target <target>] [-O1|-O2|-O3] [-l <library>] [--no-console] [--emit-c <file.c>] [--fp-trap] [--arena-poison] [--panic-loc]") - 1);
     __oc_print_bytes("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program", sizeof("       occ run <input.oc> [options] -- <args...>: the arguments after -- go to the program") - 1);
+    __oc_print_bytes("       -l: links a library with the C functions that the program declares, as in -l gdi32 -l user32 (C backend; may be repeated)", sizeof("       -l: links a library with the C functions that the program declares, as in -l gdi32 -l user32 (C backend; may be repeated)") - 1);
+    __oc_print_bytes("       --no-console: a Windows program that opens no console window (C backend; no effect elsewhere)", sizeof("       --no-console: a Windows program that opens no console window (C backend; no effect elsewhere)") - 1);
     __oc_print_bytes("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)", sizeof("       --fp-trap: panic at the first float operation whose result is NaN or infinite (debugging aid; off by default)") - 1);
     __oc_print_bytes("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)", sizeof("       --arena-poison: freed and reset arena memory becomes inaccessible, so a dangling access faults (testing aid)") - 1);
     __oc_print_bytes("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)", sizeof("       --panic-loc: a runtime panic names the file:line:col of the statement it happened in (a store per statement)") - 1);
@@ -41974,7 +41976,7 @@ int32_t check_as_json__oc(oc_string argv0__0, oc_string in_file__0, oc_string as
     __err116__0 = ((size_t)0);
     }
     size_t n__0 = __err116__0;
-    bool __oc_discard_32733_9 = unlink_file(out_path__0);
+    bool __oc_discard_32735_9 = unlink_file(out_path__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     ({ __auto_type __oc_arg1999_0 = (bytes_view(bytes_sub(buf__0, ((size_t)0), n__0))); __auto_type __oc_arg1999_1 = (shown__0); print_diags_json__oc(__oc_arg1999_0, __oc_arg1999_1); });
     arena_deinit((&(arena__0)));
@@ -42107,8 +42109,8 @@ int32_t handle_install__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir_
 }
 
 void print_stderr__oc(oc_string s__0) {
-    __auto_type __oc_discard_32866_9 = stderr_write(s__0);
-    __auto_type __oc_discard_32867_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
+    __auto_type __oc_discard_32868_9 = stderr_write(s__0);
+    __auto_type __oc_discard_32869_9 = stderr_write((oc_string){ .ptr = (const uint8_t*)("\012"), .len = sizeof("\012") - 1 });
 }
 
 int32_t handle_lsp__oc(int32_t host__0, oc_string exe__0, oc_string exe_dir__0, Arena* arena__0) {
@@ -42185,7 +42187,7 @@ void install_vscode_extension__oc(int32_t host__0, oc_string repo__0) {
     buf_append__oc((&(cmd__0)), (oc_string){ .ptr = (const uint8_t*)(" --force"), .len = sizeof(" --force") - 1 });
     ret__0 = run_sys_cmd__oc(buf_to_string__oc((&(cmd__0))));
     buf_deinit__oc((&(cmd__0)));
-    bool __oc_discard_32942_13 = unlink_file(vsix__0);
+    bool __oc_discard_32944_13 = unlink_file(vsix__0);
     remove_private_tmp_dir__oc((&(arena__0)), tmp__0);
     }
     arena_deinit((&(arena__0)));
@@ -42281,6 +42283,8 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     bool fp_trap__0 = false;
     bool arena_poison__0 = false;
     bool panic_loc__0 = false;
+    CodeBuffer__oc libs__0 = buf_init__oc(((size_t)4096));
+    bool no_console__0 = false;
     oc_string target_name__0 = (oc_string){ .ptr = (const uint8_t*)(""), .len = sizeof("") - 1 };
     bool target_explicit__0 = false;
     bool is_check__0 = false;
@@ -42364,6 +42368,25 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     }
     i__0 = __OC_ADD(i__0, ((int32_t)1));
     }
+    else if (starts_with(arg__0, (oc_string){ .ptr = (const uint8_t*)("-l"), .len = sizeof("-l") - 1 })) {
+    oc_string lib__0 = __oc_slice_str(arg__0, 2, ((arg__0).len));
+    if ((__OC_SEQ(((lib__0).len), ==, ((size_t)0)) && __OC_SEQ(__OC_ADD(i__0, ((int32_t)1)), <, argc__0))) {
+    lib__0 = main_arg__oc(argc__0, argv__0, __OC_ADD(i__0, ((int32_t)1)));
+    i__0 = __OC_ADD(i__0, ((int32_t)1));
+    }
+    if ((((!is_safe_path__oc(lib__0, false)) || __OC_SEQ(__oc_index_str(lib__0, 0), ==, ((uint8_t)45))) || contains(lib__0, (oc_string){ .ptr = (const uint8_t*)("/"), .len = sizeof("/") - 1 }))) {
+    __oc_line_str((oc_string){ .ptr = (const uint8_t*)("error: -l takes the name of a library, such as -l m or -l gdi32, not '"), .len = sizeof("error: -l takes the name of a library, such as -l m or -l gdi32, not '") - 1 });
+    __oc_line_str(lib__0);
+    __oc_line_str((oc_string){ .ptr = (const uint8_t*)("'"), .len = sizeof("'") - 1 });
+    __oc_line_out(true);
+    return ((int32_t)1);
+    }
+    buf_append__oc((&(libs__0)), (oc_string){ .ptr = (const uint8_t*)(" -l"), .len = sizeof(" -l") - 1 });
+    buf_append__oc((&(libs__0)), lib__0);
+    }
+    else if (str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("--no-console"), .len = sizeof("--no-console") - 1 })) {
+    no_console__0 = true;
+    }
     else if (str_eq(arg__0, (oc_string){ .ptr = (const uint8_t*)("-O1"), .len = sizeof("-O1") - 1 })) {
     opt_flag__0 = (oc_string){ .ptr = (const uint8_t*)(" -O1"), .len = sizeof(" -O1") - 1 };
     }
@@ -42421,6 +42444,10 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     }
     if (__OC_SEQ(((in_file_str__0).len), ==, ((size_t)0))) {
     print_usage__oc();
+    return ((int32_t)1);
+    }
+    if (((is_native__0 && (!is_check__0)) && (__OC_SEQ(((libs__0).len), >, ((size_t)0)) || no_console__0))) {
+    __oc_print_bytes("error: -l and --no-console need --backend c: the native backend links no libraries", sizeof("error: -l and --no-console need --backend c: the native backend links no libraries") - 1);
     return ((int32_t)1);
     }
     if ((is_native__0 && __OC_SEQ(((emit_c_str__0).len), >, ((size_t)0)))) {
@@ -42842,6 +42869,10 @@ __attribute__((noinline)) static int __oc_main(int argc, char** argv) {
     }
     buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" -o "), .len = sizeof(" -o ") - 1 });
     buf_append__oc((&(cmd_buf__0)), out_file_str__0);
+    if ((no_console__0 && __OC_SEQ(out_target__0, ==, OC_TARGET_WINDOWS_X86_64))) {
+    buf_append__oc((&(cmd_buf__0)), (oc_string){ .ptr = (const uint8_t*)(" -mwindows"), .len = sizeof(" -mwindows") - 1 });
+    }
+    ({ __auto_type __oc_arg2009_0 = ((&(cmd_buf__0))); __auto_type __oc_arg2009_1 = (bytes_view(bytes_sub(((libs__0).buffer__0), ((size_t)0), ((libs__0).len)))); buf_append__oc(__oc_arg2009_0, __oc_arg2009_1); });
     buf_append_u8__oc((&(cmd_buf__0)), ((uint8_t)0));
     if (((cmd_buf__0).overflow__0)) {
     __oc_print_bytes("error: C compiler command exceeds buffer capacity", sizeof("error: C compiler command exceeds buffer capacity") - 1);
@@ -43085,7 +43116,7 @@ void __oc_line_str(oc_string s__0) {
     size_t n__0 = ((__oc_notnull(line__0))->len);
     size_t i__0 = ((size_t)0);
     while (__OC_SEQ(i__0, <, ((s__0).len))) {
-    { __auto_type _oc_v = (__oc_index_str(s__0, i__0)); (*({ __auto_type __oc_arg2009 = &(((__oc_notnull(line__0))->text__0)); &__OC_AT((*__oc_arg2009), (__OC_ADD(n__0, i__0))); })) = _oc_v; }
+    { __auto_type _oc_v = (__oc_index_str(s__0, i__0)); (*({ __auto_type __oc_arg2010 = &(((__oc_notnull(line__0))->text__0)); &__OC_AT((*__oc_arg2010), (__OC_ADD(n__0, i__0))); })) = _oc_v; }
     i__0 = __OC_ADD(i__0, ((size_t)1));
     }
     { __auto_type _oc_v = (__OC_ADD(n__0, ((s__0).len))); ((__oc_notnull(line__0))->len) = _oc_v; }

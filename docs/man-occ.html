@@ -80,7 +80,7 @@
       <!-- Section 2: SYNOPSIS -->
       <section id="synopsis">
         <h2>SYNOPSIS</h2>
-        <pre><code><strong>occ</strong> &lt;<strong>build</strong>|<strong>run</strong>&gt; <em>input.oc</em> [<strong>-o</strong> <em>output</em>] [<strong>-O1</strong>|<strong>-O2</strong>|<strong>-O3</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>] [<strong>--emit-c</strong> <em>file.c</em>]
+        <pre><code><strong>occ</strong> &lt;<strong>build</strong>|<strong>run</strong>&gt; <em>input.oc</em> [<strong>-o</strong> <em>output</em>] [<strong>-O1</strong>|<strong>-O2</strong>|<strong>-O3</strong>] [<strong>-l</strong> <em>library</em>] [<strong>--no-console</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>] [<strong>--emit-c</strong> <em>file.c</em>]
 <strong>occ</strong> <strong>run</strong> <em>input.oc</em> [<em>options</em>] <strong>--</strong> <em>args...</em>
 <strong>occ</strong> <strong>check</strong> &lt;<em>input.oc</em>|<strong>-</strong>&gt; [<strong>--assume-path</strong> <em>file.oc</em>] [<strong>--diagnostics=json</strong>|<strong>--symbols</strong>] [<strong>--backend</strong> &lt;<strong>c</strong>|<strong>native</strong>&gt;] [<strong>--target</strong> <em>target</em>]
 <strong>occ</strong> <strong>lsp</strong></code></pre>
@@ -283,6 +283,22 @@ Probed port 9999 (should be false): false
               <td>Host</td>
               <td>
                 Selects the platform of the produced binary. Unknown names are rejected. Without <code>--target</code>, <code>--backend native</code> emits PE32+ on Windows hosts and ELF64 everywhere else.
+              </td>
+            </tr>
+            <tr>
+              <td><code>-l</code></td>
+              <td><code>&lt;library&gt;</code></td>
+              <td><em>None</em></td>
+              <td>
+                Links a library that has C functions which the program declares with <code>extern fn</code>: <code>-l m</code>, or <code>-l gdi32 -l user32</code> on Windows (C backend). May be repeated. A path is not accepted: the C compiler looks for the library where it always does.
+              </td>
+            </tr>
+            <tr>
+              <td><code>--no-console</code></td>
+              <td><em>none</em></td>
+              <td><em>Disabled</em></td>
+              <td>
+                Makes a Windows program that opens no console window, for one that opens windows of its own (C backend). No effect on other systems.
               </td>
             </tr>
             <tr>
