@@ -118,6 +118,9 @@ pub struct FnEffects {
     fd_returns: []bool,
     // Noted when a function is checked (check_fd.oc, fd_note_params); 0 and false until then.
     fd_same: []i8,  // its result is always this parameter, from 1
+    fd_ok: []i8,    // the same for Ok of this parameter, or an error
+    fd_field: []FdField, // the fields that functions close, fd_field_n of them
+    fd_field_n: usize,
     fd_lost: []bool, // [f * 16 + i]: it neither closes parameter i nor lets it out
     ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
     // Taint summaries recorded while each function is checked (callees are checked first):
@@ -270,6 +273,41 @@ pub fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return fx.fd_closes[f.as(usize) * 16 + idx];
 }
 
+// Function f (slot) always closes this field of its struct parameter i.
+pub struct FdField { f: usize, i: usize, field: string }
+
+// Number k of the fields that function fn_name closes in its parameter i, "" if there is none.
+pub fn fx_fd_field(fx: *mut FnEffects, fn_name: string, i: usize, k: usize) -> string {
+    if fx.fd_field_n == 0 { return ""; }
+    let f: i32 = fx_lookup(fx, fn_name);
+    let mut n: usize = 0;
+    for j in (0).as(usize)..fx.fd_field_n {
+        let e: *FdField = &fx.fd_field[j];
+        if e.f.as(i64) == f && e.i == i {
+            if n == k { return e.field; }
+            n = n + 1;
+        }
+    }
+    return "";
+}
+
+// Whether call c closes parameter p (its field `field`, unless that is "") through argument a, its
+// number i.
+fn fx_arg_closes(fx: *mut FnEffects, c: *mut AstNode, a: *mut AstNode, i: usize, p: string, field: string) -> bool {
+    if field.len == 0 { return str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, c.tok.slice, i); }
+    let mut x: *mut AstNode = a;
+    while x.tag == NODE_CAST { x = x.left; }
+    if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, field) { return str_eq(fx_bare_name(x.left), p) && fx_fd_closes(fx, c.tok.slice, i); }
+    if x.tag == NODE_ADDRESS_OF { x = x.left; }
+    if !str_eq(fx_bare_name(x), p) { return false; }
+    let mut k: usize = 0;
+    while fx_fd_field(fx, c.tok.slice, i, k).len > 0 {
+        if str_eq(fx_fd_field(fx, c.tok.slice, i, k), field) { return true; }
+        k = k + 1;
+    }
+    return false;
+}
+
 // True if statement s (not its siblings) contains a return.
 fn fx_stmt_returns(s: *mut AstNode) -> bool {
     if s == (0).as(*mut AstNode) { return false; }
@@ -286,10 +324,10 @@ fn fx_list_returns(n: *mut AstNode) -> bool {
     return false;
 }
 
-// True if evaluating e always closes parameter p: a call that closes it as an argument
+// True if evaluating e always closes parameter p (its field `field`, unless that is ""): a call that closes it as an argument
 // (sys_close(p), or a function whose summary says so), anywhere in e except the right side of
 // && and ||, which may not run.
-fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string) -> bool {
+fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string, field: string) -> bool {
     let mut x: *mut AstNode = e;
     while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
     if x == (0).as(*mut AstNode) { return false; }
@@ -297,43 +335,43 @@ fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string) -> bool {
         let mut a: *mut AstNode = x.left;
         let mut i: usize = 0;
         while a != (0).as(*mut AstNode) {
-            if str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, x.tok.slice, i) { return true; }
-            if fx_expr_closes(fx, a, p) { return true; } // arguments are always evaluated
+            if fx_arg_closes(fx, x, a, i, p, field) { return true; }
+            if fx_expr_closes(fx, a, p, field) { return true; } // arguments are always evaluated
             a = a.next;
             i = i + 1;
         }
         return false;
     }
     if x.tag == NODE_BINARY {
-        if fx_expr_closes(fx, x.left, p) { return true; }
+        if fx_expr_closes(fx, x.left, p, field) { return true; }
         if str_eq(x.tok.slice, "&&") || str_eq(x.tok.slice, "||") { return false; }
-        return fx_expr_closes(fx, x.right, p);
+        return fx_expr_closes(fx, x.right, p, field);
     }
-    if x.tag == NODE_UNARY { return fx_expr_closes(fx, x.left, p); }
+    if x.tag == NODE_UNARY { return fx_expr_closes(fx, x.left, p, field); }
     return false;
 }
 
 // True if statement s always closes parameter p: an expression statement, print, let or
 // assignment whose expression does, or a block or defer that does.
-fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string) -> bool {
+fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string, field: string) -> bool {
     // A plain block always runs (an expanded defer is one, at every exit after it).
-    if s.tag == NODE_BLOCK { return fx_block_closes(fx, s.left, p); }
+    if s.tag == NODE_BLOCK { return fx_block_closes(fx, s.left, p, field); }
     if s.tag == NODE_DEFER {
         if s.left == (0).as(*mut AstNode) { return false; }
-        return fx_block_closes(fx, s.left.left, p);
+        return fx_block_closes(fx, s.left.left, p, field);
     }
-    if s.tag == NODE_LET || s.tag == NODE_PRINT { return fx_expr_closes(fx, s.left, p); }
-    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p); }
-    return fx_expr_closes(fx, s, p);
+    if s.tag == NODE_LET || s.tag == NODE_PRINT { return fx_expr_closes(fx, s.left, p, field); }
+    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p, field); }
+    return fx_expr_closes(fx, s, p, field);
 }
 
 // True if the statements from `first` close parameter p on every path: a closing statement
 // at this level comes before any return (a return before it is a path without the close).
 // Conservative: a close inside an if or a loop does not count.
-pub fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string) -> bool {
+pub fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string, field: string) -> bool {
     let mut cur: *mut AstNode = first;
     while cur != (0).as(*mut AstNode) {
-        if fx_stmt_closes(fx, cur, p) { return true; }
+        if fx_stmt_closes(fx, cur, p, field) { return true; }
         if fx_stmt_returns(cur) { return false; }
         cur = cur.next;
     }

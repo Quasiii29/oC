@@ -268,6 +268,8 @@ fn fd_link_others(fx: *mut FnEffects, st: *mut FdState, slot: usize, rhs: *mut A
         while from != (0).as(*mut AstNode) && !str_eq(from.tok.slice, field) { from = from.next; }
         if from != (0).as(*mut AstNode) { from = from.left; }
     }
+    let inside: *mut AstNode = fd_arg_back(fx, rhs, true);
+    if inside != (0).as(*mut AstNode) { from = inside; }
     let mut k: usize = 1;
     let mut o: i32 = fd_owner_nth(fx, st, from, k);
     while o >= 0 {
@@ -278,12 +280,16 @@ fn fd_link_others(fx: *mut FnEffects, st: *mut FdState, slot: usize, rhs: *mut A
 }
 
 // The argument that call e gives back (fx.fd_same), or null.
-fn fd_same_arg(fx: *mut FnEffects, e: *mut AstNode) -> *mut AstNode {
+fn fd_same_arg(fx: *mut FnEffects, e: *mut AstNode) -> *mut AstNode { return fd_arg_back(fx, e, false); }
+
+// With `ok`, the one that is in the result e gives (fx.fd_ok).
+fn fd_arg_back(fx: *mut FnEffects, e: *mut AstNode, ok: bool) -> *mut AstNode {
     let none: *mut AstNode = (0).as(*mut AstNode);
-    if e.tag != NODE_CALL { return none; }
+    if e == none || e.tag != NODE_CALL { return none; }
     let f: i32 = fx_lookup(fx, e.tok.slice);
     if f < 0 { return none; }
     let mut k: i8 = fx.fd_same[f.as(usize)];
+    if ok { k = fx.fd_ok[f.as(usize)]; }
     if k == 0 { return none; }
     let mut a: *mut AstNode = e.left;
     while a != none && k > 1 { a = a.next; k = k - 1; }
@@ -409,6 +415,13 @@ fn fd_link_slot(fx: *mut FnEffects, st: *FdState, rhs: *mut AstNode, field: *mut
         }
         return owner;
     }
+    let inside: *mut AstNode = fd_arg_back(fx, rhs, true); // __err = keep(fd): the descriptor is __err.value
+    if inside != (0).as(*mut AstNode) {
+        let a: i32 = fd_owner_slot(fx, st, inside);
+        if a < 0 || !fd_bit_get(&st.source_bits, a.as(usize)) { return 0; }
+        *field = "value";
+        return (a + 1).as(u16);
+    }
     let o: i32 = fd_owner_slot(fx, st, rhs);
     if o < 0 { return 0; }
     if fd_bit_get(&st.source_bits, o.as(usize)) && !fd_holds(st, fd_ident_slot(rhs)) { return (o + 1).as(u16); }
@@ -466,7 +479,7 @@ fn fd_take_slot(st: *mut FdState, rhs: *mut AstNode, into_tmp: bool) -> bool {
 
 fn expr_is_fd_acq(fx: *mut FnEffects, expr: *mut AstNode) -> bool {
     if expr == (0).as(*mut AstNode) { return false; }
-    if expr.tag == NODE_CALL { return fx_fd_returns(fx, expr.tok.slice) || expr_is_fd_acq(fx, fd_same_arg(fx, expr)); }
+    if expr.tag == NODE_CALL { return fx_fd_returns(fx, expr.tok.slice) || expr_is_fd_acq(fx, fd_same_arg(fx, expr)) || expr_is_fd_acq(fx, fd_arg_back(fx, expr, true)); }
     if expr.tag == NODE_CAST { return expr_is_fd_acq(fx, expr.left); }
     return false;
 }
@@ -590,6 +603,41 @@ fn fd_check_leaks_range(ctx: *mut FdCtx, st: *FdState, lo: usize, hi: usize, tok
     return true;
 }
 
+// The descriptor in a field of the struct in `slot`.
+struct FdHeld { slot: usize, owner: i32, field: string }
+
+// The descriptors that call c closes in structs it gets; an error if one is closed already.
+fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [8]FdHeld, n: *mut usize, check: bool) -> bool {
+    let mut a: *mut AstNode = c.left;
+    let mut i: usize = 0;
+    while a != (0).as(*mut AstNode) {
+        let mut x: *mut AstNode = a;
+        while x.tag == NODE_CAST || x.tag == NODE_ADDRESS_OF { x = x.left; }
+        let slot: i32 = fd_ident_slot(x);
+        let mut k: usize = 0;
+        while slot >= 0 && fx_fd_field(ctx.fx, c.tok.slice, i, k).len > 0 {
+            let field: string = fx_fd_field(ctx.fx, c.tok.slice, i, k);
+            for j in (0).as(usize)..st.alias_n.as(usize) {
+                if st.alias_var[j].as(i32) != slot + 1 || !str_eq(st.alias_field[j], field) { continue; }
+                let owner: i32 = st.alias_owner[j].as(i32) - 1;
+                if check && fd_bit_get(&st.closed_bits, owner.as(usize)) {
+                    if ctx.emit {
+                        print_src_loc(ctx.srcmap, c.tok);
+                        print("security error: double close of file descriptor '", x.tok.slice, ".", field, "' (CWE-415)");
+                    }
+                    ctx.has_error = true;
+                    return false;
+                }
+                if *n < 8 { held[*n] = FdHeld { slot: slot.as(usize), owner: owner, field: field }; *n = *n + 1; }
+            }
+            k = k + 1;
+        }
+        a = a.next;
+        i = i + 1;
+    }
+    return true;
+}
+
 fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bool) -> bool {
     if expr == (0).as(*mut AstNode) { return true; }
     if expr.tag == NODE_FIELD_ACCESS {
@@ -675,6 +723,10 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
                 ci = ci + 1;
             }
         }
+        // shut(log) closes log.fd: whose it is, before the arguments are evaluated
+        let mut held: [8]FdHeld = [FdHeld { slot: 0, owner: -1, field: "" }];
+        let mut held_n: usize = 0;
+        if ctx.fx.fd_field_n > 0 && !fd_find_held(ctx, st, expr, &mut held, &mut held_n, check) { return false; }
         let mut arg: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while arg != (0).as(*mut AstNode) {
@@ -706,6 +758,12 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
             }
             ca2 = ca2.next;
             ci2 = ci2 + 1;
+        }
+        for h in (0).as(usize)..held_n {
+            let o: usize = held[h].owner.as(usize);
+            if o == held[h].slot { fd_hold(st, o, held[h].field); } // &mut log has made us forget it
+            fd_bit_clr(&mut st.open_bits, o);
+            fd_bit_set(&mut st.closed_bits, o);
         }
         return true;
     }
@@ -988,18 +1046,32 @@ fn fd_param_out(fx: *mut FnEffects, n: *mut AstNode, i: usize, out: bool, arg: b
 }
 
 // Every return in these statements gives back parameter i: 1, one gives back something else: 2, none: 0.
-fn fd_returns_param(n: *mut AstNode, i: usize) -> u8 {
+// With `ok`: Ok of it, or an error.
+fn fd_returns_param(fx: *mut FnEffects, n: *mut AstNode, i: usize, ok: bool) -> u8 {
     let mut found: u8 = 0;
     let mut e: *mut AstNode = n;
     while e != (0).as(*mut AstNode) {
         if e.tag == NODE_RETURN {
             let mut x: *mut AstNode = e.left;
-            while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+            let mut in_ok: bool = false;
+            if ok && x != (0).as(*mut AstNode) && x.tag == NODE_STRUCT_INIT && starts_with(x.tok.slice, "__ErrorUnion") {
+                x = x.left;
+                while x != (0).as(*mut AstNode) && !str_eq(x.tok.slice, "value") { x = x.next; }
+                if x == (0).as(*mut AstNode) { e = e.next; continue; } // an error
+                x = x.left;
+                in_ok = true;
+            }
+            while x != (0).as(*mut AstNode) && (x.tag == NODE_CAST || x.tag == NODE_CALL) {
+                if x.tag == NODE_CAST { x = x.left; }
+                else if ok && !in_ok { x = fd_arg_back(fx, x, true); in_ok = true; }
+                else { x = fd_same_arg(fx, x); }
+            }
+            if ok && !in_ok { return 2; }
             if x == (0).as(*mut AstNode) || x.tag != NODE_IDENT || x.var_id.as(usize) != i + 1 { return 2; }
             found = 1;
         } else {
-            let l: u8 = fd_returns_param(e.left, i);
-            let r: u8 = fd_returns_param(e.right, i);
+            let l: u8 = fd_returns_param(fx, e.left, i, ok);
+            let r: u8 = fd_returns_param(fx, e.right, i, ok);
             if l == 2 || r == 2 { return 2; }
             if l == 1 || r == 1 { found = 1; }
         }
@@ -1008,14 +1080,60 @@ fn fd_returns_param(n: *mut AstNode, i: usize) -> u8 {
     return found;
 }
 
-// What function f, which is checked now, does with an integer parameter that is a descriptor.
+// Whether parameter i, a pointer to a struct, may have another descriptor in this field after n and
+// the nodes after it: something else than reading its fields or closing that one is done with it.
+fn fd_may_refill(fx: *mut FnEffects, n: *mut AstNode, i: usize, field: string) -> bool {
+    let mut e: *mut AstNode = n;
+    while e != (0).as(*mut AstNode) {
+        if fd_is_param(e, i) { return true; }
+        let part: bool = e.tag == NODE_FIELD_ACCESS && fd_is_param(e.left, i);
+        if e.tag == NODE_CALL {
+            let mut a: *mut AstNode = e.left;
+            let mut k: usize = 0;
+            while a != (0).as(*mut AstNode) {
+                let next: *mut AstNode = a.next;
+                a.next = (0).as(*mut AstNode); // only this one
+                let known: bool = fd_is_param(a, i) && fx_fd_field(fx, e.tok.slice, k, 0).len > 0;
+                let bad: bool = !known && fd_may_refill(fx, a, i, field);
+                a.next = next;
+                if bad { return true; }
+                a = next;
+                k = k + 1;
+            }
+        } else if (e.tag == NODE_ASSIGN || e.tag == NODE_ADDRESS_OF) && e.left != (0).as(*mut AstNode) && e.left.tag == NODE_FIELD_ACCESS && fd_is_param(e.left.left, i) {
+            if str_eq(e.left.tok.slice, field) || fd_may_refill(fx, e.right, i, field) { return true; }
+        } else if !part && (fd_may_refill(fx, e.left, i, field) || fd_may_refill(fx, e.right, i, field)) { return true; }
+        e = e.next;
+    }
+    return false;
+}
+
+fn fd_is_param(e: *mut AstNode, i: usize) -> bool {
+    return e != (0).as(*mut AstNode) && e.tag == NODE_IDENT && e.var_id.as(usize) == i + 1;
+}
+
+// What function f, which is checked now, does with a parameter that is a descriptor, or a struct with one.
 pub fn fd_note_params(f: *mut AstNode, fx: *mut FnEffects, slot: usize) {
     let mut p: *mut AstNode = f.left;
     let mut i: usize = 0;
     while p != (0).as(*mut AstNode) && i < 16 {
         if is_int_type_name(p.type_name) {
-            if fd_returns_param(f.right, i) == 1 { fx.fd_same[slot] = (i + 1).as(i8); }
+            if fd_returns_param(fx, f.right, i, false) == 1 { fx.fd_same[slot] = (i + 1).as(i8); }
+            if fd_returns_param(fx, f.right, i, true) == 1 { fx.fd_ok[slot] = (i + 1).as(i8); }
             fx.fd_lost[slot * 16 + i] = !fx_fd_closes(fx, f.tok.slice, i) && !fd_param_out(fx, f.right, i, false, false);
+        } else {
+            let d: *mut AstNode = find_decl(fx.decls, fx.program, strip_ptr_type(p.type_name), NODE_STRUCT_DECL);
+            let mut m: *mut AstNode = (0).as(*mut AstNode);
+            if d != (0).as(*mut AstNode) { m = d.left; }
+            while m != (0).as(*mut AstNode) {
+                if is_int_type_name(m.type_name) && fx.fd_field_n < fx.fd_field.len && fx_block_closes(fx, f.right.left, p.tok.slice, m.tok.slice) {
+                    if !is_mut_ptr_type_name(p.type_name) || !fd_may_refill(fx, f.right, i, m.tok.slice) {
+                        fx.fd_field[fx.fd_field_n] = FdField { f: slot, i: i, field: m.tok.slice };
+                        fx.fd_field_n = fx.fd_field_n + 1;
+                    }
+                }
+                m = m.next;
+            }
         }
         p = p.next;
         i = i + 1;
