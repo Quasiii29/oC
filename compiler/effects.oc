@@ -273,8 +273,29 @@ pub fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return fx.fd_closes[f.as(usize) * 16 + idx];
 }
 
-// Function f (slot) always closes this field of its struct parameter i.
-pub struct FdField { f: usize, i: usize, field: string }
+// Function f (slot) always closes this field of its struct parameter i; or, with `back`, it leaves the
+// field as it is, and its result is always this parameter, a pointer.
+pub struct FdField { f: usize, i: usize, field: string, back: bool }
+
+// Expression e without the calls around it that give back the pointer that they get and leave `field`
+// ("": one of its fields) as it is: log for with(log, 3).
+pub fn fx_fd_behind(fx: *mut FnEffects, e: *mut AstNode, field: string) -> *mut AstNode {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && (x.tag == NODE_CAST || x.tag == NODE_CALL) {
+        if x.tag == NODE_CALL {
+            let f: i32 = fx_lookup(fx, x.tok.slice);
+            let mut n: usize = 0; // the number of the parameter, from 1
+            for j in (0).as(usize)..fx.fd_field_n {
+                let r: *FdField = &fx.fd_field[j];
+                if r.back && r.f.as(i64) == f && (field.len == 0 || str_eq(r.field, field)) { n = r.i + 1; }
+            }
+            if n == 0 { return x; }
+            x = x.left;
+            while n > 1 && x != (0).as(*mut AstNode) { x = x.next; n = n - 1; }
+        } else { x = x.left; }
+    }
+    return x;
+}
 
 // Number k of the fields that function fn_name closes in its parameter i, "" if there is none.
 pub fn fx_fd_field(fx: *mut FnEffects, fn_name: string, i: usize, k: usize) -> string {
@@ -283,7 +304,7 @@ pub fn fx_fd_field(fx: *mut FnEffects, fn_name: string, i: usize, k: usize) -> s
     let mut n: usize = 0;
     for j in (0).as(usize)..fx.fd_field_n {
         let e: *FdField = &fx.fd_field[j];
-        if e.f.as(i64) == f && e.i == i {
+        if !e.back && e.f.as(i64) == f && e.i == i {
             if n == k { return e.field; }
             n = n + 1;
         }
@@ -295,8 +316,8 @@ pub fn fx_fd_field(fx: *mut FnEffects, fn_name: string, i: usize, k: usize) -> s
 // number i.
 fn fx_arg_closes(fx: *mut FnEffects, c: *mut AstNode, a: *mut AstNode, i: usize, p: string, field: string) -> bool {
     if field.len == 0 { return str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, c.tok.slice, i); }
-    let mut x: *mut AstNode = a;
-    while x.tag == NODE_CAST { x = x.left; }
+    let mut x: *mut AstNode = fx_fd_behind(fx, a, field);
+    if x == (0).as(*mut AstNode) { return false; }
     if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, field) { return str_eq(fx_bare_name(x.left), p) && fx_fd_closes(fx, c.tok.slice, i); }
     if x.tag == NODE_ADDRESS_OF { x = x.left; }
     if !str_eq(fx_bare_name(x), p) { return false; }

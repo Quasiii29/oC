@@ -612,12 +612,13 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
     let mut a: *mut AstNode = c.left;
     let mut i: usize = 0;
     while a != (0).as(*mut AstNode) {
-        let mut x: *mut AstNode = a;
-        while x.tag == NODE_CAST || x.tag == NODE_ADDRESS_OF { x = x.left; }
-        let slot: i32 = fd_ident_slot(x);
         let mut k: usize = 0;
-        while slot >= 0 && fx_fd_field(ctx.fx, c.tok.slice, i, k).len > 0 {
+        while fx_fd_field(ctx.fx, c.tok.slice, i, k).len > 0 {
             let field: string = fx_fd_field(ctx.fx, c.tok.slice, i, k);
+            let mut x: *mut AstNode = fx_fd_behind(ctx.fx, a, field);
+            while x.tag == NODE_CAST || x.tag == NODE_ADDRESS_OF { x = x.left; }
+            let slot: i32 = fd_ident_slot(x);
+            if slot < 0 { k = k + 1; continue; }
             for j in (0).as(usize)..st.alias_n.as(usize) {
                 if st.alias_var[j].as(i32) != slot + 1 || !str_eq(st.alias_field[j], field) { continue; }
                 let owner: i32 = st.alias_owner[j].as(i32) - 1;
@@ -1077,7 +1078,10 @@ fn fd_returns_param(fx: *mut FnEffects, n: *mut AstNode, i: usize, ok: bool) -> 
             while x != (0).as(*mut AstNode) && (x.tag == NODE_CAST || x.tag == NODE_CALL) {
                 if x.tag == NODE_CAST { x = x.left; }
                 else if ok && !in_ok { x = fd_arg_back(fx, x, true); in_ok = true; }
-                else { x = fd_same_arg(fx, x); }
+                else {
+                    let l: *mut AstNode = fx_fd_behind(fx, x, "");
+                    if l != x { x = l; } else { x = fd_same_arg(fx, x); }
+                }
             }
             if ok && !in_ok { return 2; }
             if x == (0).as(*mut AstNode) || x.tag != NODE_IDENT || x.var_id.as(usize) != i + 1 { return 2; }
@@ -1095,9 +1099,11 @@ fn fd_returns_param(fx: *mut FnEffects, n: *mut AstNode, i: usize, ok: bool) -> 
 
 // Whether parameter i, a pointer to a struct, may have another descriptor in this field after n and
 // the nodes after it: something else than reading its fields or closing that one is done with it.
-fn fd_may_refill(fx: *mut FnEffects, n: *mut AstNode, i: usize, field: string) -> bool {
+// With `back`, it may be returned.
+fn fd_may_refill(fx: *mut FnEffects, n: *mut AstNode, i: usize, field: string, back: bool) -> bool {
     let mut e: *mut AstNode = n;
     while e != (0).as(*mut AstNode) {
+        if back && e.tag == NODE_RETURN && fd_is_param(fx_fd_behind(fx, e.left, field), i) { e = e.next; continue; }
         if fd_is_param(e, i) { return true; }
         let part: bool = e.tag == NODE_FIELD_ACCESS && fd_is_param(e.left, i);
         if e.tag == NODE_CALL {
@@ -1106,16 +1112,16 @@ fn fd_may_refill(fx: *mut FnEffects, n: *mut AstNode, i: usize, field: string) -
             while a != (0).as(*mut AstNode) {
                 let next: *mut AstNode = a.next;
                 a.next = (0).as(*mut AstNode); // only this one
-                let known: bool = fd_is_param(a, i) && fx_fd_field(fx, e.tok.slice, k, 0).len > 0;
-                let bad: bool = !known && fd_may_refill(fx, a, i, field);
+                let known: bool = fd_is_param(fx_fd_behind(fx, a, field), i) && fx_fd_field(fx, e.tok.slice, k, 0).len > 0;
+                let bad: bool = !known && fd_may_refill(fx, a, i, field, back);
                 a.next = next;
                 if bad { return true; }
                 a = next;
                 k = k + 1;
             }
         } else if (e.tag == NODE_ASSIGN || e.tag == NODE_ADDRESS_OF) && e.left != (0).as(*mut AstNode) && e.left.tag == NODE_FIELD_ACCESS && fd_is_param(e.left.left, i) {
-            if str_eq(e.left.tok.slice, field) || fd_may_refill(fx, e.right, i, field) { return true; }
-        } else if !part && (fd_may_refill(fx, e.left, i, field) || fd_may_refill(fx, e.right, i, field)) { return true; }
+            if str_eq(e.left.tok.slice, field) || fd_may_refill(fx, e.right, i, field, back) { return true; }
+        } else if !part && (fd_may_refill(fx, e.left, i, field, back) || fd_may_refill(fx, e.right, i, field, back)) { return true; }
         e = e.next;
     }
     return false;
@@ -1155,10 +1161,16 @@ pub fn fd_note_params(f: *mut AstNode, fx: *mut FnEffects, slot: usize) {
             let d: *mut AstNode = find_decl(fx.decls, fx.program, strip_ptr_type(p.type_name), NODE_STRUCT_DECL);
             let mut m: *mut AstNode = (0).as(*mut AstNode);
             if d != (0).as(*mut AstNode) { m = d.left; }
+            let ptr: string = strip_ptr_type(p.type_name);
+            let back: bool = !str_eq(ptr, p.type_name) && str_eq(strip_ptr_type(f.type_name), ptr) && fd_returns_param(fx, f.right, i, false) == 1;
             while m != (0).as(*mut AstNode) {
+                if back && is_int_type_name(m.type_name) && !fd_may_refill(fx, f.right, i, m.tok.slice, true) {
+                    fx.fd_field[fx.fd_field_n] = FdField { f: slot, i: i, field: m.tok.slice, back: true };
+                    fx.fd_field_n = fx.fd_field_n + 1;
+                }
                 if is_int_type_name(m.type_name) && fx_block_closes(fx, f.right.left, p.tok.slice, m.tok.slice) {
-                    if !is_mut_ptr_type_name(p.type_name) || !fd_may_refill(fx, f.right, i, m.tok.slice) {
-                        fx.fd_field[fx.fd_field_n] = FdField { f: slot, i: i, field: m.tok.slice };
+                    if !is_mut_ptr_type_name(p.type_name) || !fd_may_refill(fx, f.right, i, m.tok.slice, false) {
+                        fx.fd_field[fx.fd_field_n] = FdField { f: slot, i: i, field: m.tok.slice, back: false };
                         fx.fd_field_n = fx.fd_field_n + 1;
                     }
                 }

@@ -1825,7 +1825,7 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     }
     // summaries (about 2000 bytes a function, and 16 a declaration for fx.decls), plus a 16 MiB
     // rewound scratch region for per-function CFGs and dense dataflow bitsets (replaces 56 MiB VSnap).
-    let mut fx_arena: Arena = arena_init(16777216 + 2097152 + n_fns * 2048 + n_decls * 16 + n_fd_fields * 48);
+    let mut fx_arena: Arena = arena_init(16777216 + 2097152 + n_fns * 2048 + n_decls * 16 + n_fd_fields * 96);
     let fx_r: *mut FnEffects!MemError = arena_try_new<FnEffects>(&mut fx_arena);
     let mut fx: *mut FnEffects = (0).as(*mut FnEffects);
     match fx_r {
@@ -1877,7 +1877,7 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.checked = arena_slice<bool>(fa, n_fns);
     fx.fd_same = arena_slice<i8>(fa, n_fns);
     fx.fd_ok = arena_slice<i8>(fa, n_fns);
-    fx.fd_field = arena_slice<FdField>(fa, n_fd_fields);
+    fx.fd_field = arena_slice<FdField>(fa, n_fd_fields * 2);
     fx.fd_lost = arena_slice<bool>(fa, n_fns * 16);
     fx.own = arena_slice<bool>(fa, n_fns);
     let mut decl: *mut AstNode = root.left;

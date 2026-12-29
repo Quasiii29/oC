@@ -17,6 +17,8 @@ enum E { Bad }
 fn keep(fd: i32) -> i32!E { return Ok(fd); }
 fn stop(log: *mut Log) { close_it(log.fd); }
 fn stop_both(a: *mut Log, b: *mut Log) { stop(a); stop(b); }
+fn itself(log: *mut Log) -> *mut Log { return log; }
+fn with(log: *mut Log, n: i64) -> *mut Log { log.n = n; return itself(log); }
 fn stop_and(a: *mut Log, fd: i32) { stop(a); close_it(fd); }
 fn f(n: i64) {
 """
@@ -63,7 +65,7 @@ class Gen:
                 out.append(("close", b, ""))
             elif way < 0.78:
                 v = rng.choice(places)
-                out.append(("close", v, "stop(&mut %s);" % v[:-3] if v[0] == "l" and rng.random() < 0.5 else "close_it(%s);" % v))
+                out.append(("close", v, rng.choice(("stop(&mut %s);", "stop(itself(&mut %s));", "stop(with(&mut %s, n));")) % v[:-3] if v[0] == "l" and rng.random() < 0.5 else "close_it(%s);" % v))
             elif way < 0.83:
                 out.append(("use", rng.choice(places)))
             elif depth < 3:

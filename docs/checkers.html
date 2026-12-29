@@ -490,7 +490,7 @@ fn main() {
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
         <ul>
-          <li>Descriptors stored in arrays, written through pointers (<code>*slot = sys_open(...)</code>, <code>log.fd = fd</code> with <code>log: *mut Log</code>), or held by a struct together with a second descriptor are not followed: whatever happens to them is unchecked. The same for the descriptor in a struct that a function returns, and for one that is closed through a local pointer to the struct (<code>let p = &amp;mut log; sys_close(p.fd);</code>) or one that a function returns (<code>stop(same(&amp;mut log))</code>).</li>
+          <li>Descriptors stored in arrays, written through pointers (<code>*slot = sys_open(...)</code>, <code>log.fd = fd</code> with <code>log: *mut Log</code>), or held by a struct together with a second descriptor are not followed: whatever happens to them is unchecked. The same for the descriptor in a struct that a function returns, and for one that is closed through a local pointer to the struct (<code>let p = &amp;mut log; sys_close(p.fd);</code>).</li>
           <li>A leak of the descriptor in a struct, once the whole struct was copied or passed to a function (<code>stop(&amp;log)</code>), which may have closed it.</li>
           <li>A number computed from a descriptor (<code>fd + 0</code>, <code>max(a, b)</code>) is not a copy of it.</li>
           <li>Descriptors handed to C code (<code>extern fn</code>) other than the closers above.</li>
