@@ -164,6 +164,7 @@ COMPILE_REJECT=(
   "probe_limit_type_arg.oc|probe_limit_type_arg.oc:6:34: error: compiler limit: this type is larger than 1 GiB"
   "probe_fd_returned_same.oc|probe_fd_returned_same.oc:11:4: security error: file descriptor 'fd' leaked at end of scope"
   "probe_no_such_field_inside.oc|probe_no_such_field_inside.oc:4:41: error: Canvas has no field 'pixels'"
+  "probe_slice_const_deep.oc|error: 'swap' writes into this slice, whose array may not be changed"
   "probe_slice_const_result.oc|probe_slice_const_result.oc:8:10: error: 'poke' writes into this slice, whose array may not be changed"
   "probe_slice_const_field.oc|probe_slice_const_field.oc:10:12: error: cannot write here: the array of this slice may not be changed"
   "probe_slice_const_struct_arg.oc|probe_slice_const_struct_arg.oc:11:10: error: 'fill' writes into a slice in this value, whose array may not be changed"

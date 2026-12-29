@@ -10,6 +10,14 @@ fn set(r: *mut Row, s: []i64) { r.s = s; }
 fn bump(p: *mut Pair) { p.n += 1; }
 fn first(s: []i64) -> i64 { return s[0]; }
 
+// The pointers in the array stay as they are; what they point to is written.
+struct Node { v: i64, next: *mut Node }
+fn mark(p: []*mut Node) { p[1].v = 51; }
+
+// Only the slice in the row leads to an array that may not be changed.
+struct Cell { n: i64, s: []i64 }
+fn count(p: []Cell) { p[0].n = 61; }
+
 fn main() {
     let fixed: [2]i64 = [1, 2];
     let mut a: [2]i64 = [10, 20];
@@ -45,4 +53,12 @@ fn main() {
     }
     rows[0] = make(fixed[..]);
     print(first(rows[0].s), " ", a[0], " ", a[1], " ", b[0], " ", b[1], " ", fixed[0]);
+
+    let mut x: Node = Node { v: 1, next: (0).as(*mut Node) };
+    let mut y: Node = Node { v: 2, next: &mut x };
+    let nodes: [2]*mut Node = [&mut x, &mut y];
+    mark(nodes[..]);
+    let mut cells: [1]Cell = [Cell { n: 0, s: fixed[..] }];
+    count(cells[..]);
+    print(x.v, " ", y.v, " ", cells[0].n, " ", fixed[0]);
 }
