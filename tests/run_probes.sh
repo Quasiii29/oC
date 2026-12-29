@@ -888,6 +888,27 @@ for case in "chain_mem.oc|use-after-free: variable 'p200' used after arena 'b' w
 done
 rm -rf "$WORK"
 
+echo "=== Read-only slices: loops in loops that all pass slices on ==="
+# Each loop is followed until it brings nothing new, in every round of the one around it, so two more
+# levels took four times as long: there is a limit.
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+python3 - "$WORK" <<'PY'
+import sys
+L = ["fn main() {", "let e: [2]i64 = [1, 2]; let mut m: [2]i64 = [1, 2]; let mut s: []i64 = m[..];"]
+for k in range(10):
+    L.append("for i%d in 0..2 { let mut s%d: []i64 = m[..]; let mut t%d: []i64 = m[..]; let mut u%d: []i64 = m[..];" % (k, k, k, k))
+    L.append("for j%d in 0..2 { u%d = t%d; t%d = s%d; s%d = e[..];" % (k, k, k, k, k, k))
+open(sys.argv[1] + "/loops.oc", "w").write("\n".join(L + ["} }"] * 10 + ["s[0] = 1;", "}"]) + "\n")
+PY
+if out="$("$OCC" check "$WORK/loops.oc" 2>&1)" || ! grep -q "error: compiler limit: this function has too many slices, or loops in loops" <<<"$out"; then
+  echo "  [FAIL] loops.oc: expected the compiler limit, got: $out"
+  exit 1
+fi
+echo "  [PASS] 20 loops in one another are refused quickly"
+PASS=$((PASS + 1))
+rm -rf "$WORK"
+
 echo "=== File descriptors: more live copies than the alias table holds ==="
 # The checker tracks up to 64 copies of descriptors at once. A copy past that used to be dropped,
 # hiding a double close (from 17 copies on); now the function is rejected as a compiler limit.

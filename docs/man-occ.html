@@ -472,6 +472,7 @@ hello.exe: PE32+ AMD64 OK, W^X sections .text/.rdata, imports KERNEL32!ExitProce
           <li>16 parameters per function, and 512 parameters and local variables together in one function.</li>
           <li>64 + 4 rounds per control-flow block and per variable for the memory, file-descriptor and taint analyses of one function to converge; only very long chains of copies inside loops come near it.</li>
           <li>64 copies of file descriptors live at once in one function (variables or struct fields holding a descriptor that another variable also holds).</li>
+          <li>512 slices of arrays that may not be changed in the variables and fields of one function, and about 3 million steps to follow them through its loops; only some ten loops in one another that all pass slices on come near it. Past that, only writing through a slice is an error.</li>
           <li>1 GiB for a struct or array, and for the variables of one function together. A pointer may lead to a larger array.</li>
           <li>Loops nested 64 deep in one function.</li>
           <li>Statements nested 200 deep, and 5000 <code>else if</code> in one chain.</li>

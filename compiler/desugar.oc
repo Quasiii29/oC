@@ -1288,7 +1288,7 @@ fn df_always_exits(s: *mut AstNode) -> bool {
 
 extern fn df_expand_block(ctx: *mut DeferCtx, blk: *mut AstNode);
 
-fn df_uses_name(n: *mut AstNode, name: string) -> bool {
+pub fn df_uses_name(n: *mut AstNode, name: string) -> bool {
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
         let mut named: bool = cur.tag == NODE_IDENT;
