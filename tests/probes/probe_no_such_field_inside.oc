@@ -1,0 +1,6 @@
+// It is Canvas that has no field pixels; .len is fine.
+struct Canvas { w: i32, px: []u32 }
+
+fn size(c: *Canvas) -> usize { return c.pixels.len; }
+
+fn main() { }

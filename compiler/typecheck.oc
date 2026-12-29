@@ -127,6 +127,9 @@ pub fn validator_has_field(v: *mut Validator, s_name: string, f_name: string, at
 pub fn validator_check_field(v: *mut Validator, expr: *mut AstNode) -> bool {
     let base: string = strip_ptr_type(validator_value_type(v, expr.left));
     if base.len == 0 { // fail closed: native would read whatever the value is
+        let mut inner: *mut AstNode = expr.left; // c.pixels.len: it is c that has no field pixels
+        while inner != (0).as(*mut AstNode) && (inner.tag == NODE_INDEX || inner.tag == NODE_DEREF) { inner = inner.left; }
+        if inner != (0).as(*mut AstNode) && inner.tag == NODE_FIELD_ACCESS && !validator_check_field(v, inner) { return false; }
         print_src_loc(v.srcmap, expr.tok);
         print_str_raw("error: '.");
         print_str_raw(expr.tok.slice);
