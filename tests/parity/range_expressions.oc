@@ -1,0 +1,23 @@
+// The bounds of a range decide its type together: from n + 1 with n: usize, i is a usize.
+fn take(i: usize) -> usize { return i; }
+fn count() -> usize { return 2; }
+
+fn main() {
+    let n: usize = 2;
+    let text: string = "abcd";
+    let mut sum: usize = 0;
+    for i in 0..n + 1 { sum += take(i); }
+    for i in 0..text.len - 1 { sum += text[i].as(usize); }
+    for i in 1..(2 * n) { sum += take(i); }
+    for i in 0..count() + 1 { sum += take(i); }
+    print(sum);
+    let m: i32 = 2;
+    let mut line: i32 = 0;
+    for i in -m..m + 1 { line = line * 3 + i; }
+    print(line);
+    let bit: u32 = 3;
+    for i in 2..(1).as(u32) << bit { write(i); }
+    print("");
+    for i in 0..2 + 1 { let k: i64 = i; write(k); } // literals alone: an i64
+    print("");
+}
