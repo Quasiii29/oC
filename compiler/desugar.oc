@@ -1033,8 +1033,13 @@ fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         let end: *mut AstNode = s.left.right;
         dz_expr(e, start);
         dz_expr(e, end);
-        let mut rt: string = dz_bound_type(e, start);
-        if rt.len == 0 { rt = dz_bound_type(e, end); }
+        let mut rt: string = dz_type_of(e, start);
+        if rt.len == 0 { rt = dz_type_of(e, end); }
+        if rt.len == 0 { // n + 1 with a type that does not fit an i64; with a smaller one, i has always been an i64
+            rt = dz_bound_type(e, start);
+            if rt.len == 0 { rt = dz_bound_type(e, end); }
+            if !str_eq(rt, "usize") && !str_eq(rt, "u64") { rt = ""; }
+        }
         if rt.len == 0 { rt = untyped_int_type(end); } // two literals: an i64, as in let i = 0;
         if str_eq(rt, "i64") && is_untyped_int(start) && is_untyped_int(end) { rt = untyped_int_type(start); }
         dz_expect(e, start, rt);
