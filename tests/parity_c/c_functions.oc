@@ -1,0 +1,38 @@
+// Functions of the C library, declared with oC's types: the C headers have void* and char* there.
+extern fn malloc(n: usize) -> *mut u8;
+extern fn free(p: *mut u8);
+extern fn memcpy(to: *mut u8, from: *u8, n: usize) -> *mut u8;
+extern fn strlen(s: *u8) -> usize;
+extern fn atoi(s: *u8) -> i32;
+extern fn toupper(c: i32) -> i32;
+extern fn abs(x: i32) -> i32;
+extern fn getenv(name: *u8) -> *u8;
+
+// A name of the C library that the program defines itself.
+fn index(s: string, c: u8) -> i64 {
+    for i in (0).as(usize)..s.len { if s[i] == c { return i.as(i64); } }
+    return -1;
+}
+
+fn shout(p: *mut u8, n: usize) {
+    unsafe {
+        let mut i: usize = 0;
+        while i < n { p[i] = toupper(p[i].as(i32)).as(u8); i += 1; }
+    }
+}
+
+fn main() {
+    let text: string = "from malloc";
+    unsafe {
+        let p: *mut u8 = malloc(text.len + 1);
+        if p == (0).as(*mut u8) { return; }
+        memcpy(p, text.ptr, text.len);
+        p[text.len] = 0;
+        shout(p, 4);
+        print(strlen(p), " ", p[0], " ", p[3], " ", p[5]);
+        free(p);
+        print(atoi("-42".ptr) + abs(-2));
+        print(getenv("OC_NO_SUCH_VARIABLE".ptr) == (0).as(*u8));
+    }
+    print(index(text, 'm'));
+}

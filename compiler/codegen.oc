@@ -166,6 +166,8 @@ fn cg_fchk_close(out: *mut CodeBuffer, tok: Token) {
 // function, struct or constant the program defines keeps its oC name in C (#132, #190): `kill`,
 // `stat` or `index` would clash. Each becomes name__oc, wherever the generated C names it. main
 // keeps its name, and so does std: the C runtime provides some of its functions by name.
+// A C function that the program declares becomes name__c, with the symbol that it stands for: the
+// header may declare it with other types, as malloc with void*.
 pub fn cg_top_index(root: *mut AstNode, m: *SourceMap, a: *mut Arena) -> DeclIndex {
     let mut n: usize = 0;
     let mut d: *mut AstNode = root.left;
@@ -187,19 +189,30 @@ pub fn cg_top_index(root: *mut AstNode, m: *SourceMap, a: *mut Arena) -> DeclInd
 }
 
 fn cg_is_renamed_decl(m: *SourceMap, d: *mut AstNode) -> bool {
+    if d.tag == NODE_FN && d.right == (0).as(*mut AstNode) { // the C runtime has these by name
+        return !is_builtin_c_fn(d.tok.slice) && !starts_with(d.tok.slice, "sys_") && !starts_with(d.tok.slice, "__oc_");
+    }
     if in_std_module(m, d.tok) { return false; }
     if d.tag == NODE_FN { return d.right != (0).as(*mut AstNode) && !str_eq(d.tok.slice, "main"); }
     return d.tag == NODE_STRUCT_DECL || d.tag == NODE_LET;
 }
 
 // Whether `name` is one of the program's own declarations of kind `tag` (cg_top_index).
-fn cg_is_user_top(out: *CodeBuffer, name: string, tag: u32) -> bool {
+fn cg_is_user_top(out: *CodeBuffer, name: string, tag: u32) -> bool { return cg_find_top(out, name, tag, true); }
+
+// Whether `name` is a C function that the program only declares.
+fn cg_is_c_fn(out: *CodeBuffer, name: string) -> bool {
+    return !cg_find_top(out, name, NODE_FN, true) && cg_find_top(out, name, NODE_FN, false);
+}
+
+// With `defined`: a function counts if it has a body, otherwise if it has none.
+fn cg_find_top(out: *CodeBuffer, name: string, tag: u32, defined: bool) -> bool {
     let ix: DeclIndex = out.top;
     if ix.cap == 0 { return false; }
     let mut h: usize = decl_slot(name, ix.cap);
     while ix.slots[h] != (0).as(*mut AstNode) {
         let d: *mut AstNode = ix.slots[h];
-        if d.tag == tag && str_eq(d.tok.slice, name) { return true; }
+        if d.tag == tag && str_eq(d.tok.slice, name) && (tag != NODE_FN || (d.right != (0).as(*mut AstNode)) == defined) { return true; }
         h = (h + 1) % ix.cap;
     }
     return false;
@@ -209,6 +222,15 @@ fn cg_is_user_top(out: *CodeBuffer, name: string, tag: u32) -> bool {
 fn buf_append_top(out: *mut CodeBuffer, name: string, tag: u32) {
     buf_append(out, name);
     if cg_is_user_top(out, name, tag) { buf_append(out, "__oc"); }
+    else if tag == NODE_FN && cg_is_c_fn(out, name) { buf_append(out, "__c"); }
+}
+
+// The C name of the function that is called.
+fn cg_callee(out: *mut CodeBuffer, name: string) {
+    if cg_is_user_top(out, name, NODE_FN) || cg_is_c_fn(out, name) { buf_append_top(out, name, NODE_FN); }
+    else if str_eq(name, "system") { buf_append(out, "__oc_system"); } // a decoded status (#140)
+    else if str_eq(name, "getenv") { buf_append(out, "__oc_getenv"); } // with the types that oC gives it
+    else { buf_append(out, name); }
 }
 
 // A local, parameter or field: always name__0 in C (#195). Under its own name it could be a C
@@ -1417,9 +1439,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
                 ta = ta.next;
                 tk = tk + 1;
             }
-            if cg_is_user_top(out, expr.tok.slice, NODE_FN) { buf_append_top(out, expr.tok.slice, NODE_FN); }
-            else if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); }
-            else { buf_append(out, expr.tok.slice); }
+            cg_callee(out, expr.tok.slice);
             buf_append(out, "(");
             let mut tj: u32 = 0;
             while tj < tk {
@@ -1433,9 +1453,7 @@ fn codegen_expr_node(expr: *mut AstNode, out: *mut CodeBuffer) {
             buf_append(out, "); })");
             return;
         }
-        if cg_is_user_top(out, expr.tok.slice, NODE_FN) { buf_append_top(out, expr.tok.slice, NODE_FN); }
-        else if str_eq(expr.tok.slice, "system") { buf_append(out, "__oc_system"); } // a decoded status (#140)
-        else { buf_append(out, expr.tok.slice); }
+        cg_callee(out, expr.tok.slice);
         buf_append(out, "(");
         let mut arg: *mut AstNode = expr.left;
         while arg != (0).as(*mut AstNode) {
@@ -2027,6 +2045,7 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wdiscarded-qualifiers\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wpointer-sign\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n");
+    buf_append(out, "#define __OC_TEXT_OF(x) #x\n#define __OC_TEXT(x) __OC_TEXT_OF(x)\n#define __OC_SYMBOL(name) __OC_TEXT(__USER_LABEL_PREFIX__) name\n"); // _name on macOS
     buf_append(out, "#include <stdio.h>\n");
     buf_append(out, "#include <stdint.h>\n");
     buf_append(out, "#include <stdbool.h>\n");
@@ -2487,7 +2506,13 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
                         param = param.next;
                     }
                 }
-                buf_append(out, ");\n");
+                buf_append(out, ")");
+                if cg_is_c_fn(out, fn_name) {
+                    buf_append(out, " __asm__(__OC_SYMBOL(\"");
+                    buf_append(out, fn_name);
+                    buf_append(out, "\"))");
+                }
+                buf_append(out, ";\n");
             }
         }
         decl = decl.next;
