@@ -13,6 +13,9 @@ struct Log { fd: i32, n: i64 }
 fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
 fn close_it(fd: i32) { unsafe { sys_close(fd); } }
 fn same(fd: i32) -> i32 { return fd; }
+enum E { Bad }
+fn keep(fd: i32) -> i32!E { return Ok(fd); }
+fn stop(log: *mut Log) { close_it(log.fd); }
 fn f(n: i64) {
 """
 
@@ -38,7 +41,7 @@ class Gen:
         if way < 0.55:
             return "-1", None
         v = self.rng.choice(places)
-        return (v if way < 0.9 else "same(%s)" % v), v
+        return (v if way < 0.85 else "same(%s)" % v if way < 0.93 else "keep(%s) catch -1" % v), v
 
     def block(self, places, depth):
         rng, out, places = self.rng, [], list(places)
@@ -53,7 +56,8 @@ class Gen:
                 v = rng.choice(places)
                 out.append(("set", v) + self.value([p for p in places if p != v]))
             elif way < 0.78:
-                out.append(("close", rng.choice(places)))
+                v = rng.choice(places)
+                out.append(("close", v, "stop(&mut %s);" % v[:-3] if v[0] == "l" and rng.random() < 0.5 else "close_it(%s);" % v))
             elif way < 0.83:
                 out.append(("use", rng.choice(places)))
             elif depth < 3:
@@ -71,7 +75,7 @@ def render(block, conds, ind="    "):
         elif s[0] == "set":
             out.append("%s%s = %s;" % (ind, s[1], s[2]))
         elif s[0] == "close":
-            out.append("%sclose_it(%s);" % (ind, s[1]))
+            out.append(ind + s[2])
         elif s[0] == "use":
             out.append("%sprint(%s > 5);" % (ind, s[1]))
         else:
