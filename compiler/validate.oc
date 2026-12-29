@@ -1,5 +1,4 @@
 import "std/mem.oc";
-import "std/math.oc";
 import "std/io.oc";
 import "std/str.oc";
 import "compiler/token.oc";
@@ -1099,7 +1098,7 @@ fn note_loop_slices(v: *mut Validator, n: *mut AstNode) {
             v.ro_low = 512;
             note_loop_slices(v, cur.right);
             again = cur.tag == NODE_WHILE && v.ro_low < v.vars_count;
-            low = min(low, v.ro_low);
+            if v.ro_low < low { low = v.ro_low; }
         }
         v.ro_low = low;
         if cur.tag == NODE_LET && v.vars_count < 512 { // for the rest of its block
