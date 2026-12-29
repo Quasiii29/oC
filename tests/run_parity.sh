@@ -6,7 +6,7 @@
 #   tests/run_parity.sh [path/to/occ] [backend...]   (backends: c native; default both)
 #
 # With one backend (macOS has only the C one) each test is checked against its .expected file,
-# which every test has.
+# which every test has. tests/parity_c holds what only the C backend can build: calls of C functions.
 #
 # Prints one [PASS] / [SKIP] / [FAIL] line per test, and exits 1 if any test failed.
 set -euo pipefail
@@ -16,7 +16,6 @@ OCC="${1:-$ROOT/bin/occ}"
 shift || true
 BACKENDS=("$@")
 [ "${#BACKENDS[@]}" -gt 0 ] || BACKENDS=(c native)
-FIRST="${BACKENDS[0]}"
 EXE=""
 PLATFORM=posix
 case "$(uname -s)" in
@@ -37,8 +36,14 @@ trap 'rm -rf "$WORK"' EXIT
 pass=0
 skipped=0
 failed=0
-for t in "$ROOT"/tests/parity/*.oc; do
+for t in "$ROOT"/tests/parity/*.oc "$ROOT"/tests/parity_c/*.oc; do
   base="$(basename "$t")"
+  backends=("${BACKENDS[@]}")
+  if [[ "$t" == */parity_c/* ]]; then
+    [[ " ${BACKENDS[*]} " == *" c "* ]] || continue
+    backends=(c)
+  fi
+  first="${backends[0]}"
   reason="$(skip_reason "${base%.oc}")"
   if [ -n "$reason" ]; then
     echo "  [SKIP] $base on $PLATFORM: $reason"
@@ -46,7 +51,7 @@ for t in "$ROOT"/tests/parity/*.oc; do
     continue
   fi
   built=1
-  for backend in "${BACKENDS[@]}"; do
+  for backend in "${backends[@]}"; do
     if ! "$OCC" build "$t" -o "$WORK/p_$backend" --backend "$backend" >"$WORK/build.log" 2>&1; then
       echo "  [FAIL] $base does not build with --backend $backend:"
       cat "$WORK/build.log"
@@ -67,24 +72,24 @@ for t in "$ROOT"/tests/parity/*.oc; do
   want="${t%.oc}.expected"
   if [ -f "$want" ]; then
     tr -d '\r' <"$want" >"$WORK/want"
-    if ! cmp -s "$WORK/$FIRST.out" "$WORK/want"; then
+    if ! cmp -s "$WORK/$first.out" "$WORK/want"; then
       echo "  [FAIL] $base: output differs from $(basename "$want"):"
-      diff "$WORK/$FIRST.out" "$WORK/want" || true
+      diff "$WORK/$first.out" "$WORK/want" || true
       failed=$((failed + 1))
       continue
     fi
-  elif [ "${#BACKENDS[@]}" -lt 2 ]; then
+  elif [ "${#backends[@]}" -lt 2 ]; then
     echo "  [FAIL] $base has no $(basename "$want"): with one backend there is nothing to compare"
     failed=$((failed + 1))
     continue
   fi
-  if [ "${#BACKENDS[@]}" -ge 2 ] && ! cmp -s "$WORK/c.out" "$WORK/native.out"; then
+  if [ "${#backends[@]}" -ge 2 ] && ! cmp -s "$WORK/c.out" "$WORK/native.out"; then
     echo "  [FAIL] $base: C and native output differ:"
     diff "$WORK/c.out" "$WORK/native.out" || true
     failed=$((failed + 1))
     continue
   fi
-  echo "  [PASS] $base (${BACKENDS[*]}: identical output$([ -f "$want" ] && echo ", matches $(basename "$want")"))"
+  echo "  [PASS] $base (${backends[*]}: identical output$([ -f "$want" ] && echo ", matches $(basename "$want")"))"
   pass=$((pass + 1))
 done
 echo "parity: $pass passed, $skipped skipped, $failed failed on $PLATFORM"
