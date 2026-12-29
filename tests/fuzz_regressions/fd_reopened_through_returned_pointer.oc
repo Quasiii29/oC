@@ -1,0 +1,16 @@
+// expect: run
+// reopen gives back the pointer that it gets, but with another descriptor in it: this closes each once.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, n: i64 }
+
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+fn close_it(fd: i32) { unsafe { print(sys_close(fd)); } }
+fn stop(log: *mut Log) { close_it(log.fd); }
+fn reopen(log: *mut Log) -> *mut Log { log.fd = open_it(); return log; }
+
+fn main() {
+    let mut log: Log = Log { fd: open_it(), n: 0 };
+    stop(&mut log);
+    stop(reopen(&mut log));
+}
