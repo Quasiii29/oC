@@ -1,0 +1,13 @@
+// The array that may not be changed is one step further than the one that the argument leads to.
+struct N { v: i64, kids: []*mut N }
+
+fn swap(p: []*mut N) { p[0].kids[0] = p[0]; }
+
+fn main() {
+    let mut none: [1]*mut N = [(0).as(*mut N)];
+    let mut n: N = N { v: 1, kids: none[..] };
+    let fixed: [1]*mut N = [&mut n];
+    n.kids = fixed[..];
+    let mut a: [1]*mut N = [&mut n];
+    swap(a[..]);
+}

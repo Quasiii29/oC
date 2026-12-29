@@ -121,7 +121,7 @@ fn ro_note(out: *mut RoSet, elem: string) {
 // Whether memory of type t (an element of a slice, say) may be some of it.
 fn ro_has(v: *mut Validator, set: *RoSet, t: string) -> bool {
     if set.any { return true; }
-    for i in (0).as(usize)..set.n { if fx_mem_in(v.fx, set.elem[i], t) { return true; } }
+    for i in (0).as(usize)..set.n { if fx_in_elem(v.fx, set.elem[i], t) { return true; } }
     return false;
 }
 

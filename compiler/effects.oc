@@ -732,6 +732,9 @@ pub fn fx_mem_in(fx: *mut FnEffects, t: string, mem: string) -> bool {
     return fx_has_part(fx, t, mem, false) || fx_has_part(fx, mem, t, false);
 }
 
+// Whether memory of type t is an element of type elem, or part of one.
+pub fn fx_in_elem(fx: *mut FnEffects, elem: string, t: string) -> bool { return t.len == 0 || fx_has_part(fx, elem, t, false); }
+
 // Whether a value of type t leads to memory `mem` (see fx_mem_in).
 fn fx_reaches(fx: *mut FnEffects, t: string, mem: string) -> bool {
     if mem.len == 0 { return true; }
@@ -1721,7 +1724,7 @@ pub fn fx_writes_elem(fx: *mut FnEffects, f: usize, i: usize, elem: string, behi
     while k != 0 {
         let mut mem: string = fx.et_name[k];
         if starts_with(mem, "[]") || starts_with(mem, "__Slice__") { mem = fx_slice_elem(fx, mem); }
-        if fx_mem_in(fx, elem, mem) { return true; }
+        if fx_in_elem(fx, elem, mem) { return true; }
         k = fx.et_next[k].as(usize);
     }
     return false;
