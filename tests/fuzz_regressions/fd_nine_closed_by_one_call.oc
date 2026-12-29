@@ -1,0 +1,25 @@
+// expect: reject double close of file descriptor 'fd'
+// Only the first eight that a call closes in structs were noted.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, n: i64 }
+
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn stop_all(l0: *mut Log, l1: *mut Log, l2: *mut Log, l3: *mut Log, l4: *mut Log, l5: *mut Log, l6: *mut Log, l7: *mut Log, l8: *mut Log) {
+    close_it(l0.fd); close_it(l1.fd); close_it(l2.fd); close_it(l3.fd); close_it(l4.fd); close_it(l5.fd); close_it(l6.fd); close_it(l7.fd); close_it(l8.fd);
+}
+
+fn main() {
+    let mut l0: Log = Log { fd: open_it(), n: 0 };
+    let mut l1: Log = Log { fd: open_it(), n: 0 };
+    let mut l2: Log = Log { fd: open_it(), n: 0 };
+    let mut l3: Log = Log { fd: open_it(), n: 0 };
+    let mut l4: Log = Log { fd: open_it(), n: 0 };
+    let mut l5: Log = Log { fd: open_it(), n: 0 };
+    let mut l6: Log = Log { fd: open_it(), n: 0 };
+    let mut l7: Log = Log { fd: open_it(), n: 0 };
+    let mut l8: Log = Log { fd: open_it(), n: 0 };
+    stop_all(&mut l0, &mut l1, &mut l2, &mut l3, &mut l4, &mut l5, &mut l6, &mut l7, &mut l8);
+    close_it(l8.fd);
+}

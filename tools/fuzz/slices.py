@@ -11,7 +11,7 @@ SAFE, WRONG = "safe", "wrong"
 
 HEAD = """struct W { s: []i64, n: i64 }
 struct H { p: *mut W, k: i64 }
-fn cond() -> bool { return true; }
+fn cond() -> bool { return true; } // stands for any condition: no checker looks into it
 fn same_s(s: []i64) -> []i64 { return s; }
 fn same_p(p: *mut W) -> *mut W { return p; }
 fn pick(a: *mut W, b: *mut W) -> *mut W { if cond() { return a; } return b; }
@@ -191,7 +191,7 @@ def render(block, chosen, ids, ind="    "):
             out.append(ind + s[1])
         elif s[0] == "loop":
             ids.append(1)
-            out += ["%sfor i%d in 0..3 {" % (ind, len(ids))] + render(s[1], chosen, ids, ind + "    ") + [ind + "}"]
+            out += ["%sfor i%d in 0..5000 {" % (ind, len(ids))] + render(s[1], chosen, ids, ind + "    ") + [ind + "}"]
         elif s[0] == "if":
             out += [ind + "if cond() {"] + render(s[1], chosen, ids, ind + "    ")
             out += ([ind + "} else {"] + render(s[2], chosen, ids, ind + "    ") if s[2] else []) + [ind + "}"]

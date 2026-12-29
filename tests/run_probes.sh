@@ -116,6 +116,7 @@ build prog.oc --emit-c|--emit-c requires a value
 build prog.oc -l|-l takes the name of a library, such as -l m or -l gdi32, not ''
 build prog.oc -l -O2|-l takes the name of a library, such as -l m or -l gdi32, not '-O2'
 build prog.oc -l a;b|-l takes the name of a library, such as -l m or -l gdi32, not 'a;b'
+build prog.oc -l[ab]|-l takes the name of a library, such as -l m or -l gdi32, not '[ab]'
 build prog.oc -l../evil|-l takes the name of a library, such as -l m or -l gdi32, not '../evil'
 build prog.oc -l m --backend native|-l and --no-console need --backend c: the native backend links no libraries
 build prog.oc -o prog --emit-c missing/x.c|cannot write 'missing/x.c'
