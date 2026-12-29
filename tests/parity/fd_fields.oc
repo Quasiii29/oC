@@ -71,6 +71,18 @@ fn start_log(log: *mut Log) {
     log.fd = fd;
 }
 
+fn checked(fd: i32) -> i32!NetError {
+    if fd < 0 { return Err(NetError.IoFailed); }
+    return Ok(fd);
+}
+
+fn shut(log: Log) { close_fd(log.fd); }
+
+fn restart(log: *mut Log) {
+    close_fd(log.fd);
+    log.fd = open_null();
+}
+
 fn main() {
     let a: Log = Log { fd: open_null(), lines: 1 };
     if a.fd < 0 { return; }
@@ -150,4 +162,15 @@ fn main() {
     print(used >= 0);
     close_fd(last);
     close_fd(other);
+
+    // A result that has the parameter in it, and functions that close a field.
+    let whole: i32 = open_null();
+    match checked(whole) {
+        Ok(same) => { close_fd(same); }
+        Err(_) => { close_fd(whole); }
+    }
+    let mut again: Log = Log { fd: open_null(), lines: 1 };
+    restart(&mut again);
+    print(again.lines);
+    shut(again);
 }

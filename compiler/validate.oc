@@ -1717,7 +1717,7 @@ fn summarize_function(fx: *mut FnEffects, slot: usize, f: *mut AstNode) -> bool 
     let mut cp: *mut AstNode = f.left;
     let mut cpi: usize = 0;
     while cp != (0).as(*mut AstNode) && cpi < 16 {
-        if !fx.fd_closes[slot * 16 + cpi] && fx_block_closes(fx, f.right.left, cp.tok.slice) {
+        if !fx.fd_closes[slot * 16 + cpi] && fx_block_closes(fx, f.right.left, cp.tok.slice, "") {
             fx.fd_closes[slot * 16 + cpi] = true;
             changed = true;
         }
@@ -1808,6 +1808,8 @@ pub fn validate_program(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g:
     fx.ret_tainted = arena_slice<bool>(fa, n_fns);
     fx.checked = arena_slice<bool>(fa, n_fns);
     fx.fd_same = arena_slice<i8>(fa, n_fns);
+    fx.fd_ok = arena_slice<i8>(fa, n_fns);
+    fx.fd_field = arena_slice<FdField>(fa, n_fns * 2 + 16);
     fx.fd_lost = arena_slice<bool>(fa, n_fns * 16);
     fx.own = arena_slice<bool>(fa, n_fns);
     let mut decl: *mut AstNode = root.left;

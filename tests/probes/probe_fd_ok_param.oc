@@ -1,0 +1,19 @@
+// kept is fd itself: checked gives back Ok of its parameter, or an error.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+enum OpenError { Failed }
+
+fn checked(fd: i32) -> i32!OpenError {
+    if fd < 0 { return Err(OpenError.Failed); }
+    return Ok(fd);
+}
+
+fn main() {
+    unsafe {
+        let fd: i32 = sys_open("/dev/null".ptr, 0, 0);
+        let kept: i32 = checked(fd) catch -1;
+        sys_close(kept);
+        sys_close(fd);
+    }
+}

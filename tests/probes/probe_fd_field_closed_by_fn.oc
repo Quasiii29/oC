@@ -1,0 +1,19 @@
+// stop closes log.fd, also through a second function.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+
+struct Log { fd: i32, lines: i64 }
+
+fn close_log(log: *mut Log) {
+    unsafe { sys_close(log.fd); }
+    log.lines = 0;
+}
+
+fn stop(log: *mut Log) { close_log(log); }
+
+fn main() {
+    let mut log: Log = Log { fd: -1, lines: 0 };
+    unsafe { log.fd = sys_open("/dev/null".ptr, 0, 0); }
+    stop(&mut log);
+    unsafe { sys_close(log.fd); }
+}
