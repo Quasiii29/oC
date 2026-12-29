@@ -1,0 +1,17 @@
+// expect: reject cannot write here: the array of this slice may not be changed
+// p can point to a or to b, so p.s = ... may have changed a: only the last target was known.
+struct W { s: []i64, n: i64 }
+
+fn store(first: bool) {
+    let fixed: [2]i64 = [1, 2];
+    let mut open: [2]i64 = [1, 2];
+    let mut a: W = W { s: open[..], n: 0 };
+    let mut b: W = W { s: open[..], n: 0 };
+    let mut p: *mut W = &mut a;
+    if first { p = &mut b; }
+    p.s = fixed[..];
+    a.s[0] = 9;
+    print(fixed[0], " ", b.n);
+}
+
+fn main() { store(false); }

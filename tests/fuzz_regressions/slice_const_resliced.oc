@@ -1,0 +1,9 @@
+// expect: reject cannot write here: the array of this slice may not be changed
+// s[1..] still leads to the constant array; `s = ...` forgot what s was before it looked at s[1..].
+fn main() {
+    let fixed: [3]i64 = [1, 2, 3];
+    let mut s: []i64 = fixed[..];
+    s = s[1..];
+    s[0] = 9;
+    print(fixed[1]);
+}

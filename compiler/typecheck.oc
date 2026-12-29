@@ -92,7 +92,9 @@ pub struct Validator {
     ro_count: usize,
     ro_full: bool,    // some are missing: any slice may be one
     ro_low: usize,    // the first variable that got a new one, 512 if none (for loops)
-    ro_to: [512]i32,  // the variable whose address this one holds, -1 if not known
+    ro_to: [512]i32,  // the first of the variables that this one shares memory with, -1 if that is itself
+    ro_mixed: [512]bool, // for that first one: their fields differ
+    ro_steps: usize, // of note_loop_slices
     scope_depth: u32,
     has_error: bool,
     initializing_var: string,

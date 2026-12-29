@@ -1,0 +1,14 @@
+// expect: run
+// The compiler did not end: p = &x forgot what the next statement noted, in every round of the loop.
+fn pick(a: *i64, b: *i64, first: bool) -> *i64 { if first { return a; } return b; }
+
+fn main() {
+    let x: i64 = 5;
+    let y: i64 = 6;
+    let mut p: *i64 = &y;
+    for i in 0..3 {
+        p = &x;
+        p = pick(&x, &y, i == 1);
+    }
+    print(*p);
+}

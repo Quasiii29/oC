@@ -10,6 +10,7 @@ import "compiler/check_fd.oc";
 import "compiler/check_taint.oc";
 import "compiler/check_mem.oc";
 import "compiler/generics.oc";
+import "compiler/desugar.oc";
 import "compiler/lexer.oc";
 
 // -------------------------------------------------------------
@@ -106,9 +107,11 @@ struct RoSet {
     n: usize,
     elem: [8]string,
     any: bool, // too many to keep, or not known
+    link: i32, // the variable that gets the value, if that may hold addresses, or -1
+    type_name: string, // then its type
 }
 
-fn ro_none() -> RoSet { return RoSet { n: 0, elem: [""], any: false }; }
+fn ro_none() -> RoSet { return RoSet { n: 0, elem: [""], any: false, link: -1, type_name: "" }; }
 
 fn ro_note(out: *mut RoSet, elem: string) {
     for i in (0).as(usize)..out.n { if str_eq(out.elem[i], elem) { return; } }
@@ -131,7 +134,9 @@ fn ro_collect(v: *mut Validator, e: *mut AstNode, field: string, out: *mut RoSet
     if e == (0).as(*mut AstNode) { return; }
     if e.tag == NODE_IDENT {
         let i: i32 = validator_find_var(v, e.tok.slice);
-        if i >= 0 { ro_of_var(v, i.as(usize), field, out); }
+        if i < 0 { return; }
+        if out.link >= 0 { ro_link(v, out.link.as(usize), i.as(usize), str_eq(strip_ptr_type(out.type_name), strip_ptr_type(v.vars[i.as(usize)].type_name))); }
+        ro_of_var(v, i.as(usize), field, out);
     } else if e.tag == NODE_FIELD_ACCESS {
         if str_eq(e.tok.slice, "ptr") { ro_collect(v, e.left, field, out); } // s[i] is s.ptr[i] by now
         else { ro_collect(v, e.left, e.tok.slice, out); }
@@ -171,13 +176,57 @@ fn slice_start(e: *mut AstNode) -> *mut AstNode {
     return p.left.left;
 }
 
+// Variables that share memory, as p and x after p = &x, are linked: what is known of one holds for all.
+// This is the first of them.
+fn ro_first(v: *mut Validator, i: usize) -> usize {
+    if v.ro_to[i] < 0 { return i; }
+    return v.ro_to[i].as(usize);
+}
+
+// Links i and j; not `same`: a field of one is not that field of the other, so only the elements count.
+// shortcut: links stay, also after p = &y; let p leave them if that refuses a program that matters.
+fn ro_link(v: *mut Validator, i: usize, j: usize, same: bool) {
+    let mut to: usize = ro_first(v, i);
+    let mut from: usize = ro_first(v, j);
+    if from < to { let t: usize = to; to = from; from = t; }
+    if (!same || v.ro_mixed[from]) && !v.ro_mixed[to] {
+        v.ro_mixed[to] = true;
+        if to < v.ro_low { v.ro_low = to; }
+    }
+    if from == to { return; }
+    for k in (0).as(usize)..512 { if v.ro_to[k] == from.as(i32) { v.ro_to[k] = to.as(i32); } }
+    v.ro_to[from] = to.as(i32);
+    if from < v.ro_low { v.ro_low = from; }
+}
+
+// Whether a value of type t leads to memory that can hold slices: a copy of it leads there, too.
+fn ro_shares(v: *mut Validator, t: string) -> bool {
+    if t.len == 0 { return true; }
+    if starts_with(t, "*") || starts_with(t, "&") { return !fx_is_plain(v.fx, strip_ptr_type(t)); }
+    if str_eq(t, "string") { return false; }
+    if starts_with(t, "[]") || starts_with(t, "__Slice__") {
+        let el: string = fx_slice_elem(v.fx, t);
+        return !str_eq(el, "string") && !fx_is_plain(v.fx, el);
+    }
+    if starts_with(t, "[") { return ro_shares(v, array_elem_type(t)); }
+    let d: *mut AstNode = find_decl(v.fx.decls, v.program, t, NODE_STRUCT_DECL);
+    if d == (0).as(*mut AstNode) { return false; }
+    let mut f: *mut AstNode = d.left;
+    while f != (0).as(*mut AstNode) {
+        if ro_shares(v, f.type_name) { return true; }
+        f = f.next;
+    }
+    return false;
+}
+
 fn ro_of_var(v: *mut Validator, i: usize, field: string, out: *mut RoSet) {
     if v.ro_full { out.any = true; return; }
+    let first: usize = ro_first(v, i);
     for k in (0).as(usize)..v.ro_count {
         let r: *RoPart = &v.ro[k];
-        if r.var == i && (field.len == 0 || r.field.len == 0 || str_eq(field, r.field)) { ro_note(out, r.elem); }
+        if (r.var >= v.vars_count && r.var != i) || ro_first(v, r.var) != first { continue; }
+        if field.len == 0 || r.field.len == 0 || v.ro_mixed[first] || str_eq(field, r.field) { ro_note(out, r.elem); }
     }
-    if v.ro_to[i] >= 0 && v.ro_to[i].as(usize) != i { ro_of_var(v, v.ro_to[i].as(usize), field, out); }
 }
 
 // Whether slice e leads into an array that may not be changed.
@@ -198,11 +247,6 @@ fn ro_add(v: *mut Validator, i: usize, field: string, elem: string) {
     if i < v.ro_low { v.ro_low = i; }
 }
 
-fn ro_add_set(v: *mut Validator, i: usize, field: string, set: *RoSet) {
-    for k in (0).as(usize)..set.n { ro_add(v, i, field, set.elem[k]); }
-    if set.any { v.ro_full = true; }
-}
-
 // Forgets the parts of variable i, or of its field `field`; with `on`, of the variables after it, too.
 fn ro_drop(v: *mut Validator, i: usize, field: string, on: bool) {
     let mut n: usize = 0;
@@ -215,60 +259,61 @@ fn ro_drop(v: *mut Validator, i: usize, field: string, on: bool) {
     v.ro_count = n;
 }
 
-// Variable i (its field `field`, or all of it: "") gets value e.
-fn ro_store(v: *mut Validator, i: usize, field: string, e: *mut AstNode) {
+// Variable i (its field `field`, or all of it: "") gets value e. What that leads to is kept for `at`: i,
+// or the first of the linked ones if e is stored in memory that i points to.
+fn ro_store(v: *mut Validator, i: usize, at: usize, field: string, e: *mut AstNode) {
     if e == (0).as(*mut AstNode) { return; }
-    let whole: bool = field.len == 0;
-    if whole && e.tag == NODE_STRUCT_INIT && !starts_with(e.tok.slice, "__Slice") {
+    if field.len == 0 && e.tag == NODE_STRUCT_INIT && !starts_with(e.tok.slice, "__Slice") {
         let mut p: *mut AstNode = e.left;
-        while p != (0).as(*mut AstNode) { ro_store(v, i, p.tok.slice, p.left); p = p.next; }
-        return;
-    }
-    let from: i32 = if_ident(v, e);
-    if whole && from >= 0 && v.ro_to[from.as(usize)] < 0 { // each field like there
-        let n: usize = v.ro_count;
-        for k in (0).as(usize)..n { if v.ro[k].var == from.as(usize) { let r: RoPart = v.ro[k]; ro_add(v, i, r.field, r.elem); } }
+        while p != (0).as(*mut AstNode) { ro_store(v, i, at, p.tok.slice, p.left); p = p.next; }
         return;
     }
     let mut set: RoSet = ro_none();
+    set.type_name = validator_expr_type(v, e);
+    if ro_shares(v, set.type_name) { set.link = i.as(i32); if field.len > 0 { set.type_name = ""; } }
     ro_collect(v, e, "", &mut set);
-    ro_add_set(v, i, field, &set);
-    if whole && e.tag == NODE_ADDRESS_OF && e.left.tag == NODE_IDENT {
-        ro_drop(v, i, "", false); // the variable itself says what is in it
-        let old: i32 = v.ro_to[i];
-        v.ro_to[i] = validator_find_var(v, e.left.tok.slice);
-        if old >= 0 && old != v.ro_to[i] { // or the one before, after a branch
-            let mut more: RoSet = ro_none();
-            ro_of_var(v, old.as(usize), "", &mut more);
-            ro_add_set(v, i, "", &more);
-        }
+    let mut from: i32 = -1;
+    if e.tag == NODE_IDENT && field.len == 0 { from = validator_find_var(v, e.tok.slice); }
+    if from < 0 || v.ro_mixed[ro_first(v, from.as(usize))] {
+        for k in (0).as(usize)..set.n { ro_add(v, at, field, set.elem[k]); }
+        if set.any { v.ro_full = true; }
+        return;
+    }
+    let first: usize = ro_first(v, from.as(usize)); // each field like there
+    let n: usize = v.ro_count;
+    for k in (0).as(usize)..n {
+        let r: RoPart = v.ro[k];
+        if r.var < v.vars_count && ro_first(v, r.var) == first { ro_add(v, at, r.field, r.elem); }
     }
 }
 
-fn if_ident(v: *mut Validator, e: *mut AstNode) -> i32 {
-    if e.tag != NODE_IDENT { return -1; }
-    return validator_find_var(v, e.tok.slice);
+// Whether no other variable shares memory with i.
+fn ro_alone(v: *mut Validator, i: usize) -> bool {
+    for k in (0).as(usize)..v.vars_count { if k != i && ro_first(v, k) == ro_first(v, i) { return false; } }
+    return true;
 }
 
-// `place = e`, or e is stored somewhere behind `place` by a call (then `by_call`).
-fn ro_assign(v: *mut Validator, place: *mut AstNode, e: *mut AstNode, may_drop: bool) {
+// `place = e`, or a call stores e somewhere behind argument `place` (by_call).
+fn ro_assign(v: *mut Validator, place: *mut AstNode, e: *mut AstNode, may_drop: bool, by_call: bool) {
     let mut cur: *mut AstNode = place;
     let mut field: string = "";
     let mut exact: bool = may_drop; // all that was there is replaced
+    let mut behind: bool = by_call && place.tag != NODE_ADDRESS_OF;
     while cur != (0).as(*mut AstNode) && cur.tag != NODE_IDENT {
         if cur.tag == NODE_FIELD_ACCESS {
             if str_eq(cur.tok.slice, "ptr") { exact = false; } else { if field.len > 0 { exact = false; } field = cur.tok.slice; }
         } else if cur.tag == NODE_INDEX || cur.tag == NODE_DEREF { exact = false; }
         else if cur.tag != NODE_CAST && cur.tag != NODE_ADDRESS_OF { return; }
+        if place_goes_through(v, cur) { behind = true; }
         cur = cur.left;
     }
     if cur == (0).as(*mut AstNode) { return; }
     let found: i32 = validator_find_var(v, cur.tok.slice);
     if found < 0 { return; }
-    let mut i: usize = found.as(usize);
-    if v.ro_to[i] >= 0 && place.tag != NODE_IDENT { i = v.ro_to[i].as(usize); exact = false; } // p.s = ... in the variable that p points to
-    if exact && v.scope_depth == v.vars[i].scope_depth { ro_drop(v, i, field, false); } // in a deeper block, this may not run
-    ro_store(v, i, field, e);
+    let i: usize = found.as(usize);
+    // In a deeper block, this may not run; and s = s[1..] still leads to the same array.
+    if exact && v.scope_depth == v.vars[i].scope_depth && ro_alone(v, i) && !df_uses_name(e, cur.tok.slice) { ro_drop(v, i, field, false); }
+    if behind { ro_store(v, i, ro_first(v, i), field, e); } else { ro_store(v, i, i, field, e); }
 }
 
 // A call may store the slices of one argument in what another one points to.
@@ -280,7 +325,7 @@ fn ro_call(v: *mut Validator, c: *mut AstNode) {
         let mut a: *mut AstNode = c.left;
         let mut m: u32 = 0;
         while mask != 0 && a != (0).as(*mut AstNode) && m < 32 {
-            if ((mask >> m) & 1) != 0 && m.as(usize) != k { ro_assign(v, to, a, false); }
+            if ((mask >> m) & 1) != 0 && m.as(usize) != k { ro_assign(v, to, a, false, true); }
             a = a.next;
             m = m + 1;
         }
@@ -293,6 +338,16 @@ fn ro_call(v: *mut Validator, c: *mut AstNode) {
 fn ro_new(v: *mut Validator, i: usize) {
     ro_drop(v, i, "", true);
     v.ro_to[i] = -1;
+    v.ro_mixed[i] = false;
+}
+
+// Whether it is not known any more which slices may be written to; then with an error.
+fn ro_gave_up(v: *mut Validator, at: Token) -> bool {
+    if !v.ro_full { return false; }
+    print_src_loc(v.srcmap, at);
+    print("error: compiler limit: this function has too many slices, or loops in loops, to tell whether the array of this one may be changed; split the function");
+    v.has_error = true;
+    return true;
 }
 
 // Whether function f (slot) writes to an array that argument a, its number k, leads to and that may
@@ -340,6 +395,7 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
     }
     let pl: PlaceInfo = analyze_place(v, e);
     if pl.via_ptr != (0).as(*mut AstNode) && pl.via_ptr.tag == NODE_FIELD_ACCESS && str_eq(pl.via_ptr.tok.slice, "ptr") && slice_is_read_only(v, pl.via_ptr.left) {
+        if ro_gave_up(v, at) { return false; }
         print_src_loc(v.srcmap, at);
         print("error: cannot write here: the array of this slice may not be changed (declared without `mut`, or behind a read-only pointer)");
         v.has_error = true;
@@ -821,6 +877,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                 if arg_v == (0).as(*mut AstNode) { break; }
                 if !validator_check_conversion(v, prm.type_name, arg_v, "a function argument") { return false; }
                 if f >= 0 && pi < 16 && ro_written(v, f.as(usize), pi, arg_v) {
+                    if ro_gave_up(v, arg_v.tok) { return false; }
                     let mut what: string = "this slice";
                     if !starts_with(validator_expr_type(v, arg_v), "__Slice__") { what = "a slice in this value"; }
                     print_src_loc(v.srcmap, arg_v.tok);
@@ -1089,7 +1146,11 @@ fn note_loop_slices(v: *mut Validator, n: *mut AstNode) {
     let vars_before: usize = v.vars_count;
     let mut cur: *mut AstNode = n;
     while cur != (0).as(*mut AstNode) {
-        if cur.tag == NODE_ASSIGN { ro_assign(v, cur.left, cur.right, false); }
+        // shortcut: loops in loops repeat each other; past this, a write through a slice is an error.
+        if v.ro_steps == 3000000 { v.ro_full = true; }
+        if v.ro_full { break; }
+        v.ro_steps = v.ro_steps + 1;
+        if cur.tag == NODE_ASSIGN { ro_assign(v, cur.left, cur.right, false, false); }
         if cur.tag == NODE_CALL { ro_call(v, cur); }
         note_loop_slices(v, cur.left);
         let mut low: usize = v.ro_low;
@@ -1103,10 +1164,12 @@ fn note_loop_slices(v: *mut Validator, n: *mut AstNode) {
         v.ro_low = low;
         if cur.tag == NODE_LET && v.vars_count < 512 { // for the rest of its block
             let ro: bool = starts_read_only(v, cur);
+            let mut t: string = cur.type_name;
+            if t.len == 0 { t = validator_expr_type(v, cur.left); }
             let i: usize = v.vars_count;
-            v.vars[i] = VarInfo { name: cur.tok.slice, type_name: cur.type_name, scope_depth: 0, is_stack_local: false, is_mut: false, read_only: ro };
+            v.vars[i] = VarInfo { name: cur.tok.slice, type_name: t, scope_depth: 0, is_stack_local: false, is_mut: false, read_only: ro };
             ro_new(v, i);
-            ro_store(v, i, "", cur.left);
+            ro_store(v, i, i, "", cur.left);
             v.ro_low = low;
             v.vars_count = i + 1;
         }
@@ -1199,7 +1262,7 @@ fn validate_let(v: *mut Validator, stmt: *mut AstNode) -> bool {
             read_only: starts_read_only(v, stmt),
         };
         ro_new(v, v.vars_count);
-        ro_store(v, v.vars_count, "", stmt.left);
+        ro_store(v, v.vars_count, v.vars_count, "", stmt.left);
         v.vars_count = v.vars_count + 1;
         stmt.var_id = v.vars_count.as(u16);
         stmt.resolved_type = inferred_type;
@@ -1269,7 +1332,7 @@ fn validate_assign(v: *mut Validator, stmt: *mut AstNode) -> bool {
                 }
             }
         }
-        ro_assign(v, stmt.left, stmt.right, true);
+        ro_assign(v, stmt.left, stmt.right, true, false);
         stamp_place(v, stmt.left);
         return true;
 }
@@ -1422,6 +1485,8 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
         ro_full: false,
         ro_low: 512,
         ro_to: [-1],
+        ro_mixed: [false],
+        ro_steps: 0,
         scope_depth: 1,
         has_error: false,
         initializing_var: "",

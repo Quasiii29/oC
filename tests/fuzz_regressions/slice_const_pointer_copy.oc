@@ -1,0 +1,14 @@
+// expect: reject cannot write here: the array of this slice may not be changed
+// q is a copy of p, so it points to a, too: what a gets later was not known for q.
+struct W { s: []i64, n: i64 }
+
+fn main() {
+    let fixed: [2]i64 = [1, 2];
+    let mut open: [2]i64 = [1, 2];
+    let mut a: W = W { s: open[..], n: 0 };
+    let p: *mut W = &mut a;
+    let q: *mut W = p;
+    a.s = fixed[..];
+    q.s[0] = 9;
+    print(fixed[0]);
+}

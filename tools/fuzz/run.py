@@ -66,6 +66,9 @@ refs: references to locals of nested blocks, copied through pointers, slices, st
 
 copies: descriptors in variables and fields, copied, closed and opened again in nested blocks
   (tools/fuzz/copies.py), labeled by an interpreter that follows every path. Only checked, not run.
+slices: slices of an array that may be changed and of one that may not, copied through variables,
+  structs, arrays and pointers in branches and loops, and one write (tools/fuzz/slices.py), labeled
+  by an interpreter that follows every state. Only checked, not run.
     accepted + wrong        -> hole
     rejected + safe         -> false-positive-some-path (known: after a branch, the checker keeps
                                what holds on either path)
@@ -111,6 +114,7 @@ import flow        # noqa: E402
 import kinds       # noqa: E402
 import refs        # noqa: E402
 import copies      # noqa: E402
+import slices      # noqa: E402
 import lifetime    # noqa: E402
 import modules     # noqa: E402
 import order       # noqa: E402
@@ -676,7 +680,11 @@ def check_only(mode, src, seed, wrong, wanted, known):
         path = os.path.join(work, mode + ".oc")
         with open(path, "w") as f:
             f.write(src)
-        p = subprocess.run([OCC, "check", path], capture_output=True, text=True, cwd=ROOT, timeout=60)
+        try:
+            p = subprocess.run([OCC, "check", path], capture_output=True, text=True, cwd=ROOT, timeout=60)
+        except subprocess.TimeoutExpired:
+            return {"mode": mode, "seed": seed, "label": "wrong" if wrong else "safe", "accepted": False, "category": "hang",
+                    "details": "occ check did not end in 60 s", "src": src}
     msg = p.stdout + p.stderr
     cat = None
     if p.returncode == 0:
@@ -700,6 +708,14 @@ def refs_job(args):
 def copies_job(args):
     src, lab = copies.generate(*args)
     return check_only("copies", src, args[0], lab == copies.WRONG, "file descriptor", "false-positive-some-path")
+
+
+def slices_job(args):
+    src, lab = slices.generate(*args)
+    r = check_only("slices", src, args[0], lab == slices.WRONG, "may not be changed", "false-positive-some-path")
+    if r["category"] == "gen-error" and ("escapes enclosing scope" in r["details"] or "invalidated by" in r["details"]):
+        r["category"] = None # refused for a reference: the other modes test that
+    return r
 
 
 def kinds_job(args):
@@ -778,7 +794,7 @@ def modules_minimize(files, category):
 # ---------------------------------------------------------------------------------------
 
 MODES = {"lifetime": lifetime_job, "arith": arith_job, "escape": escape_job, "fd": fd_job, "taint": taint_job,
-         "stored": stored_job, "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job, "refs": refs_job, "copies": copies_job}
+         "stored": stored_job, "stack": stack_job, "unsafe": unsafe_job, "order": order_job, "flow": flow_job, "wrong": wrong_job, "kinds": kinds_job, "modules": modules_job, "refs": refs_job, "copies": copies_job, "slices": slices_job}
 # Modes whose oracle needs Linux x86_64 (ptrace and its register layout).
 LINUX_ONLY = {"fd", "stack"}
 ON_LINUX_X86_64 = sys.platform.startswith("linux") and os.uname().machine == "x86_64"
@@ -850,7 +866,7 @@ def main():
                     src = stack.render(fns, depth)   # small already: one chain
                 elif mode == "wrong":
                     src = wrong.generate(r["seed"])
-                elif mode in ("kinds", "refs", "copies"):
+                elif mode in ("kinds", "refs", "copies", "slices"):
                     src = r["src"]                   # small already
                 elif mode == "modules":
                     src = modules_minimize(modules.generate(r["seed"]), cat)

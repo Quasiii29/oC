@@ -874,6 +874,8 @@ pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: 
         ro_full: false,
         ro_low: 512,
         ro_to: [-1],
+        ro_mixed: [false],
+        ro_steps: 0,
         scope_depth: 1,
         has_error: false,
         initializing_var: "",
