@@ -1,0 +1,13 @@
+// fill writes through a slice in the struct that it gets.
+struct Holder { s: []i64, n: i64 }
+
+fn count(h: *mut Holder) { h.n += 1; }
+fn fill(h: *mut Holder) { h.s[0] = 5; }
+
+fn main() {
+    let a: [2]i64 = [1, 2];
+    let mut h: Holder = Holder { s: a[..], n: 0 };
+    count(&mut h);
+    fill(&mut h);
+    print(a[0]);
+}

@@ -1,0 +1,10 @@
+// row returns a slice of the array in g, and g is not mut.
+struct Grid { cells: [3]i64 }
+
+fn row(g: *Grid) -> []i64 { return g.cells[..]; }
+
+fn main() {
+    let g: Grid = Grid { cells: [1, 2, 3] };
+    row(&g)[0] = 5;
+    print(g.cells[0]);
+}

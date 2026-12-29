@@ -1,0 +1,10 @@
+// The slice that id returns is still one of a, which is not mut.
+fn id(s: []i64) -> []i64 { return s; }
+
+fn poke(s: []i64) { s[0] = 9; }
+
+fn main() {
+    let a: [2]i64 = [1, 2];
+    poke(id(a[..]));
+    print(a[0]);
+}

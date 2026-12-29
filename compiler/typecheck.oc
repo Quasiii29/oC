@@ -71,7 +71,15 @@ pub struct VarInfo {
     scope_depth: u32,
     is_stack_local: bool,
     is_mut: bool,
-    read_only: bool, // a slice of an array that may not be changed (slice_is_read_only), or a temporary with the address of one
+    read_only: bool, // a temporary with the address of a place that may not be changed
+}
+
+// A slice in variable `var` (in its field `field`, or anywhere in it: "") that leads into an array
+// of `elem` that may not be changed.
+pub struct RoPart {
+    var: usize,
+    field: string,
+    elem: string,
 }
 
 pub struct Validator {
@@ -80,6 +88,11 @@ pub struct Validator {
     ret_type: string, // declared return type of the function being checked
     vars: [512]VarInfo,
     vars_count: usize,
+    ro: [512]RoPart,
+    ro_count: usize,
+    ro_full: bool,    // some are missing: any slice may be one
+    ro_low: usize,    // the first variable that got a new one, 512 if none (for loops)
+    ro_to: [512]i32,  // the variable whose address this one holds, -1 if not known
     scope_depth: u32,
     has_error: bool,
     initializing_var: string,

@@ -667,7 +667,7 @@ fn fx_has_part(fx: *mut FnEffects, t: string, part: string, array: bool) -> bool
 }
 
 // The element type of slice type t: []T, or its struct __Slice__<mangled T>.
-fn fx_slice_elem(fx: *mut FnEffects, t: string) -> string {
+pub fn fx_slice_elem(fx: *mut FnEffects, t: string) -> string {
     if starts_with(t, "[]") { return t[2..t.len]; }
     return strip_ptr_type(fx_field_type(fx, t, "ptr"));
 }
@@ -688,7 +688,7 @@ pub fn fx_is_plain(fx: *mut FnEffects, t: string) -> bool {
 
 // Whether memory of type t has a part where `mem` was written: the type it was written as, or the type
 // of a slice for an element of an array; "" if not known.
-fn fx_mem_in(fx: *mut FnEffects, t: string, mem: string) -> bool {
+pub fn fx_mem_in(fx: *mut FnEffects, t: string, mem: string) -> bool {
     if mem.len == 0 { return true; }
     if starts_with(mem, "[]") || starts_with(mem, "__Slice__") { return fx_has_part(fx, t, fx_slice_elem(fx, mem), true); }
     return fx_has_part(fx, t, mem, false) || fx_has_part(fx, mem, t, false);
@@ -1667,6 +1667,23 @@ pub fn fx_writes_behind(fx: *mut FnEffects, f: usize, i: usize, t: string) -> bo
     let mut k: usize = first.as(usize);
     while k != 0 {
         if t.len == 0 || fx_mem_in(fx, t, fx.et_name[k]) { return true; }
+        k = fx.et_next[k].as(usize);
+    }
+    return false;
+}
+
+// Whether function f (slot) may write to an array of elem that its parameter number i points to; with
+// `behind`, to one further behind that.
+pub fn fx_writes_elem(fx: *mut FnEffects, f: usize, i: usize, elem: string, behind: bool) -> bool {
+    let mut list: usize = fx.cap * 2;
+    if behind { list = fx.cap * 3; }
+    let first: u32 = fx.kept[(list + f) * 16 + i];
+    if first == ET_ANY || (first == 0 && !behind) { return true; }
+    let mut k: usize = first.as(usize);
+    while k != 0 {
+        let mut mem: string = fx.et_name[k];
+        if starts_with(mem, "[]") || starts_with(mem, "__Slice__") { mem = fx_slice_elem(fx, mem); }
+        if fx_mem_in(fx, elem, mem) { return true; }
         k = fx.et_next[k].as(usize);
     }
     return false;
