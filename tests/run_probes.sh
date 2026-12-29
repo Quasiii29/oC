@@ -113,6 +113,11 @@ build prog.oc --backend|--backend requires a value
 build prog.oc -o|-o requires a value
 build prog.oc -o --backend native|-o requires a value
 build prog.oc --emit-c|--emit-c requires a value
+build prog.oc -l|-l takes the name of a library, such as -l m or -l gdi32, not ''
+build prog.oc -l -O2|-l takes the name of a library, such as -l m or -l gdi32, not '-O2'
+build prog.oc -l a;b|-l takes the name of a library, such as -l m or -l gdi32, not 'a;b'
+build prog.oc -l../evil|-l takes the name of a library, such as -l m or -l gdi32, not '../evil'
+build prog.oc -l m --backend native|-l and --no-console need --backend c: the native backend links no libraries
 build prog.oc -o prog --emit-c missing/x.c|cannot write 'missing/x.c'
 build prog.oc -o prog --backend native --emit-c x.c|--emit-c writes the C code of --backend c; the native backend makes none
 build prog.oc --backend native -o missing/prog|cannot write 'missing/prog'
@@ -1906,6 +1911,22 @@ for backend in c native; do
   fi
   echo "  [PASS] tests/stack/clash.oc (--backend $backend): the mapping below the stack is unchanged"
   PASS=$((PASS + 1))
+done
+rm -rf "$WORK"
+
+echo "=== Libraries: -l links them, --no-console makes a windowed program ==="
+WORK="$(mktemp -d)"
+printf 'extern fn cbrt(x: f64) -> f64;\nfn main() { unsafe { print(cbrt(27.0) > 2.9); } }\n' > "$WORK/lib.oc"
+for flag in "-l m" "-lm" "--no-console -l m -O2"; do
+  TOTAL=$((TOTAL + 1))
+  got="$("$OCC" run "$WORK/lib.oc" $flag 2>&1 || true)"
+  if [ "$got" = "true" ]; then
+    echo "  [PASS] occ run $flag"
+    PASS=$((PASS + 1))
+  else
+    echo "  [FAIL] occ run $flag printed: $got"
+    exit 1
+  fi
 done
 rm -rf "$WORK"
 
