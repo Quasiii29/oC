@@ -1009,6 +1009,16 @@ fn dz_catch(e: *mut Errs, c: *mut AstNode) {
     c.right = (0).as(*mut AstNode);
 }
 
+// The integer type of a bound of a range, from the first operand that has one: usize for n + 1; "" for
+// literals alone.
+fn dz_bound_type(e: *mut Errs, x: *mut AstNode) -> string {
+    if x == (0).as(*mut AstNode) || (x.tag != NODE_BINARY && x.tag != NODE_UNARY) { return dz_type_of(e, x); }
+    if x.tag == NODE_BINARY && (is_comparison_tok(x.tok.tag) || is_logical_tok(x.tok.tag)) { return ""; }
+    let t: string = dz_bound_type(e, x.left);
+    if t.len > 0 || x.tag == NODE_UNARY || is_shift_tok(x.tok.tag) { return t; }
+    return dz_bound_type(e, x.right);
+}
+
 fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
     let at: Token = s.tok;
     let scope: usize = e.sym_count;
@@ -1023,8 +1033,8 @@ fn dz_for(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         let end: *mut AstNode = s.left.right;
         dz_expr(e, start);
         dz_expr(e, end);
-        let mut rt: string = dz_type_of(e, start);
-        if rt.len == 0 { rt = dz_type_of(e, end); }
+        let mut rt: string = dz_bound_type(e, start);
+        if rt.len == 0 { rt = dz_bound_type(e, end); }
         if rt.len == 0 { rt = untyped_int_type(end); } // two literals: an i64, as in let i = 0;
         if str_eq(rt, "i64") && is_untyped_int(start) && is_untyped_int(end) { rt = untyped_int_type(start); }
         dz_expect(e, start, rt);
