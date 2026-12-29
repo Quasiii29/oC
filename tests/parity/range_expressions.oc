@@ -1,4 +1,5 @@
-// The bounds of a range decide its type together: from n + 1 with n: usize, i is a usize.
+// The bounds of a range decide its type together: up to n + 1 with n: usize, i is a usize. With a
+// smaller type, it is an i64, so that i * 1000000000 does not overflow.
 fn take(i: usize) -> usize { return i; }
 fn count() -> usize { return 2; }
 
@@ -12,8 +13,11 @@ fn main() {
     for i in 0..count() + 1 { sum += take(i); }
     print(sum);
     let m: i32 = 2;
-    let mut line: i32 = 0;
+    let mut line: i64 = 0;
     for i in -m..m + 1 { line = line * 3 + i; }
+    print(line);
+    for i in m..m + 2 { let k: i32 = i; line += k; } // m alone says i32
+    for i in 0..m + 2 { line += i * 1000000000; }
     print(line);
     let bit: u32 = 3;
     for i in 2..(1).as(u32) << bit { write(i); }
