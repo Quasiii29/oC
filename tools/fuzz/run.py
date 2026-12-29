@@ -713,7 +713,7 @@ def copies_job(args):
 def slices_job(args):
     src, lab = slices.generate(*args)
     r = check_only("slices", src, args[0], lab == slices.WRONG, "may not be changed", "false-positive-some-path")
-    if r["category"] == "gen-error" and ("escapes enclosing scope" in r["details"] or "invalidated by" in r["details"]):
+    if r["category"] == "gen-error" and any(w in r["details"] for w in ESCAPE_WORDS + ("invalidated by",)):
         r["category"] = None # refused for a reference: the other modes test that
     return r
 

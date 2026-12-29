@@ -606,8 +606,9 @@ fn fd_check_leaks_range(ctx: *mut FdCtx, st: *FdState, lo: usize, hi: usize, tok
 // The descriptor in a field of the struct in `slot`.
 struct FdHeld { slot: usize, owner: i32, field: string }
 
-// The descriptors that call c closes in structs it gets; an error if one is closed already.
-fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [8]FdHeld, n: *mut usize, check: bool) -> bool {
+// The descriptors that call c closes in structs it gets; an error if one is closed already, or closed by
+// c through another argument, too: `seen` are the ones that it gets as numbers.
+fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]FdHeld, n: *mut usize, seen: *[16]i32, seen_n: usize, check: bool) -> bool {
     let mut a: *mut AstNode = c.left;
     let mut i: usize = 0;
     while a != (0).as(*mut AstNode) {
@@ -620,7 +621,10 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [8]Fd
             for j in (0).as(usize)..st.alias_n.as(usize) {
                 if st.alias_var[j].as(i32) != slot + 1 || !str_eq(st.alias_field[j], field) { continue; }
                 let owner: i32 = st.alias_owner[j].as(i32) - 1;
-                if check && fd_bit_get(&st.closed_bits, owner.as(usize)) {
+                let mut twice: bool = fd_bit_get(&st.closed_bits, owner.as(usize));
+                for h in (0).as(usize)..seen_n { twice = twice || seen[h] == owner; }
+                for h in (0).as(usize)..*n { twice = twice || held[h].owner == owner; }
+                if check && twice {
                     if ctx.emit {
                         print_src_loc(ctx.srcmap, c.tok);
                         print("security error: double close of file descriptor '", x.tok.slice, ".", field, "' (CWE-415)");
@@ -628,7 +632,16 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [8]Fd
                     ctx.has_error = true;
                     return false;
                 }
-                if *n < 8 { held[*n] = FdHeld { slot: slot.as(usize), owner: owner, field: field }; *n = *n + 1; }
+                if *n == 16 {
+                    if ctx.emit {
+                        print_src_loc(ctx.srcmap, c.tok);
+                        print("error: compiler limit: this call closes more than 16 file descriptors in structs; split it");
+                    }
+                    ctx.has_error = true;
+                    return false;
+                }
+                held[*n] = FdHeld { slot: slot.as(usize), owner: owner, field: field };
+                *n = *n + 1;
             }
             k = k + 1;
         }
@@ -688,9 +701,9 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
     }
     if expr.tag == NODE_CALL {
         // Double-close check BEFORE argument reads so double sys_close emits CWE-415.
+        let mut seen: [16]i32 = [-1];
+        let mut seen_n: usize = 0;
         if check {
-            let mut seen: [16]i32 = [-1];
-            let mut seen_n: usize = 0;
             let mut ca: *mut AstNode = expr.left;
             let mut ci: usize = 0;
             while ca != (0).as(*mut AstNode) {
@@ -724,9 +737,9 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
             }
         }
         // shut(log) closes log.fd: whose it is, before the arguments are evaluated
-        let mut held: [8]FdHeld = [FdHeld { slot: 0, owner: -1, field: "" }];
+        let mut held: [16]FdHeld = [FdHeld { slot: 0, owner: -1, field: "" }];
         let mut held_n: usize = 0;
-        if ctx.fx.fd_field_n > 0 && !fd_find_held(ctx, st, expr, &mut held, &mut held_n, check) { return false; }
+        if ctx.fx.fd_field_n > 0 && !fd_find_held(ctx, st, expr, &mut held, &mut held_n, &seen, seen_n, check) { return false; }
         let mut arg: *mut AstNode = expr.left;
         let mut ai: usize = 0;
         while arg != (0).as(*mut AstNode) {
@@ -1112,6 +1125,23 @@ fn fd_is_param(e: *mut AstNode, i: usize) -> bool {
     return e != (0).as(*mut AstNode) && e.tag == NODE_IDENT && e.var_id.as(usize) == i + 1;
 }
 
+// How many fields of its struct parameters function f could close.
+pub fn fd_field_count(decls: DeclIndex, program: *mut AstNode, f: *mut AstNode) -> usize {
+    let mut n: usize = 0;
+    let mut p: *mut AstNode = f.left;
+    while p != (0).as(*mut AstNode) {
+        let d: *mut AstNode = find_decl(decls, program, strip_ptr_type(p.type_name), NODE_STRUCT_DECL);
+        let mut m: *mut AstNode = (0).as(*mut AstNode);
+        if d != (0).as(*mut AstNode) { m = d.left; }
+        while m != (0).as(*mut AstNode) {
+            if is_int_type_name(m.type_name) { n = n + 1; }
+            m = m.next;
+        }
+        p = p.next;
+    }
+    return n;
+}
+
 // What function f, which is checked now, does with a parameter that is a descriptor, or a struct with one.
 pub fn fd_note_params(f: *mut AstNode, fx: *mut FnEffects, slot: usize) {
     let mut p: *mut AstNode = f.left;
@@ -1126,7 +1156,7 @@ pub fn fd_note_params(f: *mut AstNode, fx: *mut FnEffects, slot: usize) {
             let mut m: *mut AstNode = (0).as(*mut AstNode);
             if d != (0).as(*mut AstNode) { m = d.left; }
             while m != (0).as(*mut AstNode) {
-                if is_int_type_name(m.type_name) && fx.fd_field_n < fx.fd_field.len && fx_block_closes(fx, f.right.left, p.tok.slice, m.tok.slice) {
+                if is_int_type_name(m.type_name) && fx_block_closes(fx, f.right.left, p.tok.slice, m.tok.slice) {
                     if !is_mut_ptr_type_name(p.type_name) || !fd_may_refill(fx, f.right, i, m.tok.slice) {
                         fx.fd_field[fx.fd_field_n] = FdField { f: slot, i: i, field: m.tok.slice };
                         fx.fd_field_n = fx.fd_field_n + 1;

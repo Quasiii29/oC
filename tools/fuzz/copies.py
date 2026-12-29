@@ -16,6 +16,8 @@ fn same(fd: i32) -> i32 { return fd; }
 enum E { Bad }
 fn keep(fd: i32) -> i32!E { return Ok(fd); }
 fn stop(log: *mut Log) { close_it(log.fd); }
+fn stop_both(a: *mut Log, b: *mut Log) { stop(a); stop(b); }
+fn stop_and(a: *mut Log, fd: i32) { stop(a); close_it(fd); }
 fn f(n: i64) {
 """
 
@@ -55,6 +57,10 @@ class Gen:
             elif way < 0.5:
                 v = rng.choice(places)
                 out.append(("set", v) + self.value([p for p in places if p != v]))
+            elif way < 0.55 and any(p[0] == "l" for p in places):
+                a, b = rng.choice([p for p in places if p[0] == "l"]), rng.choice(places)
+                out.append(("close", a, "stop_both(&mut %s, &mut %s);" % (a[:-3], b[:-3]) if b[0] == "l" else "stop_and(&mut %s, %s);" % (a[:-3], b)))
+                out.append(("close", b, ""))
             elif way < 0.78:
                 v = rng.choice(places)
                 out.append(("close", v, "stop(&mut %s);" % v[:-3] if v[0] == "l" and rng.random() < 0.5 else "close_it(%s);" % v))
@@ -75,7 +81,7 @@ def render(block, conds, ind="    "):
         elif s[0] == "set":
             out.append("%s%s = %s;" % (ind, s[1], s[2]))
         elif s[0] == "close":
-            out.append(ind + s[2])
+            out += [ind + s[2]] if s[2] else []                # "": by the statement before
         elif s[0] == "use":
             out.append("%sprint(%s > 5);" % (ind, s[1]))
         else:
