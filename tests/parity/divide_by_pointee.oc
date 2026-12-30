@@ -1,0 +1,12 @@
+// /* is no comment in oC: x/*p divides by what p points to (#282).
+fn main() {
+    let x: i64 = 10;
+    let y: i64 = 2;
+    let p: *i64 = &y;
+    print(x/*p, " ", 2*3);   // and this ends no comment: a */ b
+    print(x - -1, " ", - -4);
+    let loop: i64 = 3;       // a name like any other
+    print(loop)
+    print(loop - 1) print(loop
+        - 2)
+}

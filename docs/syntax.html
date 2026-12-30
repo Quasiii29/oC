@@ -107,6 +107,16 @@
         <pre><code>// This is a valid single-line comment
 let x: i32 = 10; // Inline comments are also supported</code></pre>
 
+        <h3>Semicolons</h3>
+        <p>
+          The semicolon at the end of a statement is optional: the next statement starts where this one can end. The end of a line has no meaning of its own. So a line that starts with <code>-</code>, <code>*</code>, <code>&amp;</code>, <code>(</code>, <code>[</code> or, after a name, <code>{</code> continues the one before it, unless that one ends with a semicolon.
+        </p>
+        <pre><code>let x: i64 = 5
+print(x)
+
+let mut y: i64 = x;   // needed: without it, this would go on as x * p
+*p = 2;</code></pre>
+
         <h3>Identifiers</h3>
         <p>
           Identifiers designate variable names, function names, parameter names, struct identifiers, and field names. An identifier begins with an ASCII letter (<code>a-z</code>, <code>A-Z</code>) or underscore (<code>_</code>), followed by zero or more ASCII letters, digits (<code>0-9</code>), or underscores. The name of a variable, parameter, function, struct or enum cannot start with <code>__</code>: those names are reserved for the compiler and its runtime. An <code>extern fn</code> can have such a name, as some C functions do. A struct, an enum or a type parameter cannot have the name of a built-in type, such as <code>u8</code> or <code>string</code>.

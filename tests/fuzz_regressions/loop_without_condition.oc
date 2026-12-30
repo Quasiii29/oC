@@ -1,0 +1,5 @@
+// expect: reject there is no loop
+// From another language; the messages were about what is in it (#282).
+fn main() {
+    loop { break; }
+}

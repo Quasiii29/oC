@@ -1,0 +1,6 @@
+// expect: reject match takes an enum or a result, not a number or text
+// From another language; the first message was: unexpected '1' (#282).
+fn main() {
+    let x: i64 = 2;
+    match x { 1 => print("one"), 2 => print("two"), _ => print("many"), }
+}
