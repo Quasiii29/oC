@@ -593,6 +593,29 @@ else
 fi
 rm -rf "$WORK"
 
+echo "=== A function with 30,000 ifs: checking it takes linear time (#284) ==="
+TOTAL=$((TOTAL + 1))
+WORK="$(mktemp -d)"
+# Under a second here. The blocks where branches meet had lower numbers than the branches, so each if
+# cost the checkers another round over all of them: minutes for the descriptor.
+python3 -c '
+print("import \"std/mem.oc\";\nextern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;\nextern fn sys_close(fd: i32) -> i32;")
+print("fn main() {\n    let mut a: Arena = arena_init(4096);\n    let s: []i64 = arena_slice<i64>(&mut a, 1);\n    let mut fd: i32 = -1;")
+print("    unsafe { fd = sys_open(\"x\".ptr, 0, 0); }\n    let mut x: i64 = 1;")
+print("    if x > 9 { x = s[0]; }\n" * 30000 + "    print(x);\n    if fd >= 0 { unsafe { sys_close(fd); } }\n    arena_deinit(&mut a);\n}")
+' > "$WORK/ifs.oc"
+start=$(date +%s)
+got="$("$OCC" check "$WORK/ifs.oc" 2>&1 || true)"
+took=$(( $(date +%s) - start ))
+if [ -z "$got" ] && [ "$took" -le 15 ]; then
+  echo "  [PASS] checked in ${took}s"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] took ${took}s (limit 15s) and printed: $got"
+  exit 1
+fi
+rm -rf "$WORK"
+
 echo "=== A large program: compile time grows linearly with every kind of declaration ==="
 TOTAL=$((TOTAL + 1))
 WORK="$(mktemp -d)"

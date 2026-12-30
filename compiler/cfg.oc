@@ -70,6 +70,8 @@ struct CfgCounts {
 
 struct CfgBuilder {
     blocks: []CfgBlock,
+    number: []i32, // of each block, in the order they are entered: where branches meet comes after them
+    entered: i32,
     block_count: usize,
     ops: []CfgOp,
     op_count: usize,
@@ -182,6 +184,7 @@ fn cfg_new_block(b: *mut CfgBuilder) -> i32 {
         return -1;
     }
     let id: usize = b.block_count;
+    b.number[id] = -1;
     b.blocks[id] = CfgBlock {
         op_start: 0,
         op_count: 0,
@@ -199,6 +202,8 @@ fn cfg_enter_block(b: *mut CfgBuilder, bb: i32) {
     b.cur_bb = bb;
     if bb >= 0 {
         let u: usize = bb.as(usize);
+        b.number[u] = b.entered;
+        b.entered = b.entered + 1;
         b.blocks[u].op_start = b.op_count.as(u32);
         b.blocks[u].op_count = 0;
         b.blocks[u].scope_depth = b.scope_depth;
@@ -501,7 +506,7 @@ pub fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
     // short-circuit <= 2 blocks & 2 ops, each stmt <= 2 ops (+ entry/exit slack).
     let max_blocks: usize = 4 + counts.ifs * 3 + counts.whiles * 4 + counts.scs * 2;
     let max_ops: usize = 8 + counts.stmts * 2 + counts.ifs * 4 + counts.whiles * 4 + counts.scs * 4;
-    let cfg_need: usize = max_blocks * 28 + max_ops * 16 + 4096;
+    let cfg_need: usize = max_blocks * 60 + max_ops * 16 + 4096;
     if cfg_need > arena_remaining(scratch) {
         let empty_b: []CfgBlock = arena_slice<CfgBlock>(scratch, 0);
         let empty_o: []CfgOp = arena_slice<CfgOp>(scratch, 0);
@@ -523,6 +528,8 @@ pub fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
     if init_max > 512 { init_max = 512; }
     let mut b: CfgBuilder = CfgBuilder {
         blocks: blocks,
+        number: arena_slice<i32>(scratch, max_blocks),
+        entered: 0,
         block_count: 0,
         ops: ops,
         op_count: 0,
@@ -553,8 +560,21 @@ pub fn cfg_build(f: *mut AstNode, scratch: *mut Arena) -> Cfg {
         cfg_term_return(&mut b);
     }
 
+    // The checkers go through the blocks by number. With branches before the place where they meet, once
+    // is enough for a function without loops.
+    let sorted: []CfgBlock = arena_slice<CfgBlock>(scratch, b.block_count);
+    for i in (0).as(usize)..b.block_count {
+        if b.number[i] < 0 { b.number[i] = b.entered; b.entered = b.entered + 1; } // not reachable
+    }
+    for i in (0).as(usize)..b.block_count {
+        let mut blk: CfgBlock = b.blocks[i];
+        if blk.succ0 >= 0 { blk.succ0 = b.number[blk.succ0.as(usize)]; }
+        if blk.succ1 >= 0 { blk.succ1 = b.number[blk.succ1.as(usize)]; }
+        sorted[b.number[i].as(usize)] = blk;
+    }
+
     return Cfg {
-        blocks: b.blocks,
+        blocks: sorted,
         block_count: b.block_count,
         ops: b.ops,
         op_count: b.op_count,
