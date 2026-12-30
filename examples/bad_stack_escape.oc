@@ -1,3 +1,5 @@
+// Refused on purpose: the error that occ reports in this file stops an attack.
+// Here, a function returns the address of its own local.
 fn escape_pointer() -> *u8 {
     let local: u8 = 42;
     return &local;

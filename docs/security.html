@@ -331,7 +331,7 @@ jae __trap_slice_bounds // Bounds violation aborts with 0 runtime allocations</c
       <section id="exploit-catalog">
         <h2>14 Exploit PoCs vs `occ` Compiler Rejections</h2>
         <p>
-          The automated regression suite (verified via <code>./showcase.sh</code>) subjects the <code>occ</code> compiler to 14 malicious exploit proofs-of-concept designed to defeat standard compilers. <strong>All 14 exploits are rejected at compile time:</strong>
+          <code>occ</code> refuses 14 exploit programs, and the tests check it: the 13 files in <code>examples/exploits</code> and <code>examples/bad_stack_escape.oc</code> (<code>./showcase.sh</code>), and number 14, which is only on this page (<code>tests/check_docs.py</code>). <strong>All 14 are rejected at compile time:</strong>
         </p>
 
         <!-- PoC 1 -->
@@ -405,7 +405,7 @@ fn main() {
                 
               </div>
               <pre><code><span class="term-cmd">$ occ run examples/exploits/case1.oc</span>
-<span class="term-trap">examples/exploits/case1.oc:13:9: error: borrowed argument 'local_leaf' does not live long enough (escapes into 'root')</span></code></pre>
+<span class="term-trap">examples/exploits/case1.oc:15:9: error: borrowed argument 'local_leaf' does not live long enough (escapes into 'root')</span></code></pre>
             </div>
           </div>
           <div class="explanation-box">

@@ -65,6 +65,9 @@ for f in "${EXPLOITS[@]}"; do
         echo "✘ Safety check failed: $f was not rejected by the validator:"
         echo "$out"
         exit 1
+    elif ! head -1 "$f" | grep -q "Refused on purpose"; then
+        echo "✘ $f does not say in its first line that it is refused on purpose"
+        exit 1
     else
         PASSED=$((PASSED + 1))
     fi
