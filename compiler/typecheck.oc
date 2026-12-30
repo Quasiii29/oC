@@ -80,6 +80,7 @@ pub struct RoPart {
     var: usize,
     field: string,
     elem: string,
+    ptr: bool, // not a slice, but a pointer
 }
 
 pub struct Validator {

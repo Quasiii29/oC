@@ -869,7 +869,7 @@ pub fn expand_generics(root: *mut AstNode, arena: *mut Arena, m: *SourceMap, g: 
             read_only: false,
         }],
         vars_count: 0,
-        ro: [RoPart { var: 0, field: "", elem: "" }],
+        ro: [RoPart { var: 0, field: "", elem: "", ptr: false }],
         ro_count: 0,
         ro_full: false,
         ro_low: 512,

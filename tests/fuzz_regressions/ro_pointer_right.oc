@@ -1,0 +1,25 @@
+// expect: run
+// Reading through such a pointer, and writing where it is allowed, stay possible (#278).
+struct Node { v: i64, parts: []i64, next: *mut Node }
+fn at(s: []i64) -> *mut i64 { return &mut s[0]; }
+fn put(p: *mut i64) { *p = 9; }
+fn first(n: *mut Node) -> *mut Node { return n; }
+
+fn main() {
+    let fixed: [2]i64 = [1, 2];
+    let mut open: [2]i64 = [3, 4];
+    print(*at(fixed[..]));
+    let mut p: *mut i64 = at(fixed[..]);
+    print(*p);
+    p = at(open[..]);
+    *p = 5;
+    put(at(open[1..]));
+    print(open[0], " ", open[1]);
+    let mut b: Node = Node { v: 1, parts: open[..], next: (0).as(*mut Node) };
+    let mut a: Node = Node { v: 1, parts: fixed[..], next: &mut b };
+    a.next.v = 6;                    // only the slice in a is read-only
+    first(&mut a).v = 7;
+    let q: *mut i64 = &mut a.v;
+    *q = 8;
+    print(a.v, " ", b.v, " ", a.parts[0]);
+}

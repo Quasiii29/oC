@@ -3,7 +3,8 @@ behind pointers, copied and replaced in branches and loops, and one write throug
 interpreter follows every state that the program can be in, and says whether that write can reach the
 array that may not be changed. The checker used to forget it after s = s[1..], after a copy of a
 pointer, and when a pointer could point to one of two variables; and it did not end when a loop
-stored both an address and the result of a call in the same pointer (#270)."""
+stored both an address and the result of a call in the same pointer (#270); nor did it know where a
+pointer leads that a function returns (#278)."""
 
 import random
 
@@ -11,6 +12,7 @@ SAFE, WRONG = "safe", "wrong"
 
 HEAD = """struct W { s: []i64, n: i64 }
 struct H { p: *mut W, k: i64 }
+struct K { q: *mut i64, k: i64 }
 fn cond() -> bool { return true; } // stands for any condition: no checker looks into it
 fn same_s(s: []i64) -> []i64 { return s; }
 fn same_p(p: *mut W) -> *mut W { return p; }
@@ -18,7 +20,11 @@ fn pick(a: *mut W, b: *mut W) -> *mut W { if cond() { return a; } return b; }
 fn slice_of(w: W) -> []i64 { return w.s; }
 fn make(s: []i64) -> W { return W { s: s, n: 1 }; }
 fn put(p: *mut W, s: []i64) { p.s = s; }
+fn at(s: []i64) -> *mut i64 { return &mut s[0]; }
+fn at_in(w: W) -> *mut i64 { return at(w.s); }
+fn hold(s: []i64) -> K { return K { q: at(s), k: 0 }; }
 fn poke(s: []i64) { s[0] = 1; }
+fn poke_num(q: *mut i64) { *q = 1; }
 fn poke_in(w: W) { w.s[0] = 1; }
 fn poke_at(p: *mut W) { p.s[0] = 1; }
 fn main() {
@@ -32,7 +38,7 @@ class Skip(Exception):
 
 
 # A state maps each variable to its value: s1 to the name of an array, w1 (and a1.0, a1.1) to that of
-# its slice, p1 and h1 to the name of a struct, v1 to that of an array of structs. An expression is
+# its slice, q1 and k1 (pointers to a number) too, p1 and h1 to the name of a struct, v1 to that of an array of structs. An expression is
 # (text, f), and f(state) lists the values that it can have; a place is (text, g), and g(state) the
 # variables that it can be.
 
@@ -95,6 +101,19 @@ class Gen:
             return "pick(%s, %s)" % (a, b), lambda st: f(st) + g(st)
         return ("same_p(%s)" % a if way < 0.4 else a), f
 
+    def number(self, env, held):
+        """A pointer to the first number of an array; with `held`, in a K."""
+        old = [(v, d) for v, d in env if v[0] in "qk"]
+        if old and self.rng.random() < 0.3:
+            v = self.rng.choice(old)[0]
+            t, f = v + (".q" if v[0] == "k" else ""), var(v)
+            return "K { q: %s, k: 0 }" % t if held else t, f
+        t, f = self.slice(env)
+        if held and self.rng.random() < 0.5:
+            return "hold(%s)" % t, f
+        t = "at_in(%s)" % t[9:-1] if t.startswith("slice_of(") else "at(%s)" % t
+        return "K { q: %s, k: 0 }" % t if held else t, f
+
     def view(self, env, deep):
         ways = [(v + "[..]", const(v)) for v, d in env if v[0] == "a" and d <= deep]
         ways += [(v, var(v)) for v, d in env if v[0] == "v" and d <= deep]
@@ -103,16 +122,16 @@ class Gen:
     def let(self, env, deep):
         """(text, [(variable, values)], variable)"""
         self.n += 1
-        kind = self.rng.choice("ssswwppphav")
+        kind = self.rng.choice("ssswwppphavqk")
         v = "%s%d" % (kind, self.n)
         if kind == "a":
             (t, f), (u, g) = self.struct(env), self.struct(env)
             return "let mut %s: [2]W = [%s, %s];" % (v, t, u), [(v + ".0", f), (v + ".1", g)], v
-        e = {"s": self.slice, "w": self.struct}[kind](env) if kind in "sw" else (self.view if kind == "v" else self.pointer)(env, deep)
+        e = self.number(env, kind == "k") if kind in "qk" else {"s": self.slice, "w": self.struct}[kind](env) if kind in "sw" else (self.view if kind == "v" else self.pointer)(env, deep)
         if not e:
             return None
         t, f = e
-        types = {"s": "[]i64", "w": "W", "p": "*mut W", "h": "H", "v": "[]W"}
+        types = {"s": "[]i64", "w": "W", "p": "*mut W", "h": "H", "v": "[]W", "q": "*mut i64", "k": "K"}
         return "let mut %s: %s = %s;" % (v, types[kind], "H { p: %s, k: 0 }" % t if kind == "h" else t), [(v, f)], v
 
     def set(self, env):
@@ -132,10 +151,13 @@ class Gen:
                 return None
             (t, g), (u, f) = rng.choice(places), self.struct(env)
             return "%s = %s;" % (t, u), g, f
-        vs = [(v, d) for v, d in env if v[0] in "phv"]
+        vs = [(v, d) for v, d in env if v[0] in "phvqk"]
         if not vs:
             return None
         v, d = rng.choice(vs)
+        if v[0] in "qk":
+            t, f = self.number(env, v[0] == "k")
+            return "%s = %s;" % (v, t), const(v), f
         e = self.view(env, d) if v[0] == "v" else self.pointer(env, d)
         return e and ("%s = %s;" % (v + ".p" if v[0] == "h" else v, e[0]), const(v), e[1])
 
@@ -145,6 +167,10 @@ class Gen:
             return None
         t, g = self.rng.choice(places)
         read = lambda st: [st[x] for x in g(st)]
+        numbers = [v for v, _ in env if v[0] in "qk"]
+        if self.rng.random() < 0.25:
+            u, f = (lambda v: (v + (".q" if v[0] == "k" else ""), var(v)))(self.rng.choice(numbers)) if numbers else ("at(%s)" % t, read)
+            return self.rng.choice(("*%s = 1;", "poke_num(%s);")) % u, f
         if way < 0.6 or not t.endswith(".s"):
             return ("%s[0] = 1;" % t if way < 0.45 else "poke(%s);" % t), read
         if t[0] in "pv" or t.endswith(".p.s"):

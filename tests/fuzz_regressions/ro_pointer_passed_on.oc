@@ -1,0 +1,11 @@
+// expect: reject 'put' writes into the memory behind this pointer, whose array may not be changed
+// The same through a struct and one more function (#278).
+struct H { p: *mut i64 }
+fn hold(s: []i64) -> H { return H { p: &mut s[0] }; }
+fn put(p: *mut i64) { *p = 9; }
+
+fn main() {
+    let fixed: [2]i64 = [1, 2];
+    let h: H = hold(fixed[..]);
+    put(h.p);
+}
