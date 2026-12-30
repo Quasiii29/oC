@@ -1,0 +1,10 @@
+// expect: reject this pointer leads into an array that may not be changed
+// A function that returns a pointer to an element hid where it leads (#278).
+fn at(s: []i64) -> *mut i64 { return &mut s[0]; }
+
+fn main() {
+    let fixed: [2]i64 = [1, 2];
+    let p: *mut i64 = at(fixed[..]);
+    *p = 9;
+    print(fixed[0]);
+}

@@ -225,9 +225,65 @@ fn ro_of_var(v: *mut Validator, i: usize, field: string, out: *mut RoSet) {
     let first: usize = ro_first(v, i);
     for k in (0).as(usize)..v.ro_count {
         let r: *RoPart = &v.ro[k];
-        if (r.var >= v.vars_count && r.var != i) || ro_first(v, r.var) != first { continue; }
+        if r.ptr || (r.var >= v.vars_count && r.var != i) || ro_first(v, r.var) != first { continue; }
         if field.len == 0 || r.field.len == 0 || v.ro_mixed[first] || str_eq(field, r.field) { ro_note(out, r.elem); }
     }
+}
+
+// Whether a value of type t is, or has in it, a pointer through which memory of type elem can change.
+fn ro_has_pointer(v: *mut Validator, t: string, elem: string) -> bool {
+    if is_mut_ptr_type_name(t) { return fx_in_elem(v.fx, elem, strip_ptr_type(t)); }
+    if starts_with(t, "__Slice__") { return ro_has_pointer(v, fx_slice_elem(v.fx, t), elem); }
+    if starts_with(t, "[") { return ro_has_pointer(v, array_elem_type(t), elem); }
+    let d: *mut AstNode = find_decl(v.fx.decls, v.program, t, NODE_STRUCT_DECL);
+    if d == (0).as(*mut AstNode) { return false; }
+    let mut f: *mut AstNode = d.left;
+    while f != (0).as(*mut AstNode) {
+        if ro_has_pointer(v, f.type_name, elem) { return true; }
+        f = f.next;
+    }
+    return false;
+}
+
+// Adds the arrays that may not be changed and that pointers in value e lead into (RoPart.ptr): as
+// at(s), for `fn at(s: []T) -> *mut T`, or a variable that got it.
+// shortcut: some are missing in a function with too many slices (ro_full); refuse there if one matters.
+fn ro_collect_pointers(v: *mut Validator, e: *mut AstNode, out: *mut RoSet) {
+    if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
+        if starts_with(e.tok.slice, "__Slice") { return; }
+        let mut p: *mut AstNode = e.left;
+        while p != (0).as(*mut AstNode) {
+            if e.tag == NODE_ARRAY_INIT { ro_collect_pointers(v, p, out); } else { ro_collect_pointers(v, p.left, out); }
+            p = p.next;
+        }
+        return;
+    }
+    let mut x: *mut AstNode = e;
+    while x.tag == NODE_CAST || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_INDEX || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF { x = x.left; }
+    if x.tag == NODE_IDENT {
+        let i: i32 = validator_find_var(v, x.tok.slice);
+        if i < 0 { return; }
+        let first: usize = ro_first(v, i.as(usize));
+        for k in (0).as(usize)..v.ro_count {
+            let r: *RoPart = &v.ro[k];
+            if r.ptr && (r.var < v.vars_count || r.var.as(i64) == i.as(i64)) && ro_first(v, r.var) == first { ro_note(out, r.elem); }
+        }
+    } else if x.tag == NODE_CALL {
+        let t: string = validator_expr_type(v, x);
+        let mut set: RoSet = ro_none();
+        ro_collect(v, x, "", &mut set);
+        for k in (0).as(usize)..set.n { if ro_has_pointer(v, t, set.elem[k]) { ro_note(out, set.elem[k]); } }
+    }
+}
+
+// Whether the pointer e itself, not what is in the memory it points to, may lead into such an array.
+fn ro_pointer(v: *mut Validator, e: *mut AstNode) -> bool {
+    let t: string = validator_expr_type(v, e);
+    if e.tag == NODE_ADDRESS_OF || !is_mut_ptr_type_name(t) { return false; }
+    let mut set: RoSet = ro_none();
+    ro_collect_pointers(v, e, &mut set);
+    for k in (0).as(usize)..set.n { if fx_in_elem(v.fx, set.elem[k], strip_ptr_type(t)) { return true; } }
+    return false;
 }
 
 // Whether slice e leads into an array that may not be changed.
@@ -237,13 +293,13 @@ fn slice_is_read_only(v: *mut Validator, e: *mut AstNode) -> bool {
     return (set.n > 0 || set.any) && ro_has(v, &set, fx_slice_elem(v.fx, validator_expr_type(v, e)));
 }
 
-fn ro_add(v: *mut Validator, i: usize, field: string, elem: string) {
+fn ro_add(v: *mut Validator, i: usize, field: string, elem: string, ptr: bool) {
     for k in (0).as(usize)..v.ro_count {
         let r: *RoPart = &v.ro[k];
-        if r.var == i && str_eq(r.elem, elem) && (r.field.len == 0 || str_eq(r.field, field)) { return; }
+        if r.var == i && r.ptr == ptr && str_eq(r.elem, elem) && (r.field.len == 0 || str_eq(r.field, field)) { return; }
     }
     if v.ro_count == 512 { v.ro_full = true; return; }
-    v.ro[v.ro_count] = RoPart { var: i, field: field, elem: elem };
+    v.ro[v.ro_count] = RoPart { var: i, field: field, elem: elem, ptr: ptr };
     v.ro_count = v.ro_count + 1;
     if i < v.ro_low { v.ro_low = i; }
 }
@@ -271,12 +327,15 @@ fn ro_store(v: *mut Validator, i: usize, at: usize, field: string, e: *mut AstNo
     }
     let mut set: RoSet = ro_none();
     set.type_name = validator_expr_type(v, e);
+    let mut leads: RoSet = ro_none();
+    ro_collect_pointers(v, e, &mut leads);
+    for k in (0).as(usize)..leads.n { ro_add(v, at, field, leads.elem[k], true); }
     if ro_shares(v, set.type_name) { set.link = i.as(i32); if field.len > 0 { set.type_name = ""; } }
     ro_collect(v, e, "", &mut set);
     let mut from: i32 = -1;
     if e.tag == NODE_IDENT && field.len == 0 { from = validator_find_var(v, e.tok.slice); }
     if from < 0 || v.ro_mixed[ro_first(v, from.as(usize))] {
-        for k in (0).as(usize)..set.n { ro_add(v, at, field, set.elem[k]); }
+        for k in (0).as(usize)..set.n { ro_add(v, at, field, set.elem[k], false); }
         if set.any { v.ro_full = true; }
         return;
     }
@@ -284,7 +343,7 @@ fn ro_store(v: *mut Validator, i: usize, at: usize, field: string, e: *mut AstNo
     let n: usize = v.ro_count;
     for k in (0).as(usize)..n {
         let r: RoPart = v.ro[k];
-        if r.var < v.vars_count && ro_first(v, r.var) == first { ro_add(v, at, r.field, r.elem); }
+        if r.var < v.vars_count && ro_first(v, r.var) == first { ro_add(v, at, r.field, r.elem, r.ptr); }
     }
 }
 
@@ -358,6 +417,7 @@ fn ro_written(v: *mut Validator, f: usize, k: u32, a: *mut AstNode) -> bool {
     ro_collect(v, a, "", &mut set);
     if set.n == 0 && !set.any { return false; }
     let t: string = validator_expr_type(v, a);
+    if ((v.fx.writes[f] >> k) & 1) != 0 && ro_pointer(v, a) { return true; }
     let direct: bool = ((v.fx.writes[f] >> k) & 1) != 0 && !starts_with(t, "*") && !starts_with(t, "&");
     if direct && starts_with(t, "__Slice__") { if ro_has(v, &set, fx_slice_elem(v.fx, t)) { return true; } }
     if set.any { return direct || fx_writes_behind(v.fx, f, k.as(usize), ""); }
@@ -378,7 +438,7 @@ fn place_is_read_only(v: *mut Validator, place: *mut AstNode) -> bool {
             let i: i32 = validator_find_var(v, p.tok.slice);
             return i >= 0 && v.vars[i.as(usize)].read_only;
         }
-        return is_ptr_type_name(pl.via_type) && !is_mut_ptr_type_name(pl.via_type);
+        return is_ptr_type_name(pl.via_type) && (!is_mut_ptr_type_name(pl.via_type) || ro_pointer(v, p));
     }
     return pl.root_idx >= 0 && !v.vars[pl.root_idx.as(usize)].is_mut && !starts_with(pl.root_name, "__");
 }
@@ -399,6 +459,12 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
         if ro_gave_up(v, at) { return false; }
         print_src_loc(v.srcmap, at);
         print("error: cannot write here: the array of this slice may not be changed (declared without `mut`, or behind a read-only pointer)");
+        v.has_error = true;
+        return false;
+    }
+    if pl.via_ptr != (0).as(*mut AstNode) && ro_pointer(v, pl.via_ptr) {
+        print_src_loc(v.srcmap, at);
+        print("error: cannot write here: this pointer leads into an array that may not be changed (declared without `mut`, or behind a read-only pointer)");
         v.has_error = true;
         return false;
     }
@@ -881,6 +947,7 @@ fn check_expr_use_node(v: *mut Validator, expr: *mut AstNode) -> bool {
                     if ro_gave_up(v, arg_v.tok) { return false; }
                     let mut what: string = "this slice";
                     if !starts_with(validator_expr_type(v, arg_v), "__Slice__") { what = "a slice in this value"; }
+                    if ro_pointer(v, arg_v) { what = "the memory behind this pointer"; }
                     print_src_loc(v.srcmap, arg_v.tok);
                     print("error: '", called, "' writes into ", what, ", whose array may not be changed (declared without `mut`, or behind a read-only pointer)");
                     v.has_error = true;
@@ -1481,7 +1548,7 @@ fn validate_function(f: *mut AstNode, fx: *mut FnEffects, program: *mut AstNode,
             read_only: false,
         }],
         vars_count: 0,
-        ro: [RoPart { var: 0, field: "", elem: "" }],
+        ro: [RoPart { var: 0, field: "", elem: "", ptr: false }],
         ro_count: 0,
         ro_full: false,
         ro_low: 512,
