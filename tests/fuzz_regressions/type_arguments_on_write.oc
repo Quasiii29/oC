@@ -1,0 +1,6 @@
+// expect: reject type arguments given to a function that is not generic: write
+// Accepted if the program had another write, although there is no Nope (#283).
+fn main() {
+    write(1);
+    write<Nope>("a");
+}
