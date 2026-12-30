@@ -1016,6 +1016,10 @@ fn parse_block(p: *mut Parser) -> *mut AstNode {
 fn parse_print_stmt(p: *mut Parser) -> *mut AstNode {
     let tok: Token = p.current;
     parser_advance(p);
+    if p.current.tag == TOK_LT {
+        parser_error(p, p.current, "parse error: print takes no type arguments: unexpected");
+        while p.current.tag != TOK_LPAREN && p.current.tag != TOK_SEMICOLON && p.current.tag != TOK_EOF { parser_advance(p); }
+    }
     parser_expect(p, TOK_LPAREN);
     let expr: *mut AstNode = parse_expr(p, 0);
     let mut last: *mut AstNode = expr;

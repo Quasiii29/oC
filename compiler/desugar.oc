@@ -1478,6 +1478,10 @@ fn dz_print(e: *mut Errs, s: *mut AstNode) -> *mut AstNode {
         dz_err(e, s.tok, "write needs a value to print", "", "");
         return s;
     }
+    if s.type_name.len > 0 {
+        dz_err(e, s.tok, "type arguments given to a function that is not generic: write", "", "");
+        return s;
+    }
     let scope: usize = e.sym_count;
     let mut v: *mut AstNode = s.left;
     while v != (0).as(*mut AstNode) {
