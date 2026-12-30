@@ -1,0 +1,21 @@
+// expect: run
+// Each descriptor is closed once, by a function that does it in its return or in a condition (#276).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+enum E { Failed }
+fn close_fd(fd: i32) -> i32 { unsafe { return sys_close(fd); } }
+fn closed(fd: i32) -> bool { unsafe { return sys_close(fd) == 0; } }
+fn shut(fd: i32) -> i32!E { unsafe { if sys_close(fd) < 0 { return Err(E.Failed); } } return Ok(1); }
+fn twice(fd: i32) -> i32 { return shut(fd) catch -1; }
+
+fn main() {
+    let a: i32 = open_it();
+    print(close_fd(a));
+    let b: i32 = open_it();
+    print(closed(b));
+    let c: i32 = open_it();
+    match shut(c) { Ok(n) => print(n), Err(_) => print("failed"), }
+    let d: i32 = open_it();
+    print(twice(d));
+}

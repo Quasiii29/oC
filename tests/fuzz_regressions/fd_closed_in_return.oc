@@ -1,0 +1,12 @@
+// expect: reject double close of file descriptor 'fd'
+// A close in a return did not count: this was accepted, and without the second close, it was a leak (#276).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
+fn close_fd(fd: i32) -> i32 { unsafe { return sys_close(fd); } }
+
+fn main() {
+    let fd: i32 = open_it();
+    let _ = close_fd(fd);
+    unsafe { sys_close(fd); }
+}

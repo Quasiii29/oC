@@ -12,6 +12,8 @@ extern fn sys_close(fd: i32) -> i32;
 struct Log { fd: i32, n: i64 }
 fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 0, 0); } }
 fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn shut_it(fd: i32) -> i32 { unsafe { return sys_close(fd); } }
+fn shut_ok(fd: i32) -> bool { unsafe { if sys_close(fd) < 0 { return false; } } return true; }
 fn same(fd: i32) -> i32 { return fd; }
 enum E { Bad }
 fn keep(fd: i32) -> i32!E { return Ok(fd); }
@@ -65,7 +67,7 @@ class Gen:
                 out.append(("close", b, ""))
             elif way < 0.78:
                 v = rng.choice(places)
-                out.append(("close", v, rng.choice(("stop(&mut %s);", "stop(itself(&mut %s));", "stop(with(&mut %s, n));")) % v[:-3] if v[0] == "l" and rng.random() < 0.5 else "close_it(%s);" % v))
+                out.append(("close", v, rng.choice(("stop(&mut %s);", "stop(itself(&mut %s));", "stop(with(&mut %s, n));")) % v[:-3] if v[0] == "l" and rng.random() < 0.5 else rng.choice(("close_it(%s);", "let _ = shut_it(%s);", "let _ = shut_ok(%s);")) % v))
             elif way < 0.83:
                 out.append(("use", rng.choice(places)))
             elif depth < 3:

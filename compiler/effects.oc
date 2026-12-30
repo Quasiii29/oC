@@ -368,12 +368,23 @@ fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string, field: string)
         if str_eq(x.tok.slice, "&&") || str_eq(x.tok.slice, "||") { return false; }
         return fx_expr_closes(fx, x.right, p, field);
     }
-    if x.tag == NODE_UNARY { return fx_expr_closes(fx, x.left, p, field); }
+    if x.tag == NODE_STRUCT_INIT || x.tag == NODE_ARRAY_INIT { // Ok(close(fd)) is a struct, too
+        let mut f: *mut AstNode = x.left;
+        while f != (0).as(*mut AstNode) {
+            let mut v: *mut AstNode = f; // an element, or the value of a field
+            if x.tag == NODE_STRUCT_INIT { v = f.left; }
+            if fx_expr_closes(fx, v, p, field) { return true; }
+            f = f.next;
+        }
+        return false;
+    }
+    if x.tag == NODE_INDEX && fx_expr_closes(fx, x.right, p, field) { return true; }
+    if x.tag == NODE_UNARY || x.tag == NODE_INDEX || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF { return fx_expr_closes(fx, x.left, p, field); }
     return false;
 }
 
-// True if statement s always closes parameter p: an expression statement, print, let or
-// assignment whose expression does, or a block or defer that does.
+// True if statement s always closes parameter p: an expression statement, print, let, assignment or
+// return whose expression does, an if or while whose condition does, or a block or defer that does.
 fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string, field: string) -> bool {
     // A plain block always runs (an expanded defer is one, at every exit after it).
     if s.tag == NODE_BLOCK { return fx_block_closes(fx, s.left, p, field); }
@@ -382,7 +393,8 @@ fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string, field: string)
         return fx_block_closes(fx, s.left.left, p, field);
     }
     if s.tag == NODE_LET || s.tag == NODE_PRINT { return fx_expr_closes(fx, s.left, p, field); }
-    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p, field); }
+    if s.tag == NODE_RETURN || s.tag == NODE_IF || s.tag == NODE_WHILE { return fx_expr_closes(fx, s.left, p, field); }
+    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p, field) || fx_expr_closes(fx, s.left, p, field); }
     return fx_expr_closes(fx, s, p, field);
 }
 

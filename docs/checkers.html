@@ -485,7 +485,7 @@ fn main() {
         </div>
         <h3>Conservative (safe, but rejected)</h3>
         <ul>
-          <li>A helper that closes inside an <code>if</code> or loop does not take ownership, even when every branch closes.</li>
+          <li>A helper that closes inside an <code>if</code> or loop does not take ownership, even when every branch closes. The condition always runs, so <code>if sys_close(fd) &lt; 0 { ... }</code> counts, and so does <code>return sys_close(fd);</code>.</li>
           <li>A descriptor opened in a loop body must be closed in the same iteration.</li>
         </ul>
         <h3>Out of scope (unsafe, but not caught)</h3>
