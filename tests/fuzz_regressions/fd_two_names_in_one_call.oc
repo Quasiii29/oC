@@ -1,0 +1,15 @@
+// expect: reject double close of file descriptor 'app.log.fd'
+// One call closes the same descriptor in two structs, under different names.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, n: i64 }
+struct App { name: string, log: Log }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn stop(log: *mut Log) { unsafe { sys_close(log.fd); } }
+fn stop_both(a: *mut Log, b: *mut Log) { stop(a); stop(b); }
+
+fn main() {
+    let mut app: App = App { name: "a", log: Log { fd: open_it(), n: 0 } };
+    let mut log: Log = Log { fd: app.log.fd, n: 0 };
+    stop_both(&mut log, &mut app.log);
+}

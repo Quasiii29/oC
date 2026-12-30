@@ -721,7 +721,7 @@ fn fd_used(ctx: *mut FdCtx, tok: Token, at: FdPlace) -> bool {
 }
 
 // A descriptor that a call closes in this place.
-struct FdHeld { at: FdPlace, owner: i32 }
+struct FdHeld { at: FdPlace, owner: i32, filled: bool } // filled: then the function stores another one there
 
 // The descriptors that call c closes behind pointers and in structs it gets; an error if one is closed
 // already, or closed by c through another argument, too (`seen`: those that it gets as numbers), or if
@@ -733,11 +733,13 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
     while a != (0).as(*mut AstNode) {
         let mut k: usize = 0;
         while fd_note(ctx.fx, name, i, FD_CLOSES, k) >= 0 {
-            let at: FdPlace = fd_target(ctx.fx, a, fd_note(ctx.fx, name, i, FD_CLOSES, k));
+            let path: i32 = fd_note(ctx.fx, name, i, FD_CLOSES, k);
+            let at: FdPlace = fd_target(ctx.fx, a, path);
             k = k + 1;
             if at.slot < 0 || at.path < 0 { continue; }
             let mut owner: i32 = fd_place_nth(st, at, 0);
-            if owner < 0 && fd_is_new(st, at.slot) { owner = at.slot; } // nothing known: from here on it is closed
+            let new: bool = owner < 0 && fd_is_new(st, at.slot);
+            if new { owner = at.slot; } // nothing known: from here on it is closed
             let mut j: usize = 0;
             while owner >= 0 {
                 let mut twice: bool = fd_bit_get(&st.closed_bits, owner.as(usize));
@@ -745,7 +747,7 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
                 for h in (0).as(usize)..seen_n { twice = twice || seen[h] == owner; }
                 for h in (0).as(usize)..*n {
                     if held[h].owner != owner { continue; }
-                    if owner == at.slot && held[h].at.path != at.path { other = true; } else { twice = true; }
+                    if new && held[h].at.path != at.path { other = true; } else { twice = true; }
                 }
                 if check && twice { return fd_twice(ctx, c.tok, at); }
                 if *n == 16 {
@@ -757,7 +759,7 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
                     return false;
                 }
                 if !other { // of a struct with two that are not followed, one is
-                    held[*n] = FdHeld { at: at, owner: owner };
+                    held[*n] = FdHeld { at: at, owner: owner, filled: fd_refills(ctx.fx, fx_lookup(ctx.fx, name), i, path) };
                     *n = *n + 1;
                 }
                 j = j + 1;
@@ -792,6 +794,34 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
     return true;
 }
 
+// Call c stores another descriptor in the place `at` of a variable, which is `path` of its argument i. A copy
+// keeps the old one: closed, if c closes it first; not known, if it may; else as it was. A number that was
+// a descriptor is one that has to be closed again, unless c only stores -1.
+fn fd_replaced(fx: *mut FnEffects, st: *mut FdState, c: *mut AstNode, i: usize, path: i32, at: FdPlace) {
+    let slot: usize = at.slot.as(usize);
+    let mut to: i32 = -1;
+    for k in (0).as(usize)..st.alias_n.as(usize) {
+        let v: usize = st.alias_var[k].as(usize) - 1;
+        if to < 0 && st.alias_owner[k].as(usize) == slot + 1 && v != slot && !fd_is_choice(st, v) { to = v.as(i32); }
+    }
+    let closes: bool = fd_noted(fx, c.tok.slice, i, FD_CLOSES, path);
+    let uses: bool = fd_noted(fx, c.tok.slice, i, FD_USES, path);
+    let old: i32 = fd_place_nth(st, at, 0);
+    let mut open: bool = path == fd_star(fx) && old >= 0 && fd_bit_get(&st.source_bits, old.as(usize));
+    if open && !fd_noted(fx, c.tok.slice, i, FD_OPENS, path) { open = to < 0 && old == slot.as(i32) && !closes && !uses && fd_bit_get(&st.open_bits, slot); }
+    if to >= 0 && (closes || !uses) { fd_pass_out(st, slot, slot + 1); } else { to = -1; }
+    fd_forget(st, slot);
+    if open && at.path > 0 { fd_hold(st, slot, at.path); }
+    if open && at.path == 0 {
+        fd_bit_set(&mut st.open_bits, slot);
+        fd_bit_set(&mut st.source_bits, slot);
+    }
+    if to >= 0 && closes {
+        fd_bit_clr(&mut st.open_bits, to.as(usize));
+        fd_bit_set(&mut st.closed_bits, to.as(usize));
+    }
+}
+
 // Argument a of call c, its number i, is a pointer through which c may store another descriptor. If it
 // is known where, the others stay known. False if it is not known what c does.
 fn fd_pass_mut(ctx: *mut FdCtx, st: *mut FdState, c: *mut AstNode, a: *mut AstNode, i: usize) -> bool {
@@ -807,15 +837,16 @@ fn fd_pass_mut(ctx: *mut FdCtx, st: *mut FdState, c: *mut AstNode, a: *mut AstNo
     let slot: usize = to.slot.as(usize);
     let mut k: usize = 0;
     while fd_note(fx, c.tok.slice, i, FD_REFILLS, k) >= 0 {
-        let at: FdPlace = fd_target(fx, a, fd_note(fx, c.tok.slice, i, FD_REFILLS, k));
+        let r: i32 = fd_note(fx, c.tok.slice, i, FD_REFILLS, k);
+        let at: FdPlace = fd_target(fx, a, r);
         k = k + 1;
         if at.path < 0 { continue; }
         if at.path == 0 { fd_bit_set(&mut st.shared_bits, slot); } // it may also keep the pointer
-        if at.path == 0 && a.tag == NODE_ADDRESS_OF {
-            fd_forget(st, slot);
+        if (at.path == 0 || r == fd_star(fx)) && a.tag == NODE_ADDRESS_OF { // all of it, or a number
+            fd_replaced(fx, st, c, i, r, at);
             return true;
         }
-        if fd_holds(st, to.slot) && fd_overlap(fx, st.alias_path[fd_alias_find(st, slot).as(usize)].as(i32), at.path) { fd_forget(st, slot); }
+        if fd_holds(st, to.slot) && fd_overlap(fx, st.alias_path[fd_alias_find(st, slot).as(usize)].as(i32), at.path) { fd_replaced(fx, st, c, i, r, at); }
         else { fd_unlink(fx, st, slot, at.path); }
     }
     if a.tag == NODE_IDENT || fd_holds(st, to.slot) {
@@ -892,7 +923,7 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
             }
         }
         // shut(log) closes log.fd: whose it is, before the arguments are evaluated
-        let mut held: [16]FdHeld = [FdHeld { at: FdPlace { slot: -1, path: -1 }, owner: -1 }];
+        let mut held: [16]FdHeld = [FdHeld { at: FdPlace { slot: -1, path: -1 }, owner: -1, filled: false }];
         let mut held_n: usize = 0;
         if !fd_find_held(ctx, st, expr, &mut held, &mut held_n, &seen, seen_n, check) { return false; }
         let mut arg: *mut AstNode = expr.left;
@@ -934,6 +965,7 @@ fn fd_eval_expr(ctx: *mut FdCtx, st: *mut FdState, expr: *mut AstNode, check: bo
         }
         for h in (0).as(usize)..held_n {
             let o: usize = held[h].owner.as(usize);
+            if held[h].filled && held[h].owner == held[h].at.slot { continue; } // see fd_replaced
             if o == held[h].at.slot.as(usize) && held[h].at.path > 0 { fd_hold(st, o, held[h].at.path); } // &mut log has made us forget it
             fd_bit_clr(&mut st.open_bits, o);
             fd_bit_set(&mut st.closed_bits, o);

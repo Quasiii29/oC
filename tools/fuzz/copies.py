@@ -34,6 +34,8 @@ fn tag_all(app: *mut App) { app.k = 2; tag(&mut app.log); }
 fn renew(log: *mut Log) { close_it(log.fd); log.fd = open_it(); }
 fn renew_all(app: *mut App) { stop(&mut app.log); app.log = Log { fd: open_it(), n: 0 }; }
 fn renew_it(p: *mut i32) { close_it(*p); *p = open_it(); }
+fn fill(log: *mut Log) { log.fd = open_it(); }
+fn fill_it(p: *mut i32) { *p = open_it(); }
 fn stop_both(a: *mut Log, b: *mut Log) { stop(a); stop(b); }
 fn itself(log: *mut Log) -> *mut Log { return log; }
 fn with(log: *mut Log, n: i64) -> *mut Log { log.n = n; return itself(log); }
@@ -102,7 +104,10 @@ class Gen:
             elif way < 0.88 and any(p[0] != "x" for p in places):
                 v = rng.choice([p for p in places if p[0] != "x"])
                 out.append(("tag", v, self.by_function(v, (), ("tag(&mut $);",), ("tag_all(&mut $);",))))
-            elif way < 0.9:
+            elif way < 0.89:
+                v = rng.choice(places)
+                out.append(("fill", v, self.by_function(v, ("fill_it(&mut $);",), ("fill(&mut $);",), ())))
+            elif way < 0.91:
                 v = rng.choice(places)
                 out.append(("renew", v, self.by_function(v, ("renew_it(&mut $);",), ("renew(&mut $);",), ("renew_all(&mut $);",))))
             elif depth < 3:
@@ -125,7 +130,7 @@ def render(block, conds, ind="    "):
             out.append("%slet mut %s: i32 = %s;" % (ind, s[1], s[2]))
         elif s[0] == "set":
             out.append("%s%s = %s;" % (ind, s[1], s[2]))
-        elif s[0] in ("close", "use", "tag", "renew"):
+        elif s[0] in ("close", "use", "tag", "renew", "fill"):
             out += [ind + s[2].replace("$", s[1])] if s[2] else [] # "": by the statement before
         else:
             conds.append(1)
@@ -174,6 +179,14 @@ def run(path):
             closed.add(held[s[1]])
         elif s[0] == "tag":
             passed.add(held[s[1]])
+        elif s[0] == "fill":
+            old = held[s[1]]
+            opened += 1
+            dark.add(opened)
+            passed.add(opened)
+            held[s[1]] = opened
+            if old is not None and old not in closed and old not in held.values():
+                raise Skip                                     # lost where the checker does not look
         elif s[0] == "renew":
             if held[s[1]] is None:
                 raise Skip
@@ -181,7 +194,7 @@ def run(path):
                 wrong(held[s[1]])
             closed.add(held[s[1]])
             opened += 1
-            dark.update((held[s[1]], opened))
+            dark.add(opened)
             passed.add(opened)
             held[s[1]] = opened
         else:
