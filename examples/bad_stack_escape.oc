@@ -1,4 +1,4 @@
-// Refused on purpose: the error that occ reports in this file stops an attack.
+// Refused on purpose: occ stops this attack with "cannot return reference to local stack variable 'local'".
 // Here, a function returns the address of its own local.
 fn escape_pointer() -> *u8 {
     let local: u8 = 42;

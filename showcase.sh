@@ -65,8 +65,9 @@ for f in "${EXPLOITS[@]}"; do
         echo "✘ Safety check failed: $f was not rejected by the validator:"
         echo "$out"
         exit 1
-    elif ! head -1 "$f" | grep -q "Refused on purpose"; then
-        echo "✘ $f does not say in its first line that it is refused on purpose"
+    elif want="$(sed -n '1s/^\/\/ Refused on purpose: occ stops this attack with "\(.*\)"\.$/\1/p' "$f")"; [ -z "$want" ] || ! grep -qF "$want" <<<"$out"; then
+        echo "✘ $f does not name in its first line the error that stops it:"
+        echo "$out"
         exit 1
     else
         PASSED=$((PASSED + 1))
