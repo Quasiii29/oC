@@ -1931,8 +1931,7 @@ fn dz_is_slice_type(t: string) -> bool {
 
 // Element type of "[N]T", "[]T", "*[N]T", "*mut [N]T", "*T", string; "" otherwise.
 fn dz_elem_type(t: string) -> string {
-    let mut u: string = t;
-    if starts_with(u, "*mut ") { u = u[5..u.len]; } else if starts_with(u, "*") { u = u[1..u.len]; }
+    let u: string = strip_ptr_type(t);
     if str_eq(u, "string") { return "u8"; }
     if starts_with(u, "[") {
         let mut close: usize = 1;
@@ -1949,8 +1948,7 @@ fn dz_elem_type(t: string) -> string {
 
 // N of "[N]T" or "*[N]T" ("" for anything else).
 fn dz_array_len(t: string) -> string {
-    let mut u: string = t;
-    if starts_with(u, "*mut ") { u = u[5..u.len]; } else if starts_with(u, "*") { u = u[1..u.len]; }
+    let u: string = strip_ptr_type(t);
     if !dz_is_array_type(u) { return ""; }
     let mut close: usize = 1;
     while close < u.len {
@@ -2060,7 +2058,7 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
     let elem: string = dz_elem_type(bt);
     let n: string = dz_array_len(bt);
     if elem.len == 0 || str_eq(elem, "u8") { // a string or bytes: both backends slice it
-        if n.len > 0 && starts_with(bt, "*") { x.left = dz_deref(e, x.left, x.tok); }
+        if n.len > 0 && (starts_with(bt, "*") || starts_with(bt, "&")) { x.left = dz_deref(e, x.left, x.tok); }
         else if !str_eq(bt, "string") && x.left.tag != NODE_CALL { dz_name_temp(e, x.left); } // bytes in a temporary
         return;
     }
@@ -2071,10 +2069,6 @@ fn dz_lower_slice(e: *mut Errs, x: *mut AstNode) {
         is_ptr = false;
     }
     let at: Token = x.tok;
-    if is_ptr && !starts_with(bt, "*mut ") && !starts_with(bt, "&mut ") {
-        dz_err(e, at, "cannot take a mutable slice of a read-only pointer (", bt, "); use *mut or &mut");
-        return;
-    }
     let mut base: *mut AstNode = x.left;
     if is_slice || is_ptr {
         if dz_call_writes(e, x.right) { dz_settle(e, base); }

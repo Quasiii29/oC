@@ -1,0 +1,30 @@
+// A slice of an array behind a *[N]T or &[N]T, for reading (#279).
+struct Point { x: i64, y: i64 }
+
+fn sum(s: []i64) -> i64 {
+    let mut t: i64 = 0;
+    for x in s { t += x; }
+    return t;
+}
+
+fn all(a: *[4]i64) -> i64 { return sum(a[..]); }
+fn part(a: &[4]i64, from: usize) -> i64 { return sum(a[from..]); }
+fn set(a: &mut [4]i64) { a[1..][0] = 20; }
+fn any<const N: usize>(a: *[N]i64) -> i64 { return sum(a[..]) + N.as(i64); }
+fn text(a: &[3]u8) -> string { return a[..]; }
+fn far(a: *[2]Point) -> i64 { let s: []Point = a[1..]; return s[0].x; }
+fn each(a: &[4]i64) -> i64 { let mut t: i64 = 0; for x in a { t += x * 2; } return t; }
+
+fn main() {
+    let mut a: [4]i64 = [1, 2, 3, 4];
+    print(all(&a), " ", part(&a, 2), " ", each(&a));
+    set(&mut a);
+    print(all(&a));
+    let two: [2]i64 = [5, 6];
+    print(any(&a), " ", any(&two));
+    let b: [3]u8 = [97, 98, 99];
+    print(text(&b));
+    let points: [2]Point = [Point { x: 1, y: 2 }, Point { x: 3, y: 4 }];
+    print(far(&points));
+    print(part(&a, 5));
+}
