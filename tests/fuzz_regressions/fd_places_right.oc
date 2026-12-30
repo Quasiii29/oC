@@ -1,0 +1,58 @@
+// expect: run
+// Each descriptor is closed once: in nested structs, behind pointers, refilled, handed around (#274, #277).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+extern fn sys_write(fd: i32, buf: *u8, n: usize) -> i64;
+enum E { Failed }
+struct Log { fd: i32, n: i64 }
+struct App { log: Log, name: string }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn put(fd: i32) { unsafe { let _ = sys_write(fd, "x".ptr, 1); } }
+fn stop(log: *mut Log) { close_it(log.fd); }
+fn end(app: *mut App) { stop(&mut app.log); }
+fn count(log: *mut Log) { log.n += 1; }
+fn renew(app: *mut App) { stop(&mut app.log); app.log = Log { fd: open_it(), n: 5 }; }
+fn renew_it(p: *mut i32) { close_it(*p); *p = open_it(); }
+fn finish(log: *mut Log) { if log.fd >= 0 { close_it(log.fd); log.fd = -1; } }
+fn name(app: App) -> string { return app.name; }
+fn swap(a: *mut Log, b: *mut Log) { let fd: i32 = a.fd; a.fd = b.fd; b.fd = fd; }
+fn valid(fd: i32) -> i32 { let c = fd; if c < 0 { return -1; } return c; }
+
+fn main() {
+    let mut app: App = App { log: Log { fd: open_it(), n: 0 }, name: "app" };
+    put(app.log.fd);
+    count(&mut app.log);
+    renew(&mut app);
+    put(app.log.fd);
+    end(&mut app);
+    print(name(app), " ", app.log.n);            // the descriptor is closed, the rest can be used
+
+    app.log = Log { fd: open_it(), n: 1 };
+    let log: Log = app.log;                       // the same descriptor
+    close_it(log.fd);
+
+    let mut fd: i32 = open_it();
+    renew_it(&mut fd);
+    close_it(fd);
+    fd = -1;
+
+    let mut a: Log = Log { fd: open_it(), n: 1 };
+    let mut b: Log = Log { fd: open_it(), n: 2 };
+    close_it(a.fd);
+    swap(&mut a, &mut b);
+    finish(&mut a);
+    finish(&mut a);
+
+    let x: i32 = open_it();
+    let y: i32 = valid(x);
+    if y < 0 { return; }
+    close_it(y);
+
+    let mut z: Log = Log { fd: open_it(), n: 0 };
+    let p: *mut Log = &mut z;
+    close_it(z.fd);
+    p.fd = open_it();                             // a new one, through a pointer
+    close_it(z.fd);
+    print("ok");
+}
