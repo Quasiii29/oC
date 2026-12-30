@@ -87,10 +87,9 @@ fn fd_add_note(fx: *mut FnEffects, f: usize, i: usize, kind: i8, path: i32) {
         let e: *FdNote = &fx.fd_notes[f * FD_MAX_NOTES + j];
         if e.kind == kind && e.i.as(usize) == i && (e.path.as(i32) == path || (kind == FD_REFILLS && fd_path_in(fx, path, e.path.as(i32)))) { return; }
     }
-    if n >= FD_MAX_NOTES {
-        fx.fd_full = true;
-        return;
-    }
+    // shortcut: a struct with that many descriptors is not followed, so the rest is of no use (yet);
+    // the last 16 are for a pointer in each parameter
+    if n >= FD_MAX_NOTES || (kind != FD_REFILLS && n >= FD_MAX_NOTES - 16) { return; }
     let mut p: i32 = path;
     if kind == FD_REFILLS && n >= 32 { p = 0; } // too many to tell apart: any of them
     fx.fd_notes[f * FD_MAX_NOTES + n] = FdNote { path: p.as(u32), i: i.as(i8), kind: kind };
@@ -382,10 +381,7 @@ fn fd_note_closed(fx: *mut FnEffects, v: *mut FdVals, at: FdVal, path: i32) {
     for j in (0).as(usize)..v.closed_n {
         if v.closed[j].i == at.i && v.closed[j].path.as(i32) == path { return; }
     }
-    if v.closed_n == 32 {
-        fx.fd_full = true;
-        return;
-    }
+    if v.closed_n == 32 { return; } // as in fd_add_note
     v.closed[v.closed_n] = FdVal { i: at.i, kind: FD_PLACE, path: path.as(u32) };
     v.closed_n = v.closed_n + 1;
 }
