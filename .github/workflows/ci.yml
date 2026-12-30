@@ -116,7 +116,7 @@ jobs:
         run: tests/run_probe_lists.sh bin/occ c
 
       - name: Parity suite, C backend, against the .expected files
-        run: tests/run_parity.sh bin/occ c
+        run: tests/run_parity.sh bin/occ c c-O2
 
       - name: Every example builds and runs (C backend)
         run: |
@@ -179,7 +179,7 @@ jobs:
           test "$(sha256sum < build/occ_stage2.exe)" = "$(sha256sum < build/occ_stage3.exe)"
 
       - name: Parity suite, C and native backends (skips are listed with reasons in tests/run_parity.sh)
-        run: tests/run_parity.sh bin/occ.exe
+        run: tests/run_parity.sh bin/occ.exe c c-O2 native
 
       - name: Probe suite, C and native backends (compile-time rejections and runtime traps)
         run: tests/run_probe_lists.sh bin/occ.exe

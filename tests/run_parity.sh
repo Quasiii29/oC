@@ -3,10 +3,12 @@
 # and match <name>.expected (independently computed results, last line "exit N") where there
 # is one. run_probes.sh runs it on Linux; CI runs it on Windows (MSYS2 bash) as well.
 #
-#   tests/run_parity.sh [path/to/occ] [backend...]   (backends: c native; default both)
+#   tests/run_parity.sh [path/to/occ] [backend...]   (backends: c c-O2 native; default: c native)
 #
 # With one backend (macOS has only the C one) each test is checked against its .expected file,
 # which every test has. tests/parity_c holds what only the C backend can build: calls of C functions.
+#
+# c-O2 is the C backend with -O2: the C compiler must not change what a program does (#275).
 #
 # Prints one [PASS] / [SKIP] / [FAIL] line per test, and exits 1 if any test failed.
 set -euo pipefail
@@ -40,8 +42,9 @@ for t in "$ROOT"/tests/parity/*.oc "$ROOT"/tests/parity_c/*.oc; do
   base="$(basename "$t")"
   backends=("${BACKENDS[@]}")
   if [[ "$t" == */parity_c/* ]]; then
-    [[ " ${BACKENDS[*]} " == *" c "* ]] || continue
-    backends=(c)
+    backends=()
+    for backend in "${BACKENDS[@]}"; do [ "$backend" = native ] || backends+=("$backend"); done
+    [ "${#backends[@]}" -gt 0 ] || continue
   fi
   first="${backends[0]}"
   reason="$(skip_reason "${base%.oc}")"
@@ -52,7 +55,9 @@ for t in "$ROOT"/tests/parity/*.oc "$ROOT"/tests/parity_c/*.oc; do
   fi
   built=1
   for backend in "${backends[@]}"; do
-    if ! "$OCC" build "$t" -o "$WORK/p_$backend" --backend "$backend" >"$WORK/build.log" 2>&1; then
+    flags=(--backend "$backend")
+    [ "$backend" != c-O2 ] || flags=(--backend c -O2)
+    if ! "$OCC" build "$t" -o "$WORK/p_$backend" "${flags[@]}" >"$WORK/build.log" 2>&1; then
       echo "  [FAIL] $base does not build with --backend $backend:"
       cat "$WORK/build.log"
       built=0
@@ -83,12 +88,14 @@ for t in "$ROOT"/tests/parity/*.oc "$ROOT"/tests/parity_c/*.oc; do
     failed=$((failed + 1))
     continue
   fi
-  if [ "${#backends[@]}" -ge 2 ] && ! cmp -s "$WORK/c.out" "$WORK/native.out"; then
-    echo "  [FAIL] $base: C and native output differ:"
-    diff "$WORK/c.out" "$WORK/native.out" || true
-    failed=$((failed + 1))
-    continue
-  fi
+  for backend in "${backends[@]}"; do
+    if ! cmp -s "$WORK/$first.out" "$WORK/$backend.out"; then
+      echo "  [FAIL] $base: $first and $backend output differ:"
+      diff "$WORK/$first.out" "$WORK/$backend.out" || true
+      failed=$((failed + 1))
+      continue 2
+    fi
+  done
   echo "  [PASS] $base (${backends[*]}: identical output$([ -f "$want" ] && echo ", matches $(basename "$want")"))"
   pass=$((pass + 1))
 done
