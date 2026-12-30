@@ -369,12 +369,12 @@ fn fd_holds(st: *FdState, slot: i32) -> bool {
 }
 
 // For a struct literal that is stored at `at` in a variable: whether its one descriptor comes straight
-// from a call, so that the variable is to hold it. Otherwise it is one of a variable, or not followed.
+// from a call, so that the variable is to hold it; of several, the first. Otherwise it is one of a variable.
 fn fd_lit_opens(fx: *mut FnEffects, st: *mut FdState, lit: *mut AstNode, at: i32, path: *mut i32) -> bool {
     let mut opened: usize = 0;
     let mut linked: usize = 0;
     fd_lit_count(fx, st, lit, at, path, &mut opened, &mut linked);
-    return opened == 1 && linked == 0;
+    return opened > 0 && linked == 0;
 }
 
 fn fd_lit_count(fx: *mut FnEffects, st: *mut FdState, lit: *mut AstNode, at: i32, path: *mut i32, opened: *mut usize, linked: *mut usize) {
@@ -386,8 +386,8 @@ fn fd_lit_count(fx: *mut FnEffects, st: *mut FdState, lit: *mut AstNode, at: i32
         if f.left.tag == NODE_STRUCT_INIT {
             fd_lit_count(fx, st, f.left, to, path, opened, linked);
         } else if expr_is_fd_acq(fx, f.left) || fd_take_slot(st, f.left, fd_is_temp(f.left)) {
+            if *opened == 0 { *path = to; }
             *opened = *opened + 1;
-            *path = to;
         } else if o >= 0 && fd_bit_get(&st.source_bits, o.as(usize)) {
             *linked = *linked + 1;
         }
@@ -774,6 +774,18 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
                 j = j + 1;
             }
         }
+        if fd_note(ctx.fx, name, i, FD_MORE, 0) >= 0 {
+            let at: FdPlace = fd_target(ctx.fx, a, 0);
+            for j in (0).as(usize)..st.alias_n.as(usize) {
+                if st.alias_var[j].as(i32) != at.slot + 1 || at.path < 0 || !fd_path_in(ctx.fx, st.alias_path[j].as(i32), at.path) { continue; }
+                if ctx.emit {
+                    print_src_loc(ctx.srcmap, c.tok);
+                    print("error: compiler limit: '", name, "' closes or uses too many fields to tell what happens to this file descriptor; split it");
+                }
+                ctx.has_error = true;
+                return false;
+            }
+        }
         a = a.next;
         i = i + 1;
     }
@@ -1129,8 +1141,8 @@ fn fd_transfer_block(ctx: *mut FdCtx, cfg: *Cfg, bb: usize, st: *mut FdState, ch
                                 ctx.has_error = true;
                                 return false;
                             }
-                            if own || opens { fd_forget(st, hu); } // with a second one, none is followed
-                            if !own { oi = oi + 1; continue; }
+                            if !own { oi = oi + 1; continue; } // of two, the first is followed
+                            fd_forget(st, hu);
                         }
                         if opens && !behind { fd_hold(st, hu, held); }
                         else { fd_set_links(ctx.fx, st, hu, stmt.right, to.path); }

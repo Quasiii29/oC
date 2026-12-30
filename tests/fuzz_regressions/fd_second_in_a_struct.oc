@@ -1,0 +1,14 @@
+// expect: reject file descriptor 'pair.a' leaked
+// Of several descriptors in a struct, the first is followed. A second one made the checker forget both.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Pair { a: i32, b: i32 }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+
+fn main() {
+    let mut pair: Pair = Pair { a: -1, b: -1 };
+    pair.a = open_it();
+    pair.b = open_it();
+    close_it(pair.b);
+}

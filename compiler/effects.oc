@@ -120,7 +120,7 @@ pub struct FnEffects {
     fd_same: []i8,  // its result is always this parameter, from 1
     fd_ok: []i8,    // the same for Ok of this parameter, or an error
     fd_back: []i8,  // its result is always the pointer it gets as this parameter
-    fd_notes: []FdNote, // [f * 64 ..], fd_notes_n[f] of them
+    fd_notes: []FdNote, // [f * FD_MAX_NOTES ..], fd_notes_n[f] of them
     fd_notes_n: []usize,
     fd_path: []FdPath, // from 1, fd_path_n of them
     fd_path_n: usize,

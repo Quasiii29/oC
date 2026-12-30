@@ -1,0 +1,26 @@
+// expect: run
+// Both are closed, by hand and by a function.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Pair { a: i32, b: i32 }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+
+fn end(pair: *mut Pair) {
+    close_it(pair.b);
+    close_it(pair.a);
+    pair.a = -1;
+    pair.b = -1;
+}
+
+fn main() {
+    let mut pair: Pair = Pair { a: open_it(), b: open_it() };
+    close_it(pair.a);
+    pair.a = open_it();
+    end(&mut pair);
+    pair.a = open_it();
+    pair.b = open_it();
+    close_it(pair.a);
+    close_it(pair.b);
+    print("ok");
+}

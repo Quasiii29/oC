@@ -1,0 +1,53 @@
+// expect: reject 'end' closes or uses too many fields
+// More fields than there is room for in what is known of a function: it could not be told that it closes f69.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Pair { a: i32, b: i32 }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+struct Many {
+    f0: i32, f1: i32, f2: i32, f3: i32, f4: i32, f5: i32, f6: i32,
+    f7: i32, f8: i32, f9: i32, f10: i32, f11: i32, f12: i32, f13: i32,
+    f14: i32, f15: i32, f16: i32, f17: i32, f18: i32, f19: i32, f20: i32,
+    f21: i32, f22: i32, f23: i32, f24: i32, f25: i32, f26: i32, f27: i32,
+    f28: i32, f29: i32, f30: i32, f31: i32, f32: i32, f33: i32, f34: i32,
+    f35: i32, f36: i32, f37: i32, f38: i32, f39: i32, f40: i32, f41: i32,
+    f42: i32, f43: i32, f44: i32, f45: i32, f46: i32, f47: i32, f48: i32,
+    f49: i32, f50: i32, f51: i32, f52: i32, f53: i32, f54: i32, f55: i32,
+    f56: i32, f57: i32, f58: i32, f59: i32, f60: i32, f61: i32, f62: i32,
+    f63: i32, f64: i32, f65: i32, f66: i32, f67: i32, f68: i32, f69: i32,
+}
+fn end(m: *Many) {
+    close_it(m.f0); close_it(m.f1); close_it(m.f2); close_it(m.f3); close_it(m.f4);
+    close_it(m.f5); close_it(m.f6); close_it(m.f7); close_it(m.f8); close_it(m.f9);
+    close_it(m.f10); close_it(m.f11); close_it(m.f12); close_it(m.f13); close_it(m.f14);
+    close_it(m.f15); close_it(m.f16); close_it(m.f17); close_it(m.f18); close_it(m.f19);
+    close_it(m.f20); close_it(m.f21); close_it(m.f22); close_it(m.f23); close_it(m.f24);
+    close_it(m.f25); close_it(m.f26); close_it(m.f27); close_it(m.f28); close_it(m.f29);
+    close_it(m.f30); close_it(m.f31); close_it(m.f32); close_it(m.f33); close_it(m.f34);
+    close_it(m.f35); close_it(m.f36); close_it(m.f37); close_it(m.f38); close_it(m.f39);
+    close_it(m.f40); close_it(m.f41); close_it(m.f42); close_it(m.f43); close_it(m.f44);
+    close_it(m.f45); close_it(m.f46); close_it(m.f47); close_it(m.f48); close_it(m.f49);
+    close_it(m.f50); close_it(m.f51); close_it(m.f52); close_it(m.f53); close_it(m.f54);
+    close_it(m.f55); close_it(m.f56); close_it(m.f57); close_it(m.f58); close_it(m.f59);
+    close_it(m.f60); close_it(m.f61); close_it(m.f62); close_it(m.f63); close_it(m.f64);
+    close_it(m.f65); close_it(m.f66); close_it(m.f67); close_it(m.f68); close_it(m.f69);
+}
+
+fn main() {
+    let mut m: Many = Many {
+        f0: -1, f1: -1, f2: -1, f3: -1, f4: -1, f5: -1, f6: -1,
+        f7: -1, f8: -1, f9: -1, f10: -1, f11: -1, f12: -1, f13: -1,
+        f14: -1, f15: -1, f16: -1, f17: -1, f18: -1, f19: -1, f20: -1,
+        f21: -1, f22: -1, f23: -1, f24: -1, f25: -1, f26: -1, f27: -1,
+        f28: -1, f29: -1, f30: -1, f31: -1, f32: -1, f33: -1, f34: -1,
+        f35: -1, f36: -1, f37: -1, f38: -1, f39: -1, f40: -1, f41: -1,
+        f42: -1, f43: -1, f44: -1, f45: -1, f46: -1, f47: -1, f48: -1,
+        f49: -1, f50: -1, f51: -1, f52: -1, f53: -1, f54: -1, f55: -1,
+        f56: -1, f57: -1, f58: -1, f59: -1, f60: -1, f61: -1, f62: -1,
+        f63: -1, f64: -1, f65: -1, f66: -1, f67: -1, f68: -1, f69: -1,
+    };
+    m.f69 = open_it();
+    end(&m);
+    close_it(m.f69);
+}
