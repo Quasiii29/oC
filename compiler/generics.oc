@@ -458,28 +458,20 @@ pub fn gx_bind(b: *mut GBind, name: string, val: string) -> bool {
     return true;
 }
 
+// What the pointer type t points to, "" for another type.
+fn gx_pointee(t: string) -> string {
+    if !starts_with(t, "*") && !starts_with(t, "&") { return ""; }
+    if starts_with(t[1..], "mut ") || starts_with(t[1..], "mut[") { return trim(t[4..]); }
+    return t[1..];
+}
+
 // Matches a parameter type of a template (pattern, e.g. "*mut T" or "[N]T") against the
 // type of an argument, binding the template parameters it mentions.
 // (g: null before the copies of generic structs have names; then con is Pair<i32, u8>, as written.)
 pub fn gx_unify(arena: *mut Arena, g: *Generics, params: *mut AstNode, pat: string, con: string, b: *mut GBind) -> bool {
     if gx_param_index(params, pat) >= 0 { return gx_bind(b, pat, con); }
-    let mut prefixes: [4]string = ["*mut ", "&mut ", "*", "&"];
-    if starts_with(pat, "*mut[") {
-        if !starts_with(con, "*mut[") { return false; }
-        return gx_unify(arena, g, params, pat[4..pat.len], con[4..con.len], b);
-    }
-    if starts_with(pat, "&mut[") {
-        if !starts_with(con, "&mut[") { return false; }
-        return gx_unify(arena, g, params, pat[4..pat.len], con[4..con.len], b);
-    }
-    let mut k: usize = 0;
-    while k < 4 {
-        if starts_with(pat, prefixes[k]) {
-            if !starts_with(con, prefixes[k]) { return false; }
-            return gx_unify(arena, g, params, pat[prefixes[k].len..pat.len], con[prefixes[k].len..con.len], b);
-        }
-        k = k + 1;
-    }
+    let to: string = gx_pointee(pat); // which of *T, *mut T, &T and &mut T fits, the check of the call says
+    if to.len > 0 { return gx_pointee(con).len > 0 && gx_unify(arena, g, params, to, gx_pointee(con), b); }
     if starts_with(pat, "[") {
         if str_eq(con, "string") && starts_with(pat, "[]") { return gx_unify(arena, g, params, pat[2..pat.len], "u8", b); }
         if !starts_with(con, "[") { return false; }
