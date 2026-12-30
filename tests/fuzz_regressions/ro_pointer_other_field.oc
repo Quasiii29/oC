@@ -1,0 +1,16 @@
+// expect: run
+// Only the field that leads into the constant array is read-only.
+struct Ends { from: *mut i64, to: *mut i64 }
+fn at(s: []i64) -> *mut i64 { return &mut s[0]; }
+
+fn main() {
+    let fixed: [1]i64 = [1];
+    let mut open: [2]i64 = [2, 3];
+    let mut e: Ends = Ends { from: at(fixed[..]), to: at(open[..]) };
+    *e.to = 4;
+    let p: *mut Ends = &mut e;
+    *p.to = *p.from + 5;
+    let f: Ends = e;
+    *f.to += 1;
+    print(open[0]);
+}

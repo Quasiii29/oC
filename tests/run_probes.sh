@@ -948,11 +948,14 @@ for k in range(10):
     L.append("for i%d in 0..2 { let mut s%d: []i64 = m[..]; let mut t%d: []i64 = m[..]; let mut u%d: []i64 = m[..];" % (k, k, k, k))
     L.append("for j%d in 0..2 { u%d = t%d; t%d = s%d; s%d = e[..];" % (k, k, k, k, k, k))
 open(sys.argv[1] + "/loops.oc", "w").write("\n".join(L + ["} }"] * 10 + ["s[0] = 1;", "}"]) + "\n")
+open(sys.argv[1] + "/pointer.oc", "w").write("\n".join(["fn at(s: []i64) -> *mut i64 { return &mut s[0]; }"] + L + ["} }"] * 10 + ["*at(s) = 1;", "}"]) + "\n")
 PY
-if out="$("$OCC" check "$WORK/loops.oc" 2>&1)" || ! grep -q "error: compiler limit: this function has too many slices, or loops in loops" <<<"$out"; then
-  echo "  [FAIL] loops.oc: expected the compiler limit, got: $out"
-  exit 1
-fi
+for f in loops pointer; do # writing through a slice, and through a pointer from a function
+  if out="$("$OCC" check "$WORK/$f.oc" 2>&1)" || ! grep -q "error: compiler limit: this function has too many slices, or loops in loops" <<<"$out"; then
+    echo "  [FAIL] $f.oc: expected the compiler limit, got: $out"
+    exit 1
+  fi
+done
 echo "  [PASS] 20 loops in one another are refused quickly"
 PASS=$((PASS + 1))
 rm -rf "$WORK"

@@ -247,7 +247,6 @@ fn ro_has_pointer(v: *mut Validator, t: string, elem: string) -> bool {
 
 // Adds the arrays that may not be changed and that pointers in value e lead into (RoPart.ptr): as
 // at(s), for `fn at(s: []T) -> *mut T`, or a variable that got it.
-// shortcut: some are missing in a function with too many slices (ro_full); refuse there if one matters.
 fn ro_collect_pointers(v: *mut Validator, e: *mut AstNode, out: *mut RoSet) {
     if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
         if starts_with(e.tok.slice, "__Slice") { return; }
@@ -259,19 +258,26 @@ fn ro_collect_pointers(v: *mut Validator, e: *mut AstNode, out: *mut RoSet) {
         return;
     }
     let mut x: *mut AstNode = e;
-    while x.tag == NODE_CAST || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_INDEX || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF { x = x.left; }
+    let mut field: string = ""; // of the variable
+    while x.tag == NODE_CAST || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_INDEX || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF {
+        if x.tag == NODE_FIELD_ACCESS { field = x.tok.slice; }
+        x = x.left;
+    }
     if x.tag == NODE_IDENT {
         let i: i32 = validator_find_var(v, x.tok.slice);
         if i < 0 { return; }
+        if v.ro_full && i.as(usize) >= v.param_count { out.any = true; return; } // a parameter leads into no array of this function
         let first: usize = ro_first(v, i.as(usize));
         for k in (0).as(usize)..v.ro_count {
             let r: *RoPart = &v.ro[k];
-            if r.ptr && (r.var < v.vars_count || r.var.as(i64) == i.as(i64)) && ro_first(v, r.var) == first { ro_note(out, r.elem); }
+            if !r.ptr || (r.var >= v.vars_count && r.var.as(i64) != i.as(i64)) || ro_first(v, r.var) != first { continue; }
+            if field.len == 0 || r.field.len == 0 || v.ro_mixed[first] || str_eq(field, r.field) { ro_note(out, r.elem); }
         }
     } else if x.tag == NODE_CALL {
         let t: string = validator_expr_type(v, x);
         let mut set: RoSet = ro_none();
         ro_collect(v, x, "", &mut set);
+        if set.any && !fx_is_plain(v.fx, t) { out.any = true; }
         for k in (0).as(usize)..set.n { if ro_has_pointer(v, t, set.elem[k]) { ro_note(out, set.elem[k]); } }
     }
 }
@@ -282,6 +288,7 @@ fn ro_pointer(v: *mut Validator, e: *mut AstNode) -> bool {
     if e.tag == NODE_ADDRESS_OF || !is_mut_ptr_type_name(t) { return false; }
     let mut set: RoSet = ro_none();
     ro_collect_pointers(v, e, &mut set);
+    if set.any { return true; }
     for k in (0).as(usize)..set.n { if fx_in_elem(v.fx, set.elem[k], strip_ptr_type(t)) { return true; } }
     return false;
 }
@@ -327,16 +334,16 @@ fn ro_store(v: *mut Validator, i: usize, at: usize, field: string, e: *mut AstNo
     }
     let mut set: RoSet = ro_none();
     set.type_name = validator_expr_type(v, e);
-    let mut leads: RoSet = ro_none();
-    ro_collect_pointers(v, e, &mut leads);
-    for k in (0).as(usize)..leads.n { ro_add(v, at, field, leads.elem[k], true); }
     if ro_shares(v, set.type_name) { set.link = i.as(i32); if field.len > 0 { set.type_name = ""; } }
     ro_collect(v, e, "", &mut set);
     let mut from: i32 = -1;
     if e.tag == NODE_IDENT && field.len == 0 { from = validator_find_var(v, e.tok.slice); }
     if from < 0 || v.ro_mixed[ro_first(v, from.as(usize))] {
         for k in (0).as(usize)..set.n { ro_add(v, at, field, set.elem[k], false); }
-        if set.any { v.ro_full = true; }
+        let mut leads: RoSet = ro_none();
+        if e.tag != NODE_ADDRESS_OF { ro_collect_pointers(v, e, &mut leads); } // else linked: known by field
+        for k in (0).as(usize)..leads.n { ro_add(v, at, field, leads.elem[k], true); }
+        if set.any || leads.any { v.ro_full = true; }
         return;
     }
     let first: usize = ro_first(v, from.as(usize)); // each field like there
@@ -463,6 +470,7 @@ fn check_place_writable(v: *mut Validator, e: *mut AstNode, at: Token) -> bool {
         return false;
     }
     if pl.via_ptr != (0).as(*mut AstNode) && ro_pointer(v, pl.via_ptr) {
+        if ro_gave_up(v, at) { return false; }
         print_src_loc(v.srcmap, at);
         print("error: cannot write here: this pointer leads into an array that may not be changed (declared without `mut`, or behind a read-only pointer)");
         v.has_error = true;
