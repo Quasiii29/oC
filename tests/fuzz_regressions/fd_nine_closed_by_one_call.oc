@@ -1,4 +1,4 @@
-// expect: reject double close of file descriptor 'fd'
+// expect: reject double close of file descriptor 'l8.fd'
 // Only the first eight that a call closes in structs were noted.
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;

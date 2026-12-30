@@ -116,11 +116,16 @@ pub struct FnEffects {
     esc_now: bool, // set by fx_find_escapes: the parameter is stored where no parameter names the memory
     fd_closes: []bool,
     fd_returns: []bool,
-    // Noted when a function is checked (check_fd.oc, fd_note_params); 0 and false until then.
+    // Noted when a function is checked (fd_notes.oc); 0 and false until then.
     fd_same: []i8,  // its result is always this parameter, from 1
     fd_ok: []i8,    // the same for Ok of this parameter, or an error
-    fd_field: []FdField, // the fields that functions close, fd_field_n of them
-    fd_field_n: usize,
+    fd_back: []i8,  // its result is always the pointer it gets as this parameter
+    fd_notes: []FdNote, // [f * 64 ..], fd_notes_n[f] of them
+    fd_notes_n: []usize,
+    fd_path: []FdPath, // from 1, fd_path_n of them
+    fd_path_n: usize,
+    fd_path_at: []u32, // hash index into fd_path
+    fd_full: bool, // a table was too small: the checks cannot be trusted
     fd_lost: []bool, // [f * 16 + i]: it neither closes parameter i nor lets it out
     ret_tainted: []bool, // syntactic fallback, for a callee not checked yet (recursion)
     // Taint summaries recorded while each function is checked (callees are checked first):
@@ -273,143 +278,9 @@ pub fn fx_fd_closes(fx: *mut FnEffects, fn_name: string, idx: usize) -> bool {
     return fx.fd_closes[f.as(usize) * 16 + idx];
 }
 
-// Function f (slot) always closes this field of its struct parameter i; or, with `back`, it leaves the
-// field as it is, and its result is always this parameter, a pointer.
-pub struct FdField { f: usize, i: usize, field: string, back: bool }
-
-// Expression e without the calls around it that give back the pointer that they get and leave `field`
-// ("": one of its fields) as it is: log for with(log, 3).
-pub fn fx_fd_behind(fx: *mut FnEffects, e: *mut AstNode, field: string) -> *mut AstNode {
-    let mut x: *mut AstNode = e;
-    while x != (0).as(*mut AstNode) && (x.tag == NODE_CAST || x.tag == NODE_CALL) {
-        if x.tag == NODE_CALL {
-            let f: i32 = fx_lookup(fx, x.tok.slice);
-            let mut n: usize = 0; // the number of the parameter, from 1
-            for j in (0).as(usize)..fx.fd_field_n {
-                let r: *FdField = &fx.fd_field[j];
-                if r.back && r.f.as(i64) == f && (field.len == 0 || str_eq(r.field, field)) { n = r.i + 1; }
-            }
-            if n == 0 { return x; }
-            x = x.left;
-            while n > 1 && x != (0).as(*mut AstNode) { x = x.next; n = n - 1; }
-        } else { x = x.left; }
-    }
-    return x;
-}
-
-// Number k of the fields that function fn_name closes in its parameter i, "" if there is none.
-pub fn fx_fd_field(fx: *mut FnEffects, fn_name: string, i: usize, k: usize) -> string {
-    if fx.fd_field_n == 0 { return ""; }
-    let f: i32 = fx_lookup(fx, fn_name);
-    let mut n: usize = 0;
-    for j in (0).as(usize)..fx.fd_field_n {
-        let e: *FdField = &fx.fd_field[j];
-        if !e.back && e.f.as(i64) == f && e.i == i {
-            if n == k { return e.field; }
-            n = n + 1;
-        }
-    }
-    return "";
-}
-
-// Whether call c closes parameter p (its field `field`, unless that is "") through argument a, its
-// number i.
-fn fx_arg_closes(fx: *mut FnEffects, c: *mut AstNode, a: *mut AstNode, i: usize, p: string, field: string) -> bool {
-    if field.len == 0 { return str_eq(fx_bare_name(a), p) && fx_fd_closes(fx, c.tok.slice, i); }
-    let mut x: *mut AstNode = fx_fd_behind(fx, a, field);
-    if x == (0).as(*mut AstNode) { return false; }
-    if x.tag == NODE_FIELD_ACCESS && str_eq(x.tok.slice, field) { return str_eq(fx_bare_name(x.left), p) && fx_fd_closes(fx, c.tok.slice, i); }
-    if x.tag == NODE_ADDRESS_OF { x = x.left; }
-    if !str_eq(fx_bare_name(x), p) { return false; }
-    let mut k: usize = 0;
-    while fx_fd_field(fx, c.tok.slice, i, k).len > 0 {
-        if str_eq(fx_fd_field(fx, c.tok.slice, i, k), field) { return true; }
-        k = k + 1;
-    }
-    return false;
-}
-
-// True if statement s (not its siblings) contains a return.
-fn fx_stmt_returns(s: *mut AstNode) -> bool {
-    if s == (0).as(*mut AstNode) { return false; }
-    if s.tag == NODE_RETURN { return true; }
-    return fx_list_returns(s.left) || fx_list_returns(s.right);
-}
-
-fn fx_list_returns(n: *mut AstNode) -> bool {
-    let mut cur: *mut AstNode = n;
-    while cur != (0).as(*mut AstNode) {
-        if fx_stmt_returns(cur) { return true; }
-        cur = cur.next;
-    }
-    return false;
-}
-
-// True if evaluating e always closes parameter p (its field `field`, unless that is ""): a call that closes it as an argument
-// (sys_close(p), or a function whose summary says so), anywhere in e except the right side of
-// && and ||, which may not run.
-fn fx_expr_closes(fx: *mut FnEffects, e: *mut AstNode, p: string, field: string) -> bool {
-    let mut x: *mut AstNode = e;
-    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
-    if x == (0).as(*mut AstNode) { return false; }
-    if x.tag == NODE_CALL {
-        let mut a: *mut AstNode = x.left;
-        let mut i: usize = 0;
-        while a != (0).as(*mut AstNode) {
-            if fx_arg_closes(fx, x, a, i, p, field) { return true; }
-            if fx_expr_closes(fx, a, p, field) { return true; } // arguments are always evaluated
-            a = a.next;
-            i = i + 1;
-        }
-        return false;
-    }
-    if x.tag == NODE_BINARY {
-        if fx_expr_closes(fx, x.left, p, field) { return true; }
-        if str_eq(x.tok.slice, "&&") || str_eq(x.tok.slice, "||") { return false; }
-        return fx_expr_closes(fx, x.right, p, field);
-    }
-    if x.tag == NODE_STRUCT_INIT || x.tag == NODE_ARRAY_INIT { // Ok(close(fd)) is a struct, too
-        let mut f: *mut AstNode = x.left;
-        while f != (0).as(*mut AstNode) {
-            let mut v: *mut AstNode = f; // an element, or the value of a field
-            if x.tag == NODE_STRUCT_INIT { v = f.left; }
-            if fx_expr_closes(fx, v, p, field) { return true; }
-            f = f.next;
-        }
-        return false;
-    }
-    if x.tag == NODE_INDEX && fx_expr_closes(fx, x.right, p, field) { return true; }
-    if x.tag == NODE_UNARY || x.tag == NODE_INDEX || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF { return fx_expr_closes(fx, x.left, p, field); }
-    return false;
-}
-
-// True if statement s always closes parameter p: an expression statement, print, let, assignment or
-// return whose expression does, an if or while whose condition does, or a block or defer that does.
-fn fx_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, p: string, field: string) -> bool {
-    // A plain block always runs (an expanded defer is one, at every exit after it).
-    if s.tag == NODE_BLOCK { return fx_block_closes(fx, s.left, p, field); }
-    if s.tag == NODE_DEFER {
-        if s.left == (0).as(*mut AstNode) { return false; }
-        return fx_block_closes(fx, s.left.left, p, field);
-    }
-    if s.tag == NODE_LET || s.tag == NODE_PRINT { return fx_expr_closes(fx, s.left, p, field); }
-    if s.tag == NODE_RETURN || s.tag == NODE_IF || s.tag == NODE_WHILE { return fx_expr_closes(fx, s.left, p, field); }
-    if s.tag == NODE_ASSIGN { return fx_expr_closes(fx, s.right, p, field) || fx_expr_closes(fx, s.left, p, field); }
-    return fx_expr_closes(fx, s, p, field);
-}
-
-// True if the statements from `first` close parameter p on every path: a closing statement
-// at this level comes before any return (a return before it is a path without the close).
-// Conservative: a close inside an if or a loop does not count.
-pub fn fx_block_closes(fx: *mut FnEffects, first: *mut AstNode, p: string, field: string) -> bool {
-    let mut cur: *mut AstNode = first;
-    while cur != (0).as(*mut AstNode) {
-        if fx_stmt_closes(fx, cur, p, field) { return true; }
-        if fx_stmt_returns(cur) { return false; }
-        cur = cur.next;
-    }
-    return false;
-}
+// A step from the place `up`, and what a function does with a place in its parameter i (fd_notes.oc).
+pub struct FdPath { up: u32, name: string }
+pub struct FdNote { path: u32, i: i8, kind: i8 } // (not u8: a string could point into that)
 
 pub fn fx_ret_tainted(fx: *mut FnEffects, fn_name: string) -> bool {
     if is_taint_source(fx_builtin(fx, fn_name)) { return true; }
@@ -2398,7 +2269,7 @@ pub fn fx_scan(fx: *mut FnEffects, slot: usize, params: *mut AstNode, ret_ptr: b
 
 // The name an arena argument is when it is a plain variable (`a`, not `b.arena` or `&mut s.a`):
 // only then does a parameter of the callee stand for the arena itself. "" otherwise.
-fn fx_bare_name(arg: *mut AstNode) -> string {
+pub fn fx_bare_name(arg: *mut AstNode) -> string {
     let mut x: *mut AstNode = arg;
     while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
     if x == (0).as(*mut AstNode) { return ""; }

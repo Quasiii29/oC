@@ -1,4 +1,4 @@
-// expect: reject double close of file descriptor 'fd'
+// expect: reject double close of file descriptor 'log.fd'
 // with gives back the pointer that it gets, so stop closes log.fd.
 extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
 extern fn sys_close(fd: i32) -> i32;

@@ -1,0 +1,504 @@
+import "std/mem.oc";
+import "std/str.oc";
+import "compiler/ast.oc";
+import "compiler/token.oc";
+import "compiler/typecheck.oc";
+import "compiler/effects.oc";
+
+// What a function does with the descriptors it gets: as a number, behind a pointer, or in a struct.
+// A place in a parameter or variable has a path: 0 for all of it, or an entry of fx.fd_path, whose last
+// step is a field, or "*" for the number behind a pointer. Pointers to structs do not count as a step.
+
+pub let FD_CLOSES: i8 = 1;  // always closes the descriptor there
+pub let FD_USES: i8 = 2;    // may read, write or close it
+pub let FD_REFILLS: i8 = 3; // may store another one there
+
+pub let FD_MAX_NOTES: usize = 64;   // of a function
+
+// The path of a field in `up`. -1 if no place has it yet, unless `make`.
+pub fn fd_path(fx: *mut FnEffects, up: i32, name: string, make: bool) -> i32 {
+    if up < 0 { return -1; }
+    let cap: usize = fx.fd_path_at.len;
+    let mut h: usize = (fx_hash(name, cap) + up.as(usize) * 7919) % cap;
+    while fx.fd_path_at[h] != 0 {
+        let p: *FdPath = &fx.fd_path[fx.fd_path_at[h].as(usize)];
+        if p.up.as(i32) == up && str_eq(p.name, name) { return fx.fd_path_at[h].as(i32); }
+        h = (h + 1) % cap;
+    }
+    if !make { return -1; }
+    if fx.fd_path_n + 1 >= fx.fd_path.len {
+        fx.fd_full = true;
+        return -1;
+    }
+    fx.fd_path_n = fx.fd_path_n + 1;
+    fx.fd_path[fx.fd_path_n] = FdPath { up: up.as(u32), name: lasting_name(name) };
+    fx.fd_path_at[h] = fx.fd_path_n.as(u32);
+    return fx.fd_path_n.as(i32);
+}
+
+pub fn fd_star(fx: *mut FnEffects) -> i32 { return fd_path(fx, 0, "*", true); }
+
+// Whether `path` is `outer`, or a place in it.
+pub fn fd_path_in(fx: *mut FnEffects, path: i32, outer: i32) -> bool {
+    let mut p: i32 = path;
+    while p > 0 && p != outer { p = fx.fd_path[p.as(usize)].up.as(i32); }
+    return p == outer;
+}
+
+pub fn fd_overlap(fx: *mut FnEffects, a: i32, b: i32) -> bool { return fd_path_in(fx, a, b) || fd_path_in(fx, b, a); }
+
+// The path of what is at `path` when what is at `from` moves to `to`.
+pub fn fd_path_move(fx: *mut FnEffects, path: i32, from: i32, to: i32) -> i32 {
+    if path == from || path < 0 || to < 0 { return to; }
+    return fd_path(fx, fd_path_move(fx, fx.fd_path[path.as(usize)].up.as(i32), from, to), fx.fd_path[path.as(usize)].name, true);
+}
+
+// Note number k of function fn_name on its parameter i, of this kind: the path, -1 if there is none.
+pub fn fd_note(fx: *mut FnEffects, fn_name: string, i: usize, kind: i8, k: usize) -> i32 {
+    let f: i32 = fx_lookup(fx, fn_name);
+    if f < 0 { return -1; }
+    let mut n: usize = 0;
+    for j in (0).as(usize)..fx.fd_notes_n[f.as(usize)] {
+        let e: *FdNote = &fx.fd_notes[f.as(usize) * FD_MAX_NOTES + j];
+        if e.kind != kind || e.i.as(usize) != i { continue; }
+        if n == k { return e.path.as(i32); }
+        n = n + 1;
+    }
+    return -1;
+}
+
+// Whether function f may put another descriptor in this place of what its parameter i points to.
+pub fn fd_refills(fx: *mut FnEffects, f: i32, i: usize, path: i32) -> bool {
+    return f < 0 || !fx.checked[f.as(usize)] || fd_noted_refill(fx, f, i, path);
+}
+
+fn fd_noted_refill(fx: *mut FnEffects, f: i32, i: usize, path: i32) -> bool {
+    for j in (0).as(usize)..fx.fd_notes_n[f.as(usize)] {
+        let e: *FdNote = &fx.fd_notes[f.as(usize) * FD_MAX_NOTES + j];
+        if e.kind == FD_REFILLS && e.i.as(usize) == i && fd_overlap(fx, e.path.as(i32), path) { return true; }
+    }
+    return false;
+}
+
+fn fd_add_note(fx: *mut FnEffects, f: usize, i: usize, kind: i8, path: i32) {
+    if path < 0 { return; }
+    let n: usize = fx.fd_notes_n[f];
+    for j in (0).as(usize)..n {
+        let e: *FdNote = &fx.fd_notes[f * FD_MAX_NOTES + j];
+        if e.kind == kind && e.i.as(usize) == i && (e.path.as(i32) == path || (kind == FD_REFILLS && fd_path_in(fx, path, e.path.as(i32)))) { return; }
+    }
+    if n >= FD_MAX_NOTES {
+        fx.fd_full = true;
+        return;
+    }
+    let mut p: i32 = path;
+    if kind == FD_REFILLS && n >= 32 { p = 0; } // too many to tell apart: any of them
+    fx.fd_notes[f * FD_MAX_NOTES + n] = FdNote { path: p.as(u32), i: i.as(i8), kind: kind };
+    fx.fd_notes_n[f] = n + 1;
+}
+
+// Expression e without casts, and without the calls around it that give back the pointer that they get
+// and leave `path` in it as it is: log for with(log, 3).
+pub fn fd_behind(fx: *mut FnEffects, e: *mut AstNode, path: i32) -> *mut AstNode {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && (x.tag == NODE_CAST || x.tag == NODE_CALL) {
+        if x.tag == NODE_CALL {
+            let f: i32 = fx_lookup(fx, x.tok.slice);
+            if f < 0 || fx.fd_back[f.as(usize)] == 0 { return x; }
+            let mut n: usize = fx.fd_back[f.as(usize)].as(usize);
+            if fd_refills(fx, f, n - 1, path) { return x; }
+            x = x.left;
+            while n > 1 && x != (0).as(*mut AstNode) { x = x.next; n = n - 1; }
+        } else { x = x.left; }
+    }
+    return x;
+}
+
+// The argument that call e gives back (fx.fd_same), or null.
+pub fn fd_same_arg(fx: *mut FnEffects, e: *mut AstNode) -> *mut AstNode { return fd_arg_back(fx, e, false); }
+
+// With `ok`, the one that is in the result e gives (fx.fd_ok).
+pub fn fd_arg_back(fx: *mut FnEffects, e: *mut AstNode, ok: bool) -> *mut AstNode {
+    let none: *mut AstNode = (0).as(*mut AstNode);
+    if e == none || e.tag != NODE_CALL { return none; }
+    let f: i32 = fx_lookup(fx, e.tok.slice);
+    if f < 0 { return none; }
+    let mut k: i8 = fx.fd_same[f.as(usize)];
+    if ok { k = fx.fd_ok[f.as(usize)]; }
+    if k == 0 { return none; }
+    let mut a: *mut AstNode = e.left;
+    while a != none && k > 1 { a = a.next; k = k - 1; }
+    return a;
+}
+
+// Whether the number or struct type t (behind a pointer) can hold a descriptor.
+fn fd_holds_type(fx: *mut FnEffects, t: string) -> bool {
+    return is_int_type_name(t) || find_decl(fx.decls, fx.program, t, NODE_STRUCT_DECL) != (0).as(*mut AstNode);
+}
+
+let FD_PLACE: i8 = 0;   // the place itself, or a pointer to a struct there
+let FD_RESULT: i8 = 1;  // a result with it as its value
+let FD_ADDRESS: i8 = 2; // a pointer to the number there
+
+// Where a value comes from: parameter i (from 1), 0 if it is no descriptor at all, -1 if from elsewhere.
+pub struct FdVal { i: i8, kind: i8, path: u32 }
+
+// The values of the variables at one point of the function f that is summarized.
+pub struct FdVals {
+    f: usize,
+    of: [512]FdVal,
+    ret: FdVal,
+    kept: u32,    // bit i: a pointer to (a part of) parameter i, from 1, is returned
+    closed: [32]FdVal, // what calls in it close
+    closed_n: usize,
+}
+
+fn fd_elsewhere() -> FdVal { return FdVal { i: -1, kind: FD_PLACE, path: 0 }; }
+
+fn fd_merge(a: FdVal, b: FdVal) -> FdVal {
+    if a.i == 0 { return b; }
+    if b.i == 0 || (a.i == b.i && a.kind == b.kind && a.path == b.path) { return a; }
+    return fd_elsewhere();
+}
+
+fn fd_val_at(v: FdVal, kind: i8, path: i32) -> FdVal {
+    if path < 0 { return fd_elsewhere(); }
+    return FdVal { i: v.i, kind: kind, path: path.as(u32) };
+}
+
+fn fd_val(fx: *mut FnEffects, v: *mut FdVals, e: *mut AstNode) -> FdVal {
+    if e == (0).as(*mut AstNode) { return fd_elsewhere(); }
+    if e.tag == NODE_CAST { return fd_val(fx, v, e.left); }
+    if e.tag == NODE_UNARY && e.tok.tag == TOK_MINUS && e.left.tag == NODE_INT { return FdVal { i: 0, kind: FD_PLACE, path: 0 }; } // -1
+    if e.tag == NODE_IDENT {
+        if e.var_id == 0 || e.var_id > 512 { return fd_elsewhere(); }
+        return v.of[e.var_id.as(usize) - 1];
+    }
+    if e.tag == NODE_CALL {
+        let f: i32 = fx_lookup(fx, e.tok.slice);
+        if f < 0 { return fd_elsewhere(); }
+        let mut a: *mut AstNode = fd_same_arg(fx, e);
+        if a != (0).as(*mut AstNode) { return fd_val(fx, v, a); }
+        a = fd_arg_back(fx, e, true);
+        if a != (0).as(*mut AstNode) {
+            let r: FdVal = fd_val(fx, v, a);
+            if r.i > 0 && r.kind != FD_PLACE { return fd_elsewhere(); }
+            return FdVal { i: r.i, kind: FD_RESULT, path: r.path };
+        }
+        let mut n: i8 = fx.fd_back[f.as(usize)];
+        if n == 0 { return fd_elsewhere(); }
+        a = e.left;
+        while n > 1 { a = a.next; n = n - 1; }
+        return fd_val(fx, v, a);
+    }
+    if e.tag == NODE_STRUCT_INIT && starts_with(e.tok.slice, "__ErrorUnion") {
+        let mut f: *mut AstNode = e.left;
+        while f != (0).as(*mut AstNode) && !str_eq(f.tok.slice, "value") { f = f.next; }
+        if f == (0).as(*mut AstNode) { return FdVal { i: 0, kind: FD_RESULT, path: 0 }; } // an error
+        let r: FdVal = fd_val(fx, v, f.left);
+        if r.i > 0 && r.kind != FD_PLACE { return fd_elsewhere(); }
+        return FdVal { i: r.i, kind: FD_RESULT, path: r.path };
+    }
+    if e.tag != NODE_FIELD_ACCESS && e.tag != NODE_DEREF && e.tag != NODE_ADDRESS_OF { return fd_elsewhere(); }
+    let b: FdVal = fd_val(fx, v, e.left);
+    if b.i <= 0 { return fd_elsewhere(); }
+    if e.tag == NODE_ADDRESS_OF {
+        if b.kind != FD_PLACE || is_ptr_type_name(e.left.resolved_type) { return fd_elsewhere(); }
+        if is_int_type_name(e.left.resolved_type) { return FdVal { i: b.i, kind: FD_ADDRESS, path: b.path }; }
+        return b;
+    }
+    if e.tag == NODE_DEREF {
+        if b.kind == FD_ADDRESS { return FdVal { i: b.i, kind: FD_PLACE, path: b.path }; }
+        if b.kind == FD_PLACE && !is_int_type_name(strip_ptr_type(e.left.resolved_type)) { return b; }
+        if b.kind == FD_PLACE && b.path == 0 { return fd_val_at(b, FD_PLACE, fd_star(fx)); }
+        return fd_elsewhere();
+    }
+    if b.kind == FD_RESULT && str_eq(e.tok.slice, "value") { return FdVal { i: b.i, kind: FD_PLACE, path: b.path }; }
+    if b.kind != FD_PLACE || is_ptr_type_name(e.resolved_type) { return fd_elsewhere(); } // what a pointer in the struct leads to is not in it
+    return fd_val_at(b, FD_PLACE, fd_path(fx, b.path.as(i32), e.tok.slice, true));
+}
+
+// The place that a note on a parameter means if it gets the value v.
+fn fd_val_part(fx: *mut FnEffects, v: FdVal, path: i32) -> i32 {
+    if path == fd_star(fx) {
+        if v.kind == FD_ADDRESS { return v.path.as(i32); }
+        if v.kind == FD_PLACE && v.path == 0 { return path; }
+        return -1;
+    }
+    if v.kind != FD_PLACE { return -1; }
+    return fd_path_move(fx, path, 0, v.path.as(i32));
+}
+
+// What the variable `slot` also gets in these statements, merged with `val`.
+fn fd_assigned(fx: *mut FnEffects, v: *mut FdVals, n: *mut AstNode, slot: usize, val: FdVal) -> FdVal {
+    let mut r: FdVal = val;
+    let mut e: *mut AstNode = n;
+    while e != (0).as(*mut AstNode) && r.i >= 0 {
+        if (e.tag == NODE_ASSIGN || e.tag == NODE_ADDRESS_OF) && e.left != (0).as(*mut AstNode) {
+            let mut x: *mut AstNode = e.left;
+            while x.tag == NODE_FIELD_ACCESS && !is_ptr_type_name(x.left.resolved_type) { x = x.left; }
+            if x.tag == NODE_IDENT && x.var_id.as(usize) == slot + 1 {
+                if e.tag == NODE_ASSIGN && x == e.left {
+                    // a variable declared after this one is not known here
+                    let y: *mut AstNode = fd_behind(fx, e.right, 0);
+                    if y.tag == NODE_IDENT && y.var_id.as(usize) > slot + 1 { return fd_elsewhere(); }
+                    r = fd_merge(r, fd_val(fx, v, e.right));
+                } else if e.tag == NODE_ASSIGN || str_eq(e.type_name, "mut") { return fd_elsewhere(); }
+            }
+        }
+        r = fd_assigned(fx, v, e.left, slot, r);
+        r = fd_assigned(fx, v, e.right, slot, r);
+        e = e.next;
+    }
+    return r;
+}
+
+fn fd_let(fx: *mut FnEffects, v: *mut FdVals, s: *mut AstNode) {
+    if s.var_id == 0 || s.var_id > 512 { return; }
+    let slot: usize = s.var_id.as(usize) - 1;
+    let mut r: FdVal = fd_val(fx, v, s.left);
+    if r.i >= 0 {
+        v.of[slot] = r;
+        r = fd_assigned(fx, v, s.next, slot, r);
+    }
+    v.of[slot] = r;
+}
+
+// The descriptor whose closing is looked for: a parameter by its name (path 0), or, with `vals`, a place.
+pub struct FdTarget { name: string, vals: *mut FdVals, i: i8, path: i32 }
+
+// Whether call c closes it through argument a, its number k.
+fn fd_arg_closes(fx: *mut FnEffects, c: *mut AstNode, a: *mut AstNode, k: usize, t: *FdTarget) -> bool {
+    if t.vals == (0).as(*mut FdVals) { return str_eq(fx_bare_name(a), t.name) && fx_fd_closes(fx, c.tok.slice, k); }
+    let v: FdVal = fd_val(fx, t.vals, a);
+    if v.i != t.i { return false; }
+    if v.kind == FD_PLACE && v.path.as(i32) == t.path && fx_fd_closes(fx, c.tok.slice, k) { return true; }
+    let mut j: usize = 0;
+    while fd_note(fx, c.tok.slice, k, FD_CLOSES, j) >= 0 {
+        if fd_val_part(fx, v, fd_note(fx, c.tok.slice, k, FD_CLOSES, j)) == t.path { return true; }
+        j = j + 1;
+    }
+    return false;
+}
+
+// True if statement s (not its siblings) contains a return.
+fn fx_stmt_returns(s: *mut AstNode) -> bool {
+    if s == (0).as(*mut AstNode) { return false; }
+    if s.tag == NODE_RETURN { return true; }
+    return fx_list_returns(s.left) || fx_list_returns(s.right);
+}
+
+fn fx_list_returns(n: *mut AstNode) -> bool {
+    let mut cur: *mut AstNode = n;
+    while cur != (0).as(*mut AstNode) {
+        if fx_stmt_returns(cur) { return true; }
+        cur = cur.next;
+    }
+    return false;
+}
+
+// True if evaluating e always closes t: in a call anywhere in e except the right side of && and ||,
+// which may not run.
+fn fd_expr_closes(fx: *mut FnEffects, e: *mut AstNode, t: *FdTarget) -> bool {
+    let mut x: *mut AstNode = e;
+    while x != (0).as(*mut AstNode) && x.tag == NODE_CAST { x = x.left; }
+    if x == (0).as(*mut AstNode) { return false; }
+    if x.tag == NODE_CALL {
+        let mut a: *mut AstNode = x.left;
+        let mut i: usize = 0;
+        while a != (0).as(*mut AstNode) {
+            if fd_arg_closes(fx, x, a, i, t) { return true; }
+            if fd_expr_closes(fx, a, t) { return true; } // arguments are always evaluated
+            a = a.next;
+            i = i + 1;
+        }
+        return false;
+    }
+    if x.tag == NODE_BINARY {
+        if fd_expr_closes(fx, x.left, t) { return true; }
+        if str_eq(x.tok.slice, "&&") || str_eq(x.tok.slice, "||") { return false; }
+        return fd_expr_closes(fx, x.right, t);
+    }
+    if x.tag == NODE_STRUCT_INIT || x.tag == NODE_ARRAY_INIT { // Ok(close(fd)) is a struct, too
+        let mut f: *mut AstNode = x.left;
+        while f != (0).as(*mut AstNode) {
+            let mut v: *mut AstNode = f; // an element, or the value of a field
+            if x.tag == NODE_STRUCT_INIT { v = f.left; }
+            if fd_expr_closes(fx, v, t) { return true; }
+            f = f.next;
+        }
+        return false;
+    }
+    if x.tag == NODE_INDEX && fd_expr_closes(fx, x.right, t) { return true; }
+    if x.tag == NODE_UNARY || x.tag == NODE_INDEX || x.tag == NODE_FIELD_ACCESS || x.tag == NODE_DEREF || x.tag == NODE_ADDRESS_OF { return fd_expr_closes(fx, x.left, t); }
+    return false;
+}
+
+// True if statement s always closes t: an expression statement, print, let, assignment or return
+// whose expression does, an if or while whose condition does, or a block or defer that does.
+fn fd_stmt_closes(fx: *mut FnEffects, s: *mut AstNode, t: *FdTarget) -> bool {
+    // A plain block always runs (an expanded defer is one, at every exit after it).
+    if s.tag == NODE_BLOCK { return fd_block_closes(fx, s.left, t); }
+    if s.tag == NODE_DEFER {
+        if s.left == (0).as(*mut AstNode) { return false; }
+        return fd_block_closes(fx, s.left.left, t);
+    }
+    if s.tag == NODE_LET || s.tag == NODE_PRINT { return fd_expr_closes(fx, s.left, t); }
+    if s.tag == NODE_RETURN || s.tag == NODE_IF || s.tag == NODE_WHILE { return fd_expr_closes(fx, s.left, t); }
+    if s.tag == NODE_ASSIGN { return fd_expr_closes(fx, s.right, t) || fd_expr_closes(fx, s.left, t); }
+    return fd_expr_closes(fx, s, t);
+}
+
+// True if the statements from `first` close t on every path: a closing statement at this level
+// comes before any return (a return before it is a path without the close).
+// Conservative: a close inside an if or a loop does not count.
+pub fn fd_block_closes(fx: *mut FnEffects, first: *mut AstNode, t: *FdTarget) -> bool {
+    let mut cur: *mut AstNode = first;
+    while cur != (0).as(*mut AstNode) {
+        if fd_stmt_closes(fx, cur, t) { return true; }
+        if fx_stmt_returns(cur) { return false; }
+        if cur.tag == NODE_LET && t.vals != (0).as(*mut FdVals) { fd_let(fx, t.vals, cur); }
+        cur = cur.next;
+    }
+    return false;
+}
+
+// The system calls whose first argument is a descriptor.
+fn fd_sys_uses(fx: *mut FnEffects, fn_name: string) -> bool {
+    let k: string = fx_builtin(fx, fn_name);
+    if !starts_with(k, "sys_") { return false; }
+    return str_eq(k, "sys_read") || str_eq(k, "sys_write") || starts_with(k, "sys_net_") || starts_with(k, "sys_setsockopt") || str_eq(k, "sys_bind") || str_eq(k, "sys_connect") || str_eq(k, "sys_listen") || str_eq(k, "sys_accept");
+}
+
+fn fd_note_use(fx: *mut FnEffects, v: *mut FdVals, at: FdVal, path: i32) {
+    if path < 0 { return; }
+    if fd_noted_refill(fx, v.f.as(i32), at.i.as(usize) - 1, path) { return; } // it may be another one by now
+    fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_USES, path);
+}
+
+fn fd_note_closed(fx: *mut FnEffects, v: *mut FdVals, at: FdVal, path: i32) {
+    if path < 0 { return; }
+    fd_note_use(fx, v, at, path);
+    for j in (0).as(usize)..v.closed_n {
+        if v.closed[j].i == at.i && v.closed[j].path.as(i32) == path { return; }
+    }
+    if v.closed_n == 32 {
+        fx.fd_full = true;
+        return;
+    }
+    v.closed[v.closed_n] = FdVal { i: at.i, kind: FD_PLACE, path: path.as(u32) };
+    v.closed_n = v.closed_n + 1;
+}
+
+// What call c does with its argument a, number k.
+fn fd_note_arg(fx: *mut FnEffects, v: *mut FdVals, c: *mut AstNode, a: *mut AstNode, k: usize) {
+    let at: FdVal = fd_val(fx, v, a);
+    if at.i <= 0 { return; }
+    let name: string = c.tok.slice;
+    if at.kind == FD_PLACE && fx_fd_closes(fx, name, k) { fd_note_closed(fx, v, at, at.path.as(i32)); }
+    else if at.kind == FD_PLACE && k == 0 && fd_sys_uses(fx, name) { fd_note_use(fx, v, at, at.path.as(i32)); }
+    let f: i32 = fx_lookup(fx, name);
+    if f < 0 || !fx.checked[f.as(usize)] {
+        if is_mut_ptr_type_name(a.resolved_type) { fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_REFILLS, at.path.as(i32)); }
+        return;
+    }
+    for j in (0).as(usize)..fx.fd_notes_n[f.as(usize)] {
+        let e: FdNote = fx.fd_notes[f.as(usize) * FD_MAX_NOTES + j];
+        if e.i.as(usize) != k { continue; }
+        let path: i32 = fd_val_part(fx, at, e.path.as(i32));
+        if e.kind == FD_CLOSES { fd_note_closed(fx, v, at, path); }
+        if e.kind == FD_USES { fd_note_use(fx, v, at, path); }
+        if e.kind == FD_REFILLS { fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_REFILLS, path); }
+    }
+}
+
+// A pointer that is stored in memory: whoever gets it from there may write through it.
+fn fd_note_stored(fx: *mut FnEffects, v: *mut FdVals, e: *mut AstNode) {
+    let at: FdVal = fd_val(fx, v, e);
+    if at.i > 0 && e != (0).as(*mut AstNode) && is_mut_ptr_type_name(e.resolved_type) { fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_REFILLS, at.path.as(i32)); }
+}
+
+fn fd_note_all(fx: *mut FnEffects, v: *mut FdVals, n: *mut AstNode) {
+    let mut e: *mut AstNode = n;
+    while e != (0).as(*mut AstNode) {
+        if e.tag == NODE_CALL {
+            let mut a: *mut AstNode = e.left;
+            let mut k: usize = 0;
+            while a != (0).as(*mut AstNode) {
+                fd_note_arg(fx, v, e, a, k);
+                a = a.next;
+                k = k + 1;
+            }
+        } else if e.tag == NODE_ASSIGN && e.left.tag != NODE_IDENT {
+            fd_note_stored(fx, v, e.right);
+            let at: FdVal = fd_val(fx, v, e.left);
+            if at.i > 0 && fd_holds_type(fx, e.left.resolved_type) { fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_REFILLS, at.path.as(i32)); }
+        } else if e.tag == NODE_RETURN && e.left != (0).as(*mut AstNode) {
+            let at: FdVal = fd_val(fx, v, e.left);
+            v.ret = fd_merge(v.ret, at);
+            if at.i > 0 && is_mut_ptr_type_name(e.left.resolved_type) { v.kept = v.kept | ((1).as(u32) << at.i.as(u32)); }
+        } else if e.tag == NODE_STRUCT_INIT || e.tag == NODE_ARRAY_INIT {
+            let mut f: *mut AstNode = e.left;
+            while f != (0).as(*mut AstNode) {
+                if e.tag == NODE_STRUCT_INIT { fd_note_stored(fx, v, f.left); } else { fd_note_stored(fx, v, f); }
+                f = f.next;
+            }
+        }
+        fd_note_all(fx, v, e.left);
+        fd_note_all(fx, v, e.right);
+        if e.tag == NODE_LET { fd_let(fx, v, e); }
+        e = e.next;
+    }
+}
+
+fn fd_params(fx: *mut FnEffects, v: *mut FdVals, f: *mut AstNode) -> bool {
+    let mut any: bool = false;
+    let mut p: *mut AstNode = f.left;
+    let mut i: usize = 0;
+    while p != (0).as(*mut AstNode) && i < 16 {
+        v.of[i] = fd_elsewhere();
+        if fd_holds_type(fx, strip_ptr_type(p.type_name)) && !is_ptr_type_name(strip_ptr_type(p.type_name)) {
+            v.of[i] = FdVal { i: (i + 1).as(i8), kind: FD_PLACE, path: 0 };
+            any = true;
+        }
+        p = p.next;
+        i = i + 1;
+    }
+    return any;
+}
+
+// What function f (slot), which is checked now, does with its parameters.
+pub fn fd_note_params(f: *mut AstNode, fx: *mut FnEffects, slot: usize) {
+    let mut v: FdVals = FdVals { f: slot, of: [fd_elsewhere()], ret: FdVal { i: 0, kind: FD_PLACE, path: 0 }, kept: 0, closed: [fd_elsewhere()], closed_n: 0 };
+    if !fd_params(fx, &mut v, f) { return; }
+    fd_note_all(fx, &mut v, f.right.left);
+    let mut p: *mut AstNode = f.left;
+    let mut i: usize = 0;
+    while p != (0).as(*mut AstNode) && i < 16 {
+        let back: bool = v.ret.i.as(i64) == (i + 1).as(i64) && v.ret.path == 0;
+        if back && is_int_type_name(p.type_name) {
+            if v.ret.kind == FD_PLACE { fx.fd_same[slot] = v.ret.i; }
+            if v.ret.kind == FD_RESULT { fx.fd_ok[slot] = v.ret.i; }
+        }
+        if back && v.ret.kind == FD_PLACE && is_ptr_type_name(p.type_name) && is_ptr_type_name(f.type_name) { fx.fd_back[slot] = v.ret.i; }
+        else if (v.kept & ((2).as(u32) << i.as(u32))) != 0 { fd_add_note(fx, slot, i, FD_REFILLS, 0); }
+        p = p.next;
+        i = i + 1;
+    }
+    i = 0;
+    p = f.left;
+    while p != (0).as(*mut AstNode) && i < 16 {
+        if is_int_type_name(p.type_name) { fx.fd_closes[slot * 16 + i] = false; } // so far by its name: a local may have the same
+        p = p.next;
+        i = i + 1;
+    }
+    for j in (0).as(usize)..v.closed_n {
+        let c: FdVal = v.closed[j];
+        let at: usize = c.i.as(usize) - 1;
+        if fd_noted_refill(fx, slot.as(i32), at, c.path.as(i32)) { continue; }
+        let _ = fd_params(fx, &mut v, f);
+        let t: FdTarget = FdTarget { name: "", vals: &mut v, i: c.i, path: c.path.as(i32) };
+        if !fd_block_closes(fx, f.right.left, &t) { continue; }
+        if c.path == 0 { fx.fd_closes[slot * 16 + at] = true; } else { fd_add_note(fx, slot, at, FD_CLOSES, c.path.as(i32)); }
+    }
+}

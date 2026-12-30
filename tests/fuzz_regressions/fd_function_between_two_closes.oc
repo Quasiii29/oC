@@ -1,0 +1,19 @@
+// expect: reject double close of file descriptor 'log.fd'
+// count() does not touch the descriptor, but it was forgotten when log was passed (#277).
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+extern fn sys_write(fd: i32, buf: *u8, n: usize) -> i64;
+enum E { Failed }
+struct Log { fd: i32, n: i64 }
+struct App { log: Log, name: string }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn put(fd: i32) { unsafe { let _ = sys_write(fd, "x".ptr, 1); } }
+fn count(log: *mut Log) { log.n += 1; }
+
+fn main() {
+    let mut log: Log = Log { fd: open_it(), n: 0 };
+    close_it(log.fd);
+    count(&mut log);
+    close_it(log.fd);
+}

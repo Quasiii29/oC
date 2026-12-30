@@ -366,7 +366,7 @@ COMPILE_REJECT=(
   "probe_fd_leak_scope.oc|file descriptor 'fd' leaked at end of scope"
   "probe_fd_double_close.oc|double close of file descriptor 'fd'"
   "probe_fd_double_close_copy.oc|double close of file descriptor 'g'"
-  "probe_fd_double_close_field.oc|double close of file descriptor 'fd'"
+  "probe_fd_double_close_field.oc|double close of file descriptor 's.fd'"
   "probe_fd_double_close_assign.oc|probe_fd_double_close_assign.oc:11:11: security error: double close of file descriptor 'fd'"
   "probe_fd_double_close_field_assign.oc|probe_fd_double_close_field_assign.oc:11:11: security error: double close of file descriptor 'fd'"
   "probe_fd_leak_logical_and.oc|probe_fd_leak_logical_and.oc:4:24: security error: file descriptor 'fd' leaked at end of scope"
