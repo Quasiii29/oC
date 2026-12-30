@@ -247,6 +247,30 @@ else
   echo "  [FAIL] --diagnostics=json printed something that is not one JSON diagnostic for --target nope"
   exit 1
 fi
+# Characters outside ASCII: one error each, and always UTF-8 (#280).
+TOTAL=$((TOTAL + 1))
+if python3 - "$OCC" "$WORK/chars.oc" <<'PY'
+import json, subprocess, sys
+occ, path = sys.argv[1:]
+for source, want in (("print(\u201chi\u201d);", ["straight quotes (\"), not in '\u201chi\u201d'"]),
+                     ("let gr\u00f6\u00dfe: i64 = 5;", ["a name can only have", ]),
+                     ("print(5 \u2212 1);", ["'\u2212' (U+2212)"]),
+                     ("\u00a0\u00a0print(1\u200b);", ["(U+00A0)", "(U+00A0)", "(U+200B)"]),
+                     (b"\xf6 print(1);", ["not UTF-8: 0xF6"])):
+    with open(path, "wb") as f:
+        f.write(b"fn main() { " + (source if isinstance(source, bytes) else source.encode()) + b" }\n")
+    out = subprocess.run([occ, "check", path, "--diagnostics=json"], capture_output=True).stdout
+    got = [d["message"] for d in json.loads(out.decode("utf-8")) if d["message"].startswith(("a ", "this", "text", "unexpected char"))]
+    if len(got) != len(want) or not all(w in g for w, g in zip(want, got)):
+        sys.exit("%r: %r" % (source, got))
+PY
+then
+  echo "  [PASS] a character outside ASCII is one diagnostic, in valid UTF-8"
+  PASS=$((PASS + 1))
+else
+  echo "  [FAIL] diagnostics for characters outside ASCII"
+  exit 1
+fi
 # The code is stable: the same diagnostic about another name has the same code; a CWE is its code.
 TOTAL=$((TOTAL + 1))
 code_of() { { "$OCC" check "$1" --diagnostics=json || true; } | python3 -c 'import json, sys; print(json.load(sys.stdin)[0]["code"])'; }
