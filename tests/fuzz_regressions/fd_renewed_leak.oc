@@ -1,0 +1,14 @@
+// expect: reject file descriptor 'fd' leaked
+// What renew() stores has to be closed, too.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, n: i64 }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn renew(p: *mut i32) { close_it(*p); *p = open_it(); }
+fn reopen(log: *mut Log) { close_it(log.fd); log.fd = open_it(); }
+
+fn main() {
+    let mut fd: i32 = open_it();
+    renew(&mut fd);
+}

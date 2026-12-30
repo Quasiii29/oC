@@ -1,0 +1,17 @@
+// expect: reject file descriptor 'fd' used after sys_close
+// reopen() closes the descriptor that fd still has.
+extern fn sys_open(path: *u8, flags: i32, mode: u32) -> i32;
+extern fn sys_close(fd: i32) -> i32;
+struct Log { fd: i32, n: i64 }
+fn open_it() -> i32 { unsafe { return sys_open("/dev/null".ptr, 1, 0); } }
+fn close_it(fd: i32) { unsafe { sys_close(fd); } }
+fn renew(p: *mut i32) { close_it(*p); *p = open_it(); }
+fn reopen(log: *mut Log) { close_it(log.fd); log.fd = open_it(); }
+
+fn main() {
+    let mut log: Log = Log { fd: open_it(), n: 0 };
+    let fd: i32 = log.fd;
+    reopen(&mut log);
+    print(fd > 2);
+    close_it(log.fd);
+}
