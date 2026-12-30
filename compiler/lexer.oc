@@ -76,6 +76,50 @@ pub fn is_ident_char(c: u8) -> bool {
     return false;
 }
 
+// The character at s[i]. A byte that is not UTF-8 is one of width 1, and its code is the byte: 128 or more.
+pub fn char_at(s: string, i: usize) -> Utf8Char {
+    return utf8_decode(s, i) catch Utf8Char { code: s[i], width: 1 };
+}
+
+// Whether a character outside ASCII looks like a part of a name: a letter, not a sign or an emoji.
+pub fn is_foreign_letter(c: Utf8Char) -> bool {
+    let code: u32 = c.code;
+    if c.width == 1 { return false; }
+    if code < 192 { return code == 170 || code == 181 || code == 186; }
+    if code == 215 || code == 247 { return false; } // the signs for times and divided by
+    return code < 8192 || (code >= 11264 && code < 11776) || (code >= 12352 && code < 55296) || (code >= 63744 && code < 65024) || (code >= 65536 && code < 118784);
+}
+
+// 34 for a typographic double quote, 39 for a single one, else 0.
+pub fn fancy_quote(c: Utf8Char) -> u8 {
+    let code: u32 = c.code;
+    if c.width == 1 { return 0; }
+    if (code >= 8220 && code <= 8223) || code == 171 || code == 187 { return 34; }
+    if code >= 8216 && code <= 8219 { return 39; }
+    return 0;
+}
+
+// What is here and is not ASCII, or goes on so: a word like that, text in typographic quotes, or one
+// character. One error for all of it, which the parser reports.
+fn lexer_foreign(lex: *mut Lexer, start: usize, line: u32, col: u32) -> Token {
+    let src: string = lex.source;
+    let mut i: usize = lex.index;
+    while i < src.len && (is_ident_char(src[i]) || is_foreign_letter(char_at(src, i))) { i = i + char_at(src, i).width; }
+    if i == start {
+        let quote: u8 = fancy_quote(char_at(src, i));
+        i = i + char_at(src, i).width;
+        let mut end: usize = i;
+        while quote != 0 && end < src.len && src[end] != 10 && src[end] != 0 {
+            let closes: bool = src[end] == quote || fancy_quote(char_at(src, end)) == quote;
+            end = end + char_at(src, end).width;
+            if closes { i = end; break; }
+        }
+    }
+    lex.col = lex.col + (i - lex.index).as(u32);
+    lex.index = i;
+    return Token { tag: TOK_ERROR, slice: src[start..i], line: line, col: col };
+}
+
 fn check_keyword(s: string) -> u32 {
     if str_eq(s, "fn") { return TOK_FN; }
     if str_eq(s, "let") { return TOK_LET; }
@@ -186,6 +230,9 @@ pub fn lexer_next(lex: *mut Lexer) -> Token {
                 break;
             }
         }
+        if lex.index < lex.source.len && lex.source[lex.index] >= 128 && is_foreign_letter(char_at(lex.source, lex.index)) {
+            return lexer_foreign(lex, start_idx, tok_line, tok_col);
+        }
         let slice: string = lex.source[start_idx..lex.index];
         let tag: u32 = check_keyword(slice);
         return Token {
@@ -195,6 +242,8 @@ pub fn lexer_next(lex: *mut Lexer) -> Token {
             col: tok_col,
         };
     }
+
+    if c >= 128 { return lexer_foreign(lex, start_idx, tok_line, tok_col); }
 
     if is_digit(c) {
         if c == 48 {

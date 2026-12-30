@@ -12,6 +12,7 @@ pub struct Parser {
     arena: *mut Arena,
     allow_struct_init: bool,
     has_error: bool,
+    skip: bool, // the character just reported cannot be seen: go on as if it were not there
     loop_depth: i32,
     srcmap: *SourceMap, // set by the driver before parsing; null prints combined-source lines
     depth: u32,          // nesting of the expression being parsed (see parse_deeper)
@@ -36,6 +37,12 @@ let PARSE_MAX_CHAIN: u32 = 5000;
 // A token the lexer could not form: an unterminated string or a stray character.
 pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
     print_src_loc(p.srcmap, tok);
+    let mut at: usize = 0;
+    while at < tok.slice.len && tok.slice[at] < 128 { at = at + 1; }
+    if at < tok.slice.len && tok.slice[0] != 34 && tok.slice[0] != 39 {
+        parser_foreign(p, tok, at);
+        return;
+    }
     if tok.slice.len > 0 {
         if tok.slice[0] == 34 {
             print_exact("error: unterminated string literal (a backslash escapes the next character, so \\\" does not end a string)\n");
@@ -61,6 +68,41 @@ pub fn parser_report_lex_error(p: *mut Parser, tok: Token) {
     }
     print_exact(tok.slice);
     print_exact("'\n");
+}
+
+// The rest of the message for what lexer_foreign found: tok.slice[at] is the first byte that is not ASCII.
+// The parser goes on as if it were right, so that this is the only error.
+fn parser_foreign(p: *mut Parser, tok: Token, at: usize) {
+    let c: Utf8Char = char_at(tok.slice, at);
+    let code: u32 = c.code;
+    if c.width == 1 {
+        write("error: a byte that is not UTF-8: 0x");
+        write_hex(code, 2);
+        print("; save this file as UTF-8");
+    } else if at == 0 && fancy_quote(c) == 34 {
+        print("error: text goes in straight quotes (\"), not in '", tok.slice, "'");
+        p.current.tag = TOK_STRING;
+        p.current.slice = "\"\"";
+    } else if at == 0 && fancy_quote(c) == 39 {
+        print("error: a character goes in straight quotes ('), not in ", tok.slice);
+        p.current.tag = TOK_INT;
+        p.current.slice = "0";
+    } else if at > 0 || is_foreign_letter(c) {
+        print("error: a name can only have the letters a to z and A to Z, digits and _, not '", tok.slice, "'");
+        p.current.tag = TOK_IDENT;
+    } else {
+        p.skip = code == 160 || code == 173 || (code >= 8192 && code < 8208) || (code >= 8232 && code < 8240) || (code >= 8287 && code < 8304) || code == 12288 || code == 65279;
+        if p.skip { write("error: this looks like a space, or like nothing, but is another character"); } else { write("error: unexpected character '", tok.slice, "'"); }
+        write(" (U+");
+        write_hex(code, 4);
+        print(")");
+    }
+}
+
+fn write_hex(n: u32, least: i32) {
+    if n >= 16 || least > 1 { write_hex(n >> 4, least - 1); }
+    let digit: usize = (n & 15).as(usize);
+    write("0123456789ABCDEF"[digit..digit + 1]);
 }
 
 extern fn parser_at_compound(p: *Parser) -> bool;
@@ -103,6 +145,7 @@ pub fn parser_init(source: string, arena: *mut Arena) -> Parser {
         arena: arena,
         allow_struct_init: true,
         has_error: err,
+        skip: false,
         loop_depth: 0,
         srcmap: (0).as(*SourceMap),
         depth: 0,
@@ -167,9 +210,12 @@ fn parser_next(p: *mut Parser) {
 
 fn parser_advance(p: *mut Parser) {
     parser_next(p);
-    if p.current.tag == TOK_ERROR {
+    while p.current.tag == TOK_ERROR {
         p.has_error = true;
+        p.skip = false;
         parser_report_lex_error(p, p.current);
+        if !p.skip { return; }
+        parser_next(p);
     }
 }
 
