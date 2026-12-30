@@ -12,8 +12,9 @@ import "compiler/effects.oc";
 pub let FD_CLOSES: i8 = 1;  // always closes the descriptor there
 pub let FD_USES: i8 = 2;    // may read, write or close it
 pub let FD_REFILLS: i8 = 3; // may store another one there
+pub let FD_MORE: i8 = 4;    // closes or uses more than there is room for
 
-pub let FD_MAX_NOTES: usize = 64;   // of a function
+pub let FD_MAX_NOTES: usize = 96;   // of a function: 64, and FD_MORE and a refill of all for each parameter
 
 // The path of a field in `up`. -1 if no place has it yet, unless `make`.
 pub fn fd_path(fx: *mut FnEffects, up: i32, name: string, make: bool) -> i32 {
@@ -87,9 +88,7 @@ fn fd_add_note(fx: *mut FnEffects, f: usize, i: usize, kind: i8, path: i32) {
         let e: *FdNote = &fx.fd_notes[f * FD_MAX_NOTES + j];
         if e.kind == kind && e.i.as(usize) == i && (e.path.as(i32) == path || (kind == FD_REFILLS && fd_path_in(fx, path, e.path.as(i32)))) { return; }
     }
-    // shortcut: a struct with that many descriptors is not followed, so the rest is of no use (yet);
-    // the last 16 are for a pointer in each parameter
-    if n >= FD_MAX_NOTES || (kind != FD_REFILLS && n >= FD_MAX_NOTES - 16) { return; }
+    if n >= 64 && kind < FD_REFILLS { fd_add_note(fx, f, i, FD_MORE, 0); return; }
     let mut p: i32 = path;
     if kind == FD_REFILLS && n >= 32 { p = 0; } // too many to tell apart: any of them
     fx.fd_notes[f * FD_MAX_NOTES + n] = FdNote { path: p.as(u32), i: i.as(i8), kind: kind };
@@ -148,7 +147,7 @@ pub struct FdVals {
     of: [512]FdVal,
     ret: FdVal,
     kept: u32,    // bit i: a pointer to (a part of) parameter i, from 1, is returned
-    closed: [32]FdVal, // what calls in it close
+    closed: [64]FdVal, // what calls in it close
     closed_n: usize,
 }
 
@@ -381,7 +380,7 @@ fn fd_note_closed(fx: *mut FnEffects, v: *mut FdVals, at: FdVal, path: i32) {
     for j in (0).as(usize)..v.closed_n {
         if v.closed[j].i == at.i && v.closed[j].path.as(i32) == path { return; }
     }
-    if v.closed_n == 32 { return; } // as in fd_add_note
+    if v.closed_n == 64 { fd_add_note(fx, v.f, at.i.as(usize) - 1, FD_MORE, 0); return; }
     v.closed[v.closed_n] = FdVal { i: at.i, kind: FD_PLACE, path: path.as(u32) };
     v.closed_n = v.closed_n + 1;
 }
