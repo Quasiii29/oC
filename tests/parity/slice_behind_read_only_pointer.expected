@@ -1,0 +1,7 @@
+10 7 20
+28
+32 13
+abc
+3
+panic: slice index out of bounds
+exit 1

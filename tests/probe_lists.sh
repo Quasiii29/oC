@@ -480,7 +480,7 @@ COMPILE_REJECT=(
   "probe_addr_mut_str_index.oc|cannot write here: a string (or []u8) is read-only"
   "probe_addr_mut_imm_var.oc|cannot assign to immutable variable"
   "probe_mutbytes_len_const_ptr.oc|expected *mut usize, got *usize"
-  "probe_slice_const_array_ptr.oc|cannot take a mutable slice of a read-only pointer"
+  "probe_slice_const_array_ptr.oc|the array of this slice may not be changed"
   "probe_immut_array_index_assign.oc|cannot assign to immutable variable"
   "probe_cast_addr_escape.oc|borrowed pointer escapes enclosing scope"
   "probe_ptr_reassign_escape.oc|borrowed pointer escapes enclosing scope"

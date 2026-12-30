@@ -1,0 +1,12 @@
+// expect: reject cannot write here: the array of this slice may not be changed
+// a[..] of a *[N]T is for reading only (#279).
+fn clear(a: *[3]i64) {
+    let s: []i64 = a[..];
+    s[0] = 0;
+}
+
+fn main() {
+    let mut x: [3]i64 = [1, 2, 3];
+    clear(&x);
+    print(x[0]);
+}
