@@ -785,8 +785,11 @@ fn fd_find_held(ctx: *mut FdCtx, st: *FdState, c: *mut AstNode, held: *mut [16]F
 fn fd_pass_mut(ctx: *mut FdCtx, st: *mut FdState, c: *mut AstNode, a: *mut AstNode, i: usize) -> bool {
     let fx: *mut FnEffects = ctx.fx;
     let f: i32 = fx_lookup(fx, c.tok.slice);
-    if f < 0 || !fx.checked[f.as(usize)] || (a.tag == NODE_ADDRESS_OF && !str_eq(a.type_name, "mut")) || (a.tag == NODE_IDENT && !is_mut_ptr_type_name(a.resolved_type)) { return false; }
-    if a.tag != NODE_ADDRESS_OF && a.tag != NODE_IDENT { return false; }
+    if !(a.tag == NODE_ADDRESS_OF && str_eq(a.type_name, "mut")) && !(a.tag == NODE_IDENT && is_mut_ptr_type_name(a.resolved_type)) { return false; }
+    if f < 0 || !fx.checked[f.as(usize)] {
+        if a.tag == NODE_IDENT && fd_holds(st, fd_ident_slot(a)) { fd_forget(st, fd_ident_slot(a).as(usize)); }
+        return false;
+    }
     let to: FdPlace = fd_target(fx, a, 0);
     if to.slot < 0 || to.path < 0 { return false; }
     let slot: usize = to.slot.as(usize);
