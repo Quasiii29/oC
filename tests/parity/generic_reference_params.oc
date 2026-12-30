@@ -1,0 +1,23 @@
+// The type arguments follow from any pointer that the call allows: &x for a &T, a *mut T for a *T.
+struct Pair<T> { a: T, b: T }
+
+fn get<T>(p: &T) -> T { return *p; }
+fn read<T>(p: *T) -> T { return *p; }
+fn set<T>(p: &mut T, v: T) { *p = v; }
+fn second<T>(p: &Pair<T>) -> T { return p.b; }
+fn count<T, const N: usize>(a: &[N]T) -> usize { return N; }
+fn put_last<T, const N: usize>(a: &mut [N]T, v: T) { a[N - 1] = v; }
+fn through(p: &i64) -> i64 { return get(p) + read(p); }
+
+fn main() {
+    let mut x: i64 = 5;
+    print(get(&x), " ", read(&mut x), " ", through(&x));
+    set(&mut x, 6);
+    let p: *mut i64 = &mut x;
+    print(get(p));
+    let q: Pair<f64> = Pair<f64> { a: 1.5, b: 2.5 };
+    print(second(&q));
+    let mut a: [3]string = ["a", "b", "c"];
+    put_last(&mut a, "z");
+    print(count(&a), " ", a[2]);
+}
