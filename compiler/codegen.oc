@@ -2045,6 +2045,8 @@ pub fn codegen_program(root: *mut AstNode, out: *mut CodeBuffer) {
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wdiscarded-qualifiers\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wpointer-sign\"\n");
     buf_append(out, "#pragma GCC diagnostic ignored \"-Wincompatible-pointer-types\"\n");
+    // gcc 12 to 14 can lose what a called function writes (#275); before the first function
+    buf_append(out, "#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11\n#pragma GCC optimize (\"no-ipa-modref\")\n#endif\n");
     buf_append(out, "#define __OC_TEXT_OF(x) #x\n#define __OC_TEXT(x) __OC_TEXT_OF(x)\n#define __OC_SYMBOL(name) __OC_TEXT(__USER_LABEL_PREFIX__) name\n"); // _name on macOS
     buf_append(out, "#include <stdio.h>\n");
     buf_append(out, "#include <stdint.h>\n");

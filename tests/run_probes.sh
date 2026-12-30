@@ -1442,14 +1442,23 @@ rm -f "$examples_log"
 
 echo "=== Backend Parity: C and Native Output Must Match ==="
 parity_log="$(mktemp)"
+o2_log="$(mktemp)"
+"$ROOT/tests/run_parity.sh" "$OCC" c-O2 >"$o2_log" 2>&1 & # at the same time: it takes as long again
+o2=$!
 if ! "$ROOT/tests/run_parity.sh" "$OCC" | tee "$parity_log"; then
-  rm -f "$parity_log"
+  rm -f "$parity_log" "$o2_log"
   exit 1
 fi
-n=$(grep -c '\[PASS\]' "$parity_log" || true)
+echo "=== The C backend with -O2 (#275) ==="
+if ! wait "$o2"; then
+  grep -A8 '\[FAIL\]' "$o2_log" || cat "$o2_log"
+  exit 1
+fi
+tail -1 "$o2_log"
+n=$(cat "$parity_log" "$o2_log" | grep -c '\[PASS\]' || true)
 TOTAL=$((TOTAL + n))
 PASS=$((PASS + n))
-rm -f "$parity_log"
+rm -f "$parity_log" "$o2_log"
 
 echo "=== print finishes a write that a signal interrupts or shortens (#139) ==="
 WORK="$(mktemp -d)"
