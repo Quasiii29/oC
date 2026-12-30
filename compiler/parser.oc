@@ -668,9 +668,40 @@ fn parse_primary(p: *mut Parser) -> *mut AstNode {
         parser_expect(p, TOK_RPAREN);
         return inner;
     }
-    parser_error(p, tok, "parse error: unexpected in an expression:");
+    if parser_at_comment(p) { return (0).as(*mut AstNode); }
+    if parser_at_step(p) { parser_error(p, tok, "parse error: there is no ++ or -- (write x += 1 or x -= 1): unexpected"); }
+    else { parser_error(p, tok, "parse error: unexpected in an expression:"); }
     parser_advance(p);
     return (0).as(*mut AstNode);
+}
+
+// Where nothing can start with '/': whether it belongs to a comment as in C. Reports that, and goes past it.
+fn parser_at_comment(p: *mut Parser) -> bool {
+    let src: string = p.lex.source;
+    let end: usize = p.lex.index;
+    if p.current.tag != TOK_SLASH { return false; }
+    let starts: bool = end < src.len && src[end] == 42;
+    if !starts && (end < 2 || src[end - 2] != 42) { return false; }
+    parser_error(p, p.current, "parse error: there are no /* comments */ (start each line with //): unexpected");
+    while starts && p.lex.index < src.len && src[p.lex.index] != 0 {
+        let c: u8 = src[p.lex.index];
+        p.lex.index = p.lex.index + 1;
+        p.lex.col = p.lex.col + 1;
+        if c == 10 { p.lex.line = p.lex.line + 1; p.lex.col = 1; }
+        if c == 47 && src[p.lex.index - 2] == 42 && p.lex.index > end + 2 { break; }
+    }
+    parser_advance(p);
+    return true;
+}
+
+// Whether the parser stopped at i++ or i--: at the second +, or after the second -.
+fn parser_at_step(p: *Parser) -> bool {
+    let src: string = p.lex.source;
+    let end: usize = p.lex.index;
+    let mut start: usize = end - p.current.slice.len;
+    if p.current.tag == TOK_PLUS { return (start > 0 && src[start - 1] == 43) || (end < src.len && src[end] == 43); }
+    while start > 0 && is_space(src[start - 1]) { start = start - 1; }
+    return start >= 2 && src[start - 1] == 45 && src[start - 2] == 45;
 }
 
 fn parse_postfix(p: *mut Parser) -> *mut AstNode {
@@ -950,11 +981,19 @@ fn parse_match_stmt(p: *mut Parser) -> *mut AstNode {
     node.left = parse_expr(p, 0);
     p.allow_struct_init = prev_allow;
     parser_expect(p, TOK_LBRACE);
+    let mut values: bool = false;
     let mut last: *mut AstNode = (0).as(*mut AstNode);
     while p.current.tag != TOK_RBRACE {
         if p.current.tag == TOK_EOF { break; }
         let first: Token = p.current; // may be http.Method
-        if first.tag == TOK_IDENT { parser_advance(p); } else { let _ = parser_expect(p, TOK_IDENT); }
+        if first.tag == TOK_IDENT { parser_advance(p); }
+        else if first.tag == TOK_COMMA || first.tag == TOK_FATARROW || first.tag == TOK_LBRACE { let _ = parser_expect(p, TOK_IDENT); }
+        else { // 1 => ..., "a" => ...: once for the whole match
+            if !values { parser_error(p, first, "parse error: match takes an enum or a result, not a number or text (use if and else if): unexpected"); }
+            values = true;
+            while p.current.tag != TOK_FATARROW && p.current.tag != TOK_RBRACE && p.current.tag != TOK_EOF { parser_advance(p); }
+            if p.current.tag != TOK_FATARROW { break; }
+        }
         let arm: *mut AstNode = ast_alloc_node(p.arena, NODE_ARM, first);
         if p.current.tag == TOK_DOT { // Enum.Variant
             parser_advance(p);
@@ -1198,6 +1237,17 @@ fn parse_stmt(p: *mut Parser) -> *mut AstNode {
 }
 
 fn parse_stmt_in(p: *mut Parser) -> *mut AstNode {
+    if p.current.tag == TOK_IDENT && str_eq(p.current.slice, "loop") {
+        let mut ahead: Lexer = p.lex;
+        if lexer_next(&mut ahead).tag == TOK_LBRACE {
+            parser_error(p, p.current, "parse error: there is no loop (write while true { ... }): unexpected");
+            parser_advance(p);
+            p.loop_depth = p.loop_depth + 1;
+            let body: *mut AstNode = parse_block(p);
+            p.loop_depth = p.loop_depth - 1;
+            return body;
+        }
+    }
     if p.current.tag == TOK_PRINT {
         return parse_print_stmt(p);
     }
@@ -1476,7 +1526,7 @@ pub fn parse_program(p: *mut Parser) -> *mut AstNode {
             }
         } else if p.current.tag == TOK_SEMICOLON {
             parser_advance(p);
-        } else {
+        } else if !parser_at_comment(p) {
             parser_error(p, p.current, "parse error: unexpected at top level:");
             parser_advance(p);
         }

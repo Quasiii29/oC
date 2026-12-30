@@ -1,0 +1,7 @@
+// expect: reject there are no /* comments */
+// From another language; five errors for one comment (#282).
+/* C, and Java */
+fn main() {
+    print(1); /* two
+    lines */
+}

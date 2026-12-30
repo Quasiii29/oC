@@ -1,0 +1,7 @@
+// expect: reject there is no ++ or --
+// From another language; the message was: unexpected in an expression: '+' (#282).
+fn main() {
+    let mut i: i64 = 1;
+    i++;
+    print(i);
+}
