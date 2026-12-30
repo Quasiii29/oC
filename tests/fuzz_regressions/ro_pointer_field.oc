@@ -1,0 +1,12 @@
+// expect: reject this pointer leads into an array that may not be changed
+// The field of a copy leads there, too.
+struct Ends { from: *mut i64, to: *mut i64 }
+fn at(s: []i64) -> *mut i64 { return &mut s[0]; }
+
+fn main() {
+    let fixed: [1]i64 = [1];
+    let mut open: [1]i64 = [2];
+    let e: Ends = Ends { from: at(fixed[..]), to: at(open[..]) };
+    let f: Ends = e;
+    *f.from = 4;
+}
